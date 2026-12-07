@@ -235,7 +235,7 @@ func (f *integFleet) auditCount(substr string) int {
 	return n
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
+func waitRollout(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
@@ -248,7 +248,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 func (f *integFleet) waitRegistered(n int) {
 	f.t.Helper()
-	waitFor(f.t, "children to join", func() bool { return len(f.m.reg.List()) >= n })
+	waitRollout(f.t, "children to join", func() bool { return len(f.m.reg.List()) >= n })
 }
 
 func (f *integFleet) idOf(name string) string {
@@ -270,7 +270,7 @@ func TestRolloutIntegrationFullRolloutAndOldChild(t *testing.T) {
 	if _, err := f.eng.Load().Create("0.5.1", "stable", "op", false); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "rollout to complete", func() bool { return f.auditCount(rollout.EventComplete) > 0 })
+	waitRollout(t, "rollout to complete", func() bool { return f.auditCount(rollout.EventComplete) > 0 })
 
 	if c1.runningVersion() != "0.5.1" || c2.runningVersion() != "0.5.1" {
 		t.Fatalf("running: c1=%s c2=%s", c1.runningVersion(), c2.runningVersion())
@@ -303,7 +303,7 @@ func TestRolloutIntegrationCanaryRollbackPausesAndSparesTheRest(t *testing.T) {
 	if _, err := f.eng.Load().Create("0.5.1", "stable", "op", false); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "rollout to pause", func() bool {
+	waitRollout(t, "rollout to pause", func() bool {
 		a := f.active()
 		return a != nil && a.Paused && a.PauseReason == rollout.PauseFailure
 	})
@@ -337,7 +337,7 @@ func TestRolloutIntegrationEngineRestartMidBatchCompletes(t *testing.T) {
 	}
 	f.restartEngine()
 	close(c2.gate)
-	waitFor(t, "rollout to complete after the restart", func() bool { return f.auditCount(rollout.EventComplete) > 0 })
+	waitRollout(t, "rollout to complete after the restart", func() bool { return f.auditCount(rollout.EventComplete) > 0 })
 	for _, c := range []*integChild{c2, c3} {
 		if c.runningVersion() != "0.5.1" || c.appliedCount() != 1 {
 			t.Fatalf("%s: running=%s applies=%d", c.name, c.runningVersion(), c.appliedCount())
