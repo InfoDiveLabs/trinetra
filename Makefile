@@ -2,7 +2,7 @@ BIN=trinetra
 CTL_BIN=trinetra-ctl
 WEB_BIN=trinetra-web
 
-.PHONY: test vet build linux cross release release-prod validate fleet-e2e migration-e2e update-e2e test-all fmt
+.PHONY: test vet build linux cross release release-prod validate fleet-e2e migration-e2e update-e2e test-all test-scripts fmt
 
 # Build flags, per release channel:
 #   Beta/dev builds keep the symbol table and DWARF so stack traces, delve, and
@@ -114,6 +114,11 @@ update-e2e:
 # test-all runs every check unattended (gofmt, vet, race tests, build, then
 # the fleet, migration and update docker suites, concurrently) and writes
 # per-stage logs plus a summary under .test-results/. ARGS=--quick skips
-# docker; ARGS=--serial runs the docker suites one at a time.
+# docker; ARGS=--serial runs the docker suites one at a time. Every stage is
+# also logged to ~/.cache/trinetra/test-history.tsv (see CONTRIBUTING.md).
 test-all:
 	bash scripts/test-all.sh $(ARGS)
+
+# test-scripts checks test-all.sh's Ctrl-C handling with stub suites (no Docker).
+test-scripts:
+	bash scripts/test-all-signals.sh
