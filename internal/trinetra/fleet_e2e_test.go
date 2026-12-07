@@ -24,12 +24,14 @@ type e2eMaster struct {
 	sink *replicaSink
 	srv  *httptest.Server
 	addr string
+	// releases, when set, backs the master's release endpoints.
+	releases fleet.ReleaseStore
 }
 
 func (m *e2eMaster) start(t *testing.T, addr string) {
 	t.Helper()
 	m.sink = newReplicaSink(filepath.Join(m.mdir, "nodes"), StoreOptions{}, nil) // fresh sink = master restart
-	fm := fleet.NewMaster(fleet.MasterConfig{CA: m.ca, Leaf: m.leaf, Registry: m.reg, Tokens: m.toks, Sink: m.sink})
+	fm := fleet.NewMaster(fleet.MasterConfig{CA: m.ca, Leaf: m.leaf, Registry: m.reg, Tokens: m.toks, Sink: m.sink, Releases: m.releases})
 	srv := httptest.NewUnstartedServer(fm.Handler())
 	if addr != "" {
 		var ln net.Listener
@@ -51,9 +53,11 @@ func (m *e2eMaster) start(t *testing.T, addr string) {
 	m.srv, m.addr = srv, srv.Listener.Addr().String()
 }
 
-func newE2EMaster(t *testing.T) *e2eMaster {
+func newE2EMaster(t *testing.T) *e2eMaster { return newE2EMasterWith(t, nil) }
+
+func newE2EMasterWith(t *testing.T, releases fleet.ReleaseStore) *e2eMaster {
 	t.Helper()
-	m := &e2eMaster{mdir: t.TempDir()}
+	m := &e2eMaster{mdir: t.TempDir(), releases: releases}
 	if err := fleetInitPKI(m.mdir, []string{"127.0.0.1"}, "e2e", time.Now()); err != nil {
 		t.Fatal(err)
 	}
