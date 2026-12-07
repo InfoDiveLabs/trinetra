@@ -93,6 +93,7 @@ func targetViewsFromTargets(targets []Target) []core.TargetView {
 
 func buildMonitoringView(snap Snapshot, cfg *config.Config) core.MonitoringView {
 	var v core.MonitoringView
+	v.ContainerStatsEnabled = cfg != nil && cfg.ContainerStatsEnabled()
 
 	if len(snap.Containers) > 0 {
 		names := make([]string, 0, len(snap.Containers))
@@ -110,6 +111,7 @@ func buildMonitoringView(snap Snapshot, cfg *config.Config) core.MonitoringView 
 				row.NetTxMB = cs.NetTxMB
 				row.HasStats = true
 			}
+			row.Paused = cfg != nil && !cfg.TargetEnabled("docker:"+name)
 			v.Containers = append(v.Containers, row)
 		}
 	}

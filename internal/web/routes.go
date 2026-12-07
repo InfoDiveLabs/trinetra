@@ -42,6 +42,7 @@ func newHandler(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/container/logs", requireRole(RoleAdmin, d, containerLogsHandler(d)))
 	// /api/container/logs/stream: the live-follow counterpart (admin-only, never public).
 	mux.HandleFunc("GET /api/container/logs/stream", requireRole(RoleAdmin, d, containerLogsStreamHandler(d)))
+	mux.HandleFunc("POST /api/container/monitoring", fleetAdminMutation(d, containerMonitoringHandler(d)))
 	// /fleet + /fleet/table + /api/fleet/nodes: the fleet overview -- health strip,
 	// filterable/sortable node table, and its htmx poll fragment/JSON API.
 	mux.HandleFunc("GET /fleet", requireRole(RoleViewer, d, fleetOverviewHandler(d)))

@@ -163,6 +163,10 @@ type MonitoringView struct {
 	// UnitsEnabled mirrors config.Config.ServicesEnabled() (collect.services).
 	UnitsEnabled bool `json:"units_enabled"`
 
+	// ContainerStatsEnabled mirrors config.Config.ContainerStatsEnabled
+	// (collect.container_stats); false means no docker:<name>:cpu/mem series are stored.
+	ContainerStatsEnabled bool `json:"container_stats_enabled"`
+
 	// Processes is the top-N process list, populated only when ProcessesEnabled.
 	Processes []MonitoringProcessView `json:"processes,omitempty"`
 	// ProcessesEnabled mirrors config.Config.ProcessesEnabled() (collect.processes).
@@ -185,6 +189,8 @@ type MonitoringContainerView struct {
 	NetRxMB  float64 `json:"net_rx_mb,omitempty"`
 	NetTxMB  float64 `json:"net_tx_mb,omitempty"`
 	HasStats bool    `json:"has_stats"`
+	// Paused is true when the container's docker:<name> target is disabled in config.
+	Paused bool `json:"paused,omitempty"`
 }
 
 // MonitoringUnitView is one systemd unit row from the full inventory
