@@ -18,8 +18,12 @@ import (
 )
 
 // cmdCosign implements: cosign vX.Y.Z [--repo InfoDiveLabs/trinetra] [--key FILE]
-// [--testkeys]
+// [--testkeys] [--rebuild [--source URL]]
 func cmdCosign(args []string) error {
+	rebuild, source, args, err := splitRebuildFlags(args)
+	if err != nil {
+		return err
+	}
 	version, repo, keyFile, testkeys, err := parseCosignArgs(args)
 	if err != nil {
 		return err
@@ -73,6 +77,15 @@ func cmdCosign(args []string) error {
 
 	fmt.Print(summarizeManifest(m))
 	fmt.Print(keyReview(m.Keys, prod))
+
+	if rebuild {
+		if source == "" {
+			source = defaultSource(repo)
+		}
+		if err := runRebuildCheck(os.Stdout, m, version, source); err != nil {
+			return fmt.Errorf("cosign: %w", err)
+		}
+	}
 
 	if err := requireInteractiveConfirmation(version); err != nil {
 		return fmt.Errorf("cosign: %w", err)
