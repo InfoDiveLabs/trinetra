@@ -120,11 +120,13 @@ docker run -d --name "$VICTIM" busybox sleep 3600 >/dev/null
 sleep 8   # let a sample discover it while it is running
 docker stop "$VICTIM" >/dev/null
 wait_for_message "container $VICTIM is down" 45
-# and it should be visible via the /docker command. /_messages is cumulative,
-# so assert on a string only renderDocker emits ("name (state)") -- never the
-# alert text -- to actually exercise the command round-trip.
+# /_messages is cumulative and the alert text names the container too, so check
+# the victim's row inside the /docker reply's container table.
 inject "/docker"
-wait_for_message "$VICTIM (exited)" 30
+wait_for_message "Containers · " 30
+grep -qE "Containers · [^\"]*$VICTIM +exited" <<<"$(fetch_messages)" \
+  || { echo "ASSERT FAIL: /docker did not list $VICTIM as exited:"; fetch_messages; exit 1; }
+echo "ok: /docker lists $VICTIM as exited"
 
 # ---------------------------------------------------------------------------
 # Scenario 4 (restart): an unclean daemon restart on a host that stayed up is a
