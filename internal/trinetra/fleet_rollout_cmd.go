@@ -479,7 +479,9 @@ func printUpdatesView(w io.Writer, v core.FleetUpdatesView) {
 				state = "skip"
 			}
 			if n.Skip != "" {
-				note = strings.TrimSpace(n.Skip + " " + note)
+				if !strings.HasPrefix(note, n.Skip) {
+					note = strings.TrimSpace(n.Skip + " " + note)
+				}
 			}
 			if !n.Accept && n.Reported && !n.Self {
 				note = strings.TrimSpace("refuses " + note)

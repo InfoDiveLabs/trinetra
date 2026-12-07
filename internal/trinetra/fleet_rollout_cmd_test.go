@@ -159,6 +159,15 @@ func TestFleetRolloutCmdStatusText(t *testing.T) {
 	}
 }
 
+func TestFleetRolloutCmdStatusDoesNotRepeatTheSkipReason(t *testing.T) {
+	v := sampleUpdatesView()
+	v.Nodes[2].Reason = "unsupported"
+	_, out, _ := runRolloutCLI(t, &fakeRolloutCLI{view: v}, "status")
+	if strings.Contains(out, "unsupported unsupported") {
+		t.Fatalf("skip reason repeated:\n%s", out)
+	}
+}
+
 func TestFleetRolloutCmdStatusJSON(t *testing.T) {
 	f := &fakeRolloutCLI{view: sampleUpdatesView()}
 	code, out, errs := runRolloutCLI(t, f, "status", "--json")
