@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -15,6 +16,10 @@ const releaseClientTimeout = 15 * time.Minute
 
 // ErrReleaseNotFound means the master does not have the requested release file or channel pointer.
 var ErrReleaseNotFound = errors.New("fleet: master does not have this release file")
+
+// ErrNoRelay means the master has no channel pointer route at all: it predates fleet rollouts
+// or has no release store.
+var ErrNoRelay = errors.New("master does not relay channel pointers")
 
 // OpenRelease streams one file of a release the master has cached. The caller must verify
 // what it reads; the master is transport only. A busy master (503) is retried until ctx ends.
@@ -57,6 +62,9 @@ func (s *Shipper) openAsset(ctx context.Context, path string) (io.ReadCloser, er
 		defer resp.Body.Close()
 		switch resp.StatusCode {
 		case http.StatusNotFound:
+			if strings.HasPrefix(path, PathChannel) && resp.Header.Get(HeaderReleaseMiss) == "" {
+				return nil, ErrNoRelay
+			}
 			return nil, ErrReleaseNotFound
 		case http.StatusForbidden:
 			return nil, ErrRevoked

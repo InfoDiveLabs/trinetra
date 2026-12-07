@@ -35,6 +35,7 @@ type rolloutCache interface {
 	Has(version string, arches []string) bool
 	Manifest(version string) (update.Manifest, error)
 	Prune(keep int, inUse string) error
+	StorePointer(channel string, pointer, sig []byte) (update.Pointer, error)
 }
 
 type rolloutDeps struct {
@@ -631,7 +632,7 @@ func (e *rolloutEngine) runCheck(ctx context.Context, actor string) error {
 		case src == nil:
 			rec.Error = "update.source is none; import a bundle"
 		default:
-			ptr, err := update.FetchLatest(ctx, src, e.d.keys, ch, now)
+			ptr, praw, psig, err := update.FetchLatestRaw(ctx, src, e.d.keys, ch, now)
 			if err != nil {
 				rec.Error = err.Error()
 				break
@@ -647,8 +648,13 @@ func (e *rolloutEngine) runCheck(ctx context.Context, actor string) error {
 			had := cache.Has(ptr.Version, arches)
 			if _, err := cache.EnsureCached(ctx, src, ptr.Version, arches); err != nil {
 				rec.Error = "cache: " + err.Error()
-			} else if !had {
+				break
+			}
+			if !had {
 				e.d.audit(actor, "fleet.release.cached", ptr.Version, fmt.Sprint(arches), now.Unix())
+			}
+			if _, err := cache.StorePointer(ch, praw, psig); err != nil {
+				rec.Error = "relay pointer: " + err.Error()
 			}
 		}
 		recs[ch] = rec

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
@@ -39,6 +40,9 @@ type updater struct {
 	// src overrides the source an operation fetches from; nil means "build it
 	// from config" (updateSource(c)).
 	src update.Source
+	// fleetSrc is the master-backed source a fleet child's update.source=fleet reads from; nil
+	// anywhere else.
+	fleetSrc update.Source
 	// rolloutHint says the "update available" alert should point at the fleet rollout command.
 	rolloutHint func() bool
 }
@@ -80,8 +84,35 @@ func (u updater) clock() time.Time {
 	return time.Now()
 }
 
+// childReleaseSource is the fleet child daemon's master-backed source, set while it runs.
+var childReleaseSource atomic.Pointer[update.Source]
+
+func setChildReleaseSource(s update.Source) {
+	if s == nil {
+		childReleaseSource.Store(nil)
+		return
+	}
+	childReleaseSource.Store(&s)
+}
+
+func currentChildReleaseSource() update.Source {
+	if p := childReleaseSource.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// errNoSource explains why resolveSource found nothing for c.
+func errNoSource(c *config.Config) error {
+	if c.UpdateSource() == "fleet" {
+		return fmt.Errorf("update.source=fleet needs fleet.role=child")
+	}
+	return errNoSource(c)
+}
+
 // updateSource builds the Source `trinetra update` operations use when the updater's own
-// src field is nil: github when update.source=github (the default), nil.
+// src field is nil: github when update.source=github (the default), nil otherwise (the
+// fleet source is the running child daemon's, see updater.fleetSrc).
 func updateSource(c *config.Config) update.Source {
 	switch c.UpdateSource() {
 	case "github":
@@ -102,6 +133,9 @@ func (u updater) resolveSource(c *config.Config, bundle string) update.Source {
 	if u.src != nil {
 		return u.src
 	}
+	if c.UpdateSource() == "fleet" {
+		return u.fleetSrc
+	}
 	return updateSource(c)
 }
 
@@ -114,7 +148,7 @@ func (u updater) check(ctx context.Context, c *config.Config) (update.Manifest, 
 	}
 	src := u.resolveSource(c, "")
 	if src == nil {
-		return update.Manifest{}, fmt.Errorf("update.source is none; use --bundle DIR")
+		return update.Manifest{}, errNoSource(c)
 	}
 
 	now := u.clock()
@@ -168,7 +202,7 @@ func (u updater) preflightApply(c *config.Config, opts applyOptions) error {
 		return fmt.Errorf("updates are off (update.channel=off)")
 	}
 	if u.resolveSource(c, opts.Bundle) == nil {
-		return fmt.Errorf("update.source is none; use --bundle DIR")
+		return errNoSource(c)
 	}
 	if err := probeApplyLock(u.paths); err != nil {
 		return err
@@ -217,7 +251,7 @@ func (u updater) apply(ctx context.Context, c *config.Config, opts applyOptions)
 
 	src := u.resolveSource(c, opts.Bundle)
 	if src == nil {
-		return update.Manifest{}, fmt.Errorf("update.source is none; use --bundle DIR")
+		return update.Manifest{}, errNoSource(c)
 	}
 
 	// one apply/rollback/install at a time per host, held until the
@@ -564,6 +598,7 @@ func newUpdater(c *config.Config) updater {
 		launchGuard: func() error { return launchGuardUnit(defaultUpdatePaths()) },
 		sys:         osExec{},
 		actor:       cliActor(),
+		fleetSrc:    currentChildReleaseSource(),
 	}
 }
 

@@ -1112,8 +1112,8 @@ func (c *Config) Set(key, val string) error {
 		}
 		c.Update.Channel = val
 	case "update.source":
-		if val != "github" && val != "none" {
-			return fmt.Errorf("update.source %q invalid: want one of github|none", val)
+		if val != "github" && val != "none" && val != "fleet" {
+			return fmt.Errorf("update.source %q invalid: want one of github|none|fleet", val)
 		}
 		c.Update.Source = val
 	case "update.github_token":
@@ -1235,7 +1235,7 @@ var keyCatalog = []KeyInfo{
 	{Name: "server.name", Group: "Identity", Kind: "string", Help: "Display name/id for this host. Defaults to the system hostname."},
 
 	{Name: "update.channel", Group: "Updates", Kind: "enum", Help: "Release channel for signed updates: stable, beta, or off."},
-	{Name: "update.source", Group: "Updates", Kind: "enum", Help: "Where to look for releases: github, or none (bundle directories only)."},
+	{Name: "update.source", Group: "Updates", Kind: "enum", Help: "Where to look for releases: github, none (bundle directories only), or fleet (a child reads the master's relayed, signed pointer and releases)."},
 	{Name: "update.github_token", Group: "Updates", Kind: "string", Secret: true, Help: "Read-only GitHub token, needed while the release repo is private."},
 	{Name: "update.check_interval", Group: "Updates", Kind: "duration", Help: "How often to check for a newer signed release (>= 1h). Default 24h."},
 	{Name: "update.fleet_rollout", Group: "Updates", Kind: "enum", Help: "Whether a fleet child takes rollout offers from its master: accept or refuse."},

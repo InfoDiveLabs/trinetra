@@ -22,7 +22,7 @@ type fleetReleaseSource struct{ c releaseOpener }
 var _ update.Source = fleetReleaseSource{}
 
 func mapReleaseErr(err error) error {
-	if errors.Is(err, fleet.ErrReleaseNotFound) {
+	if errors.Is(err, fleet.ErrReleaseNotFound) && !errors.Is(err, fleet.ErrNoRelay) {
 		return fmt.Errorf("%w: %v", update.ErrNotFound, err)
 	}
 	return err

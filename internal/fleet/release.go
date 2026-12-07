@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// HeaderReleaseMiss marks a 404 from a master that has the release routes but not the file,
+// as opposed to one that lacks the routes.
+const HeaderReleaseMiss = "X-Trinetra-Release-Miss"
+
 const (
 	maxReleaseDownloads = 4
 	releaseRetryAfter   = "15"
@@ -65,6 +69,7 @@ func (m *Master) serveRelease(w http.ResponseWriter, r *http.Request, open func(
 	rc, mod, err := open(m.cfg.Releases)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
+			w.Header().Set(HeaderReleaseMiss, "1")
 			http.NotFound(w, r)
 			return
 		}

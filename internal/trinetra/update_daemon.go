@@ -223,11 +223,11 @@ func checkRefreshedState(err error) bool {
 		errors.Is(err, errKnownBad)
 }
 
-// runDueCheck runs u.check when update.channel is on, the source is github, and
+// runDueCheck runs u.check when update.channel is on, the source is github or fleet, and
 // CheckInterval has elapsed since LastCheck, then applies the freeze rule.
 func runDueCheck(ctx context.Context, u updater, c *config.Config, notify func(Alert)) {
 	channel := c.UpdateChannel()
-	if channel == "off" || c.UpdateSource() != "github" {
+	if channel == "off" || (c.UpdateSource() != "github" && c.UpdateSource() != "fleet") {
 		return
 	}
 	st, err := update.LoadState(u.paths.dir())

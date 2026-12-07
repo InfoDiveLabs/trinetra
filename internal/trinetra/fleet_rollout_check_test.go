@@ -89,6 +89,7 @@ func (h *rolloutHarness) realCache(t *testing.T) *releaseCache {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.now = func() time.Time { return h.now }
 	h.rc = c
 	return c
 }
@@ -350,5 +351,26 @@ func TestRolloutImportReleaseRejectsBadSignature(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "manifest.ci.sig"), updatetest.NewTestSigner(9).SignRelease(mb), 0o644)
 	if _, err := h.e.ImportRelease(context.Background(), dir, "op"); err == nil || len(c.Versions()) != 0 {
 		t.Fatalf("err %v versions %v", err, c.Versions())
+	}
+}
+
+func TestSourceFleetMasterCheckStoresPointerForRelay(t *testing.T) {
+	h := newRolloutHarness(t, nil)
+	h.addNode("n1", "alpha")
+	h.report("n1", "0.5.0")
+	h.src = newPointerSource(t, h.now, map[string]string{"stable": "0.5.1"})
+	c := h.realCache(t)
+	if err := h.e.Check(context.Background(), "op"); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"stable.json", "stable.json.sig"} {
+		rc, _, err := c.OpenChannel(n)
+		if err != nil {
+			t.Fatalf("%s not relayable: %v", n, err)
+		}
+		rc.Close()
+	}
+	if rec := h.store.Snapshot().Channels["stable"]; rec.Error != "" {
+		t.Fatalf("record = %+v", rec)
 	}
 }

@@ -48,6 +48,10 @@ func (c *fakeRolloutCache) Manifest(string) (update.Manifest, error) { return c.
 
 func (c *fakeRolloutCache) Prune(int, string) error { return nil }
 
+func (c *fakeRolloutCache) StorePointer(string, []byte, []byte) (update.Pointer, error) {
+	return update.Pointer{}, nil
+}
+
 type rolloutPush struct {
 	node  string
 	frame fleet.Frame

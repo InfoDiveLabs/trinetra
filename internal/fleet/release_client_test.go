@@ -140,3 +140,15 @@ func TestShipperReleaseClientHasLongTimeout(t *testing.T) {
 		t.Fatalf("release %s, normal %s", sh.releaseClient.Timeout, sh.client.Timeout)
 	}
 }
+
+func TestShipperOpenChannelDistinguishesOldMaster(t *testing.T) {
+	f := releaseFixture(t, &fakeStore{files: map[string][]byte{}})
+	ctx := context.Background()
+	if _, err := shipperFor(t, f, "").OpenChannel(ctx, "stable.json"); !errors.Is(err, ErrReleaseNotFound) || errors.Is(err, ErrNoRelay) {
+		t.Fatalf("a master with no such pointer: %v", err)
+	}
+	old := shipperFor(t, f, customServer(t, f, func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }))
+	if _, err := old.OpenChannel(ctx, "stable.json"); !errors.Is(err, ErrNoRelay) || err.Error() != "master does not relay channel pointers" {
+		t.Fatalf("a master without the channel route: %v", err)
+	}
+}

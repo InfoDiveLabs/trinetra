@@ -852,6 +852,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 			}
 		}
 	}()
+	setChildReleaseSource(fleetReleaseSource{c: sh})
 	rt.tee = tee
 	rt.provider.role = config.RoleChild
 	rt.provider.link = sh
@@ -859,6 +860,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	rt.provider.masterURL = cfg.Fleet.MasterURL
 	rt.provider.managed = managedState
 	rt.stop = func() {
+		setChildReleaseSource(nil)
 		cancel()
 		restoreRoute()
 		// Let the shipper finish its in-flight request before the outbox
