@@ -90,7 +90,7 @@ func openOutbox(dir string, maxBytes, segMax int64) (*Outbox, error) {
 	// gaps.json is enforceCapLocked's commit point and is written before the cursor, so a
 	// crash between can leave the cursor behind a recorded gap.
 	if o.reconcileAckedWithGaps() {
-		if err := writeFileAtomic(o.cursorPath(), []byte(strconv.FormatUint(o.acked, 10)), 0o600); err != nil {
+		if err := writeFileAtomicNoMkdir(o.cursorPath(), []byte(strconv.FormatUint(o.acked, 10)), 0o600); err != nil {
 			return nil, err
 		}
 	}
@@ -313,7 +313,7 @@ func (o *Outbox) recordFailedAppendLocked(s *segment, seq uint64, ts int64, werr
 	if err := o.writeGapsFile(newGaps); err != nil {
 		return fmt.Errorf("%w; recording the loss as a gap also failed: %v", werr, err)
 	}
-	if err := writeFileAtomic(o.cursorPath(), []byte(strconv.FormatUint(seq, 10)), 0o600); err != nil {
+	if err := writeFileAtomicNoMkdir(o.cursorPath(), []byte(strconv.FormatUint(seq, 10)), 0o600); err != nil {
 		// gaps.json is the commit point; openOutbox reconciles the cursor.
 		werr = fmt.Errorf("%w; persisting the cursor failed: %v", werr, err)
 	}
@@ -393,7 +393,7 @@ func (o *Outbox) enforceCapLocked() error {
 		if err := o.writeGapsFile(newGaps); err != nil {
 			return err
 		}
-		if err := writeFileAtomic(o.cursorPath(), []byte(strconv.FormatUint(newAcked, 10)), 0o600); err != nil {
+		if err := writeFileAtomicNoMkdir(o.cursorPath(), []byte(strconv.FormatUint(newAcked, 10)), 0o600); err != nil {
 			return err
 		}
 		o.gaps = newGaps
@@ -414,7 +414,7 @@ func (o *Outbox) writeGapsFile(gaps []Gap) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(o.gapsPath(), b, 0o600)
+	return writeFileAtomicNoMkdir(o.gapsPath(), b, 0o600)
 }
 
 func (o *Outbox) saveGapsLocked() error {
@@ -577,7 +577,7 @@ func (o *Outbox) Ack(seq uint64) error {
 		return nil
 	}
 	o.acked = seq
-	if err := writeFileAtomic(o.cursorPath(), []byte(strconv.FormatUint(seq, 10)), 0o600); err != nil {
+	if err := writeFileAtomicNoMkdir(o.cursorPath(), []byte(strconv.FormatUint(seq, 10)), 0o600); err != nil {
 		return err
 	}
 	o.pruneAlertSeqsLocked(seq)
@@ -616,7 +616,7 @@ func (o *Outbox) divergeLocked(seq uint64) error {
 	if err := o.writeGapsFile(newGaps); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(o.cursorPath(), []byte(strconv.FormatUint(seq, 10)), 0o600); err != nil {
+	if err := writeFileAtomicNoMkdir(o.cursorPath(), []byte(strconv.FormatUint(seq, 10)), 0o600); err != nil {
 		return err
 	}
 	o.gaps = newGaps
