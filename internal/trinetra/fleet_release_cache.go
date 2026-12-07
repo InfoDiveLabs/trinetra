@@ -15,8 +15,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
+
+var _ fleet.ReleaseStore = (*releaseCache)(nil)
 
 const maxCachedManifest = 1 << 20
 
