@@ -25,6 +25,17 @@
 # picture. Each stage's output goes to <out>/<stage>.log; <out>/summary.txt
 # lists PASS/FAIL with durations, the total wall time and the tail of each
 # failed log. The exit status is non-zero if any stage failed.
+#
+# Ctrl-C (or SIGTERM) stops every running stage and its process group, waits
+# for each suite's cleanup (compose down -v) to finish, then exits 130.
+#
+# Every stage appends one line to the flake log (default
+# ~/.cache/trinetra/test-history.tsv, override with TESTALL_HISTORY):
+# UTC time, git sha (+dirty), stage, PASS/FAIL, seconds, mode.
+#
+# For testing the runner itself: TESTALL_SKIP is a space-separated list of
+# stages to skip, and TESTALL_CMD_FLEET / _MIGRATION / _UPDATE replace the
+# suite commands (see scripts/test-all-signals.sh).
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -39,13 +50,21 @@ while [ $# -gt 0 ]; do
 	--serial) MODE=serial ;;
 	--pair) MODE=pair ;;
 	--out) OUT="$2"; shift ;;
-	-h | --help) sed -n '2,27p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,36p' "$0"; exit 0 ;;
 	*) echo "unknown flag: $1" >&2; exit 2 ;;
 	esac
 	shift
 done
 mkdir -p "$OUT"
 cd "$ROOT" || exit 2
+
+SKIP=" ${TESTALL_SKIP:-} "
+CMD_FLEET=${TESTALL_CMD_FLEET:-make fleet-e2e}
+CMD_MIGRATION=${TESTALL_CMD_MIGRATION:-make migration-e2e}
+CMD_UPDATE=${TESTALL_CMD_UPDATE:-make update-e2e}
+HISTORY=${TESTALL_HISTORY:-${XDG_CACHE_HOME:-$HOME/.cache}/trinetra/test-history.tsv}
+GITREV=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+[ -z "$(git status --porcelain 2>/dev/null)" ] || GITREV="$GITREV+dirty"
 
 SUMMARY="$OUT/summary.txt"
 T0=$(date +%s)
@@ -60,25 +79,34 @@ STAGES=()
 stage() {
 	local name=$1 limit=$2
 	shift 2
+	case "$SKIP" in *" $name "*) return 0 ;; esac
 	local log="$OUT/$name.log" start end rc
 	start=$(date +%s)
 	echo "== $name start ($(date +%H:%M:%S))" >>"$OUT/progress.log"
 	echo "== $name ($(date +%H:%M:%S))"
-	("$@") >"$log" 2>&1 &
+	("$@") >"$log" 2>&1 </dev/null &
 	local pid=$!
 	(sleep "$limit" && kill -TERM "$pid" 2>/dev/null && echo "TIMEOUT after ${limit}s" >>"$log") &
 	local dog=$!
 	wait "$pid"
 	rc=$?
+	pkill -P "$dog" 2>/dev/null
 	kill "$dog" 2>/dev/null
 	wait "$dog" 2>/dev/null
 	end=$(date +%s)
 	echo "== $name end ($(date +%H:%M:%S), exit $rc, $((end - start))s)" >>"$OUT/progress.log"
+	record_history "$name" "$rc" "$((end - start))"
 	if [ "$rc" -eq 0 ]; then
 		printf 'PASS  %-14s %5ss\n' "$name" "$((end - start))" >"$OUT/$name.result"
 	else
 		printf 'FAIL  %-14s %5ss  (exit %s, log: %s)\n' "$name" "$((end - start))" "$rc" "$log" >"$OUT/$name.result"
 	fi
+}
+
+record_history() {
+	mkdir -p "$(dirname "$HISTORY")" 2>/dev/null || return 0
+	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$GITREV" "$1" \
+		"$([ "$2" -eq 0 ] && echo PASS || echo FAIL)" "$3" "$MODE" >>"$HISTORY" 2>/dev/null || true
 }
 
 # run NAME TIMEOUT CMD... : a stage, run in the foreground.
@@ -94,14 +122,40 @@ lane() {
 	local specs=("$@") i
 	for ((i = 0; i < ${#specs[@]}; i += 3)); do STAGES+=("${specs[i]}"); done
 	(
+		set +m
 		for ((i = 0; i < ${#specs[@]}; i += 3)); do
 			stage "${specs[i]}" "${specs[i + 1]}" ${specs[i + 2]}
 		done
 	) &
 }
-# An interrupted run (Ctrl-C) stops its background lanes too; each suite's
-# own EXIT trap then tears its compose project down.
-trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
+# Job control gives every background job (stage or lane) its own process
+# group, so one signal to -PID reaches the whole chain (lane subshell, make,
+# run.sh, docker) and a terminal Ctrl-C reaches only this script. On INT/TERM
+# the groups get SIGTERM, which fires each run.sh EXIT trap (compose down -v);
+# we wait until every group has drained. A second signal kills the groups outright.
+set -m
+STOPPING=0
+signal_jobs() {
+	local pid
+	for pid in $(jobs -p); do kill "-$1" -- "-$pid" 2>/dev/null || kill "-$1" "$pid" 2>/dev/null; done
+}
+on_signal() {
+	if [ "$STOPPING" -eq 1 ]; then
+		signal_jobs KILL
+		exit 130
+	fi
+	STOPPING=1
+	echo "interrupted: stopping stages and waiting for suite cleanup (signal again to force)" >&2
+	local pids pid
+	pids=$(jobs -p)
+	signal_jobs TERM
+	wait
+	for pid in $pids; do
+		while kill -0 -- "-$pid" 2>/dev/null; do sleep 0.2; done
+	done
+	exit 130
+}
+trap on_signal INT TERM
 
 gofmt_check() {
 	local bad
@@ -131,19 +185,19 @@ if [ "$QUICK" -eq 0 ]; then
 	[ "$MODE" = serial ] || run images 1800 build_images
 	case "$MODE" in
 	serial)
-		run fleet-e2e 3600 make fleet-e2e
-		run migration-e2e 1800 make migration-e2e
-		run update-e2e 1800 make update-e2e
+		run fleet-e2e 3600 $CMD_FLEET
+		run migration-e2e 1800 $CMD_MIGRATION
+		run update-e2e 1800 $CMD_UPDATE
 		;;
 	pair)
-		lane fleet-e2e 3600 "make fleet-e2e"
-		lane migration-e2e 1800 "make migration-e2e" update-e2e 1800 "make update-e2e"
+		lane fleet-e2e 3600 "$CMD_FLEET"
+		lane migration-e2e 1800 "$CMD_MIGRATION" update-e2e 1800 "$CMD_UPDATE"
 		wait
 		;;
 	*)
-		lane fleet-e2e 3600 "make fleet-e2e"
-		lane migration-e2e 1800 "make migration-e2e"
-		lane update-e2e 1800 "make update-e2e"
+		lane fleet-e2e 3600 "$CMD_FLEET"
+		lane migration-e2e 1800 "$CMD_MIGRATION"
+		lane update-e2e 1800 "$CMD_UPDATE"
 		wait
 		;;
 	esac
@@ -152,6 +206,7 @@ fi
 
 FAILED=0
 for name in "${STAGES[@]}"; do
+	case "$SKIP" in *" $name "*) continue ;; esac
 	res="$OUT/$name.result"
 	if [ ! -f "$res" ]; then
 		printf 'FAIL  %-14s     ?s  (no result recorded)\n' "$name" >"$res"
