@@ -122,7 +122,7 @@ func (v viewCtx) assess() assessment {
 		nc = 1
 	}
 	w, cr = severity(s.Load1, nc, nc*2)
-	add(resourceRow{"LOAD", fmt.Sprintf("%.2f  %.2f  %.2f", s.Load1, s.Load5, s.Load15), 0, false, w, cr, ""})
+	add(resourceRow{"LOAD", fmt.Sprintf("%.2f", s.Load1), 0, false, w, cr, fmt.Sprintf("%.2f %.2f", s.Load5, s.Load15)})
 	if s.TempC > 0 {
 		w, cr = pctSeverity(s.TempC, c.Thresholds.TempC)
 		add(resourceRow{"TEMP", fmt.Sprintf("%.0f°C", s.TempC), 0, false, w, cr, ""})
@@ -156,21 +156,25 @@ func (a assessment) headline() (dot, text string) {
 
 func (v viewCtx) header(a assessment) string {
 	dot, text := a.headline()
+	if n := len(v.Alerts); n > 0 && dot == "🟢" {
+		dot, text = "🟡", fmt.Sprintf("%d active alert%s", n, plural(n))
+		for _, al := range v.Alerts {
+			if al.Critical {
+				dot = "🔴"
+			}
+		}
+	}
 	return fmt.Sprintf("%s <b>%s</b> · %s", dot, esc(v.cfg().ServerName()), text)
 }
 
 func (v viewCtx) systemCard(a assessment) string {
 	rows := make([][]string, 0, len(a.rows))
 	for _, r := range a.rows {
-		bar, pct := "", ""
+		bar := ""
 		if r.hasBar {
-			bar, pct = meterBar(r.pct, meterWidth), r.value
+			bar = meterBar(r.pct, meterWidth)
 		}
-		val := ""
-		if !r.hasBar {
-			val = r.value
-		}
-		rows = append(rows, []string{r.label, bar + val, pct, r.spark, sevDot(r.warn, r.crit)})
+		rows = append(rows, []string{r.label, bar, r.value, r.spark, sevDot(r.warn, r.crit)})
 	}
 	return cardHeader("🖥", "System") + "\n" + preTable("llrll", rows)
 }

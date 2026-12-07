@@ -95,23 +95,23 @@ func tgCommandMenu() []telegram.BotCommand {
 }
 
 func helpText() string {
-	rows := [][]string{}
+	lines := []string{cardHeader("🧭", "trinetra commands")}
 	for _, c := range tgCommands() {
 		use := "/" + c.name
 		if c.usage != "" {
 			use += " " + c.usage
 		}
-		desc := c.desc
+		line := "<code>" + esc(use) + "</code> " + esc(c.desc)
 		if len(c.aliases) > 0 {
 			als := make([]string, len(c.aliases))
 			for i, a := range c.aliases {
 				als[i] = "/" + a
 			}
-			desc += " (" + strings.Join(als, ", ") + ")"
+			line += " <i>(" + strings.Join(als, ", ") + ")</i>"
 		}
-		rows = append(rows, []string{use, desc})
+		lines = append(lines, line)
 	}
-	return cardHeader("🧭", "trinetra commands") + "\n" + preTable("ll", rows)
+	return strings.Join(lines, "\n")
 }
 
 // handleCommand dispatches an inbound Telegram command to its view.

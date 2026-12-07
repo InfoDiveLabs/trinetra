@@ -1142,6 +1142,18 @@ func digestNow(store SampleStore, now time.Time, days int, title string, rawRete
 	return buildDigest(title, window, peakCPU, peakMem, len(countPts), downs)
 }
 
+// overlayLive replaces the fields a one-shot collection cannot measure (CPU needs a previous
+// sample; process and network rates are computed by the sampler) with the sampler's latest.
+func overlayLive(snap, live Snapshot) Snapshot {
+	if live.TS == 0 {
+		return snap
+	}
+	snap.CPU = live.CPU
+	snap.Processes = live.Processes
+	snap.NetRates = live.NetRates
+	return snap
+}
+
 func pollLoop(getCfg func() *config.Config, setChatID func(string), store SampleStore, x Exec, fs FileSource, da dockerAccess, enroll *enrollState, fleetAPI core.FleetAPI, mute *muteState, alertStatePath string) {
 	// The poller owns its CPUStat; it is never shared with the sampler goroutine.
 	offset := 0
@@ -1181,6 +1193,7 @@ func pollLoop(getCfg func() *config.Config, setChatID func(string), store Sample
 			nowUnix := time.Now().Unix()
 			snap := collectSnapshot(x, fs, &prevCPU, da, cc, store, nowUnix)
 			snap.TS = nowUnix
+			snap = overlayLive(snap, latestSnapshot())
 			client := telegram.New(cc.Telegram.Token, cc.Telegram.ChatID)
 			v := viewCtx{Snap: snap, Cfg: cc, Store: store, Mute: mute, Alerts: LoadAlertState(alertStatePath, fs).Active}
 			if bt, ok := hostBootTime(fs); ok {

@@ -277,6 +277,29 @@ func TestFormattedAlertsStayReadableOnPlainChannels(t *testing.T) {
 	}
 }
 
+func TestOverlayLiveKeepsOneShotFieldsAndTakesSamplerOnes(t *testing.T) {
+	one := Snapshot{TS: 5, CPU: 0, MemPct: 33, Disks: map[string]float64{"/": 1}}
+	live := Snapshot{TS: 4, CPU: 71, MemPct: 1, Processes: ProcSnapshot{Total: 9}, NetRates: map[string]IfaceRate{"eth0": {}}}
+	got := overlayLive(one, live)
+	if got.CPU != 71 || got.Processes.Total != 9 || len(got.NetRates) != 1 || got.MemPct != 33 || got.TS != 5 || len(got.Disks) != 1 {
+		t.Errorf("overlay = %+v", got)
+	}
+	if overlayLive(one, Snapshot{}).CPU != 0 {
+		t.Error("empty live must not change snapshot")
+	}
+}
+
+func TestHeaderReflectsActiveAlerts(t *testing.T) {
+	v := viewCtx{Snap: Snapshot{Online: true}, Cfg: config.Default(), Alerts: map[string]ActiveAlert{"cpu": {Critical: true}, "disk": {}}}
+	if r := v.status(); !strings.Contains(r, "🔴") || !strings.Contains(r, "2 active alerts") {
+		t.Errorf("status = %q", r)
+	}
+	v.Alerts = map[string]ActiveAlert{"disk": {}}
+	if r := v.status(); !strings.Contains(r, "🟡") || !strings.Contains(r, "1 active alert") {
+		t.Errorf("status = %q", r)
+	}
+}
+
 func TestTelegramAlertCardEscapesAndLabels(t *testing.T) {
 	a := eventToAlert(Event{Key: "k", Kind: "recover", Text: "x <b> back"}, 1)
 	got := telegramText(a)
