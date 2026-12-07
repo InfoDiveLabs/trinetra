@@ -298,7 +298,7 @@ func TestEngineDeliveredLocallyRecordIsNeverRedelivered(t *testing.T) {
 
 	// The fallback record: RoutedToMaster stays false (deliverFallback never sets it),
 	// DeliveredLocally true, FiredAt carries the ORIGINAL fire's time.
-	ev := AlertEvent{Time: 1200, Key: "cpu", Title: "via local fallback: master unreachable — cpu high",
+	ev := AlertEvent{Time: 1200, Key: "cpu", Title: "via local fallback: master did not confirm delivery — cpu high",
 		Severity: "warning", Kind: "fire", Source: "anomaly", DeliveredLocally: true, FiredAt: 1000}
 	ef.engine.HandleChildAlert("n1", "box1", nil, ev)
 
@@ -1071,7 +1071,7 @@ func TestEngineCrashBetweenRecordAndReceiptThenChildFallback(t *testing.T) {
 	// The child's fallback: same (node, key, fired_at), DeliveredLocally true, RoutedToMaster
 	// left at its zero value (deliverFallback never sets it).
 	engine2.HandleChildAlert("n1", "box1", nil, AlertEvent{
-		Time: 1300, Key: "cpu", Title: "via local fallback: master unreachable — cpu high",
+		Time: 1300, Key: "cpu", Title: "via local fallback: master did not confirm delivery — cpu high",
 		Severity: "warning", Kind: "fire", Source: "anomaly", DeliveredLocally: true, FiredAt: 1000,
 	})
 	engine2.waitIdleForTest()
