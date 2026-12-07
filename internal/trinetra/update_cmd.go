@@ -48,6 +48,8 @@ type applyOptions struct {
 	Bundle  string
 	Channel string
 	Force   bool
+	// Origin tags the install in state.json, e.g. "fleet:<rollout id>".
+	Origin string
 }
 
 // updateStatus is `trinetra update status`'s JSON/table shape.
@@ -275,6 +277,7 @@ func (u updater) apply(ctx context.Context, c *config.Config, opts applyOptions)
 	if err != nil {
 		return update.Manifest{}, err
 	}
+	plan.Origin = opts.Origin
 
 	if err := stage(ctx, u.paths, src, plan); err != nil {
 		return update.Manifest{}, err

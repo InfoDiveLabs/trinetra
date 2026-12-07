@@ -161,6 +161,7 @@ type applyPlan struct {
 	Arch     string
 	Files    []update.File
 	Names    []string
+	Origin   string
 }
 
 // updateBinaries lists every binary self-update knows how to swap, in the fixed order
@@ -313,6 +314,7 @@ func swapIn(p updatePaths, plan applyPlan, now time.Time) error {
 		Deadline: now.Add(healthDeadline()).Unix(),
 		Files:    plan.Names,
 		Phase:    pendingSwapping,
+		Origin:   plan.Origin,
 	}
 	if err := setPending(p, &pending); err != nil {
 		return err

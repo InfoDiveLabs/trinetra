@@ -132,7 +132,7 @@ func resolveInterruptedSwap(d guardDeps, pending update.Pending) (update.Result,
 	if err := d.restart(); err != nil {
 		detail += "; restart after restoring failed: " + err.Error()
 	}
-	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "rolled_back", Detail: detail, At: d.now().Unix()}
+	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "rolled_back", Detail: detail, At: d.now().Unix(), Origin: pending.Origin}
 	err := update.WithState(d.paths.dir(), func(st *update.State) error {
 		st.RecordResult(result)
 		st.Pending = nil
@@ -192,7 +192,7 @@ func checkGuardHealth(h guardHealth, wantVersion string, restartedAt time.Time, 
 // commitPending marks a healthy Pending committed: raises the floor (unless it is itself a
 // rollback confirmation -- rollback semantics never raise the floor), clears Pending.
 func commitPending(p updatePaths, pending update.Pending, now time.Time) (update.Result, error) {
-	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "committed", At: now.Unix()}
+	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "committed", At: now.Unix(), Origin: pending.Origin}
 	err := update.WithState(p.dir(), func(st *update.State) error {
 		if !pending.Rollback {
 			if v, verr := update.ParseVersion(pending.Version); verr == nil {
@@ -269,7 +269,7 @@ func retryFailedRestore(d guardDeps, pending update.Pending) (update.Result, err
 
 // finishRollback records a Pending as rolled back once its restore has actually succeeded.
 func finishRollback(p updatePaths, pending update.Pending, detail string, now time.Time) (update.Result, error) {
-	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "rolled_back", Detail: detail, At: now.Unix()}
+	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "rolled_back", Detail: detail, At: now.Unix(), Origin: pending.Origin}
 	err := update.WithState(p.dir(), func(st *update.State) error {
 		if !pending.Rollback {
 			st.MarkBad(pending.Version)
