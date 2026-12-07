@@ -5,8 +5,8 @@ import "github.com/InfoDiveLabs/trinetra/internal/update"
 // Decide picks the release an auto-mode master should roll out next. pointers maps a
 // channel to the version its verified pointer names. A non-nil create is the release to
 // start; supersede says the active catchup rollout must be superseded first. A paused or
-// still-running rollout is never replaced.
-func Decide(mode string, pointers map[string]string, active *Rollout, nodes []NodeInput, pin string) (create *ReleaseChoice, supersede bool) {
+// still-running rollout is never replaced. A version in aborted is never chosen.
+func Decide(mode string, pointers map[string]string, active *Rollout, nodes []NodeInput, pin string, aborted map[string]bool) (create *ReleaseChoice, supersede bool) {
 	if mode != ModeAuto {
 		return nil, false
 	}
@@ -43,6 +43,9 @@ func Decide(mode string, pointers map[string]string, active *Rollout, nodes []No
 		}
 		if pinV != nil && update.CompareVersions(v, *pinV) > 0 {
 			v = *pinV
+		}
+		if aborted[v.String()] {
+			continue
 		}
 		if !anyEligible(v.String(), ch, nodes) {
 			continue

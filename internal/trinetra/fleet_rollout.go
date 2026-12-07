@@ -685,7 +685,15 @@ func (e *rolloutEngine) maybeAuto() {
 			pointers[ch] = rec.Version
 		}
 	}
-	choice, _ := rollout.Decide(st.Settings.Mode, pointers, st.Active, e.inputs(st).Nodes, st.Pin)
+	aborted := map[string]bool{}
+	seen := map[string]bool{}
+	for _, h := range st.History {
+		if !seen[h.Version] {
+			seen[h.Version] = true
+			aborted[h.Version] = h.Outcome == rollout.PhaseAborted
+		}
+	}
+	choice, _ := rollout.Decide(st.Settings.Mode, pointers, st.Active, e.inputs(st).Nodes, st.Pin, aborted)
 	if choice == nil {
 		return
 	}

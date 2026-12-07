@@ -3,7 +3,7 @@ package rollout
 import "testing"
 
 func decide(mode string, ptrs map[string]string, active *Rollout, nodes []NodeInput, pin string) (*ReleaseChoice, bool) {
-	return Decide(mode, ptrs, active, nodes, pin)
+	return Decide(mode, ptrs, active, nodes, pin, nil)
 }
 
 var stableNodes = []NodeInput{node("a", rep("0.6.0", "stable")), node("b", rep("0.6.1", "stable"))}
@@ -111,5 +111,18 @@ func TestDecideIgnoresBadPointersAndIneligibleNodes(t *testing.T) {
 	self.Self = true
 	if c, _ := decide(ModeAuto, map[string]string{"stable": "0.7.0"}, nil, []NodeInput{self}, ""); c == nil {
 		t.Fatal("a master alone still rolls")
+	}
+}
+
+func TestDecideSkipsAbortedVersion(t *testing.T) {
+	ptrs := map[string]string{"stable": "0.7.0"}
+	if c, _ := Decide(ModeAuto, ptrs, nil, stableNodes, "", map[string]bool{"0.7.0": true}); c != nil {
+		t.Fatalf("%+v", c)
+	}
+	if c, _ := Decide(ModeAuto, ptrs, nil, stableNodes, "0.6.5", map[string]bool{"0.7.0": true}); c == nil || c.Version != "0.6.5" {
+		t.Fatalf("%+v", c)
+	}
+	if c, _ := Decide(ModeAuto, ptrs, nil, stableNodes, "0.6.5", map[string]bool{"0.6.5": true}); c != nil {
+		t.Fatalf("%+v", c)
 	}
 }

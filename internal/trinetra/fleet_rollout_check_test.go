@@ -176,6 +176,50 @@ func TestRolloutCheckAutoCreatesAndManualDoesNot(t *testing.T) {
 	}
 }
 
+func TestRolloutCheckAutoSkipsAbortedVersion(t *testing.T) {
+	h := newRolloutHarness(t, func(st *rolloutState) { st.Settings.Mode = rollout.ModeAuto })
+	h.addNode("n1", "alpha")
+	h.report("n1", "0.5.0")
+	h.src = newPointerSource(t, h.now, map[string]string{"stable": "0.5.1"})
+	h.realCache(t)
+	ctx := context.Background()
+	if err := h.e.Check(ctx, "op"); err != nil {
+		t.Fatal(err)
+	}
+	if a := h.active(); a == nil || a.Version != "0.5.1" {
+		t.Fatalf("active = %+v", a)
+	}
+	if err := h.e.Abort("op"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.Check(ctx, "op"); err != nil {
+		t.Fatal(err)
+	}
+	if a := h.active(); a != nil {
+		t.Fatalf("auto restarted an aborted version: %+v", a)
+	}
+	if _, err := h.e.Create("0.5.1", "stable", "op", false); err != nil {
+		t.Fatalf("explicit start refused: %v", err)
+	}
+}
+
+func TestRolloutCheckAutoAllowsNewerThanAborted(t *testing.T) {
+	h := newRolloutHarness(t, func(st *rolloutState) {
+		st.Settings.Mode = rollout.ModeAuto
+		st.History = []RolloutSummary{{ID: "x", Version: "0.5.1", Channel: "stable", Outcome: rollout.PhaseAborted}}
+	})
+	h.addNode("n1", "alpha")
+	h.report("n1", "0.5.0")
+	h.src = newPointerSource(t, h.now, map[string]string{"stable": "0.5.2"})
+	h.realCache(t)
+	if err := h.e.Check(context.Background(), "op"); err != nil {
+		t.Fatal(err)
+	}
+	if a := h.active(); a == nil || a.Version != "0.5.2" {
+		t.Fatalf("active = %+v", a)
+	}
+}
+
 func TestRolloutCheckAutoRespectsPin(t *testing.T) {
 	h := newRolloutHarness(t, func(st *rolloutState) { st.Settings.Mode = rollout.ModeAuto; st.Pin = "0.5.1" })
 	h.addNode("n1", "alpha")
