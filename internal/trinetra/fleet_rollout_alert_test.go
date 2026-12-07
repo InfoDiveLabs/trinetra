@@ -1,6 +1,7 @@
 package trinetra
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -196,6 +197,23 @@ func TestRolloutAlertFoldsChildRollbackAlert(t *testing.T) {
 	a.ef.waitIdle()
 	if incs := a.rolloutIncidents(); incs[0].State != "resolved" {
 		t.Fatalf("incident did not resolve with its folded member: %+v", incs[0])
+	}
+}
+
+func TestRolloutAlertFoldedChildAlertIsReceiptedSoItNeverFallsBack(t *testing.T) {
+	a := applyingRollout(t)
+	a.ef.connect("n1")
+	a.ef.engine.PushLeaseNow("n1", time.Unix(500, 0))
+	a.rollBack("n1")
+	a.ef.engine.HandleChildAlert("n1", "alpha", nil, rolledBackChildAlert(1_700_000_100))
+	a.ef.waitIdle()
+	receipts := a.ef.framesFor("n1", "receipt")
+	if len(receipts) != 1 {
+		t.Fatalf("receipts = %d, want 1: the child's fallback timer would page it again", len(receipts))
+	}
+	var rd receiptFrameData
+	if err := json.Unmarshal(receipts[0].Data, &rd); err != nil || rd.Key != "update:result" || rd.FiredAt != 1_700_000_100 {
+		t.Fatalf("receipt = %+v %v", rd, err)
 	}
 }
 

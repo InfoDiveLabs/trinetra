@@ -398,7 +398,11 @@ func (e *fleetAlertEngine) Submit(src alertSource, a Alert) {
 
 	if depFold != "" {
 		// Folded: recorded above as a suppressed member, never delivered or
-		// counted toward the incident's own group notification.
+		// counted toward the incident's own group notification. The child still gets a
+		// receipt, or its fallback timer would deliver the alert itself.
+		if src.NodeID != "" && e.push != nil {
+			e.pushReceipt(src.NodeID, a.Key, firedAt)
+		}
 		return
 	}
 
