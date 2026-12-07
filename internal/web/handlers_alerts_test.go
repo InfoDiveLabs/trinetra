@@ -37,6 +37,25 @@ func TestAlertsPageListsLogEvents(t *testing.T) {
 	}
 }
 
+func TestAlertsPageEscapesHistoryTitleOnce(t *testing.T) {
+	d, _, _ := configTestDeps(t)
+	d.API = fakeAPI{history: []core.AlertRecord{
+		{Time: 1700000000, Key: "collector:services", Title: `exec: "sudo": <x> & it's`, Severity: "warning", Kind: "fire", Source: "anomaly"},
+	}}
+	h := newHandler(d)
+	req := seedSignedInRequest(t, newUserStore(d.StateDir), newSessionStore(d.StateDir), RoleViewer, http.MethodGet, "/alerts")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+
+	body := rr.Body.String()
+	if !strings.Contains(body, "exec: &#34;sudo&#34;: &lt;x&gt; &amp; it&#39;s") {
+		t.Errorf("alerts page did not escape the history title exactly once:\n%s", body)
+	}
+	if strings.Contains(body, "&amp;#34;") || strings.Contains(body, "<x>") {
+		t.Errorf("alerts page double- or un-escaped the history title:\n%s", body)
+	}
+}
+
 // TestAlertHistoryRowsUsesMasterLocalZone pins that finding I1's second half.
 func TestAlertHistoryRowsUsesMasterLocalZone(t *testing.T) {
 	withLocalTZ(t, "Asia/Kolkata")

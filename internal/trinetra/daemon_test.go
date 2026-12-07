@@ -396,21 +396,17 @@ func TestEventToAlert(t *testing.T) {
 	}
 }
 
-// TestEventToAlertEscapesHTML is the Critical regression: anomaly alerts are dispatched via
-// SendMessage (now parse_mode=HTML).
-func TestEventToAlertEscapesHTML(t *testing.T) {
-	a := eventToAlert(Event{Key: "docker:web", Kind: "fire", Text: "container <b>x</b> is down (&exited)", Critical: true}, 0)
-	if strings.Contains(a.Title, "<b>") || strings.Contains(a.Title, "</b>") {
-		t.Fatalf("Title not escaped: %q", a.Title)
+// TestEventToAlertKeepsPlainText pins that anomaly text is stored unescaped; channels escape
+// at send time.
+func TestEventToAlertKeepsPlainText(t *testing.T) {
+	text := "container <b>x</b> is down (&exited)"
+	a := eventToAlert(Event{Key: "docker:web", Kind: "fire", Text: text, Critical: true}, 0)
+	if a.Title != text || a.HTML {
+		t.Fatalf("Title = %q HTML = %v, want plain %q", a.Title, a.HTML, text)
 	}
-	if !strings.Contains(a.Title, "&lt;b&gt;") || !strings.Contains(a.Title, "&amp;exited") {
-		t.Fatalf("Title should be HTML-escaped, got %q", a.Title)
-	}
-	// The rendered message (what actually reaches SendMessage) must carry no
-	// stray raw angle brackets from the dynamic content.
-	msg := formatAlert(a)
-	if strings.Contains(msg, "<b>") || strings.Contains(msg, "</b>") {
-		t.Fatalf("formatAlert leaked raw tags: %q", msg)
+	msg := telegramText(a)
+	if strings.Contains(msg, "<b>") || !strings.Contains(msg, "&lt;b&gt;x&lt;/b&gt;") || !strings.Contains(msg, "&amp;exited") {
+		t.Fatalf("telegramText not escaped once: %q", msg)
 	}
 }
 

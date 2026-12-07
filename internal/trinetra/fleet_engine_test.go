@@ -298,7 +298,7 @@ func TestEngineDeliveredLocallyRecordIsNeverRedelivered(t *testing.T) {
 
 	// The fallback record: RoutedToMaster stays false (deliverFallback never sets it),
 	// DeliveredLocally true, FiredAt carries the ORIGINAL fire's time.
-	ev := AlertEvent{Time: 1200, Key: "cpu", Title: "via local fallback: master unreachable — cpu high",
+	ev := AlertEvent{Time: 1200, Key: "cpu", Title: "via local fallback: master did not confirm delivery — cpu high",
 		Severity: "warning", Kind: "fire", Source: "anomaly", DeliveredLocally: true, FiredAt: 1000}
 	ef.engine.HandleChildAlert("n1", "box1", nil, ev)
 
@@ -1071,7 +1071,7 @@ func TestEngineCrashBetweenRecordAndReceiptThenChildFallback(t *testing.T) {
 	// The child's fallback: same (node, key, fired_at), DeliveredLocally true, RoutedToMaster
 	// left at its zero value (deliverFallback never sets it).
 	engine2.HandleChildAlert("n1", "box1", nil, AlertEvent{
-		Time: 1300, Key: "cpu", Title: "via local fallback: master unreachable — cpu high",
+		Time: 1300, Key: "cpu", Title: "via local fallback: master did not confirm delivery — cpu high",
 		Severity: "warning", Kind: "fire", Source: "anomaly", DeliveredLocally: true, FiredAt: 1000,
 	})
 	engine2.waitIdleForTest()
@@ -1168,6 +1168,88 @@ func TestEngineDedupSurvivesRotationAndReplay(t *testing.T) {
 	for _, inc := range s2.List(core.IncidentFilter{}, nil) {
 		if inc.GroupKey == "n1:cpu" {
 			t.Fatalf("orphan incident recreated for n1/cpu after rotation+restart: %+v", inc)
+		}
+	}
+}
+
+// TestEngineChildAlertLoggedOncePerEpisodeOnMaster: a child-routed alert the master cannot
+// deliver is retried every grouping tick and re-sent by the child, across master restarts,
+// yet the master's alert log holds one fire and one recover entry carrying the child's
+// fired_at and source.
+func TestEngineChildAlertLoggedOncePerEpisodeOnMaster(t *testing.T) {
+	disableGroupWaitForTest(t)
+	dir := t.TempDir()
+	alog := NewAlertLog(filepath.Join(dir, "alertlog.jsonl"))
+	q := NewNotifierQueue(NewDispatcher(nil, time.Second), 10)
+	alerting, err := loadAlertingStore(filepath.Join(dir, "alerting.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_700_000_000, 0)
+	start := func() *fleetAlertEngine {
+		incidents, err := loadIncidentStore(filepath.Join(dir, "incidents.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := newFleetAlertEngine(func() time.Time { return now },
+			func(a Alert) bool { return dispatchSync(q, a, false) },
+			func(string, fleet.Frame) bool { return true }, func(string) bool { return true }, incidents)
+		e.SetRouting(alerting,
+			func(a Alert, ch []string) bool { return dispatchOnlyTo(q, a, false, ch) },
+			func(a Alert, ch []string) bool { return dispatchOnlyTo(q, a, false, ch) })
+		e.SetHistory(func(ev AlertEvent) { logFleetAlert(alog, nil, ev) })
+		e.PushLeaseNow("n1", time.Unix(500, 0))
+		return e
+	}
+	fire := AlertEvent{Time: 1000, Key: "plugin.uptime.check.cache.down", Title: "cache is down", Severity: "critical",
+		Kind: "fire", Source: "plugin:uptime", RoutedToMaster: true, FiredAt: 1000}
+	recover := fire
+	recover.Kind, recover.Time, recover.FiredAt = "recover", 2000, 2000
+	resend := func(e *fleetAlertEngine, ev AlertEvent) {
+		for range 10 {
+			e.HandleChildAlert("n1", "box1", nil, ev)
+			now = now.Add(5 * time.Second)
+			e.TickGrouping(now)
+			e.waitIdleForTest()
+		}
+	}
+
+	e := start()
+	resend(e, fire)
+	e.Stop(time.Second)
+	e = start()
+	resend(e, fire)
+	resend(e, recover)
+	e.Stop(time.Second)
+	e = start()
+	resend(e, recover)
+	e.Stop(time.Second)
+
+	events, err := alog.AlertEventsSince(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fires, recovers []AlertEvent
+	for _, ev := range events {
+		if ev.Key != fire.Key {
+			continue
+		}
+		switch ev.Kind {
+		case "fire":
+			fires = append(fires, ev)
+		case "recover":
+			recovers = append(recovers, ev)
+		}
+	}
+	if len(fires) != 1 || len(recovers) != 1 {
+		t.Fatalf("alert log has %d fire and %d recover entries, want 1 each: %+v", len(fires), len(recovers), events)
+	}
+	for _, c := range []struct {
+		got     AlertEvent
+		firedAt int64
+	}{{fires[0], 1000}, {recovers[0], 2000}} {
+		if c.got.FiredAt != c.firedAt || c.got.Source != "plugin:uptime" || c.got.Title != "box1: cache is down" || c.got.Severity != "critical" {
+			t.Fatalf("entry = %+v, want fired_at %d, source plugin:uptime, title %q", c.got, c.firedAt, "box1: cache is down")
 		}
 	}
 }

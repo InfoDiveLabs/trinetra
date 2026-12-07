@@ -98,6 +98,9 @@ type fleetAlertEngine struct {
 	deliverNamed func(a Alert, channels []string) bool
 	dispatchOnly func(a Alert, channels []string) bool
 
+	// history, wired via SetHistory, records each alert the master is responsible for once.
+	history func(AlertEvent)
+
 	// depsOf, wired once via SetDependencies, returns the EXPANDED list of node ids a given
 	// node id depends on (any "tag:<t>" entry already resolved against the current registry).
 	depsOf func(nodeID string) []string
@@ -344,6 +347,10 @@ func (e *fleetAlertEngine) Submit(src alertSource, a Alert) {
 		if err == nil {
 			incidentID = inc.ID
 		}
+	}
+
+	if !deliveredLocally {
+		e.recordHistory(src, a)
 	}
 
 	// A node-down RECOVER may free up other nodes that were folded into it.
@@ -945,7 +952,7 @@ func (e *fleetAlertEngine) HandleChildAlert(nodeID, nodeName string, tags []stri
 	if firedAt == 0 {
 		firedAt = ev.Time
 	}
-	a := Alert{Key: ev.Key, Title: ev.Title, Severity: sev, Kind: ev.Kind, Source: ev.Source, Time: firedAt}
+	a := Alert{Key: ev.Key, Title: legacyAlertTitle(ev.Source, ev.Title), Severity: sev, Kind: ev.Kind, Source: ev.Source, Time: firedAt}
 	deliveredLocally := ev.DeliveredLocally || !ev.RoutedToMaster
 	e.Submit(alertSource{NodeID: nodeID, NodeName: nodeName, Tags: tags, DeliveredLocally: deliveredLocally}, a)
 }
@@ -1047,6 +1054,23 @@ func (e *fleetAlertEngine) HandleChildAckSync(nodeID string, as json.RawMessage)
 func (e *fleetAlertEngine) SetSilences(store *silenceStore, nodeInfo func(id string) (string, []string)) {
 	e.silences = store
 	e.nodeInfo = nodeInfo
+}
+
+// SetHistory wires the engine to the master's alert log.
+func (e *fleetAlertEngine) SetHistory(history func(AlertEvent)) { e.history = history }
+
+func (e *fleetAlertEngine) recordHistory(src alertSource, a Alert) {
+	if e.history == nil {
+		return
+	}
+	title := a.Title
+	if src.NodeID != "" {
+		title = src.NodeName + ": " + a.Title
+	}
+	e.history(AlertEvent{
+		Time: a.Time, Key: a.Key, Title: title, Severity: a.Severity.String(),
+		Kind: a.Kind, Source: a.Source, FiredAt: a.Time,
+	})
 }
 
 // SetRouting wires the engine to the master's routing/escalation config store and its

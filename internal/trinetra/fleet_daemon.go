@@ -42,6 +42,9 @@ type fleetDeps struct {
 	// dispatchOnly delivers to a channel-name subset WITHOUT logging to the alert log/live
 	// bus: used for escalation/repeat notifications.
 	dispatchOnly func(a Alert, channels []string) bool
+	// history is master-only: it records an alert-engine alert to the alert log/live bus,
+	// once per alert, independent of delivery attempts.
+	history func(AlertEvent)
 	// alertFallback delivers a alert locally after the child's lease/receipt handoff
 	// (fleet_lease.go) gave up waiting on the master: it mirrors alert's construction.
 	alertFallback func(a Alert, silences *pushedSilences, prefix string)
@@ -520,6 +523,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 		return id, nil
 	})
 	engine.SetRouting(alerting, d.deliverSyncTo, d.dispatchOnly)
+	engine.SetHistory(d.history)
 	// SetConfig: lets tryDeliverGroup read the LIVE fleet.fallback_after (config can change at
 	// runtime via `set`) for effectiveGroupInterval's cap.
 	engine.SetConfig(d.getCfg)

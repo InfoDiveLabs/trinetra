@@ -219,6 +219,23 @@ func TestAppJSBindsThemeButton(t *testing.T) {
 	}
 }
 
+// TestAppJSPasskeyNotSupportedWording pins that NotSupportedError gets separate wording for
+// creating and signing in, and that the background autofill attempt on /login does not
+// surface it before the user has tried to sign in.
+func TestAppJSPasskeyNotSupportedWording(t *testing.T) {
+	b, err := assetsFS.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatalf("read app.js: %v", err)
+	}
+	src := string(b)
+	if !regexp.MustCompile(`NotSupportedError'\)\s*return creating\s*\?`).MatchString(src) {
+		t.Error("pkErrorText must word NotSupportedError differently for creating and signing in")
+	}
+	if !regexp.MustCompile(`mediation:'conditional'[^\n]*\n[^\n]*\n[^\n]*NotSupportedError`).MatchString(src) {
+		t.Error("the conditional-mediation autofill catch must ignore NotSupportedError")
+	}
+}
+
 // TestSecurityHeadersHSTSOnlyOverTLS pins that Strict-Transport-Security is only ever sent
 // when the current request actually arrived over TLS.
 func TestSecurityHeadersHSTSOnlyOverTLS(t *testing.T) {
