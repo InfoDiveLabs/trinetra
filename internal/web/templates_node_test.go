@@ -543,9 +543,10 @@ func TestAppJSDataFetchesGoThroughNodeURL(t *testing.T) {
 	unwrapped := 0
 	for _, m := range matches {
 		wrapped, path := m[1], m[2]
-		if path == "/api/fleet/nodes" {
+		if path == "/api/fleet/nodes" || path == "/api/container/monitoring" {
 			// Deliberately exempt: the Ctrl-K palette fetches the FLEET roster, a master-local
-			// endpoint.
+			// endpoint. /api/container/monitoring is a write to this daemon's own config; the
+			// drawer disables it on a remote node instead of routing it.
 			continue
 		}
 		if wrapped == "" {
