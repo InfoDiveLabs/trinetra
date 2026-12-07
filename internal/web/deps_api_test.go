@@ -36,6 +36,7 @@ type fakeAPI struct {
 	hostInfo      core.HostInfoView
 	containerLogs string
 	logErr        error
+	followLogs    func(ctx context.Context, name string, tail int) (<-chan core.LogLine, error)
 	version       string
 
 	// updateStatus/updateStatusErr back UpdateStatus; updateCheck/updateCheckErr do the same
@@ -144,6 +145,13 @@ func (f fakeAPI) TestChannel(name string) error {
 // ValidateChannel is a plain no-op stub: this fakeAPI backs Deps.API (the core.API
 // boundary), which is distinct from Deps.ValidateChannel.
 func (f fakeAPI) ValidateChannel(cc config.ChannelConfig) error { return nil }
+
+func (f fakeAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	if f.followLogs != nil {
+		return f.followLogs(ctx, name, tail)
+	}
+	return nil, errors.New("not supported")
+}
 
 func (f fakeAPI) Subscribe(ctx context.Context) (<-chan core.Event, error) { return nil, nil }
 
@@ -751,6 +759,10 @@ func (c *countingAPI) HostInfo() (core.HostInfoView, error) {
 func (c *countingAPI) Version() (string, error) {
 	*c.calls++
 	return c.api.Version()
+}
+
+func (c *countingAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	return c.api.FollowContainerLogs(ctx, name, tail)
 }
 
 func (c *countingAPI) ContainerLogs(name string, lines int) (string, error) {

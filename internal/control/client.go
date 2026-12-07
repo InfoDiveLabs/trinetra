@@ -482,6 +482,82 @@ func (c *Client) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 	return out, nil
 }
 
+// FollowContainerLogs implements core.API over its own dedicated connection, like Subscribe.
+func (c *Client) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	if c.node != "" && c.node != core.SelfNodeID {
+		return nil, errors.New("control: live log streams are not available for remote fleet nodes")
+	}
+	c.mu.Lock()
+	c.refreshToken()
+	tok := c.token
+	c.mu.Unlock()
+	dc, err := Dial(c.path, tok)
+	if err != nil {
+		return nil, err
+	}
+	params, err := json.Marshal(struct {
+		Name string `json:"name"`
+		Tail int    `json:"tail"`
+	}{name, tail})
+	if err != nil {
+		dc.Close()
+		return nil, err
+	}
+	dc.nextID++
+	id := dc.nextID
+	if err := writeFrame(dc.conn, request{ID: id, Method: "FollowContainerLogs", Params: params}); err != nil {
+		dc.Close()
+		return nil, err
+	}
+	var ack response
+	if err := readFrame(dc.r, &ack); err != nil {
+		dc.Close()
+		return nil, err
+	}
+	if ack.ID != id {
+		dc.Close()
+		return nil, fmt.Errorf("control: follow ack id %d does not match request id %d", ack.ID, id)
+	}
+	if !ack.OK {
+		dc.Close()
+		return nil, errors.New(ack.Error)
+	}
+
+	out := make(chan core.LogLine)
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			dc.Close()
+		case <-stopped:
+		}
+	}()
+	go func() {
+		defer close(out)
+		defer dc.Close()
+		defer close(stopped)
+		for {
+			var resp response
+			if err := readFrame(dc.r, &resp); err != nil {
+				return
+			}
+			if resp.ID != streamID || !resp.OK {
+				continue
+			}
+			var l core.LogLine
+			if err := json.Unmarshal(resp.Result, &l); err != nil {
+				return
+			}
+			select {
+			case out <- l:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
 // fleetClient implements core.FleetAPI by sending Fleet.* requests on c, which
 // always carries node "" since they run against the master.
 type fleetClient struct{ c *Client }
