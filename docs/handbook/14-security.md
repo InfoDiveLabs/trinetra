@@ -20,6 +20,7 @@ If you only want to check a download by hand, jump to
 - [How a host applies an update](#how-a-host-applies-an-update)
   - [Downgrade protection](#downgrade-protection)
   - [The guard, the watchdog and automatic rollback](#the-guard-the-watchdog-and-automatic-rollback)
+  - [Fleet rollouts](#fleet-rollouts)
 - [If a key is compromised](#if-a-key-is-compromised)
 - [Honest limits](#honest-limits)
 - [Verify a download yourself](#verify-a-download-yourself)
@@ -408,6 +409,29 @@ Every apply/rollback start and every guard commit or rollback is written to
 log) with the actor: `cli:<user>`, `socket` or `guard`. The full operator
 walkthrough is in [Operations: Updating](10-operations.md#updating).
 
+### Fleet rollouts
+
+A fleet master can roll a release out to its children
+([Fleet mode: Rolling out updates](13-fleet.md#rolling-out-updates)). It does
+this as transport only. The master verifies a release before it caches it, but
+that is a convenience to avoid serving junk, never a trust step: each child
+downloads the files over the fleet's mutual-TLS link and then runs the same
+verification as an update from GitHub.
+
+| The master could try to... | Outcome |
+|---|---|
+| Serve a tampered binary or manifest | The child checks both signatures against its own compiled-in keys, and each file's size and SHA-256 while streaming. The offer fails with a `verify` error, the rollout pauses and an incident is raised. The child's installed binaries are untouched. |
+| Offer a downgrade or an equal version | The child's version floor refuses it (`policy`). |
+| Offer a beta build to a stable host | The child checks its own `update.channel` and refuses. |
+| Force a version that failed on that host before | An offer never carries `--force`, so the host's known-bad list always wins. |
+| Make a child update when it opted out | A child with `update.fleet_rollout=refuse` declines every offer. |
+| Offer repeatedly | An offer only asks the child to run the normal `update apply` for a version, which can only move it forward through a fully verified release. The child ignores a repeat of an offer it already handled. |
+| Withhold updates, or hold the fleet on an older genuine release | Possible; this is the same power as `fleet rollout pin`. A child on `update.source=fleet` reads a channel pointer that the pointer key signed and the master only relays. The master cannot forge or refresh it, so withholding lets the pointer expire and the child's freeze alert fires. A child with a route to GitHub keeps its own daily check. |
+
+The child also applies the same guard and rollback as any update, and the
+guard additionally requires the fleet link to the master to come back after the
+restart for an update that arrived from the master.
+
 ## If a key is compromised
 
 | Compromised | What an attacker gains | What still stops them |
@@ -417,7 +441,7 @@ walkthrough is in [Operations: Updating](10-operations.md#updating).
 | **`pointer` key** | Can sign pointers naming any existing version, each valid for at most 14 days. If they also control what hosts download, they can keep re-issuing fresh pointers to an **old** version, holding hosts back without tripping the freeze alert. | A pointer cannot install anything: every release it names is verified 2-of-2, a lower version is refused by the floor, and an operator can always `update apply --version X` a newer release directly. |
 | **`ci` and `maint` together** | Full release forgery: hosts would install a signed malicious build. | Nothing on the host. This is why the two keys live in different places, with different people and protections. Recovery is a normal release with rotated keys, which is a race until hosts update. |
 | **GitHub, the network, or a mirror** (no keys) | Can withhold, delay or corrupt downloads. | Corruption fails the signature or hash checks. Withholding raises the freeze alert once a pointer has verified. |
-| **A fleet master** (future fleet-wide rollout) | Would be transport only, like GitHub. | Every child verifies every release itself against its own compiled-in keys. |
+| **A fleet master** (staged rollouts) | Transport only, like GitHub: it can withhold or delay updates, and hold the fleet on an older genuine release (the same power as `fleet rollout pin`). It cannot make a child install anything the child would refuse from GitHub. | Every child verifies every release itself against its own compiled-in keys; see [Fleet rollouts](#fleet-rollouts). |
 
 There is no remote kill switch and no out-of-band revocation list, by design:
 either would be one more thing that could be forged. A compromised key is
@@ -456,11 +480,12 @@ binary compiles in a key set without it.
   table above. It cannot push anything onto them.
 - **Root is out of scope.** Anyone who is already root on a host can replace
   binaries, keys and state directly.
-- **Fleet-wide automatic rollout is not built yet.** Today each host applies
-  updates when an operator runs `update apply`; automatic rollout by channel
-  through the fleet master is planned (see
-  [Roadmap and status](12-roadmap-and-status.md)), with the same rule that
-  the master is transport only.
+- **A fleet master can withhold updates.** Staged rollouts
+  ([Fleet rollouts](#fleet-rollouts)) leave the master transport only, but a
+  master that never offers a release, or pins the fleet to an older genuine
+  one, holds its children back. Children on `update.source=github` keep their
+  own daily check and freeze alert; children on `update.source=fleet` get the
+  freeze alert when the relayed pointer expires.
 
 ## Verify a download yourself
 
@@ -661,7 +686,7 @@ flowchart TD
   then on; `fleet node remove` also drops it from the registry and liveness
   tracking.
 - **Updates stay local.** A child never takes an update from the master on
-  trust; see the table above.
+  trust; see [Fleet rollouts](#fleet-rollouts).
 
 Details: [Fleet mode](13-fleet.md) and
 [Architecture: Enrollment](02-architecture.md#enrollment).
