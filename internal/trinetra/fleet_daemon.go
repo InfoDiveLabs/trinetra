@@ -23,7 +23,9 @@ import (
 )
 
 type fleetDeps struct {
-	stateDir       string
+	stateDir string
+	// updates is the daemon's single apply/rollback slot, shared with the control socket.
+	updates        *updateSlot
 	getCfg         func() *config.Config
 	self           core.API
 	latestSnapshot func() Snapshot

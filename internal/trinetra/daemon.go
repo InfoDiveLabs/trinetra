@@ -751,10 +751,11 @@ func cmdDaemon(args []string) int {
 	// control socket: serves the daemon's own core.API over a unix socket under
 	// RUNTIME_DIRECTORY (or /run/trinetra) for the out-of-process plugins.
 	enroll := &enrollState{}
-	controlAPI := newInprocAPI(latestSnapshot, getCfg, store, stateDir, reload, bus, enroll)
+	updates := &updateSlot{}
+	controlAPI := newInprocAPIWithSlot(latestSnapshot, getCfg, store, stateDir, reload, bus, enroll, updates)
 	// fleet: the ONE place the fleet role is honoured (fleet_daemon.go).
 	fleetRT := startFleet(daemonCtx, cfgAtStart, fleetDeps{
-		stateDir: stateDir, getCfg: getCfg, self: controlAPI, latestSnapshot: latestSnapshot,
+		stateDir: stateDir, getCfg: getCfg, self: controlAPI, latestSnapshot: latestSnapshot, updates: updates,
 		store: store, alog: alog, alertStatePath: st.AlertStatePath(),
 		alert: func(a Alert) {
 			enqueueAndLog(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()))
