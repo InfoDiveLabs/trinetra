@@ -1,0 +1,69 @@
+# Topology for run.sh: a fleet master and four children on one network, each a
+# systemd-less host running the real trinetra binaries (testkeys build, see
+# ../update/Dockerfile), a fake GitHub API (relsrv) that only the master can
+# reach, and the mock Telegram API. Daemons are installed and started by
+# run.sh through the fake systemctl, not by systemd.
+#
+# The project, network and image names derive from ROLLOUT_PROJECT (default
+# swrollout), so a concurrent run or another harness never shares them.
+name: ${ROLLOUT_PROJECT:-swrollout}
+
+x-sw: &sw
+  build:
+    context: ../../..
+    dockerfile: test/docker/update/Dockerfile
+  image: ${ROLLOUT_PROJECT:-swrollout}-e2e:latest
+  init: true
+  networks: [fleet]
+  environment: &env
+    RUNTIME_DIRECTORY: /run/trinetra
+    TRINETRA_E2E_ROLLOUT_MIN_SOAK: "5s"
+    TRINETRA_E2E_ROLLOUT_MIN_NODE_TIMEOUT: "1m"
+
+services:
+  relsrv:
+    <<: *sw
+    hostname: relsrv
+    networks: [upstream]
+    command: ["relsrv"]
+    environment:
+      RELEASES_DIR: /releases
+      ADDR: ":8080"
+      BASE_URL: "http://relsrv:8080"
+      TOKEN: "e2etoken"
+  mocktg:
+    <<: *sw
+    hostname: mocktg
+    command: ["mocktg"]
+    environment:
+      ADDR: ":8080"
+  master:
+    <<: *sw
+    hostname: master
+    networks: [upstream, fleet]
+    command: ["sleep", "infinity"]
+    ports: ["127.0.0.1::8088"]
+    depends_on: [relsrv, mocktg]
+  child1: &child
+    <<: *sw
+    hostname: child1
+    command: ["sleep", "infinity"]
+    depends_on: [mocktg]
+  child2:
+    <<: *child
+    hostname: child2
+  child3:
+    <<: *child
+    hostname: child3
+  child4:
+    <<: *child
+    hostname: child4
+    environment:
+      <<: *env
+      TRINETRA_E2E_NO_UPDATE_REPORT: "1"
+
+networks:
+  upstream:
+    name: ${ROLLOUT_PROJECT:-swrollout}_upstream
+  fleet:
+    name: ${ROLLOUT_PROJECT:-swrollout}_fleet

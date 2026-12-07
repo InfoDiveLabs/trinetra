@@ -2,7 +2,7 @@ BIN=trinetra
 CTL_BIN=trinetra-ctl
 WEB_BIN=trinetra-web
 
-.PHONY: test vet build linux cross release release-prod validate fleet-e2e migration-e2e update-e2e test-all fmt
+.PHONY: test vet build linux cross release release-prod validate fleet-e2e migration-e2e update-e2e rollout-e2e test-all fmt
 
 # Build flags, per release channel:
 #   Beta/dev builds keep the symbol table and DWARF so stack traces, delve, and
@@ -110,6 +110,11 @@ migration-e2e:
 # privileged containers.
 update-e2e:
 	bash test/docker/update/run.sh
+
+# rollout-e2e rolls a signed release out across a master and four children in
+# stages (see test/docker/rollout/run.sh). Needs Docker with Compose v2+.
+rollout-e2e:
+	bash test/docker/rollout/run.sh
 
 # test-all runs every check unattended (gofmt, vet, race tests, build, then
 # the fleet, migration and update docker suites, concurrently) and writes

@@ -3,19 +3,19 @@
 #
 #   scripts/test-all.sh [--quick] [--with-validate] [--serial | --pair] [--out DIR]
 #
-# Stages: gofmt, vet, unit (go test -race), build, then the three Docker
-# suites fleet-e2e, migration-e2e and update-e2e, and optionally validate
-# (the older single-host Docker scenarios; off by default while issue #135
+# Stages: gofmt, vet, unit (go test -race), build, then the four Docker
+# suites fleet-e2e, migration-e2e, update-e2e and rollout-e2e, and optionally
+# validate (the older single-host Docker scenarios; off by default while issue #135
 # keeps scenario 3 red). --quick stops after build (no Docker).
 #
 # The Docker suites run concurrently by default: each has its own compose
-# project, networks, image tag and mktemp scratch dir, and none publishes a
-# host port, so they cannot collide. --serial runs them one after another
+# project, networks and image tag, and none publishes a fixed host port, so they
+# cannot collide. --serial runs them one after another
 # (the old behaviour); --pair runs fleet-e2e alongside migration-e2e then
-# update-e2e (half the peak load, about the same wall time, since fleet-e2e
-# is the longest). Before the concurrent suites start, an "images" stage
-# builds the fleet and update images (concurrently): their Go compiles are
-# the heavy part, and fleet-e2e's timing-sensitive steps should not run
+# update-e2e then rollout-e2e (half the peak load, about the same wall time,
+# since fleet-e2e is the longest). Before the concurrent suites start, an
+# "images" stage builds the fleet, update and rollout images (concurrently):
+# their Go compiles are the heavy part, and fleet-e2e's timing-sensitive steps should not run
 # while the update image is still compiling ten binaries. Each suite's own
 # build step is then a cache hit. validate always runs on its own afterwards
 # (it loads the CPU with stress-ng and drives the host Docker daemon
@@ -109,17 +109,20 @@ gofmt_check() {
 	[ -z "$bad" ] || { echo "unformatted files:"; echo "$bad"; return 1; }
 }
 
-# build_images: the fleet and update e2e images, built concurrently (each
+# build_images: the fleet, update and rollout e2e images, built concurrently (each
 # suite rebuilds its own image first anyway, so if this fails the suites
 # still run and report their own build error).
 build_images() {
-	local rc=0 p1 p2
+	local rc=0 p1 p2 p3
 	docker compose -f test/docker/fleet/compose.yml build --quiet &
 	p1=$!
 	docker compose -f test/docker/update/compose.yml build --quiet &
 	p2=$!
+	docker compose -f test/docker/rollout/compose.yml build --quiet master &
+	p3=$!
 	wait "$p1" || rc=1
 	wait "$p2" || rc=1
+	wait "$p3" || rc=1
 	return "$rc"
 }
 
@@ -134,16 +137,17 @@ if [ "$QUICK" -eq 0 ]; then
 		run fleet-e2e 3600 make fleet-e2e
 		run migration-e2e 1800 make migration-e2e
 		run update-e2e 1800 make update-e2e
+		run rollout-e2e 2400 make rollout-e2e
 		;;
 	pair)
 		lane fleet-e2e 3600 "make fleet-e2e"
-		lane migration-e2e 1800 "make migration-e2e" update-e2e 1800 "make update-e2e"
+		lane migration-e2e 1800 "make migration-e2e" update-e2e 1800 "make update-e2e" rollout-e2e 2400 "make rollout-e2e"
 		wait
 		;;
 	*)
 		lane fleet-e2e 3600 "make fleet-e2e"
 		lane migration-e2e 1800 "make migration-e2e"
-		lane update-e2e 1800 "make update-e2e"
+		lane update-e2e 1800 "make update-e2e" rollout-e2e 2400 "make rollout-e2e"
 		wait
 		;;
 	esac

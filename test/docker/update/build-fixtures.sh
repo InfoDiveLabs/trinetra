@@ -27,7 +27,13 @@
 #                    killed (scenario 8: the watchdog resumes it).
 #   v0.5.7/          good release, whose first apply is killed mid-swap
 #                    (scenario 9) and which is then applied cleanly.
+#   v0.5.8/          good release, the auto-rollout target of the rollout
+#                    e2e (test/docker/rollout/run.sh).
 #   channels/        beta.json + beta.json.sig, naming v0.5.1 (scenario 2).
+#   pointers/        beta-<version>.json(.sig) for 0.5.1, 0.5.2 and 0.5.8,
+#                    each issued a little later than the last, so the rollout
+#                    e2e can swap the live beta pointer by copying one over
+#                    channels/beta.json(.sig).
 #
 # Every "good" release is signed with the deterministic test keys
 # (updatetest.TestKeySet(): CI seed 1, maintainer seed 2 via `sign --role
@@ -87,6 +93,7 @@ build_core 0.5.4-badmaint
 build_core 0.5.5-tampered
 build_core 0.5.6
 build_core 0.5.7
+build_core 0.5.8
 
 # assemble_files VERSION: copies this version's core + the shared plugin
 # binaries into $RELEASES_DIR/v<VERSION>/, under the release asset names
@@ -166,6 +173,19 @@ sign_good 0.5.6 beta
 echo "== v0.5.7 (kill-mid-swap target) =="
 assemble_files 0.5.7
 sign_good 0.5.7 beta
+
+echo "== v0.5.8 (rollout auto target) =="
+assemble_files 0.5.8
+sign_good 0.5.8 beta
+
+echo "== pointers/ (beta pointer swap set for the rollout e2e) =="
+mkdir -p "$RELEASES_DIR/pointers"
+issued=$(($(date -u +%s) - 600))
+for v in 0.5.1 0.5.2 0.5.8; do
+	trinetra-release pointer --channel beta --version "$v" --issued "$(date -u -d "@$issued" +%Y-%m-%dT%H:%M:%SZ)" --out "$RELEASES_DIR/pointers/beta-$v.json"
+	TRINETRA_SIGNING_KEY=$SEED_POINTER trinetra-release sign --role pointer --in "$RELEASES_DIR/pointers/beta-$v.json" --out "$RELEASES_DIR/pointers/beta-$v.json.sig"
+	issued=$((issued + 60))
+done
 
 echo "== channels/beta (points at v0.5.1) =="
 trinetra-release pointer --channel beta --version 0.5.1 --issued "$PUBLISHED" --out "$RELEASES_DIR/channels/beta.json"
