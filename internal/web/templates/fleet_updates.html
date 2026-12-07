@@ -1,0 +1,167 @@
+{{/* fleet_updates.html: GET /fleet/updates -- staged fleet rollouts. Every value from the
+     daemon (node names, reasons, hold text) is free text and relies on html/template
+     escaping. A viewer gets the same page with no forms at all; admin forms are plain POSTs
+     (CSRF hidden field) answered by a redirect with a fixed ?flash= code. The node table is
+     a self-polling tbody fragment like fleet.html's fleet_rows. */}}
+{{define "content"}}
+{{$editable := .Editable}}
+<div id="fleet-updates-page">
+  {{if .Flash}}<div class="flash{{if .FlashErr}} err{{end}}" role="status">{{.Flash}}</div>{{end}}
+
+  {{if .Unsupported}}
+  <div class="panel" id="fleet-updates-unsupported"><div class="head"><span class="eyebrow">Fleet updates</span></div>
+    <p class="note" style="margin:0">This daemon does not support staged fleet rollouts. Upgrade trinetra on the master, then reload this page.</p>
+  </div>
+  {{else}}
+  {{if .View.Error}}<div class="flash err" role="status" id="fleet-updates-inert">Rollouts are disabled: {{.View.Error}}</div>{{end}}
+  {{if eq .View.Settings.Mode "off"}}<div class="flash" role="status">Fleet rollouts are off. Set the mode to manual or auto below to check for and roll out releases.</div>{{end}}
+
+  <div class="grid g-4" style="margin-bottom:18px">
+    <div class="count"><div class="n" style="font-size:26px">{{.View.Settings.Mode}}</div><div class="lb">Mode</div></div>
+    <div class="count"><div class="n" style="font-size:26px">{{.Window}}</div><div class="lb">Maintenance window{{if .NextOpenText}} &middot; next opens {{.NextOpenText}}{{end}}</div></div>
+    <div class="count"><div class="n" style="font-size:26px">{{if .View.Pin}}{{.View.Pin}}{{else}}none{{end}}</div><div class="lb">Pinned version</div></div>
+    <div class="count{{if .View.Available}} good{{end}}"><div class="n" style="font-size:26px">{{if .View.Available}}{{.View.Available}}{{else}}none{{end}}</div><div class="lb">Newest release{{if .View.AvailableCh}} ({{.View.AvailableCh}}){{end}}</div></div>
+  </div>
+
+  <div class="panel" style="margin-bottom:18px" id="fleet-updates-active">
+    <div class="head"><span class="eyebrow">Rollout</span></div>
+    {{with .View.Active}}
+      <div class="update-state"><strong>{{.Version}} <span class="note">({{.Channel}}{{if .Auto}}, automatic{{end}})</span></strong>
+        <span class="note">Phase <span class="mono">{{.Phase}}</span>{{if .Paused}} &middot; <span class="badge crit">paused: {{.PauseReason}}</span>{{if .PausedBy}} by {{.PausedBy}}{{end}}{{end}}{{if .Failures}} &middot; {{.Failures}} failure{{if ne .Failures 1}}s{{end}}{{end}}{{if not .Cached}} &middot; release not cached yet{{end}} &middot; started by {{if .CreatedBy}}{{.CreatedBy}}{{else}}-{{end}}</span></div>
+      <div class="meter" style="margin:12px 0"><div class="bar{{if .Paused}} warn{{end}}"><i style="width:{{$.Progress}}%"></i></div><span class="pct">{{.Healthy}}/{{.Total}}</span></div>
+      {{if $editable}}
+      <div class="toolbar">
+        {{if .Paused}}
+        <form method="post" action="/fleet/updates/resume"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button class="btn primary" type="submit">Resume</button></form>
+        {{else}}
+        <form method="post" action="/fleet/updates/pause" class="toolbar" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <input type="text" name="reason" placeholder="reason (optional)" maxlength="200" style="max-width:240px"><button class="btn" type="submit">Pause</button></form>
+        {{end}}
+        <span class="confirm-toggle">
+          <input type="checkbox" id="abort-rollout" class="confirm-check">
+          <label for="abort-rollout" class="btn ghost confirm-ask">Abort</label>
+          <span class="confirm-armed">
+            <form method="post" action="/fleet/updates/abort" style="display:inline"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button class="btn danger" type="submit">Confirm abort</button></form>
+            <label for="abort-rollout" class="btn ghost">Cancel</label>
+          </span>
+        </span>
+      </div>
+      {{end}}
+    {{else}}
+      <p class="note" style="margin:0 0 12px">No rollout is running.{{if .View.Available}} {{.View.Available}} is the newest release known.{{end}}</p>
+      {{if and $editable .ShowStart}}
+      <form method="post" action="/fleet/updates/start" class="toolbar" style="margin:0"><input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <input type="text" name="version" value="{{.View.Available}}" placeholder="version (blank = newest)" style="max-width:200px">
+        <select name="channel" style="max-width:160px"><option value="">channel: auto</option><option value="stable">stable</option><option value="beta">beta</option></select>
+        <button class="btn primary" type="submit">Start rollout</button>
+      </form>
+      {{end}}
+    {{end}}
+  </div>
+
+  <div class="section-label"><span class="eyebrow">Nodes</span></div>
+  <div class="panel pad0 cardpanel" style="margin-bottom:18px"><div class="tablewrap">
+    <table id="fleet-updates-nodes" class="cards">
+      <thead><tr><th>Node</th><th>Running</th><th>Channel</th><th>Link</th><th>Group</th><th>State</th><th>Note</th><th></th></tr></thead>
+      {{template "fleet_updates_rows" .}}
+    </table>
+  </div></div>
+  <p class="note">Table refreshes every 5s.</p>
+
+  <div class="grid g-2" style="margin-bottom:18px">
+    <div class="panel pad0 cardpanel"><div class="head" style="padding:14px 16px 0"><span class="eyebrow">Release channels</span>
+      {{if $editable}}<form method="post" action="/fleet/updates/check" style="margin:0"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn" type="submit" title="Fetch and verify the channel pointers and cache the releases">Check now</button></form>{{end}}</div>
+      <div class="tablewrap"><table class="cards">
+        <thead><tr><th>Channel</th><th>Version</th><th>Cached</th><th>Checked</th></tr></thead>
+        <tbody>
+          {{range .Channels}}<tr><td class="mono card-title" data-label="Channel">{{.Channel}}</td>
+            <td class="mono" data-label="Version">{{if .Error}}<span class="badge crit" title="{{.Error}}">{{.Error}}</span>{{else}}{{orDash .Version}}{{end}}</td>
+            <td data-label="Cached">{{if .Cached}}<span class="badge ok">cached</span>{{else}}<span class="note">no</span>{{end}}</td>
+            <td class="mono note" data-label="Checked">{{if .CheckedAt}}{{nodeAgo .CheckedAt}}{{else}}never{{end}}</td></tr>
+          {{else}}<tr><td colspan="4" class="note">no channel checked yet</td></tr>{{end}}
+        </tbody></table></div>
+    </div>
+
+    <div class="panel"><div class="head"><span class="eyebrow">Pin and holds</span></div>
+      <p class="note" style="margin:-4px 0 12px">A pin caps rollouts at a version. A held node or tag is left out of every rollout.</p>
+      {{if $editable}}
+      <form method="post" action="/fleet/updates/pin" class="toolbar" style="margin-bottom:12px"><input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <input type="text" name="version" value="{{.View.Pin}}" placeholder="version, blank removes the pin" style="max-width:240px"><button class="btn" type="submit">{{if .View.Pin}}Update pin{{else}}Set pin{{end}}</button></form>
+      {{end}}
+      <div class="rows">
+        {{range .View.Holds}}<div class="row"><div class="name"><b class="mono">{{.Target}}</b> <span class="note">{{.Reason}}{{if .By}} &middot; {{.By}}{{end}}</span></div>
+          {{if $editable}}<form method="post" action="/fleet/updates/release" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="target" value="{{.Target}}"><button class="btn ghost" type="submit">Release</button></form>{{end}}</div>
+        {{else}}<div class="note">nothing is held</div>{{end}}
+      </div>
+      {{if $editable}}
+      <datalist id="fleetUpdatesTargets">{{range .NodeTargets}}<option value="{{.}}">{{end}}</datalist>
+      <form method="post" action="/fleet/updates/hold" class="toolbar" style="margin:12px 0 0"><input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <input type="text" name="target" list="fleetUpdatesTargets" placeholder="node or tag:name" required style="max-width:170px">
+        <input type="text" name="reason" placeholder="reason" maxlength="200" style="max-width:170px"><button class="btn" type="submit">Hold</button></form>
+      {{end}}
+    </div>
+  </div>
+
+  {{template "fleet_updates_settings" .}}
+
+  {{if .View.History}}
+  <div class="section-label"><span class="eyebrow">History</span></div>
+  <div class="panel pad0 cardpanel" style="margin-bottom:18px"><div class="tablewrap"><table class="cards">
+    <thead><tr><th>Version</th><th>Channel</th><th>Outcome</th><th>Healthy</th><th>Failed</th><th>Skipped</th><th>Finished</th></tr></thead>
+    <tbody>
+      {{range .View.History}}<tr><td class="mono card-title" data-label="Version">{{.Version}}</td><td class="mono" data-label="Channel">{{.Channel}}</td>
+        <td data-label="Outcome"><span class="badge{{if eq .Outcome "aborted"}} crit{{end}}">{{.Outcome}}</span></td>
+        <td class="mono" data-label="Healthy">{{.Healthy}}</td><td class="mono" data-label="Failed">{{.Failed}}</td><td class="mono" data-label="Skipped">{{.Skipped}}</td>
+        <td class="mono note" data-label="Finished">{{nodeAgo .FinishedAt}}</td></tr>{{end}}
+    </tbody></table></div></div>
+  {{end}}
+  {{end}}
+</div>
+{{end}}
+
+{{define "fleet_updates_rows"}}<tbody id="fleet-updates-tbody" hx-get="/fleet/updates/table" hx-trigger="every 5s" hx-swap="outerHTML" hx-sync="this:replace">
+{{range .Rows}}
+<tr data-node-id="{{.ID}}">
+  <td class="mono card-title">{{.Name}}{{if .Self}} <span class="note">(master)</span>{{end}}</td>
+  <td class="mono" data-label="Running">{{orDash .Running}}</td>
+  <td class="mono" data-label="Channel">{{orDash .Channel}}{{if .Arch}} <span class="note">{{.Arch}}</span>{{end}}</td>
+  <td data-label="Link">{{if .Link}}<span class="badge{{if eq .Link "online"}} ok{{else if eq .Link "down"}} crit{{else}} warn{{end}}">{{.Link}}</span>{{else}}<span class="note">-</span>{{end}}</td>
+  <td class="mono note" data-label="Group">{{orDash .Group}}</td>
+  <td data-label="State">{{if .State}}<span class="badge{{with .StateClass}} {{.}}{{end}}">{{.State}}</span>{{else}}<span class="note">-</span>{{end}}</td>
+  <td data-label="Note">{{if .Note}}{{.Note}}{{else}}<span class="note">-</span>{{end}}</td>
+  <td class="card-actions" style="text-align:right">{{if and $.Editable .CanRetry}}<form method="post" action="/fleet/updates/retry" style="display:inline"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="node" value="{{.ID}}"><button class="btn ghost" type="submit">Retry</button></form>{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="8" class="note">no nodes</td></tr>
+{{end}}
+</tbody>{{end}}
+
+{{define "fleet_updates_settings"}}
+{{$editable := .Editable}}
+{{with .Settings}}
+<div class="panel" style="margin-bottom:18px" id="fleet-updates-settings"><div class="head"><span class="eyebrow">Rollout settings</span></div>
+  {{if $editable}}<form method="post" action="/fleet/updates/settings"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">{{end}}
+  <div class="grid g-3">
+    <label class="field"><span class="lb">Mode</span>
+      <select name="mode"{{if not $editable}} disabled{{end}}>{{range $m := $.Modes}}<option value="{{$m}}"{{if eq $m $.Settings.Mode}} selected{{end}}>{{$m}}</option>{{end}}</select>
+      <span class="hint">off: nothing runs. manual: you start each rollout. auto: a newly verified release starts one.</span></label>
+    <label class="field"><span class="lb">Batch size</span><input type="text" name="batch_size" value="{{.BatchSize}}"{{if not $editable}} disabled{{end}}><span class="hint">a count (3) or a percentage (25%)</span></label>
+    <label class="field"><span class="lb">Max failures</span><input type="text" name="max_failures" value="{{.MaxFailures}}"{{if not $editable}} disabled{{end}}><span class="hint">failures tolerated past the canary before pausing</span></label>
+    <label class="field"><span class="lb">Soak</span><input type="text" name="soak" value="{{.Soak}}"{{if not $editable}} disabled{{end}}><span class="hint">healthy time before a node counts as done</span></label>
+    <label class="field"><span class="lb">Canary soak</span><input type="text" name="canary_soak" value="{{.CanarySoak}}"{{if not $editable}} disabled{{end}}></label>
+    <label class="field"><span class="lb">Node timeout</span><input type="text" name="node_timeout" value="{{.NodeTimeout}}"{{if not $editable}} disabled{{end}}><span class="hint">how long a node may take to update</span></label>
+    <label class="field"><span class="lb">Canary tag</span><input type="text" name="canary_tag" value="{{.CanaryTag}}"{{if not $editable}} disabled{{end}}></label>
+    <label class="field"><span class="lb">Canary count</span><input type="text" name="canary_count" value="{{.CanaryCount}}"{{if not $editable}} disabled{{end}}><span class="hint">nodes taken first when none carries the tag</span></label>
+    <label class="field"><span class="lb">Update the master</span><span><input type="checkbox" name="include_master" value="1"{{if .IncludeMaster}} checked{{end}}{{if not $editable}} disabled{{end}}> first, before any node</span></label>
+  </div>
+  <p class="note" style="margin:14px 0 6px">Maintenance window: new offers start only inside it. Leave the times blank for always open.</p>
+  <div class="toolbar">
+    {{range .Days}}<label class="chip{{if .On}} on{{end}}"><input type="checkbox" name="window_day" value="{{.Value}}"{{if .On}} checked{{end}}{{if not $editable}} disabled{{end}} style="margin-right:6px">{{.Label}}</label>{{end}}
+    <input type="text" name="window_from" value="{{.From}}" placeholder="HH:MM" style="max-width:90px"{{if not $editable}} disabled{{end}}>
+    <input type="text" name="window_to" value="{{.To}}" placeholder="HH:MM" style="max-width:90px"{{if not $editable}} disabled{{end}}>
+    <input type="text" name="window_tz" value="{{.TZ}}" placeholder="time zone, e.g. UTC" style="max-width:190px"{{if not $editable}} disabled{{end}}>
+  </div>
+  {{if $editable}}<div style="margin-top:14px"><button class="btn primary" type="submit" name="do" value="save-settings">Save settings</button></div></form>{{end}}
+</div>
+{{end}}
+{{end}}

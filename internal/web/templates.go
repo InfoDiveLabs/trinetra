@@ -181,6 +181,7 @@ var navItems = []navEntry{
 	{NavItem: NavItem{Heading: "Fleet"}},
 	{NavItem: NavItem{Href: "/fleet", Icon: "fleet", Label: "Fleet"}, MasterOnly: true},
 	{NavItem: NavItem{Href: "/fleet/incidents", Icon: "incidents", Label: "Incidents"}, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/updates", Icon: "update", Label: "Fleet updates"}, MasterOnly: true},
 	{NavItem: NavItem{Href: "/fleet/silences", Icon: "silence", Label: "Silences"}, MasterOnly: true},
 	{NavItem: NavItem{Href: "/fleet/alerting", Icon: "zap", Label: "Alerting"}, AdminOnly: true, MasterOnly: true},
 	{NavItem: NavItem{Href: "/fleet/admin", Icon: "shield", Label: "Fleet admin"}, AdminOnly: true, MasterOnly: true},
