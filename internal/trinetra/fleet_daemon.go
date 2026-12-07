@@ -20,10 +20,14 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
 
 type fleetDeps struct {
-	stateDir       string
+	stateDir string
+	// updates is the daemon's single apply/rollback slot, shared with the control socket.
+	updates        *updateSlot
 	getCfg         func() *config.Config
 	self           core.API
 	latestSnapshot func() Snapshot
@@ -201,6 +205,10 @@ type masterLoop struct {
 	// managed drives the periodic managed-config push cadence (TickManaged); nil-safe (a
 	// bare-bones masterLoop from an older test suite never calls it).
 	managed *managedPusher
+	// rollout is the staged-rollout engine; nil-safe.
+	rollout *rolloutEngine
+	// heldDown remembers a node-down transition held back while the node restarts for its update.
+	heldDown map[string]fleet.Transition
 	// mu serializes tick's liveness/alert pass with remove, so a node
 	// removed mid-tick can never be re-tracked and paged. Guards alerter.
 	mu          sync.Mutex
@@ -298,7 +306,7 @@ func (l *masterLoop) tick(now time.Time) {
 		}
 		return id
 	}
-	ev := l.tracker.Evaluate(now.Unix())
+	ev := l.holdRestartDowns(l.tracker.Evaluate(now.Unix()), now)
 	intents := l.alerter.Plan(ev, now.Unix(), name)
 	var nodeIDs []string
 	if l.engine != nil || l.managed != nil {
@@ -334,6 +342,7 @@ func (l *masterLoop) tick(now time.Time) {
 	}
 	// TickManaged self-gates to managedPushInterval (10m); nil-safe.
 	l.managed.TickManaged(now, nodeIDs)
+	l.tickRollout(now)
 	if now.Sub(l.lastFlush) >= 30*time.Second {
 		l.lastFlush = now
 		if err := l.reg.FlushIfDirty(); err != nil {
@@ -357,6 +366,50 @@ func (l *masterLoop) tick(now time.Time) {
 	}
 }
 
+// holdRestartDowns keeps a node that is restarting for its rollout update from being paged as
+// down; once it has been away for longer than the rollout allows, the held transition is released.
+func (l *masterLoop) holdRestartDowns(ev fleet.Evaluation, now time.Time) fleet.Evaluation {
+	if l.rollout == nil {
+		return ev
+	}
+	trs := make([]fleet.Transition, 0, len(ev.Transitions))
+	for _, tr := range ev.Transitions {
+		switch {
+		case (tr.To == fleet.StateDown || tr.To == fleet.StateStale) && l.rollout.expectsRestart(tr.NodeID, now):
+			if l.heldDown == nil {
+				l.heldDown = map[string]fleet.Transition{}
+			}
+			l.heldDown[tr.NodeID] = tr
+			continue
+		case tr.To != fleet.StateDown && tr.To != fleet.StateStale:
+			delete(l.heldDown, tr.NodeID)
+		}
+		trs = append(trs, tr)
+	}
+	for id, tr := range l.heldDown {
+		if l.rollout.expectsRestart(id, now) {
+			continue
+		}
+		delete(l.heldDown, id)
+		if l.tracker.State(id) == fleet.StateDown {
+			trs = append(trs, fleet.Transition{NodeID: id, From: tr.From, To: fleet.StateDown, LastSeen: tr.LastSeen})
+		}
+	}
+	ev.Transitions = trs
+	if len(ev.MassDown) > 0 {
+		kept := ev.MassDown[:0:0]
+		for _, id := range ev.MassDown {
+			if _, held := l.heldDown[id]; !held {
+				kept = append(kept, id)
+			}
+		}
+		ev.MassDown = kept
+	}
+	return ev
+}
+
+func (l *masterLoop) tickRollout(now time.Time) { l.rollout.Tick(now) }
+
 // stillActive reports whether the condition key names is still true.
 func (l *masterLoop) stillActive(key string, ev fleet.Evaluation) bool {
 	switch {
@@ -369,6 +422,9 @@ func (l *masterLoop) stillActive(key string, ev fleet.Evaluation) bool {
 			return false // removed or revoked: never still "down" in a way worth paging
 		}
 		return l.tracker.State(id) == fleet.StateDown
+	case strings.HasPrefix(key, "fleet:rollout:"):
+		id, _, _ := strings.Cut(strings.TrimPrefix(key, "fleet:rollout:"), ":")
+		return l.rollout.pausedForFailure(id)
 	case strings.HasPrefix(key, "fleet:rule:"):
 		// false if the rule no longer exists in the live config, or its current in-memory state
 		// (reset by this restart) is not firing; see fleetAlertEngine.ruleStillFiring.
@@ -497,6 +553,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 		return err
 	}
 	hub := fleet.NewHub(d.logf)
+	var rolloutEng *rolloutEngine
 
 	incidents, err := loadIncidentStore(filepath.Join(dir, "incidents.jsonl"))
 	if err != nil {
@@ -571,6 +628,9 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 		engine.PushLeaseNow(id, now)
 		engine.PushSilencesNow(id, now)
 		managedPush.PushOne(id)
+		if rolloutEng != nil {
+			rolloutEng.OnConnect(id)
+		}
 	})
 
 	sink := newReplicaSink(filepath.Join(dir, "nodes"), storeOptionsFor(cfg), func(nodeID string, ev AlertEvent) {
@@ -612,8 +672,12 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 
 	loop := newMasterLoop(reg, tracker, sink, engine, d, time.Now())
 	loop.managed = managedPush
+	rolloutEng = newMasterRolloutEngine(d, dir, reg, tracker, hub, audit, rt.provider.selfName,
+		func(a Alert) { engine.Submit(alertSource{}, a) }, engine.RecoverRollout)
+	engine.SetRolloutFold(rolloutEng.foldReason)
+	loop.rollout = rolloutEng
 	m := fleet.NewMaster(fleet.MasterConfig{
-		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub, Logf: d.logf,
+		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub, Logf: d.logf, Releases: rolloutEng.ReleaseStore(),
 		OnSkew: loop.observeSkew,
 		OnContact: func(id string, now time.Time, u *fleet.LiveUpdate) {
 			backlog := int64(-1)
@@ -627,6 +691,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 				return // removed while this request was in flight
 			}
 			tracker.Seen(id, now.Unix(), backlog)
+			rolloutEng.Observe(id, now, u)
 		},
 	})
 	ln, err := net.Listen("tcp", cfg.FleetListen())
@@ -646,7 +711,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 
 	rt.provider.master = &masterState{reg: reg, tokens: toks, sink: sink, tracker: tracker, loop: loop,
 		hub: hub, engine: engine, audit: audit, silences: silences, alerting: alerting,
-		managed: managed, managedPush: managedPush,
+		managed: managed, managedPush: managedPush, rollout: rolloutEng,
 		joinURL: fleetJoinURL(cfg), pin: fleet.SPKIPin(ca.Cert), listen: ln.Addr().String(), getCfg: d.getCfg}
 	loopCtx, cancel := context.WithCancel(ctx)
 	loopDone := make(chan struct{})
@@ -702,6 +767,10 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	// Reconcile once, right after restoring managedState and before the shipper starts.
 	reconcileManagedValuesAtStart(managedState, d.logf)
 	live := newLiveBuilder(d.latestSnapshot, d.alertStatePath, func() HostInfo { return collectHostInfoFor(d.getCfg()) }, managedState)
+	reporter := newUpdateReporter(d.getCfg)
+	if !e2eNoUpdateReport() {
+		live.update = reporter.Report
+	}
 
 	// Lease-based alert handoff (fleet_lease.go): while the master holds a valid lease, a
 	// firing/recovering alert is routed to it instead of delivered locally.
@@ -724,6 +793,15 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	// sh is declared with var (rather than :=) so OnFrame's closure -- which runs only later,
 	// off the stream's read loop, well after this literal finishes constructing it.
 	var sh *fleet.Shipper
+	slot := d.updates
+	if slot == nil {
+		slot = &updateSlot{}
+	}
+	agent := newRolloutAgent(rolloutAgentDeps{
+		path: filepath.Join(fleetChildDir(d.stateDir), "rollout.json"), cfg: d.getCfg, slot: slot, paths: defaultUpdatePaths(),
+		running: version.String, src: func() update.Source { return fleetReleaseSource{c: sh} }, logf: d.logf,
+	})
+	reporter.offer = agent.Report
 	sh = fleet.NewShipper(fleet.ShipperConfig{
 		MasterURL: cfg.Fleet.MasterURL, Pin: cfg.Fleet.CAPin, Identity: id, Outbox: ob,
 		Gaps:      &localGapFiller{store: d.store, alog: d.alog, rawRetention: configuredRawRetention(cfg), now: time.Now},
@@ -735,6 +813,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 			applyAckFrame(d.self, f)
 			applyManagedConfigFrame(managedState, f)
 			handleRPCFrame(d.self, sh, d.logf, f)
+			agent.HandleFrame(f)
 		},
 	})
 	cctx, cancel := context.WithCancel(ctx)
@@ -775,6 +854,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 			}
 		}
 	}()
+	setChildReleaseSource(fleetReleaseSource{c: sh})
 	rt.tee = tee
 	rt.provider.role = config.RoleChild
 	rt.provider.link = sh
@@ -782,6 +862,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	rt.provider.masterURL = cfg.Fleet.MasterURL
 	rt.provider.managed = managedState
 	rt.stop = func() {
+		setChildReleaseSource(nil)
 		cancel()
 		restoreRoute()
 		// Let the shipper finish its in-flight request before the outbox

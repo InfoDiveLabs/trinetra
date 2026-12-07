@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 )
 
@@ -24,6 +25,11 @@ type UpdatesPageData struct {
 	PageData
 
 	Status core.UpdateStatusView
+
+	// FleetRole is "master" or "child" on a fleet host (empty on a solo one); FleetAccept is
+	// a child's update.fleet_rollout setting.
+	FleetRole   string
+	FleetAccept string
 
 	Flash    string
 	FlashErr bool
@@ -75,11 +81,23 @@ func buildUpdatesPageData(r *http.Request, d Deps, opts updatesPageOptions) Upda
 		flash, flashErr = "The update action failed. See the daemon log for details.", true
 	}
 
+	var role, fleetAccept string
+	if nodeFrom(r).Self {
+		switch fr := fleetRole(r, d); fr {
+		case config.RoleMaster:
+			role = fr
+		case config.RoleChild:
+			role, fleetAccept = fr, d.Cfg().UpdateFleetRollout()
+		}
+	}
+
 	return UpdatesPageData{
-		PageData: newPageData(r, d, "Updates", "Signed release channel, status, and manual update actions"),
-		Status:   status,
-		Flash:    flash,
-		FlashErr: flashErr,
+		PageData:    newPageData(r, d, "Updates", "Signed release channel, status, and manual update actions"),
+		Status:      status,
+		FleetRole:   role,
+		FleetAccept: fleetAccept,
+		Flash:       flash,
+		FlashErr:    flashErr,
 	}
 }
 

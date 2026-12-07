@@ -122,6 +122,14 @@ func TestStartFleetSoloCreatesNothing(t *testing.T) {
 	if len(ents) != 0 {
 		t.Fatalf("solo created %d entries in state dir: %v", len(ents), ents)
 	}
+	for _, p := range []string{"fleet/rollout.json", "fleet/releases", "fleet-child/rollout.json"} {
+		if _, err := os.Stat(filepath.Join(dir, p)); !os.IsNotExist(err) {
+			t.Fatalf("solo created %s: %v", p, err)
+		}
+	}
+	if rt.provider.master != nil {
+		t.Fatal("solo has master state")
+	}
 	st, err := rt.provider.Fleet().Status()
 	if err != nil || st.Role != config.RoleSolo {
 		t.Fatalf("status %+v err %v", st, err)
@@ -198,6 +206,43 @@ func TestStartFleetMasterServesAndTracksNodes(t *testing.T) {
 		t.Fatalf("join code %+v err %v", info, err)
 	}
 	_ = alerts
+}
+
+func TestStartFleetMasterBuildsRolloutEngineWithoutFiles(t *testing.T) {
+	dir := t.TempDir()
+	d, _ := testDeps(t, dir)
+	cfg := config.Default()
+	if err := fleetInitPKI(dir, []string{"127.0.0.1"}, "test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Fleet.Role = config.RoleMaster
+	cfg.Fleet.Address = "127.0.0.1"
+	cfg.Fleet.Listen = "127.0.0.1:0"
+	rt := startFleet(context.Background(), cfg, d)
+	defer rt.stop()
+	if rt.provider.master == nil || rt.provider.master.rollout == nil {
+		t.Fatal("master has no rollout engine")
+	}
+	for _, p := range []string{"fleet/rollout.json", "fleet/releases"} {
+		if _, err := os.Stat(filepath.Join(dir, p)); !os.IsNotExist(err) {
+			t.Fatalf("an idle master created %s: %v", p, err)
+		}
+	}
+}
+
+func TestMasterLoopTickDrivesRolloutEngine(t *testing.T) {
+	h := newRolloutHarness(t, nil)
+	h.addNode("n1", "alpha")
+	h.report("n1", "0.5.0")
+	if _, err := h.e.Create("0.5.1", "stable", "op", false); err != nil {
+		t.Fatal(err)
+	}
+	loop := &masterLoop{rollout: h.e, reg: nil}
+	loop.tickRollout(h.now.Add(time.Second))
+	if h.offersTo("n1") != 1 {
+		t.Fatalf("pushed = %+v", h.pushed)
+	}
+	(&masterLoop{}).tickRollout(h.now)
 }
 
 func readPKI(t *testing.T, dir string) (crt, key, srv []byte) {

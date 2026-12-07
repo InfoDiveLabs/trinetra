@@ -178,6 +178,9 @@ var _ core.FleetProvider = fakeAPI{}
 
 // fakeFleet is a minimal core.FleetAPI test double: Status/Nodes return canned fixtures.
 type fakeFleet struct {
+	// rollout backs the core.RolloutAPI methods (fleet_updates_fake_test.go); nil reports unsupported.
+	rollout *fakeRollouts
+
 	status    core.FleetStatus
 	statusErr error
 	nodes     []core.NodeSummary

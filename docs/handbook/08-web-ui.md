@@ -703,6 +703,41 @@ remove, token issuance, silence/maintenance create, alerting config saves,
 managed-config changes, incident acks) as a filterable (actor, action),
 paginated table of time, actor, action, target, and detail.
 
+### `/fleet/updates`: staged rollouts
+
+"Fleet updates" in the sidebar, master only, readable by any signed-in role. It
+is the web view of [Fleet mode: Rolling
+out updates](13-fleet.md#rolling-out-updates), and everything on it has a
+`trinetra fleet rollout` equivalent.
+
+- **Summary strip:** the rollout mode, the maintenance window (with when it next
+  opens, if it is closed), the pinned version, and the newest release known.
+- **Rollout:** the active rollout's version, channel, phase and a progress bar of
+  healthy nodes out of the total. A rollout paused for a failure shows the
+  reason and who paused it. With none active it says so, and an admin gets a
+  **Start rollout** form (version, blank for the newest, and an optional
+  channel). An admin also gets **Pause** (with an optional reason) or **Resume**,
+  and **Abort**, which asks for a second click to confirm.
+- **Nodes:** one row per node (the master is marked) with its running version,
+  channel and architecture, link, group (`master`, `canary`, `batch N`), state and
+  a note: the failure, or the reason it is skipped, in words. The table refreshes
+  itself every 5 seconds, and a failed node has a **Retry** button for admins.
+- **Release channels:** the version each channel's verified pointer names, whether
+  it is cached on the master, and when it was last checked, with a **Check now**
+  button (admins).
+- **Pin and holds:** set or clear the pin; hold a node or `tag:name`, or release a
+  hold.
+- **Rollout settings:** mode, batch size, max failures, soak, canary soak, node
+  timeout, canary tag and count, whether the master updates itself, and the
+  maintenance window (weekdays, from, to, time zone). An admin saves them with
+  one button. Leave the window blank for always open.
+- **History:** finished rollouts with their outcome and healthy, failed and
+  skipped counts.
+
+A viewer sees the same page with every value shown but no forms or buttons. All
+actions are admin-only, CSRF-protected and recorded in the [audit
+log](#audit-log). The host's own Updates page links here on a master.
+
 ### Remote-node actions and the stale banner
 
 From a node-scoped page, acknowledging or unacknowledging an alert and

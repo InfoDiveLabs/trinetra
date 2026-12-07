@@ -3,19 +3,19 @@
 #
 #   scripts/test-all.sh [--quick] [--with-validate] [--serial | --pair] [--out DIR]
 #
-# Stages: gofmt, vet, unit (go test -race), build, then the three Docker
-# suites fleet-e2e, migration-e2e and update-e2e, and optionally validate
-# (the older single-host Docker scenarios; off by default while issue #135
+# Stages: gofmt, vet, unit (go test -race), build, then the four Docker
+# suites fleet-e2e, migration-e2e, update-e2e and rollout-e2e, and optionally
+# validate (the older single-host Docker scenarios; off by default while issue #135
 # keeps scenario 3 red). --quick stops after build (no Docker).
 #
 # The Docker suites run concurrently by default: each has its own compose
-# project, networks, image tag and mktemp scratch dir, and none publishes a
-# host port, so they cannot collide. --serial runs them one after another
+# project, networks and image tag, and none publishes a fixed host port, so they
+# cannot collide. --serial runs them one after another
 # (the old behaviour); --pair runs fleet-e2e alongside migration-e2e then
-# update-e2e (half the peak load, about the same wall time, since fleet-e2e
-# is the longest). Before the concurrent suites start, an "images" stage
-# builds the fleet and update images (concurrently): their Go compiles are
-# the heavy part, and fleet-e2e's timing-sensitive steps should not run
+# update-e2e then rollout-e2e (half the peak load, about the same wall time,
+# since fleet-e2e is the longest). Before the concurrent suites start, an
+# "images" stage builds the fleet, update and rollout images (concurrently):
+# their Go compiles are the heavy part, and fleet-e2e's timing-sensitive steps should not run
 # while the update image is still compiling ten binaries. Each suite's own
 # build step is then a cache hit. validate always runs on its own afterwards
 # (it loads the CPU with stress-ng and drives the host Docker daemon
@@ -34,7 +34,7 @@
 # UTC time, git sha (+dirty), stage, PASS/FAIL, seconds, mode.
 #
 # For testing the runner itself: TESTALL_SKIP is a space-separated list of
-# stages to skip, and TESTALL_CMD_FLEET / _MIGRATION / _UPDATE replace the
+# stages to skip, and TESTALL_CMD_FLEET / _MIGRATION / _UPDATE / _ROLLOUT replace the
 # suite commands (see scripts/test-all-signals.sh).
 set -uo pipefail
 
@@ -62,6 +62,7 @@ SKIP=" ${TESTALL_SKIP:-} "
 CMD_FLEET=${TESTALL_CMD_FLEET:-make fleet-e2e}
 CMD_MIGRATION=${TESTALL_CMD_MIGRATION:-make migration-e2e}
 CMD_UPDATE=${TESTALL_CMD_UPDATE:-make update-e2e}
+CMD_ROLLOUT=${TESTALL_CMD_ROLLOUT:-make rollout-e2e}
 HISTORY=${TESTALL_HISTORY:-${XDG_CACHE_HOME:-$HOME/.cache}/trinetra/test-history.tsv}
 GITREV=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 [ -z "$(git status --porcelain 2>/dev/null)" ] || GITREV="$GITREV+dirty"
@@ -163,17 +164,20 @@ gofmt_check() {
 	[ -z "$bad" ] || { echo "unformatted files:"; echo "$bad"; return 1; }
 }
 
-# build_images: the fleet and update e2e images, built concurrently (each
+# build_images: the fleet, update and rollout e2e images, built concurrently (each
 # suite rebuilds its own image first anyway, so if this fails the suites
 # still run and report their own build error).
 build_images() {
-	local rc=0 p1 p2
+	local rc=0 p1 p2 p3
 	docker compose -f test/docker/fleet/compose.yml build --quiet &
 	p1=$!
 	docker compose -f test/docker/update/compose.yml build --quiet &
 	p2=$!
+	docker compose -f test/docker/rollout/compose.yml build --quiet master &
+	p3=$!
 	wait "$p1" || rc=1
 	wait "$p2" || rc=1
+	wait "$p3" || rc=1
 	return "$rc"
 }
 
@@ -188,16 +192,17 @@ if [ "$QUICK" -eq 0 ]; then
 		run fleet-e2e 3600 $CMD_FLEET
 		run migration-e2e 1800 $CMD_MIGRATION
 		run update-e2e 1800 $CMD_UPDATE
+		run rollout-e2e 2400 $CMD_ROLLOUT
 		;;
 	pair)
 		lane fleet-e2e 3600 "$CMD_FLEET"
-		lane migration-e2e 1800 "$CMD_MIGRATION" update-e2e 1800 "$CMD_UPDATE"
+		lane migration-e2e 1800 "$CMD_MIGRATION" update-e2e 1800 "$CMD_UPDATE" rollout-e2e 2400 "$CMD_ROLLOUT"
 		wait
 		;;
 	*)
 		lane fleet-e2e 3600 "$CMD_FLEET"
 		lane migration-e2e 1800 "$CMD_MIGRATION"
-		lane update-e2e 1800 "$CMD_UPDATE"
+		lane update-e2e 1800 "$CMD_UPDATE" rollout-e2e 2400 "$CMD_ROLLOUT"
 		wait
 		;;
 	esac

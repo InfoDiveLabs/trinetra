@@ -62,6 +62,12 @@ var ErrNoPointer = errors.New("update: channel pointer or its signature is missi
 
 // FetchLatest reads and verifies <channel>.json from the source's channel pointers.
 func FetchLatest(ctx context.Context, src Source, keys KeySet, channel string, now time.Time) (Pointer, error) {
+	p, _, _, err := FetchLatestRaw(ctx, src, keys, channel, now)
+	return p, err
+}
+
+// FetchLatestRaw is FetchLatest that also returns the pointer and signature bytes it verified.
+func FetchLatestRaw(ctx context.Context, src Source, keys KeySet, channel string, now time.Time) (Pointer, []byte, []byte, error) {
 	get := func(name string) ([]byte, error) {
 		b, err := readSmall(ctx, func() (io.ReadCloser, error) { return src.ChannelAsset(ctx, name) })
 		if err != nil && (errors.Is(err, ErrNotFound) || errors.Is(err, fs.ErrNotExist)) {
@@ -71,20 +77,20 @@ func FetchLatest(ctx context.Context, src Source, keys KeySet, channel string, n
 	}
 	pb, err := get(channel + ".json")
 	if err != nil {
-		return Pointer{}, err
+		return Pointer{}, nil, nil, err
 	}
 	sig, err := get(channel + ".json.sig")
 	if err != nil {
-		return Pointer{}, err
+		return Pointer{}, nil, nil, err
 	}
 	p, err := VerifyPointer(keys, pb, sig, now)
 	if err != nil {
-		return Pointer{}, err
+		return Pointer{}, nil, nil, err
 	}
 	if p.Channel != channel {
-		return Pointer{}, fmt.Errorf("%w: pointer for %s, wanted %s", ErrWrongChannel, p.Channel, channel)
+		return Pointer{}, nil, nil, fmt.Errorf("%w: pointer for %s, wanted %s", ErrWrongChannel, p.Channel, channel)
 	}
-	return p, nil
+	return p, pb, sig, nil
 }
 
 // FetchVerified streams one release file into dstDir, checking size and SHA-256 as it goes.

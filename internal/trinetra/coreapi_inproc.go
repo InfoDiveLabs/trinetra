@@ -293,11 +293,9 @@ type inprocAPI struct {
 	// enroll is the shared Telegram enrollment-pin holder cmdDaemon also hands to pollLoop
 	// (daemon.go, enroll.go) -- EnrollmentPIN below just reads through it.
 	enroll *enrollState
-	// updateMu/updateInProgress/updateLastErr track a background UpdateApply/UpdateRollback
-	// goroutine: UpdateApply and UpdateRollback below run their fast checks synchronously.
-	updateMu         sync.Mutex
-	updateInProgress bool
-	updateLastErr    string
+	// updates is the single in-flight apply/rollback slot, shared with the fleet rollout code.
+	updates  *updateSlot
+	slotOnce sync.Once
 	// newUpdaterFn is a test seam: it lets a test substitute a fully-controlled updater --
 	// e.g. one whose Source blocks until the test releases it.
 	newUpdaterFn func(*config.Config) updater
@@ -314,51 +312,34 @@ func (a *inprocAPI) newUpdaterFor(c *config.Config) updater {
 	return u
 }
 
-// errUpdateAlreadyRunning is returned by UpdateApply/UpdateRollback while a previous call's
-// background goroutine (beginUpdateWork) is unfinished.
-var errUpdateAlreadyRunning = errors.New("update: an update is already in progress")
-
-// beginUpdateWork claims the single in-flight apply/rollback slot, refusing with
-// errUpdateAlreadyRunning if one is already running.
-func (a *inprocAPI) beginUpdateWork() (done func(error), err error) {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	if a.updateInProgress {
-		return nil, errUpdateAlreadyRunning
-	}
-	a.updateInProgress = true
-	return func(opErr error) {
-		a.updateMu.Lock()
-		defer a.updateMu.Unlock()
-		a.updateInProgress = false
-		if opErr != nil {
-			a.updateLastErr = opErr.Error()
-		} else {
-			a.updateLastErr = ""
+// slot returns the shared update slot, creating a private one for a literal inprocAPI.
+func (a *inprocAPI) slot() *updateSlot {
+	a.slotOnce.Do(func() {
+		if a.updates == nil {
+			a.updates = &updateSlot{}
 		}
-	}, nil
+	})
+	return a.updates
 }
 
-// abortUpdateWork releases the slot beginUpdateWork claimed WITHOUT recording anything in
-// LastError: used when a synchronous preflight check.
-func (a *inprocAPI) abortUpdateWork() {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	a.updateInProgress = false
-}
+// beginUpdateWork claims the update slot, refusing with errUpdateAlreadyRunning if it is held.
+func (a *inprocAPI) beginUpdateWork() (done func(error), err error) { return a.slot().begin() }
 
-// updateProgress reads the current InProgress/LastError pair for
-// UpdateStatus, under the same mutex beginUpdateWork/its done func use.
-func (a *inprocAPI) updateProgress() (inProgress bool, lastErr string) {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	return a.updateInProgress, a.updateLastErr
-}
+// abortUpdateWork releases the slot without recording an error, for a failed preflight.
+func (a *inprocAPI) abortUpdateWork() { a.slot().abort() }
+
+// updateProgress reads the slot's InProgress/LastError pair for UpdateStatus.
+func (a *inprocAPI) updateProgress() (inProgress bool, lastErr string) { return a.slot().progress() }
 
 // newInprocAPI builds a core.API backed directly by the running daemon's state:
 // getSnap/getCfg are the same race-safe closures cmdDaemon.
 func newInprocAPI(getSnap func() Snapshot, getCfg func() *config.Config, store SampleStore, stateDir string, reload func(*config.Config) error, bus *eventBus, enroll *enrollState) core.API {
-	return &inprocAPI{getSnap: getSnap, getCfg: getCfg, store: store, stateDir: stateDir, reload: reload, bus: bus, enroll: enroll}
+	return newInprocAPIWithSlot(getSnap, getCfg, store, stateDir, reload, bus, enroll, &updateSlot{})
+}
+
+// newInprocAPIWithSlot is newInprocAPI with an update slot the caller shares with other users.
+func newInprocAPIWithSlot(getSnap func() Snapshot, getCfg func() *config.Config, store SampleStore, stateDir string, reload func(*config.Config) error, bus *eventBus, enroll *enrollState, updates *updateSlot) core.API {
+	return &inprocAPI{getSnap: getSnap, getCfg: getCfg, store: store, stateDir: stateDir, reload: reload, bus: bus, enroll: enroll, updates: updates}
 }
 
 // alertStatePath/alertLogPath mirror Store.AlertStatePath/Store.AlertLogPath (store.go)

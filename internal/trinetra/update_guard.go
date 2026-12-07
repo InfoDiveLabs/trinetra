@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/control"
+	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -30,6 +32,9 @@ type guardHealth interface {
 	Active() bool
 	Version() (string, error)
 	SampleTS() (int64, error)
+	// FleetLink reports the fleet link state and the unix time of its last acknowledgement by
+	// the master; only consulted for fleet-originated updates on a child.
+	FleetLink() (state string, lastAck int64, err error)
 }
 
 // guardDeps bundles everything runGuard needs, all of it injectable for tests. x is carried
@@ -41,6 +46,8 @@ type guardDeps struct {
 	now     func() time.Time
 	sleep   func(time.Duration)
 	restart func() error
+	// fleetRole returns the host's fleet role; nil means no link gate.
+	fleetRole func() string
 }
 
 // runGuard is the whole guarded-restart state machine:
@@ -108,8 +115,9 @@ func runGuard(d guardDeps) (update.Result, error) {
 	}
 	expired := func() bool { return d.now().Unix() > deadline }
 
+	needLink := strings.HasPrefix(pending.Origin, "fleet:") && d.fleetRole != nil && d.fleetRole() == config.RoleChild
 	for {
-		if ok, detail := checkGuardHealth(d.health, pending.Version, restartedAt, expired); ok {
+		if ok, detail := checkGuardHealth(d.health, pending.Version, restartedAt, expired, needLink); ok {
 			return commitPending(d.paths, pending, d.now())
 		} else if detail != "" {
 			lastDetail = detail
@@ -132,7 +140,7 @@ func resolveInterruptedSwap(d guardDeps, pending update.Pending) (update.Result,
 	if err := d.restart(); err != nil {
 		detail += "; restart after restoring failed: " + err.Error()
 	}
-	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "rolled_back", Detail: detail, At: d.now().Unix()}
+	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "rolled_back", Detail: detail, At: d.now().Unix(), Origin: pending.Origin}
 	err := update.WithState(d.paths.dir(), func(st *update.State) error {
 		st.RecordResult(result)
 		st.Pending = nil
@@ -159,7 +167,7 @@ func guardAuditDetail(pending update.Pending, detail string) string {
 
 // checkGuardHealth reports whether h looks healthy for a Pending targeting wantVersion
 // restarted at restartedAt, and -- when it isn't -- the first failing condition.
-func checkGuardHealth(h guardHealth, wantVersion string, restartedAt time.Time, expired func() bool) (ok bool, detail string) {
+func checkGuardHealth(h guardHealth, wantVersion string, restartedAt time.Time, expired func() bool, needLink bool) (ok bool, detail string) {
 	if !h.Active() {
 		return false, "trinetra.service is not active"
 	}
@@ -186,13 +194,22 @@ func checkGuardHealth(h guardHealth, wantVersion string, restartedAt time.Time, 
 	if ts <= restartedAt.Unix() {
 		return false, "no fresh sample since the restart"
 	}
+	if needLink {
+		state, lastAck, err := h.FleetLink()
+		if err != nil {
+			return false, "could not read the fleet link: " + err.Error()
+		}
+		if (state != fleet.LinkLinked && state != fleet.LinkCatchingUp) || lastAck <= restartedAt.Unix() {
+			return false, "fleet link did not reach the master"
+		}
+	}
 	return true, ""
 }
 
 // commitPending marks a healthy Pending committed: raises the floor (unless it is itself a
 // rollback confirmation -- rollback semantics never raise the floor), clears Pending.
 func commitPending(p updatePaths, pending update.Pending, now time.Time) (update.Result, error) {
-	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "committed", At: now.Unix()}
+	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "committed", At: now.Unix(), Origin: pending.Origin}
 	err := update.WithState(p.dir(), func(st *update.State) error {
 		if !pending.Rollback {
 			if v, verr := update.ParseVersion(pending.Version); verr == nil {
@@ -269,7 +286,7 @@ func retryFailedRestore(d guardDeps, pending update.Pending) (update.Result, err
 
 // finishRollback records a Pending as rolled back once its restore has actually succeeded.
 func finishRollback(p updatePaths, pending update.Pending, detail string, now time.Time) (update.Result, error) {
-	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "rolled_back", Detail: detail, At: now.Unix()}
+	result := update.Result{Version: pending.Version, From: pending.From, Outcome: "rolled_back", Detail: detail, At: now.Unix(), Origin: pending.Origin}
 	err := update.WithState(p.dir(), func(st *update.State) error {
 		if !pending.Rollback {
 			st.MarkBad(pending.Version)
@@ -330,6 +347,29 @@ func (h systemdControlHealth) Version() (string, error) {
 	})
 }
 
+func (h systemdControlHealth) FleetLink() (string, int64, error) {
+	type link struct {
+		state   string
+		lastAck int64
+	}
+	l, err := boundedProbe(func() (link, error) {
+		c, err := h.dial()
+		if err != nil {
+			return link{}, err
+		}
+		defer c.Close()
+		st, err := c.Fleet().Status()
+		if err != nil {
+			return link{}, err
+		}
+		if st.Link == nil {
+			return link{}, errors.New("no fleet link status")
+		}
+		return link{st.Link.State, st.Link.LastAck}, nil
+	})
+	return l.state, l.lastAck, err
+}
+
 func (h systemdControlHealth) SampleTS() (int64, error) {
 	return boundedProbe(func() (int64, error) {
 		c, err := h.dial()
@@ -355,6 +395,12 @@ func realGuardDeps() guardDeps {
 		health: systemdControlHealth{x: timeoutExec{guardProbeTimeout}},
 		now:    time.Now,
 		sleep:  time.Sleep,
+		fleetRole: func() string {
+			if c, err := config.Load(cfgPath); err == nil {
+				return c.FleetRole()
+			}
+			return ""
+		},
 		restart: func() error {
 			// TRINETRA_E2E_RESTART_CMD replaces systemctl in the e2e harness (testkeys builds only).
 			if cmd, args, ok := e2eRestartCmd(); ok {

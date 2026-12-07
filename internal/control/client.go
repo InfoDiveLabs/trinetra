@@ -153,7 +153,7 @@ func (c *Client) Close() error {
 
 // wireErrSentinels lists the core sentinel errors a control-socket caller may need to
 // recover via errors.Is, checked by reconstructWireErr in order.
-var wireErrSentinels = []error{core.ErrNoSuchNode, core.ErrNotMaster, core.ErrConflict, core.ErrNotFound, core.ErrStatusPageOnChild}
+var wireErrSentinels = []error{core.ErrNoSuchNode, core.ErrNotMaster, core.ErrConflict, core.ErrNotFound, core.ErrStatusPageOnChild, core.ErrRolloutUnsupported}
 
 // wireErr preserves a method error's exact text while unwrapping to the core
 // sentinel it ended with.
@@ -182,6 +182,14 @@ func reconstructWireErr(msg string) error {
 // call sends one request frame and unmarshals the matching response into result (skipped if
 // nil), holding mu for the whole round trip.
 func (c *Client) call(method string, params any, result any) error {
+	return c.callWithin(callTimeout, method, params, result)
+}
+
+// rolloutCallTimeout bounds the slow rollout calls: a release check downloads binaries.
+var rolloutCallTimeout = 16 * time.Minute
+
+// callWithin is call with a custom response timeout.
+func (c *Client) callWithin(timeout time.Duration, method string, params any, result any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -208,7 +216,7 @@ func (c *Client) call(method string, params any, result any) error {
 		return err
 	}
 
-	if err := c.conn.SetReadDeadline(time.Now().Add(callTimeout)); err != nil {
+	if err := c.conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 		c.poison()
 		return err
 	}
@@ -720,6 +728,56 @@ func (f fleetClient) FleetSeries(metric string, filter core.NodeFilter, agg core
 		"metric": metric, "filter": filter, "agg": agg, "from": from, "to": to, "res": res,
 	}, &v)
 	return v, err
+}
+
+var _ core.RolloutAPI = fleetClient{}
+
+func (f fleetClient) Rollouts() (v core.FleetUpdatesView, err error) {
+	err = f.c.call("Fleet.Rollouts", struct{}{}, &v)
+	return
+}
+
+func (f fleetClient) CheckReleases(_ context.Context, actor string) (v core.FleetUpdatesView, err error) {
+	err = f.c.callWithin(rolloutCallTimeout, "Fleet.CheckReleases", map[string]any{"actor": actor}, &v)
+	return
+}
+
+func (f fleetClient) StartRollout(spec core.RolloutSpec, actor string) (v core.RolloutView, err error) {
+	err = f.c.call("Fleet.StartRollout", map[string]any{"rollout": spec, "actor": actor}, &v)
+	return
+}
+
+func (f fleetClient) PauseRollout(reason, actor string) error {
+	return f.c.call("Fleet.PauseRollout", map[string]any{"reason": reason, "actor": actor}, nil)
+}
+
+func (f fleetClient) ResumeRollout(actor string) error {
+	return f.c.call("Fleet.ResumeRollout", map[string]any{"actor": actor}, nil)
+}
+
+func (f fleetClient) AbortRollout(actor string) error {
+	return f.c.call("Fleet.AbortRollout", map[string]any{"actor": actor}, nil)
+}
+
+func (f fleetClient) RetryRolloutNode(nodeID, actor string) error {
+	return f.c.call("Fleet.RetryRolloutNode", map[string]any{"id": nodeID, "actor": actor}, nil)
+}
+
+func (f fleetClient) SetRolloutSettings(s core.RolloutSettings, actor string) error {
+	return f.c.call("Fleet.SetRolloutSettings", map[string]any{"rollout_settings": s, "actor": actor}, nil)
+}
+
+func (f fleetClient) PinRelease(version, actor string) error {
+	return f.c.call("Fleet.PinRelease", map[string]any{"version": version, "actor": actor}, nil)
+}
+
+func (f fleetClient) HoldNode(target, reason, actor string, hold bool) error {
+	return f.c.call("Fleet.HoldNode", map[string]any{"id": target, "reason": reason, "hold": hold, "actor": actor}, nil)
+}
+
+func (f fleetClient) ImportRelease(dir, actor string) (v string, err error) {
+	err = f.c.callWithin(rolloutCallTimeout, "Fleet.ImportRelease", map[string]any{"dir": dir, "actor": actor}, &v)
+	return
 }
 
 // StatusPage returns the status-page API over the socket (issue #157).

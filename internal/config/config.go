@@ -162,6 +162,7 @@ type Config struct {
 		Source        string `json:"source,omitempty"`         // github | none; "" = github
 		GitHubToken   string `json:"github_token,omitempty"`   // read-only token for a private repo
 		CheckInterval string `json:"check_interval,omitempty"` // Go duration >= 1h; "" = 24h
+		FleetRollout  string `json:"fleet_rollout,omitempty"`  // accept | refuse; "" = accept
 	} `json:"update"`
 }
 
@@ -331,6 +332,14 @@ func (c *Config) UpdateSource() string {
 		return "github"
 	}
 	return c.Update.Source
+}
+
+// UpdateFleetRollout is whether this host takes fleet rollout offers: "accept" (default) or "refuse".
+func (c *Config) UpdateFleetRollout() string {
+	if c.Update.FleetRollout == "" {
+		return "accept"
+	}
+	return c.Update.FleetRollout
 }
 
 // UpdateCheckInterval is the effective interval between self-update checks: unset,
@@ -805,6 +814,8 @@ func (c *Config) Get(key string) (string, bool) {
 			return "24h", true
 		}
 		return c.Update.CheckInterval, true
+	case "update.fleet_rollout":
+		return c.UpdateFleetRollout(), true
 	}
 	return "", false
 }
@@ -1101,8 +1112,8 @@ func (c *Config) Set(key, val string) error {
 		}
 		c.Update.Channel = val
 	case "update.source":
-		if val != "github" && val != "none" {
-			return fmt.Errorf("update.source %q invalid: want one of github|none", val)
+		if val != "github" && val != "none" && val != "fleet" {
+			return fmt.Errorf("update.source %q invalid: want one of github|none|fleet", val)
 		}
 		c.Update.Source = val
 	case "update.github_token":
@@ -1113,6 +1124,11 @@ func (c *Config) Set(key, val string) error {
 			return fmt.Errorf("update.check_interval %q invalid: want a duration >= 1h, e.g. 24h", val)
 		}
 		c.Update.CheckInterval = val
+	case "update.fleet_rollout":
+		if val != "accept" && val != "refuse" {
+			return fmt.Errorf("update.fleet_rollout %q invalid: want one of accept|refuse", val)
+		}
+		c.Update.FleetRollout = val
 	default:
 		return fmt.Errorf("unknown key %q", key)
 	}
@@ -1219,9 +1235,10 @@ var keyCatalog = []KeyInfo{
 	{Name: "server.name", Group: "Identity", Kind: "string", Help: "Display name/id for this host. Defaults to the system hostname."},
 
 	{Name: "update.channel", Group: "Updates", Kind: "enum", Help: "Release channel for signed updates: stable, beta, or off."},
-	{Name: "update.source", Group: "Updates", Kind: "enum", Help: "Where to look for releases: github, or none (bundle directories only)."},
+	{Name: "update.source", Group: "Updates", Kind: "enum", Help: "Where to look for releases: github, none (bundle directories only), or fleet (a child reads the master's relayed, signed pointer and releases)."},
 	{Name: "update.github_token", Group: "Updates", Kind: "string", Secret: true, Help: "Read-only GitHub token, needed while the release repo is private."},
 	{Name: "update.check_interval", Group: "Updates", Kind: "duration", Help: "How often to check for a newer signed release (>= 1h). Default 24h."},
+	{Name: "update.fleet_rollout", Group: "Updates", Kind: "enum", Help: "Whether a fleet child takes rollout offers from its master: accept or refuse."},
 }
 
 // effectiveFastInterval returns c.FastInterval, or the default (5) for a

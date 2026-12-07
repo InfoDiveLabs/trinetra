@@ -195,6 +195,35 @@ Before the first pointer ever verifies -- a fresh install still pointed at
 cause instead of warning, and `trinetra update status` shows it as the
 check error, so an unconfigured host is diagnosable without paging anyone.
 
+### Updating in a fleet
+
+On a fleet master, `update apply` still updates only the host you run it on. To
+update the whole fleet in stages, with a canary, soak time, a maintenance window
+and an automatic stop on failure, use `trinetra fleet rollout` on the master
+instead:
+
+```bash
+trinetra fleet rollout check     # fetch and cache the newest release
+trinetra fleet rollout start     # master, then canary, then batches
+trinetra fleet rollout status
+```
+
+Each child still verifies the release itself and updates through the same
+guarded `update apply` path, so everything above (the pinned guard, the
+watchdog, the health window, automatic rollback and `update/audit.jsonl`) holds
+per node. A child's install is recorded with the actor `fleet:<rollout id>`.
+Rollouts default to `manual`, so nothing updates until you start one; `auto`
+mode, the maintenance window, pins and holds are described in [Fleet mode:
+Rolling out updates](13-fleet.md#rolling-out-updates). A child whose update
+rolled back pauses the rollout and raises one incident; roll a committed node
+back with `trinetra update rollback` on that node.
+
+A master with rollouts on also words its "update available" message as "start a
+fleet rollout: trinetra fleet rollout start" instead of suggesting `update
+apply`. A child can use `update.source=fleet` to learn about releases from the
+master rather than GitHub, and `update.fleet_rollout=refuse` to opt out of
+offers.
+
 ### Coming from an unsigned/manual binary
 
 If you would rather not rely on `update.source=github` -- an air-gapped host,
