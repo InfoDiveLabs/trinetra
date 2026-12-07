@@ -81,6 +81,9 @@ func DefaultSettings() Settings {
 
 var tagRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,31}$`)
 
+// ValidTag reports whether s is an acceptable tag name.
+func ValidTag(s string) bool { return tagRe.MatchString(s) }
+
 // ParseBatchSize parses "N" (a node count) or "P%" (a percentage of the remaining nodes).
 func ParseBatchSize(s string) (n int, percent bool, err error) {
 	num, pct := strings.CutSuffix(s, "%")

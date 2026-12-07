@@ -30,6 +30,9 @@ const (
 // PauseFailure is the pause reason the machine sets itself when a failure exceeds its budget.
 const PauseFailure = "failure"
 
+// PauseOperator is the pause reason used when an operator pauses without giving one.
+const PauseOperator = "operator"
+
 const (
 	reofferInterval = 30 * time.Second
 	busyBackoff     = 60 * time.Second
