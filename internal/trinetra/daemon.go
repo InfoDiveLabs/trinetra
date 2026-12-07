@@ -662,16 +662,14 @@ func cmdDaemon(args []string) int {
 	}
 	// SIGTERM/SIGINT: write the clean-stop marker (so the NEXT boot's downtime reconstruction
 	// knows this stop was intentional, not a crash/power loss).
-	var fleetStop atomic.Pointer[func()]
+	var fleetStop, webStop atomic.Pointer[func()]
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		<-term
 		_ = writeCleanStop(st.CleanStopPath(), clock.Now())
 		daemonCancel()
-		if stop := fleetStop.Load(); stop != nil {
-			(*stop)()
-		}
+		runStops(&fleetStop, &webStop)
 		os.Exit(0)
 	}()
 	getCfg := func() *config.Config { mu.RLock(); defer mu.RUnlock(); return cfg }
@@ -809,6 +807,7 @@ func cmdDaemon(args []string) int {
 		// dials the control socket above).
 		if shouldStartWeb(cfgAtStart, true) {
 			stopWeb := startWeb(socketPath, token)
+			webStop.Store(&stopWeb)
 			defer stopWeb()
 		}
 	}

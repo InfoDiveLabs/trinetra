@@ -4,6 +4,9 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
@@ -37,6 +40,7 @@ var startWebProc = func(path string, env []string) (supervisedProc, error) {
 	cmd.Env = env
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	setParentDeathSignal(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -73,12 +77,14 @@ func shouldStartWeb(cfg *config.Config, socketUp bool) bool {
 
 // startWeb launches the web supervisor goroutine and returns a stop func that signals the
 // loop to exit, kills any running child, and blocks until the loop has actually exited.
+// stop is safe to call more than once.
 func startWeb(socketPath, token string) (stop func()) {
 	stopCh := make(chan struct{})
 	done := make(chan struct{})
 	go superviseWeb(socketPath, token, stopCh, done)
+	var once sync.Once
 	return func() {
-		close(stopCh)
+		once.Do(func() { close(stopCh) })
 		<-done
 	}
 }
@@ -87,6 +93,9 @@ func startWeb(socketPath, token string) (stop func()) {
 // whenever it exits on its own, until stopCh closes.
 func superviseWeb(socketPath, token string, stopCh <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
+	// Pdeathsig fires when the spawning thread exits; pinning this goroutine to its thread
+	// keeps the runtime from retiring that thread while the child runs.
+	runtime.LockOSThread()
 	env := append(os.Environ(),
 		"TRINETRA_CONTROL_SOCKET="+socketPath,
 		"TRINETRA_CONTROL_TOKEN="+token,
@@ -163,5 +172,14 @@ func sleepOrStop(d time.Duration, stopCh <-chan struct{}) bool {
 		return true
 	case <-stopCh:
 		return false
+	}
+}
+
+// runStops calls each stop func that has been stored, in order.
+func runStops(stops ...*atomic.Pointer[func()]) {
+	for _, s := range stops {
+		if stop := s.Load(); stop != nil {
+			(*stop)()
+		}
 	}
 }
