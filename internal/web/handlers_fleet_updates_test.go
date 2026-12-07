@@ -362,3 +362,18 @@ func TestFleetUpdateRowNoteDoesNotRepeatTheSkipReason(t *testing.T) {
 		t.Errorf("note = %q, want %q", rows[1].Note, want)
 	}
 }
+
+func TestFleetUpdatesPageExplainsTheCatchupPhase(t *testing.T) {
+	v := updatesView()
+	v.Active.Phase, v.Active.Paused = "catchup", false
+	d, _ := rolloutDeps(t, v)
+	body := fleetGetAsViewer(t, d, "/fleet/updates").Body.String()
+	if !strings.Contains(body, "rollout complete") {
+		t.Errorf("a catchup rollout is not shown as complete:\n%s", body)
+	}
+	v.Active.Phase = "canary"
+	d, _ = rolloutDeps(t, v)
+	if body := fleetGetAsViewer(t, d, "/fleet/updates").Body.String(); strings.Contains(body, "rollout complete") {
+		t.Error("a canary rollout is shown as complete")
+	}
+}
