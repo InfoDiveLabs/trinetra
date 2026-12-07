@@ -26,12 +26,15 @@ type e2eMaster struct {
 	addr string
 	// releases, when set, backs the master's release endpoints.
 	releases fleet.ReleaseStore
+	// hub and onContact, when set, wire the master's stream hub and contact callback.
+	hub       *fleet.Hub
+	onContact func(id string, now time.Time, u *fleet.LiveUpdate)
 }
 
 func (m *e2eMaster) start(t *testing.T, addr string) {
 	t.Helper()
 	m.sink = newReplicaSink(filepath.Join(m.mdir, "nodes"), StoreOptions{}, nil) // fresh sink = master restart
-	fm := fleet.NewMaster(fleet.MasterConfig{CA: m.ca, Leaf: m.leaf, Registry: m.reg, Tokens: m.toks, Sink: m.sink, Releases: m.releases})
+	fm := fleet.NewMaster(fleet.MasterConfig{CA: m.ca, Leaf: m.leaf, Registry: m.reg, Tokens: m.toks, Sink: m.sink, Releases: m.releases, Hub: m.hub, OnContact: m.onContact})
 	srv := httptest.NewUnstartedServer(fm.Handler())
 	if addr != "" {
 		var ln net.Listener
@@ -88,19 +91,43 @@ type e2eChild struct {
 	sh    *fleet.Shipper
 }
 
+// e2eChildOpts customises a child: join name and tags, its live report, its stream frame
+// handler and the live-report period.
+type e2eChildOpts struct {
+	Name      string
+	Tags      []string
+	Live      func() (fleet.LiveUpdate, error)
+	OnFrame   func(fleet.Frame)
+	LiveEvery time.Duration
+}
+
 func newE2EChild(t *testing.T, m *e2eMaster, ob *fleet.Outbox) *e2eChild {
 	t.Helper()
+	return newE2EChildOpts(t, m, ob, e2eChildOpts{})
+}
+
+func newE2EChildOpts(t *testing.T, m *e2eMaster, ob *fleet.Outbox, o e2eChildOpts) *e2eChild {
+	t.Helper()
+	if o.Name == "" {
+		o.Name = "child"
+	}
+	if o.Live == nil {
+		o.Live = func() (fleet.LiveUpdate, error) { return fleet.LiveUpdate{Version: "v-e2e"}, nil }
+	}
+	if o.LiveEvery == 0 {
+		o.LiveEvery = time.Hour
+	}
 	cdir := t.TempDir()
 	store, err := newTSFileStore(cdir, StoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, _, err := m.toks.Create(time.Hour, 1, nil, "e2e", time.Now())
+	plain, _, err := m.toks.Create(time.Hour, 1, o.Tags, "e2e", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	code := fleet.EncodeJoin(fleet.JoinInfo{URL: m.srv.URL, Token: plain, Pin: fleet.SPKIPin(m.ca.Cert)})
-	res, err := fleet.Join(context.Background(), code, "child", "v-e2e", nil, filepath.Join(cdir, "fleet-child"))
+	res, err := fleet.Join(context.Background(), code, o.Name, "v-e2e", nil, filepath.Join(cdir, "fleet-child"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,8 +139,8 @@ func newE2EChild(t *testing.T, m *e2eMaster, ob *fleet.Outbox) *e2eChild {
 	c.sh = fleet.NewShipper(fleet.ShipperConfig{
 		MasterURL: "https://" + m.addr, Pin: fleet.SPKIPin(m.ca.Cert), Identity: ident, Outbox: ob,
 		Gaps:      &localGapFiller{store: store, rawRetention: 48 * time.Hour, now: time.Now},
-		Live:      func() (fleet.LiveUpdate, error) { return fleet.LiveUpdate{Version: "v-e2e"}, nil },
-		LiveEvery: time.Hour, Logf: t.Logf,
+		Live:      o.Live,
+		LiveEvery: o.LiveEvery, Logf: t.Logf, OnFrame: o.OnFrame,
 	})
 	return c
 }
