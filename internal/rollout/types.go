@@ -92,6 +92,10 @@ type NodeRecord struct {
 	Attempts   int        `json:"attempts,omitempty"`
 	LastClass  ErrorClass `json:"last_class,omitempty"`
 	RetryAt    int64      `json:"retry_at,omitempty"`
+	// BaseAt is the child's last result time when the offer went out; only a newer result counts.
+	BaseAt int64 `json:"base_at,omitempty"`
+	// HandledOfferAt is the child's offer report already acted on.
+	HandledOfferAt int64 `json:"handled_offer_at,omitempty"`
 }
 
 // SelfRecord is the master's own stage of a rollout.
@@ -102,6 +106,7 @@ type SelfRecord struct {
 	StartedAt int64      `json:"started_at,omitempty"`
 	SoakSince int64      `json:"soak_since,omitempty"`
 	DoneAt    int64      `json:"done_at,omitempty"`
+	BaseAt    int64      `json:"base_at,omitempty"`
 }
 
 // SelfStage is the planner's decision about the master's own stage.
