@@ -46,6 +46,7 @@ const (
 	SkipCurrent     SkipReason = "current"
 	SkipBad         SkipReason = "bad"
 	SkipRevoked     SkipReason = "revoked"
+	SkipExcluded    SkipReason = "excluded"
 )
 
 // ErrorClass classifies a failed offer on the child.
