@@ -16,9 +16,9 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 )
 
-// fallbackPrefix is prepended, verbatim, to a fallback-delivered alert's title, so a human
-// can tell "the master delivered this" apart from "the master never got the chance to."
-const fallbackPrefix = "via local fallback: master unreachable — "
+// fallbackPrefix is prepended, verbatim, to a fallback-delivered alert's title. A receipt
+// means the master delivered, so the child can only say delivery went unconfirmed.
+const fallbackPrefix = "via local fallback: master did not confirm delivery — "
 
 // revokedFallbackPrefix is used instead of fallbackPrefix when draining handoff.pending
 // because the node was revoked (handleLinkRevocation).
