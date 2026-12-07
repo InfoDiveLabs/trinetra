@@ -65,6 +65,10 @@ func (f *fakeAPI) TestChannel(name string) error                         { f.tes
 func (f *fakeAPI) ValidateChannel(cc config.ChannelConfig) error {
 	return nil
 }
+func (f *fakeAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	return nil, errors.New("not supported")
+}
+
 func (f *fakeAPI) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 	return nil, errors.New("not supported in fakeAPI")
 }

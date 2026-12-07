@@ -933,7 +933,7 @@ set of `Fleet.*` methods (status, nodes, rename, tags, revoke, remove,
 tokens).
 
 Some things still need the live child and are refused for a remote node in
-this release: container logs, config changes, alert acks, channel tests,
+this release: live container-log follow (the log snapshot works), config changes, alert acks, channel tests,
 `doctor`, and the live event stream. Thresholds shown for a remote node come
 from the master's config, not the child's.
 

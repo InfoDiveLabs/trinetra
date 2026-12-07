@@ -68,6 +68,9 @@ func (fleetCLIFakeAPI) UnackAlert(string) error                    { return nil 
 func (fleetCLIFakeAPI) TestChannel(string) error                   { return nil }
 func (fleetCLIFakeAPI) ValidateChannel(config.ChannelConfig) error { return nil }
 func (fleetCLIFakeAPI) ContainerLogs(string, int) (string, error)  { return "", nil }
+func (fleetCLIFakeAPI) FollowContainerLogs(context.Context, string, int) (<-chan core.LogLine, error) {
+	return nil, nil
+}
 func (fleetCLIFakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
 	return nil, nil
 }

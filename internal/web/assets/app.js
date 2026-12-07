@@ -279,52 +279,154 @@
     var pauseNote=mkEl('div','note'); pauseNote.style.padding='4px 0';
     if(kind==='container'&&d.paused==='true') pauseNote.textContent='Monitoring paused: no alerts for this container.';
     body.appendChild(pauseNote);
-    // Log output area, filled on demand when "View logs" is clicked. Built with
-    // textContent so container output (untrusted) is never parsed as HTML.
-    var logBox=null;
-    if(logBtn){
-      logBox=mkEl('pre','logbox'); logBox.style.display='none';
-      body.appendChild(logBox);
-      logBtn.addEventListener('click',function(){
-        logBtn.disabled=true; var orig=logBtn.textContent; logBtn.textContent='Loading...';
-        // Spinner (task C6): a remote node's "View logs" goes over an RPC
-        // round trip that can take up to 10s (fleet_rpc.go's fixed
-        // timeout) before resolving either way, so the drawer shows a
-        // spinner + "Loading logs…" the whole time rather than a blank box
-        // -- built with createElement/textContent, no innerHTML, matching
-        // this handler's existing untrusted-data discipline.
-        logBox.style.display='block'; logBox.innerHTML='';
-        var spin=mkEl('span','logbox-spinner');
-        spin.appendChild(mkEl('span','spinner'));
-        spin.appendChild(document.createTextNode('Loading logs…'));
-        logBox.appendChild(spin);
-        fetch(nodeURL('/api/container/logs?tail=200&name='+encodeURIComponent(d.name||'')),{credentials:'same-origin'})
-          .then(function(r){
-            // A remote node's stream/RPC-level failure (containerLogsHandler,
-            // task C6: 503 node-not-connected, 504 RPC-timed-out-at-10s, 429
-            // node-busy) carries the exact reason as JSON {"error": "..."} --
-            // show that reason text directly rather than a generic "HTTP
-            // 503"/"HTTP 504"/"HTTP 429".
-            if(r.status===503||r.status===504||r.status===429){
-              return r.json().catch(function(){ return {}; }).then(function(j){
-                var e=new Error((j&&j.error)||('HTTP '+r.status));
-                e.isReason=true; throw e;
-              });
-            }
-            if(!r.ok) throw new Error('HTTP '+r.status);
-            return r.text();
-          })
-          .then(function(t){ logBox.textContent=t||'(no output)'; logBox.scrollTop=logBox.scrollHeight; })
-          .catch(function(err){ logBox.textContent=err.isReason?err.message:('Could not load logs: '+err.message); })
-          .finally(function(){ logBtn.disabled=false; logBtn.textContent=orig; });
-      });
-    }
+    if(logBtn) mountLogViewer(body,logBtn,d.name||'');
 
     drawer.innerHTML='';
     drawer.appendChild(head); drawer.appendChild(body);
     document.getElementById('swClose').addEventListener('click',closeDrawer);
     drawer.classList.add('on'); dScrim.classList.add('on');
   });
+
+  // ---- container log viewer (drawer) ----
+  // Container output is untrusted: every line goes in via textContent only.
+  function mountLogViewer(body,logBtn,name){
+    var MAXLINES=5000, TS_RE=/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/;
+    var remote=!!((document.body&&document.body.dataset.nodePrefix)||'');
+    var wrap=mkEl('div','logview'); wrap.style.display='none';
+    var bar=mkEl('div','logbar');
+    function tgl(label,title){var b=mkEl('button','btn ghost logtgl',label); b.type='button'; b.title=title; b.setAttribute('aria-pressed','false'); bar.appendChild(b); return b;}
+    function setOn(b,on){b.classList.toggle('on',on); b.setAttribute('aria-pressed',on?'true':'false');}
+    var bFollow=tgl('Follow','Stream new lines live'), bPause=tgl('Pause','Freeze the view; lines keep arriving'),
+        bTs=tgl('Timestamps','Show docker timestamps'), bWrap=tgl('Wrap','Wrap long lines'),
+        bCopy=tgl('Copy','Copy the visible log'), bDl=tgl('Download','Save the visible log as a file');
+    var status=mkEl('span','logstatus'); bar.appendChild(status);
+    var box=mkEl('pre','logbox'); box.setAttribute('role','log'); box.setAttribute('aria-live','off');
+    var note=mkEl('div','note logremote'); note.style.display='none';
+    wrap.appendChild(bar); wrap.appendChild(box); wrap.appendChild(note);
+    body.appendChild(wrap);
+
+    var items=[], showTs=false, wrapOn=true, following=false, paused=false, ctl=null, raf=0, state='', shownAtPause=0;
+    setOn(bWrap,true); box.classList.add('wrap');
+
+    function visibleText(){
+      var out=[],i,it,n=paused?shownAtPause:items.length;
+      for(i=0;i<n;i++){it=items[i]; out.push(it.m?it.m:(showTs?it.t:it.t.replace(TS_RE,'')));}
+      return out.join('\n');
+    }
+    function setStatus(s){status.textContent=s;}
+    function refreshStatus(){
+      if(state==='error') return;
+      var s=following?(paused?'paused':'live'):(state==='ended'?'stream ended':'stopped');
+      if(paused&&items.length>shownAtPause) s+=' ('+(items.length-shownAtPause)+' new)';
+      setStatus(s+' · '+(paused?shownAtPause:items.length)+' lines');
+    }
+    function render(){
+      raf=0;
+      var stick=box.scrollHeight-box.scrollTop-box.clientHeight<24;
+      box.textContent=items.length?visibleText():(following?'(waiting for output...)':'(no output)');
+      if(stick&&following&&!paused) box.scrollTop=box.scrollHeight;
+      refreshStatus();
+    }
+    function schedule(){ if(!raf) raf=requestAnimationFrame(render); }
+    function push(it){
+      items.push(it);
+      if(items.length>MAXLINES){var cut=items.length-MAXLINES; items.splice(0,cut); shownAtPause=Math.max(0,shownAtPause-cut);}
+      if(!paused) schedule(); else refreshStatus();
+    }
+    function stop(){ if(ctl){ctl.abort(); ctl=null;} following=false; setOn(bFollow,false); }
+    function fail(msg){ state='error'; setStatus(msg); stop(); setOn(bPause,false); paused=false; }
+
+    function start(){
+      stop(); items=[]; paused=false; shownAtPause=0; setOn(bPause,false); bPause.textContent='Pause'; state='live';
+      following=true; setOn(bFollow,true); box.textContent='';
+      var spin=mkEl('span','logbox-spinner'); spin.appendChild(mkEl('span','spinner')); spin.appendChild(document.createTextNode('Connecting...'));
+      box.appendChild(spin); setStatus('connecting');
+      var c=new AbortController(); ctl=c;
+      fetch(nodeURL('/api/container/logs/stream?tail=200&name='+encodeURIComponent(name||'')),{credentials:'same-origin',signal:c.signal})
+        .then(function(r){
+          if(!r.ok){
+            return r.text().then(function(t){
+              var msg=t; try{msg=JSON.parse(t).error||t;}catch(e){}
+              throw new Error(msg||('HTTP '+r.status));
+            });
+          }
+          render();
+          var rd=r.body.getReader(), dec=new TextDecoder(), pend='';
+          function pump(){
+            return rd.read().then(function(x){
+              if(x.done){ if(ctl===c){ state='ended'; following=false; setOn(bFollow,false); ctl=null; render(); } return; }
+              pend+=dec.decode(x.value,{stream:true});
+              var nl;
+              while((nl=pend.indexOf('\n'))>=0){
+                var ln=pend.slice(0,nl); pend=pend.slice(nl+1);
+                if(!ln) continue;
+                try{
+                  var o=JSON.parse(ln);
+                  if(o.d) push({m:'-- '+o.d+' lines dropped (viewer too slow) --'});
+                  push({t:o.t});
+                }catch(e){}
+              }
+              return pump();
+            });
+          }
+          return pump();
+        })
+        .catch(function(err){
+          if(c.signal.aborted) return;
+          box.textContent='';
+          fail('Could not follow logs: '+err.message);
+        });
+    }
+
+    function loadSnapshot(){
+      stop(); items=[]; state='';
+      box.textContent=''; var spin=mkEl('span','logbox-spinner'); spin.appendChild(mkEl('span','spinner')); spin.appendChild(document.createTextNode('Loading logs…')); box.appendChild(spin);
+      fetch(nodeURL('/api/container/logs?tail=200&name='+encodeURIComponent(name||'')),{credentials:'same-origin'})
+        .then(function(r){
+          if(r.status===503||r.status===504||r.status===429){
+            return r.json().catch(function(){return {};}).then(function(j){var e=new Error((j&&j.error)||('HTTP '+r.status)); e.isReason=true; throw e;});
+          }
+          if(!r.ok) throw new Error('HTTP '+r.status);
+          return r.text();
+        })
+        .then(function(t){
+          if(t) t.replace(/\n$/,'').split('\n').forEach(function(l){items.push({t:l});});
+          box.textContent=items.length?visibleText():'(no output)'; box.scrollTop=box.scrollHeight; setStatus('snapshot · '+items.length+' lines');
+        })
+        .catch(function(err){ box.textContent=err.isReason?err.message:('Could not load logs: '+err.message); });
+    }
+
+    function flash(b,txt){var o=b.dataset.label||b.textContent; b.dataset.label=o; b.textContent=txt; setTimeout(function(){b.textContent=o;},1200);}
+    bFollow.addEventListener('click',function(){ if(following){stop(); state='stopped'; render();} else start(); });
+    bPause.addEventListener('click',function(){
+      if(!following&&!paused) return;
+      paused=!paused; setOn(bPause,paused); bPause.textContent=paused?'Resume':'Pause';
+      if(paused) shownAtPause=items.length;
+      render();
+    });
+    bTs.addEventListener('click',function(){ showTs=!showTs; setOn(bTs,showTs); render(); });
+    bWrap.addEventListener('click',function(){ wrapOn=!wrapOn; setOn(bWrap,wrapOn); box.classList.toggle('wrap',wrapOn); });
+    bCopy.addEventListener('click',function(){
+      var t=visibleText();
+      function legacy(){var ta=mkEl('textarea'); ta.value=t; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); var ok=false; try{ok=document.execCommand('copy');}catch(e){} ta.remove(); flash(bCopy,ok?'Copied':'Copy failed');}
+      if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function(){flash(bCopy,'Copied');},legacy); else legacy();
+    });
+    bDl.addEventListener('click',function(){
+      var a=document.createElement('a'), u=URL.createObjectURL(new Blob([visibleText()+'\n'],{type:'text/plain'}));
+      a.href=u; a.download=(name||'container').replace(/[^\w.-]/g,'_')+'-logs.txt'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(u);},1000);
+    });
+
+    new MutationObserver(function(){ if(ctl&&(!wrap.isConnected||!drawer.classList.contains('on'))) stop(); }).observe(drawer,{attributes:true,childList:true});
+
+    logBtn.addEventListener('click',function(){
+      wrap.style.display='block';
+      if(remote){
+        [bFollow,bPause].forEach(function(b){b.disabled=true; b.title='Live follow is only available for this node’s own containers';});
+        note.textContent='Live follow is available only for containers on this node; remote nodes show a snapshot of the last 200 lines.';
+        note.style.display='block'; loadSnapshot();
+      } else start();
+    });
+  }
 
   // ---- modals ----
   document.addEventListener('click',function(e){

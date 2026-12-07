@@ -532,6 +532,11 @@ func (a *inprocAPI) ContainerLogs(name string, lines int) (string, error) {
 	return collectContainerLogs(osExec{}, osFS{}, name, lines)
 }
 
+// FollowContainerLogs implements core.API: a bounded, cancellable `docker logs --follow`.
+func (a *inprocAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	return defaultLogFollower.follow(ctx, osExec{}, osFS{}, name, tail)
+}
+
 // buildHostInfoView adapts the trinetra HostInfo into the core DTO, deriving UptimeSec from
 // BootTime and nowUnix (a cached BootTime therefore yields a correct uptime on every read).
 func buildHostInfoView(h HostInfo, nowUnix int64) core.HostInfoView {
@@ -568,29 +573,34 @@ func buildHostInfoView(h HostInfo, nowUnix int64) core.HostInfoView {
 	}
 }
 
-// collectContainerLogs validates name and returns a `docker logs --tail lines` snapshot for
-// it.
-func collectContainerLogs(x Exec, fs FileSource, name string, lines int) (string, error) {
+// resolveContainer validates name and returns the docker access method, refusing containers
+// the daemon cannot see.
+func resolveContainer(x Exec, fs FileSource, name string) (dockerAccess, error) {
 	if !validContainerName(name) {
-		return "", fmt.Errorf("invalid container name %q", name)
+		return dockerAccess{}, fmt.Errorf("invalid container name %q", name)
 	}
 	da := probeDocker(x, fs)
 	if !da.available {
-		return "", errors.New("docker is not available on this host")
+		return dockerAccess{}, errors.New("docker is not available on this host")
 	}
 	list, err := da.list(x)
 	if err != nil {
-		return "", err
+		return dockerAccess{}, err
 	}
-	known := false
 	for _, c := range list {
 		if c.Name == name {
-			known = true
-			break
+			return da, nil
 		}
 	}
-	if !known {
-		return "", fmt.Errorf("no such container %q", name)
+	return dockerAccess{}, fmt.Errorf("no such container %q", name)
+}
+
+// collectContainerLogs validates name and returns a `docker logs --tail lines` snapshot for
+// it.
+func collectContainerLogs(x Exec, fs FileSource, name string, lines int) (string, error) {
+	da, err := resolveContainer(x, fs, name)
+	if err != nil {
+		return "", err
 	}
 	return da.logs(x, name, lines)
 }

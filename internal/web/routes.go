@@ -40,6 +40,8 @@ func newHandler(d Deps) http.Handler {
 	// /api/container/logs (#115): a docker-logs snapshot for the dashboard
 	// drawer's "View logs" action. Admin-gated -- logs can carry secrets.
 	mux.HandleFunc("GET /api/container/logs", requireRole(RoleAdmin, d, containerLogsHandler(d)))
+	// /api/container/logs/stream: the live-follow counterpart (admin-only, never public).
+	mux.HandleFunc("GET /api/container/logs/stream", requireRole(RoleAdmin, d, containerLogsStreamHandler(d)))
 	mux.HandleFunc("POST /api/container/monitoring", fleetAdminMutation(d, containerMonitoringHandler(d)))
 	// /fleet + /fleet/table + /api/fleet/nodes: the fleet overview -- health strip,
 	// filterable/sortable node table, and its htmx poll fragment/JSON API.

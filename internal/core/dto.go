@@ -305,6 +305,13 @@ type Event struct {
 	Time     int64  `json:"time"`
 }
 
+// LogLine is one line of a FollowContainerLogs stream. Dropped, when non-zero, is the number
+// of lines discarded immediately before this one because the consumer fell behind.
+type LogLine struct {
+	Text    string `json:"text"`
+	Dropped int    `json:"dropped,omitempty"`
+}
+
 // HostInfoView is the static host hardware/OS inventory (#100): RAM, CPU model and
 // core/thread split, kernel and OS, per-disk hardware.
 type HostInfoView struct {

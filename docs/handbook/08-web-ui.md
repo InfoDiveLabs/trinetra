@@ -199,6 +199,17 @@ Signed in, the UI is a handful of routes.
   stays until the container is removed or monitoring is resumed. On a fleet
   node's pages (`/n/<id>/...`) the pause button is disabled, because a node's
   monitoring settings are changed on the node itself.
+
+  Admins can open a container's drawer and press **View logs**. The log view
+  follows the container live (like `docker logs --follow`, starting from the
+  last 200 lines) with toggles for **Follow**, **Pause**/**Resume**,
+  **Timestamps** and **Wrap**, plus **Copy** and **Download** of what is shown
+  (the in-browser buffer keeps the last 5000 lines). Closing the drawer or the
+  tab stops the stream and kills the `docker logs` process. At most four
+  streams run at once per host, an idle stream ends after 15 minutes without
+  output, and a viewer that cannot keep up skips lines (the view marks the
+  gap). For a remote fleet node the view shows a snapshot of the last 200
+  lines instead of a live stream.
 - **History graphs.** Time-series charts of the metrics the daemon keeps,
   rendered client-side with uPlot. Same series the CLI and Telegram read; the
   page is just another view onto them.
