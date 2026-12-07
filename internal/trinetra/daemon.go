@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -599,6 +600,7 @@ func cmdDaemon(args []string) int {
 	fs := osFS{}
 	clock := realClock{}
 	st := NewStore(stateDir, clock)
+	mute := loadMute(filepath.Join(stateDir, "mute.json"))
 
 	// daemonCtx bounds the lifetime of the daemon's background goroutines (the notifier worker
 	// and the watchdog); the SIGTERM/SIGINT handler below cancels it.
@@ -661,16 +663,14 @@ func cmdDaemon(args []string) int {
 	}
 	// SIGTERM/SIGINT: write the clean-stop marker (so the NEXT boot's downtime reconstruction
 	// knows this stop was intentional, not a crash/power loss).
-	var fleetStop atomic.Pointer[func()]
+	var fleetStop, webStop atomic.Pointer[func()]
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		<-term
 		_ = writeCleanStop(st.CleanStopPath(), clock.Now())
 		daemonCancel()
-		if stop := fleetStop.Load(); stop != nil {
-			(*stop)()
-		}
+		runStops(&fleetStop, &webStop)
 		os.Exit(0)
 	}()
 	getCfg := func() *config.Config { mu.RLock(); defer mu.RUnlock(); return cfg }
@@ -759,20 +759,20 @@ func cmdDaemon(args []string) int {
 		stateDir: stateDir, getCfg: getCfg, self: controlAPI, latestSnapshot: latestSnapshot, updates: updates,
 		store: store, alog: alog, alertStatePath: st.AlertStatePath(),
 		alert: func(a Alert) {
-			enqueueAndLog(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()))
+			enqueueAndLog(alog, bus, q, a, quietNow(getCfg().QuietHours, mute, time.Now()))
 		},
 		deliverSync: func(a Alert) bool {
-			return dispatchSync(q, a, inQuietHours(getCfg().QuietHours, time.Now()))
+			return dispatchSync(q, a, quietNow(getCfg().QuietHours, mute, time.Now()))
 		},
 		deliverSyncTo: func(a Alert, channels []string) bool {
-			return dispatchOnlyTo(q, a, inQuietHours(getCfg().QuietHours, time.Now()), channels)
+			return dispatchOnlyTo(q, a, quietNow(getCfg().QuietHours, mute, time.Now()), channels)
 		},
 		history: func(ev AlertEvent) { logFleetAlert(alog, bus, ev) },
 		dispatchOnly: func(a Alert, channels []string) bool {
-			return dispatchOnlyTo(q, a, inQuietHours(getCfg().QuietHours, time.Now()), channels)
+			return dispatchOnlyTo(q, a, quietNow(getCfg().QuietHours, mute, time.Now()), channels)
 		},
 		alertFallback: func(a Alert, silences *pushedSilences, prefix string) {
-			deliverFallback(silences, alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()), time.Now().Unix(), prefix)
+			deliverFallback(silences, alog, bus, q, a, quietNow(getCfg().QuietHours, mute, time.Now()), time.Now().Unix(), prefix)
 		},
 		logf: func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) },
 	})
@@ -794,7 +794,7 @@ func cmdDaemon(args []string) int {
 		func(text string, channels []string) {
 			go func() {
 				if !dispatchOnlyTo(q, Alert{Key: "status-page", Title: text, Severity: SevWarning, Kind: "fire", Source: "status-page", Time: time.Now().Unix()},
-					inQuietHours(getCfg().QuietHours, time.Now()), channels) {
+					quietNow(getCfg().QuietHours, mute, time.Now()), channels) {
 					fmt.Fprintf(stderr, "status page: echo to %s not delivered (filtered by routes/quiet hours, or every channel failed)\n", strings.Join(channels, ","))
 				}
 			}()
@@ -809,6 +809,7 @@ func cmdDaemon(args []string) int {
 		// dials the control socket above).
 		if shouldStartWeb(cfgAtStart, true) {
 			stopWeb := startWeb(socketPath, token)
+			webStop.Store(&stopWeb)
 			defer stopWeb()
 		}
 	}
@@ -938,7 +939,7 @@ func cmdDaemon(args []string) int {
 	})
 
 	// telegram long-poller (owns its own prevCPU internally)
-	go pollLoop(getCfg, setChatID, store, x, fs, da, enroll, fleetRT.provider.Fleet())
+	go pollLoop(getCfg, setChatID, store, x, fs, da, enroll, fleetRT.provider.Fleet(), mute, st.AlertStatePath())
 
 	// sampler loop: ticks at fast_interval and does NO blocking subprocess or network I/O --
 	// that all lives on the slow-collector / healthchecks / notifier goroutines now.
@@ -1045,7 +1046,7 @@ func cmdDaemon(args []string) int {
 
 		// anomalies: each channel's own Route (severity/kind filters, CriticalOverridesQuiet) now
 		// decides delivery.
-		quiet := inQuietHours(c.QuietHours, now)
+		quiet := quietNow(c.QuietHours, mute, now)
 		events := alerts.Evaluate(buildFastChecks(merged, c), baseline, c.BaselineSigma, c.BaselineMinPct, c.BaselineAlerts, now.Unix())
 		for _, e := range events {
 			enqueueAndLog(alog, bus, q, eventToAlert(e, now.Unix()), quiet)
@@ -1061,11 +1062,11 @@ func cmdDaemon(args []string) int {
 		// scheduled digests bypass quiet hours, like the boot report.
 		if matchDaily(c.Schedule.Daily, now, lastDaily) {
 			lastDaily = now
-			enqueueAndLog(alog, bus, q, Alert{Title: digestNow(store, now, 1, "📊 daily digest", configuredRawRetention(c)), Severity: SevInfo, Kind: "fire", Source: "digest", Time: now.Unix()}, false)
+			enqueueAndLog(alog, bus, q, Alert{Title: digestNow(store, now, 1, "📊 daily digest", configuredRawRetention(c)), Severity: SevInfo, Kind: "fire", Source: "digest", Time: now.Unix(), HTML: true}, false)
 		}
 		if matchWeekly(c.Schedule.Weekly, now, lastWeekly) {
 			lastWeekly = now
-			enqueueAndLog(alog, bus, q, Alert{Title: digestNow(store, now, 7, "📆 weekly rollup", configuredRawRetention(c)), Severity: SevInfo, Kind: "fire", Source: "digest", Time: now.Unix()}, false)
+			enqueueAndLog(alog, bus, q, Alert{Title: digestNow(store, now, 7, "📆 weekly rollup", configuredRawRetention(c)), Severity: SevInfo, Kind: "fire", Source: "digest", Time: now.Unix(), HTML: true}, false)
 		}
 		// alerts.json only changes on a fire/recover transition; baseline.json's stats change
 		// every fast tick in memory but only need to hit disk at the slow cadence.
@@ -1150,11 +1151,24 @@ func digestNow(store SampleStore, now time.Time, days int, title string, rawRete
 	return buildDigest(title, window, peakCPU, peakMem, len(countPts), downs)
 }
 
-func pollLoop(getCfg func() *config.Config, setChatID func(string), store SampleStore, x Exec, fs FileSource, da dockerAccess, enroll *enrollState, fleetAPI core.FleetAPI) {
+// overlayLive replaces the fields a one-shot collection cannot measure (CPU needs a previous
+// sample; process and network rates are computed by the sampler) with the sampler's latest.
+func overlayLive(snap, live Snapshot) Snapshot {
+	if live.TS == 0 {
+		return snap
+	}
+	snap.CPU = live.CPU
+	snap.Processes = live.Processes
+	snap.NetRates = live.NetRates
+	return snap
+}
+
+func pollLoop(getCfg func() *config.Config, setChatID func(string), store SampleStore, x Exec, fs FileSource, da dockerAccess, enroll *enrollState, fleetAPI core.FleetAPI, mute *muteState, alertStatePath string) {
 	// The poller owns its CPUStat; it is never shared with the sampler goroutine.
 	offset := 0
 	var prevCPU CPUStat
 	announced := false
+	menuSet := false
 	for {
 		c := getCfg()
 		// GetUpdates needs only a token; gate on token so we can still learn
@@ -1171,6 +1185,13 @@ func pollLoop(getCfg func() *config.Config, setChatID func(string), store Sample
 			announced = true
 		}
 		tg := telegram.New(c.Telegram.Token, c.Telegram.ChatID)
+		if !menuSet && c.Telegram.ChatID != "" {
+			if err := tg.SetMyCommands(context.Background(), tgCommandMenu()); err != nil {
+				fmt.Fprintln(stderr, "telegram setMyCommands:", err)
+			} else {
+				menuSet = true
+			}
+		}
 		ups, err := tg.GetUpdates(offset, 50)
 		if err != nil {
 			time.Sleep(3 * time.Second)
@@ -1181,8 +1202,13 @@ func pollLoop(getCfg func() *config.Config, setChatID func(string), store Sample
 			nowUnix := time.Now().Unix()
 			snap := collectSnapshot(x, fs, &prevCPU, da, cc, store, nowUnix)
 			snap.TS = nowUnix
+			snap = overlayLive(snap, latestSnapshot())
 			client := telegram.New(cc.Telegram.Token, cc.Telegram.ChatID)
-			if err := client.SendMessage(handleCommand(u.Text, store, snap, cc)); err != nil {
+			v := viewCtx{Snap: snap, Cfg: cc, Store: store, Mute: mute, Alerts: LoadAlertState(alertStatePath, fs).Active}
+			if bt, ok := hostBootTime(fs); ok {
+				v.UptimeSec = nowUnix - bt.Unix()
+			}
+			if err := client.SendMessage(handleCommand(u.Text, v)); err != nil {
 				fmt.Fprintln(stderr, "telegram send:", err)
 			}
 		}

@@ -87,6 +87,8 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
+trap 'trap "" INT TERM; STEP=; exit 130' INT
+trap 'trap "" INT TERM; STEP=; exit 143' TERM
 
 step() { STEP="$1"; echo "== $1 == (+$(( $(date +%s) - T_START ))s)"; }
 pass() { echo "PASS $STEP${1:+: $1}"; }
@@ -762,10 +764,6 @@ on master trinetra config set public.enabled true >/dev/null
 on master trinetra status-page service add api --name "API" --hold 30s --target "node:$ID_child1" >/dev/null \
   || fail "status-page service add"
 stop_daemon master
-# stopping the daemon leaves its trinetra-web child running on :8088; the
-# restarted daemon's own web plugin could not bind it.
-on master sh -c 'pkill -f "[t]rinetra-web" || true'
-wait_until 30 "old trinetra-web to exit" on master sh -c '! pgrep -f "[t]rinetra-web"'
 start_daemon master
 wait_until 30 "trinetra-web listening again" on solo curl -sf -o /dev/null http://master:8088/login
 sp_service_operational() { on master trinetra status-page service list | grep -E '^api .*operational' >/dev/null; }

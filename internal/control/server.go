@@ -98,6 +98,23 @@ func handleConn(api core.API, conn net.Conn, token string) {
 			return
 		}
 
+		if req.Method == "FollowContainerLogs" {
+			if req.Node != "" && req.Node != core.SelfNodeID {
+				_ = writeFrame(conn, response{ID: req.ID, Node: req.Node, OK: false, Error: "control: live log streams are not available for remote fleet nodes"})
+				return
+			}
+			var p struct {
+				Name string `json:"name"`
+				Tail int    `json:"tail"`
+			}
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				_ = writeFrame(conn, response{ID: req.ID, OK: false, Error: err.Error()})
+				return
+			}
+			streamFollowLogs(api, conn, r, req.ID, p.Name, p.Tail)
+			return
+		}
+
 		var result json.RawMessage
 		var callErr error
 		switch {
@@ -165,6 +182,53 @@ func streamSubscribe(api core.API, conn net.Conn, r *bufio.Reader, reqID int) {
 		}
 		if err := writeFrame(conn, response{ID: streamID, OK: true, Result: result}); err != nil {
 			return
+		}
+	}
+}
+
+// streamFollowLogs switches conn into log-follow streaming mode; the docker child is bound to
+// a context cancelled as soon as the peer closes the connection.
+func streamFollowLogs(api core.API, conn net.Conn, r *bufio.Reader, reqID int, name string, tail int) {
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for {
+			if _, err := r.ReadByte(); err != nil {
+				cancel()
+				return
+			}
+		}
+	}()
+
+	ch, err := api.FollowContainerLogs(ctx, name, tail)
+	if err != nil {
+		_ = writeFrame(conn, response{ID: reqID, OK: false, Error: err.Error()})
+		return
+	}
+	if err := writeFrame(conn, response{ID: reqID, OK: true}); err != nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case l, ok := <-ch:
+			if !ok {
+				return
+			}
+			result, err := json.Marshal(l)
+			if err != nil {
+				return
+			}
+			if err := conn.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil {
+				return
+			}
+			if err := writeFrame(conn, response{ID: streamID, OK: true, Result: result}); err != nil {
+				return
+			}
 		}
 	}
 }

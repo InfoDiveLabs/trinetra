@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,15 +18,20 @@ import (
 // fakeAPI is a minimal core.API test double: read fields back one read method
 // each, and write methods record their argument and return the configured error.
 type fakeAPI struct {
-	snapshot   core.DashboardView
-	monitoring core.MonitoringView
-	series     []core.SeriesPoint
-	events     []core.DownEventView
-	active     []core.AlertRecord
-	history    []core.AlertRecord
-	cfg        *config.Config
-	doctor     core.DoctorReport
-	hostInfo   core.HostInfoView
+	followErr       error
+	followName      string
+	followTail      int
+	followCh        chan core.LogLine
+	followCancelled chan struct{}
+	snapshot        core.DashboardView
+	monitoring      core.MonitoringView
+	series          []core.SeriesPoint
+	events          []core.DownEventView
+	active          []core.AlertRecord
+	history         []core.AlertRecord
+	cfg             *config.Config
+	doctor          core.DoctorReport
+	hostInfo        core.HostInfoView
 
 	enrollPIN      string
 	enrollEnrolled bool
@@ -139,6 +145,20 @@ func (f *fakeAPI) TestChannel(name string) error {
 func (f *fakeAPI) ValidateChannel(cc config.ChannelConfig) error {
 	f.validatedChannel = cc
 	return f.validateChannelErr
+}
+
+func (f *fakeAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	if f.followErr != nil {
+		return nil, f.followErr
+	}
+	f.followName, f.followTail = name, tail
+	ch := make(chan core.LogLine)
+	f.followCh = ch
+	go func() {
+		<-ctx.Done()
+		close(f.followCancelled)
+	}()
+	return ch, nil
 }
 
 func (f *fakeAPI) Subscribe(ctx context.Context) (<-chan core.Event, error) {
@@ -627,4 +647,55 @@ func TestApplyConfigAndConfigRoundTrip(t *testing.T) {
 
 	client.Close()
 	<-done
+}
+
+func TestStreamFollowLogsFramesAndDisconnectCancels(t *testing.T) {
+	fake := &fakeAPI{followCancelled: make(chan struct{})}
+	client, r, done := dialTestConn(t, fake)
+	params, _ := json.Marshal(map[string]any{"name": "web", "tail": 7})
+	if err := writeFrame(client, request{ID: 3, Method: "FollowContainerLogs", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	var ack response
+	if err := readFrame(r, &ack); err != nil || !ack.OK || ack.ID != 3 {
+		t.Fatalf("ack = %+v, err %v", ack, err)
+	}
+	if fake.followName != "web" || fake.followTail != 7 {
+		t.Errorf("api got %q/%d", fake.followName, fake.followTail)
+	}
+	fake.followCh <- core.LogLine{Text: "hello", Dropped: 2}
+	var frame response
+	if err := readFrame(r, &frame); err != nil {
+		t.Fatal(err)
+	}
+	var got core.LogLine
+	if frame.ID != streamID || json.Unmarshal(frame.Result, &got) != nil || got.Text != "hello" || got.Dropped != 2 {
+		t.Fatalf("frame = %+v / %+v", frame, got)
+	}
+	client.Close()
+	select {
+	case <-fake.followCancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("api context not cancelled on disconnect")
+	}
+	<-done
+}
+
+func TestStreamFollowLogsErrorAndRemoteNode(t *testing.T) {
+	fake := &fakeAPI{followErr: errors.New("no such container \"x\"")}
+	client, r, _ := dialTestConn(t, fake)
+	defer client.Close()
+	params, _ := json.Marshal(map[string]any{"name": "x"})
+	_ = writeFrame(client, request{ID: 1, Method: "FollowContainerLogs", Params: params})
+	var resp response
+	if err := readFrame(r, &resp); err != nil || resp.OK || !strings.Contains(resp.Error, "no such container") {
+		t.Fatalf("resp = %+v, err %v", resp, err)
+	}
+
+	client2, r2, _ := dialTestConn(t, &fakeAPI{})
+	defer client2.Close()
+	_ = writeFrame(client2, request{ID: 1, Node: "child1", Method: "FollowContainerLogs", Params: params})
+	if err := readFrame(r2, &resp); err != nil || resp.OK || !strings.Contains(resp.Error, "remote") {
+		t.Fatalf("remote resp = %+v, err %v", resp, err)
+	}
 }

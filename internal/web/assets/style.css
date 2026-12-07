@@ -199,6 +199,14 @@ a.count:hover{border-color:var(--faint)}
 /* drawer per-metric sparkline (#115) and container log viewer */
 .db canvas.spark{display:block; margin:6px 0; border:1px solid var(--border-soft); border-radius:var(--r-sm); background:var(--surface2)}
 .logbox{margin:8px 0 0; max-height:340px; overflow:auto; padding:10px 12px; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-sm); font-family:var(--font-mono); font-size:12px; line-height:1.5; white-space:pre-wrap; word-break:break-word; color:var(--text)}
+.logview{margin:8px 0 0}
+.logbar{display:flex; flex-wrap:wrap; align-items:center; gap:6px}
+.logbar .logtgl{padding:4px 10px; font-size:12px}
+.logbar .logtgl.on{border-color:var(--signal); background:var(--surface2); color:var(--text)}
+.logbar .logtgl:disabled{opacity:.5; cursor:not-allowed}
+.logstatus{margin-left:auto; font-size:12px; color:var(--muted); font-family:var(--font-mono)}
+.logbox:not(.wrap){white-space:pre; word-break:normal}
+.logremote{padding:4px 0}
 /* container log viewer's loading spinner (task C6): a small inline ring
    next to "Loading logs…" while GET /api/container/logs is in flight -- a
    remote node's RPC round trip (fleet_rpc.go) can take up to 10s, so this

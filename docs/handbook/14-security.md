@@ -16,6 +16,7 @@ If you only want to check a download by hand, jump to
   - [Keys and roles](#keys-and-roles)
   - [The published release keys](#the-published-release-keys)
   - [How a release is made](#how-a-release-is-made)
+  - [Reproducible rebuild check](#reproducible-rebuild-check)
   - [Channel pointers and freeze detection](#channel-pointers-and-freeze-detection)
 - [How a host applies an update](#how-a-host-applies-an-update)
   - [Downgrade protection](#downgrade-protection)
@@ -255,6 +256,52 @@ signed manifest, so a beta build cannot be passed off as stable.
 The maintainer procedure, with the GitHub environment setup, is in
 [Operations: Release keys and releasing](10-operations.md#release-keys-and-releasing-maintainers-only).
 
+### Reproducible rebuild check
+
+`trinetra-release cosign vX.Y.Z --rebuild` runs after the CI signature and the
+manifest review, and before the version retype and passphrase prompts:
+
+1. It clones the tag (`--source URL` overrides the default
+   `https://github.com/<repo>.git`) into a fresh temporary directory, never
+   your working tree.
+2. It reads the exact Go toolchain from that tree's `go.mod` (the `toolchain`
+   line, else the `go x.y.z` line) and builds with `GOTOOLCHAIN` pinned to it.
+   The first run downloads that toolchain.
+3. It builds the nine linux binaries with the shared definition: `go build
+   -trimpath -buildvcs=false -mod=readonly -ldflags "-s -w -X ...Version=vX.Y.Z"`,
+   `CGO_ENABLED=0`, `GOAMD64=v1`, `GOARM=7`, `GOARM64=v8.0`, and `GOFLAGS`,
+   `GOEXPERIMENT`, `GOWORK` and every `CGO_*` variable overridden or removed.
+4. It prints a per-file table and refuses (non-zero exit, nothing signed or
+   uploaded) if any file is missing, differs in size or sha256 from the
+   manifest entry, or if the manifest lists a file that is not one of the nine
+   targets.
+
+The build definition lives in the tool you run, not in the tagged source, so a
+malicious commit cannot loosen its own check. Run `trinetra-release` from a
+checkout you trust (the previous release or `main` you reviewed). The same
+code builds the release in CI (`make release-prod`), so the two cannot drift.
+
+This closes the gap where CI turns honest source into a backdoored binary: the
+CI signature and the hashes the maintainer co-signs are proven to be what the
+tagged source produces. Residual risks:
+
+- **The tagged source itself.** If a malicious commit is on the tag, both
+  builds agree. Review what is tagged.
+- **The clone and the Go toolchain and module downloads.** A compromised
+  GitHub, Go toolchain download or module proxy is mitigated, not eliminated:
+  the toolchain and modules are checked against the Go checksum database and
+  `go.sum`, which the machine trusts.
+- **The maintainer's machine.** A compromised local toolchain or `go` binary
+  can produce matching output. The rebuild makes CI no longer a single point
+  of failure; it does not make the maintainer's laptop one-of-many.
+- **Only the linux binaries are covered.** `manifest.json`, `checksums.txt`
+  and the signatures are not binaries; the manifest is what is being signed.
+- **It is opt-in.** A plain `cosign` still works; the release procedure
+  requires `--rebuild`.
+
+Required Go version: whatever `go.mod` declares (currently `go 1.24.2`); CI
+uses the same file through `setup-go`, so the toolchains are identical.
+
 ### Channel pointers and freeze detection
 
 A host learns "what is the newest release on my channel" from a small signed
@@ -450,13 +497,16 @@ binary compiles in a key set without it.
 
 ## Honest limits
 
-- **The co-signature cannot detect a malicious CI build.** The maintainer
-  confirms the version, channel, file hashes and key set they are shown; they
-  do not rebuild the binaries. A compromised CI runner could build a
-  backdoored binary from clean source, and the maintainer would co-sign its
-  hash. A **reproducible-rebuild check** inside `trinetra-release cosign`
-  (rebuild from the tag, compare hashes, refuse on mismatch) is planned before
-  the first public release. GitHub build provenance
+- **Without `--rebuild`, the co-signature cannot detect a malicious CI
+  build.** A plain `cosign` shows the version, channel, file hashes and key
+  set; a compromised CI runner could build a backdoored binary from clean
+  source and the maintainer would co-sign its hash. Use
+  `trinetra-release cosign vX.Y.Z --rebuild` for every release: it rebuilds
+  the nine linux binaries on the maintainer's machine from the tag, with the
+  build definition compiled into the maintainer's own `trinetra-release`
+  (`internal/releasebuild`), and refuses unless every size and sha256 equals
+  the manifest. See [Reproducible rebuild check](#reproducible-rebuild-check)
+  for what that does and does not cover. GitHub build provenance
   ([below](#optional-github-build-provenance)) records which workflow run
   built each binary, but it is issued by the same CI.
 - **No build provenance attestation yet, either.** GitHub artifact

@@ -1229,3 +1229,13 @@ func TestOnStreamFrameSilencesUpdatesPushedSetAndPersists(t *testing.T) {
 		t.Fatalf("sidecar perm = %v, want 0600", info.Mode().Perm())
 	}
 }
+
+func TestAppendHandoffReceiptDoesNotRecreateRemovedDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "fleet-child")
+	if err := appendHandoffReceipt(filepath.Join(dir, "handoff-receipts.jsonl"), handoffReceipt{Key: "k"}); err == nil {
+		t.Fatal("append into a missing fleet-child dir must fail, not recreate it")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("fleet-child recreated: %v", err)
+	}
+}

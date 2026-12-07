@@ -35,10 +35,10 @@
     <thead><tr>{{if $pick}}<th class="pick"><input type="checkbox" data-pick-all="#tbl-containers" aria-label="Select all visible containers" title="Select all visible"></th>{{end}}<th>State</th><th>Container</th><th style="width:150px">CPU</th><th style="width:150px">Mem</th><th title="Network received ↓ / sent ↑, KB/s">Net I/O</th></tr></thead>
     <tbody>
       {{range $v.Containers}}
-      <tr data-detail data-kind="container" data-name="{{.Name}}" data-state="{{.State}}"{{if .HasStats}} data-cpu="{{printf "%.0f" .CPUPct}}%" data-mem="{{printf "%.0f" .MemMiB}}M" data-net="↓{{printf "%.1f" .NetRxMB}} ↑{{printf "%.1f" .NetTxMB}} MB/s"{{end}}>
+      <tr data-detail data-kind="container" data-name="{{.Name}}" data-state="{{.State}}"{{if .Paused}} data-paused="true"{{end}}{{if $v.ContainerStatsEnabled}} data-stats="true"{{end}}{{if .HasStats}} data-cpu="{{printf "%.0f" .CPUPct}}%" data-mem="{{printf "%.0f" .MemMiB}}M" data-net="↓{{printf "%.1f" .NetRxMB}} ↑{{printf "%.1f" .NetTxMB}} MB/s"{{end}}>
         {{if $pick}}<td class="pick" data-label="Select"><input type="checkbox" name="target" form="sp-add" value="container:{{.Name}}{{with $pick.Node}}@{{.}}{{end}}" aria-label="Select {{.Name}}"></td>{{end}}
         <td data-label="State"><span class="badge {{if eq .State "running"}}ok{{else if eq .State "restarting"}}warn{{else}}crit{{end}}">{{.State}}</span></td>
-        <td class="mono card-title">{{.Name}}</td>
+        <td class="mono card-title">{{.Name}}{{if .Paused}} <span class="badge paused-tag">paused</span>{{end}}</td>
         <td data-label="CPU">{{if .HasStats}}<div class="meter"><div class="bar {{ledClass .CPUPct 70 90}}"><i style="width:{{printf "%.0f" .CPUPct}}%"></i></div><span class="pct">{{printf "%.0f" .CPUPct}}%</span></div>{{else}}<span class="note mono">-</span>{{end}}</td>
         <td data-label="Mem">{{if .HasStats}}<div class="meter"><div class="bar violet"><i style="width:{{printf "%.0f" (memBarPct .MemMiB)}}%"></i></div><span class="pct">{{printf "%.0f" .MemMiB}}M</span></div>{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="mono note" data-label="Net I/O">{{if .HasStats}}↓{{printf "%.1f" .NetRxMB}} ↑{{printf "%.1f" .NetTxMB}}{{else}}--{{end}}</td>

@@ -312,6 +312,10 @@ func (s *incidentStore) Apply(u incidentApply) (core.Incident, error) {
 			return core.Incident{}, err
 		}
 		inc = core.Incident{ID: id, GroupKey: gk, Title: u.alert.Title, Severity: u.alert.Severity.String(), Opened: u.now}
+	} else if slices.ContainsFunc(inc.Alerts, func(al core.IncidentAlert) bool {
+		return al.Node == u.src.NodeID && al.Key == u.alert.Key && al.FiredAt == u.firedAt
+	}) {
+		return inc, nil
 	}
 	inc.Updated = u.now
 	if u.src.NodeID != "" && !slices.Contains(inc.Nodes, u.src.NodeID) {
