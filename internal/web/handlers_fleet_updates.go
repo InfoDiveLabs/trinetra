@@ -157,7 +157,7 @@ func newFleetUpdateRows(v core.FleetUpdatesView) []FleetUpdateRow {
 		if n.Skip != "" {
 			notes = append(notes, skipReasonText(n.Skip))
 		}
-		if n.Reason != "" {
+		if n.Reason != "" && n.Reason != n.Skip {
 			notes = append(notes, n.Reason)
 		}
 		if n.Reported && !n.Self && !n.Accept && n.Skip == "" {

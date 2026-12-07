@@ -86,7 +86,7 @@
       <p class="note" style="margin:-4px 0 12px">A pin caps rollouts at a version. A held node or tag is left out of every rollout.</p>
       {{if $editable}}
       <form method="post" action="/fleet/updates/pin" class="toolbar" style="margin-bottom:12px"><input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <input type="text" name="version" value="{{.View.Pin}}" placeholder="version, blank removes the pin" style="max-width:240px"><button class="btn" type="submit">{{if .View.Pin}}Update pin{{else}}Set pin{{end}}</button></form>
+        <input type="text" name="version" value="{{.View.Pin}}" placeholder="version (blank clears)" style="max-width:240px"><button class="btn" type="submit">{{if .View.Pin}}Update pin{{else}}Set pin{{end}}</button></form>
       {{end}}
       <div class="rows">
         {{range .View.Holds}}<div class="row"><div class="name"><b class="mono">{{.Target}}</b> <span class="note">{{.Reason}}{{if .By}} &middot; {{.By}}{{end}}</span></div>

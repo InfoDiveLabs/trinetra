@@ -348,3 +348,17 @@ func TestUpdatesPageFleetBanners(t *testing.T) {
 		t.Error("solo host shows a fleet banner")
 	}
 }
+
+func TestFleetUpdateRowNoteDoesNotRepeatTheSkipReason(t *testing.T) {
+	v := core.FleetUpdatesView{Nodes: []core.RolloutNodeView{
+		{ID: "a", Name: "a", State: "skipped", Skip: "unsupported", Reason: "unsupported"},
+		{ID: "b", Name: "b", State: "skipped", Skip: "blocked", Reason: "needs 0.3.0 first"},
+	}}
+	rows := newFleetUpdateRows(v)
+	if rows[0].Note != skipReasonText("unsupported") {
+		t.Errorf("note = %q", rows[0].Note)
+	}
+	if want := skipReasonText("blocked") + "; needs 0.3.0 first"; rows[1].Note != want {
+		t.Errorf("note = %q, want %q", rows[1].Note, want)
+	}
+}
