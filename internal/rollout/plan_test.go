@@ -216,3 +216,12 @@ func TestPlanNoSelfNode(t *testing.T) {
 		t.Fatalf("self = %+v", p.Self)
 	}
 }
+
+func TestPlanFloorAboveTargetIsCurrent(t *testing.T) {
+	r := rep("0.6.0", "stable")
+	r.Floor = "0.7.1"
+	p := plan(t, []NodeInput{node("n", r)}, nil, nil)
+	if p.Skipped["n"] != SkipCurrent {
+		t.Fatalf("skipped = %v", p.Skipped)
+	}
+}

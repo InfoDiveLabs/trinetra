@@ -48,6 +48,9 @@ func Eligibility(rel ReleaseInfo, n NodeInput, holds Holds) SkipReason {
 	if update.CompareVersions(running, target) >= 0 {
 		return SkipCurrent
 	}
+	if floor, err := update.ParseVersion(r.Floor); err == nil && update.CompareVersions(floor, target) >= 0 {
+		return SkipCurrent
+	}
 	for _, b := range r.Bad {
 		if v, err := update.ParseVersion(b); err == nil && update.CompareVersions(v, target) == 0 {
 			return SkipBad
