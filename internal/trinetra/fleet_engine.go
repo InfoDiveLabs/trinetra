@@ -70,6 +70,8 @@ type fleetAlertEngine struct {
 	push      func(nodeID string, f fleet.Frame) bool
 	connected func(nodeID string) bool
 	incidents *incidentStore
+	// rolloutFold names the rollout whose incident covers a child's update-failure alert.
+	rolloutFold func(nodeID string, a Alert) (string, bool)
 
 	mu   sync.Mutex
 	seen map[alertDedupKey]struct{}
@@ -326,6 +328,15 @@ func (e *fleetAlertEngine) Submit(src alertSource, a Alert) {
 			if reason, gk, folded := e.dependencyFoldReason(key); folded {
 				depFold, depGroupKey = reason, gk
 			}
+		}
+	}
+
+	// A child's own update-failure alert is folded into the fleet rollout incident that
+	// already covers it, so one failed rollout pages once.
+	if depFold == "" && a.Kind != "recover" && !deliveredLocally && supp == nil && src.NodeID != "" && e.rolloutFold != nil {
+		if id, ok := e.rolloutFold(src.NodeID, a); ok {
+			depFold = rolloutFoldReason(id)
+			depGroupKey = e.groupKeyForRouted(alertSource{}, Alert{Key: rolloutIncidentKey(id), Severity: SevCritical})
 		}
 	}
 
@@ -1057,6 +1068,29 @@ func (e *fleetAlertEngine) SetSilences(store *silenceStore, nodeInfo func(id str
 }
 
 // SetHistory wires the engine to the master's alert log.
+// SetRolloutFold registers the lookup that names the rollout covering a child's update-failure alert.
+func (e *fleetAlertEngine) SetRolloutFold(f func(nodeID string, a Alert) (rolloutID string, ok bool)) {
+	e.rolloutFold = f
+}
+
+// RecoverRollout resolves a rollout's incident and every child alert folded into it. It does
+// nothing when the rollout never raised one.
+func (e *fleetAlertEngine) RecoverRollout(id, title string, now time.Time) {
+	if e.incidents == nil || !e.incidents.HasUnresolvedAlert("", rolloutIncidentKey(id)) {
+		return
+	}
+	reason := rolloutFoldReason(id)
+	for _, inc := range e.incidents.List(core.IncidentFilter{}, nil) {
+		for _, al := range inc.Alerts {
+			if al.Node == "" || al.ResolvedAt != 0 || al.Suppressed != reason {
+				continue
+			}
+			e.Submit(alertSource{NodeID: al.Node, NodeName: al.NodeName}, Alert{Key: al.Key, Title: al.Title, Severity: mustSeverity(al.Severity), Kind: "recover", Source: "update", Time: now.Unix()})
+		}
+	}
+	e.Submit(alertSource{}, Alert{Key: rolloutIncidentKey(id), Title: title, Severity: SevCritical, Kind: "recover", Source: "fleet", Time: now.Unix()})
+}
+
 func (e *fleetAlertEngine) SetHistory(history func(AlertEvent)) { e.history = history }
 
 func (e *fleetAlertEngine) recordHistory(src alertSource, a Alert) {

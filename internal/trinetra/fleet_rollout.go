@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,13 +47,18 @@ type rolloutDeps struct {
 	selfReport func() *fleet.UpdateReport
 	selfName   func() string
 	applySelf  func(version, origin string) error
-	source     func() update.Source
-	keys       update.KeySet
-	checkEvery func() time.Duration
-	now        func() time.Time
-	logf       func(string, ...any)
-	async      func(func())
-	start      time.Time
+	// submit raises the rollout incident, notify sends an info message, recoverIncident
+	// resolves the rollout incident and every child alert folded into it.
+	submit          func(Alert)
+	notify          func(Alert)
+	recoverIncident func(rolloutID, title string, now time.Time)
+	source          func() update.Source
+	keys            update.KeySet
+	checkEvery      func() time.Duration
+	now             func() time.Time
+	logf            func(string, ...any)
+	async           func(func())
+	start           time.Time
 }
 
 // rolloutEngine carries out the rollout state machine: it feeds node reports into
@@ -274,6 +280,14 @@ func (e *rolloutEngine) execute(acts []rollout.Action, actor string, r rollout.R
 			e.applySelf(r, now)
 		case rollout.ActEnsureCache:
 			e.ensureCached(r, now)
+		case rollout.ActAlert:
+			e.raise(a, r, now)
+		case rollout.ActRecover:
+			e.recoverAlert(a, now)
+		case rollout.ActNotify:
+			if e.d.notify != nil {
+				e.d.notify(Alert{Key: rolloutIncidentKey(a.RolloutID) + ":" + a.Event, Title: a.Detail, Severity: SevInfo, Kind: "fire", Source: "fleet", Time: now.Unix()})
+			}
 		case rollout.ActAudit:
 			target := a.NodeID
 			if target == "" {
@@ -452,7 +466,7 @@ func (e *rolloutEngine) Retry(nodeID, actor string) error {
 
 // newMasterRolloutEngine wires the engine to the master's registry, tracker, hub and audit
 // log. Nothing is created on disk until a rollout needs it.
-func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracker *fleet.Tracker, hub *fleet.Hub, audit *auditLog, selfName func() string) *rolloutEngine {
+func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracker *fleet.Tracker, hub *fleet.Hub, audit *auditLog, selfName func() string, submit func(Alert), recoverIncident func(string, string, time.Time)) *rolloutEngine {
 	store := openRolloutStore(filepath.Join(dir, "rollout.json"))
 	if err := store.Inert(); err != nil {
 		d.logf("fleet: %v; rollouts are disabled until it is fixed or removed", err)
@@ -488,10 +502,13 @@ func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracke
 				d.logf("fleet: audit: %v", err)
 			}
 		},
-		selfReport: newUpdateReporter(d.getCfg).Report,
-		selfName:   selfName,
-		keys:       update.ProductionKeys(),
-		checkEvery: func() time.Duration { return d.getCfg().UpdateCheckInterval() },
+		selfReport:      newUpdateReporter(d.getCfg).Report,
+		selfName:        selfName,
+		submit:          submit,
+		notify:          d.alert,
+		recoverIncident: recoverIncident,
+		keys:            update.ProductionKeys(),
+		checkEvery:      func() time.Duration { return d.getCfg().UpdateCheckInterval() },
 		applySelf: func(version, origin string) error {
 			c := d.getCfg()
 			rc, err := getCache()
@@ -701,4 +718,124 @@ func (e *rolloutEngine) ImportRelease(ctx context.Context, dir, actor string) (s
 	}
 	e.d.audit(actor, "fleet.release.import", m.Version, fmt.Sprint(arches), e.d.now().Unix())
 	return m.Version, nil
+}
+
+const rolloutFoldPrefix = "covered by fleet rollout "
+
+func rolloutIncidentKey(id string) string { return "fleet:rollout:" + id }
+
+func rolloutFoldReason(id string) string { return rolloutFoldPrefix + id + " incident" }
+
+func (e *rolloutEngine) nodeName(id string) string {
+	if id == rolloutSelfID {
+		return e.d.selfName()
+	}
+	for _, n := range e.d.nodes() {
+		if n.ID == id {
+			return n.Name
+		}
+	}
+	return id
+}
+
+func (e *rolloutEngine) failureBody(r rollout.Rollout) string {
+	var lines []string
+	if s := r.Self; s != nil && s.State == rollout.NodeFailed {
+		lines = append(lines, e.nodeName(rolloutSelfID)+": "+s.Reason)
+	}
+	ids := make([]string, 0, len(r.Nodes))
+	for id, rec := range r.Nodes {
+		if rec.State == rollout.NodeFailed {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		lines = append(lines, e.nodeName(id)+": "+r.Nodes[id].Reason)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (e *rolloutEngine) raise(a rollout.Action, r rollout.Rollout, now time.Time) {
+	if e.d.submit == nil {
+		return
+	}
+	title := fmt.Sprintf("fleet rollout to %s: %s", r.Version, a.Detail)
+	if a.Event == "paused" {
+		title = fmt.Sprintf("fleet rollout to %s paused: %s", r.Version, a.Detail)
+	}
+	e.d.submit(Alert{Key: rolloutIncidentKey(r.ID), Title: title, Body: e.failureBody(r), Severity: SevCritical, Kind: "fire", Source: "fleet", Time: now.Unix()})
+}
+
+func (e *rolloutEngine) recoverAlert(a rollout.Action, now time.Time) {
+	if e.d.recoverIncident == nil {
+		return
+	}
+	verb := "resumed"
+	switch a.Event {
+	case rollout.EventAbort:
+		verb = "aborted"
+	case rollout.EventSuper:
+		verb = "superseded"
+	}
+	e.d.recoverIncident(a.RolloutID, fmt.Sprintf("fleet rollout to %s %s", a.Version, verb), now)
+}
+
+func (e *rolloutEngine) active() *rollout.Rollout {
+	if e == nil || e.d.store.Inert() != nil {
+		return nil
+	}
+	if a := e.d.store.Snapshot().Active; a != nil && !a.Phase.Terminal() {
+		return a
+	}
+	return nil
+}
+
+// pausedForFailure reports whether rollout id is active and paused by a failure.
+func (e *rolloutEngine) pausedForFailure(id string) bool {
+	a := e.active()
+	return a != nil && a.ID == id && a.Paused && a.PauseReason == rollout.PauseFailure
+}
+
+func isUpdateFailureAlert(a Alert) bool {
+	return a.Kind != "recover" && (a.Key == "update:restore_failed" || a.Key == "update:result" && a.Severity == SevCritical)
+}
+
+// foldReason reports the rollout whose incident covers a child's own update-failure alert.
+func (e *rolloutEngine) foldReason(nodeID string, a Alert) (string, bool) {
+	r := e.active()
+	if r == nil || !isUpdateFailureAlert(a) || !r.Paused || r.PauseReason != rollout.PauseFailure {
+		return "", false
+	}
+	switch rec := r.Nodes[nodeID]; {
+	case rec == nil:
+		return "", false
+	case rec.State == rollout.NodeOffered, rec.State == rollout.NodeApplying, rec.State == rollout.NodeSoaking, rec.State == rollout.NodeFailed:
+		return r.ID, true
+	}
+	return "", false
+}
+
+// coversOwnAlert reports whether the master's own update-failure alert is already
+// covered by the rollout incident for its failed master stage.
+func (e *rolloutEngine) coversOwnAlert(a Alert) bool {
+	r := e.active()
+	return r != nil && isUpdateFailureAlert(a) && r.Paused && r.PauseReason == rollout.PauseFailure && r.Self != nil && r.Self.State == rollout.NodeFailed
+}
+
+// expectsRestart reports whether a node is mid-update and expected to drop off while its
+// daemon restarts, so its going quiet is not a node-down page yet.
+func (e *rolloutEngine) expectsRestart(id string, now time.Time) bool {
+	if e == nil {
+		return false
+	}
+	st, err := e.usable()
+	if err != nil || st.Active == nil || st.Active.Phase.Terminal() {
+		return false
+	}
+	rec := st.Active.Nodes[id]
+	if rec == nil || (rec.State != rollout.NodeOffered && rec.State != rollout.NodeApplying) || rec.OfferedAt == 0 {
+		return false
+	}
+	return now.Unix()-rec.OfferedAt <= int64(st.Settings.NodeTimeout.D()/time.Second)
 }

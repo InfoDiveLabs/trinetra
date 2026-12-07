@@ -205,6 +205,8 @@ type masterLoop struct {
 	managed *managedPusher
 	// rollout is the staged-rollout engine; nil-safe.
 	rollout *rolloutEngine
+	// heldDown remembers a node-down transition held back while the node restarts for its update.
+	heldDown map[string]fleet.Transition
 	// mu serializes tick's liveness/alert pass with remove, so a node
 	// removed mid-tick can never be re-tracked and paged. Guards alerter.
 	mu          sync.Mutex
@@ -302,7 +304,7 @@ func (l *masterLoop) tick(now time.Time) {
 		}
 		return id
 	}
-	ev := l.tracker.Evaluate(now.Unix())
+	ev := l.holdRestartDowns(l.tracker.Evaluate(now.Unix()), now)
 	intents := l.alerter.Plan(ev, now.Unix(), name)
 	var nodeIDs []string
 	if l.engine != nil || l.managed != nil {
@@ -362,6 +364,48 @@ func (l *masterLoop) tick(now time.Time) {
 	}
 }
 
+// holdRestartDowns keeps a node that is restarting for its rollout update from being paged as
+// down; once it has been away for longer than the rollout allows, the held transition is released.
+func (l *masterLoop) holdRestartDowns(ev fleet.Evaluation, now time.Time) fleet.Evaluation {
+	if l.rollout == nil {
+		return ev
+	}
+	trs := make([]fleet.Transition, 0, len(ev.Transitions))
+	for _, tr := range ev.Transitions {
+		switch {
+		case (tr.To == fleet.StateDown || tr.To == fleet.StateStale) && l.rollout.expectsRestart(tr.NodeID, now):
+			if l.heldDown == nil {
+				l.heldDown = map[string]fleet.Transition{}
+			}
+			l.heldDown[tr.NodeID] = tr
+			continue
+		case tr.To != fleet.StateDown && tr.To != fleet.StateStale:
+			delete(l.heldDown, tr.NodeID)
+		}
+		trs = append(trs, tr)
+	}
+	for id, tr := range l.heldDown {
+		if l.rollout.expectsRestart(id, now) {
+			continue
+		}
+		delete(l.heldDown, id)
+		if l.tracker.State(id) == fleet.StateDown {
+			trs = append(trs, fleet.Transition{NodeID: id, From: tr.From, To: fleet.StateDown, LastSeen: tr.LastSeen})
+		}
+	}
+	ev.Transitions = trs
+	if len(ev.MassDown) > 0 {
+		kept := ev.MassDown[:0:0]
+		for _, id := range ev.MassDown {
+			if _, held := l.heldDown[id]; !held {
+				kept = append(kept, id)
+			}
+		}
+		ev.MassDown = kept
+	}
+	return ev
+}
+
 func (l *masterLoop) tickRollout(now time.Time) { l.rollout.Tick(now) }
 
 // stillActive reports whether the condition key names is still true.
@@ -376,6 +420,9 @@ func (l *masterLoop) stillActive(key string, ev fleet.Evaluation) bool {
 			return false // removed or revoked: never still "down" in a way worth paging
 		}
 		return l.tracker.State(id) == fleet.StateDown
+	case strings.HasPrefix(key, "fleet:rollout:"):
+		id, _, _ := strings.Cut(strings.TrimPrefix(key, "fleet:rollout:"), ":")
+		return l.rollout.pausedForFailure(id)
 	case strings.HasPrefix(key, "fleet:rule:"):
 		// false if the rule no longer exists in the live config, or its current in-memory state
 		// (reset by this restart) is not firing; see fleetAlertEngine.ruleStillFiring.
@@ -623,7 +670,9 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 
 	loop := newMasterLoop(reg, tracker, sink, engine, d, time.Now())
 	loop.managed = managedPush
-	rolloutEng = newMasterRolloutEngine(d, dir, reg, tracker, hub, audit, rt.provider.selfName)
+	rolloutEng = newMasterRolloutEngine(d, dir, reg, tracker, hub, audit, rt.provider.selfName,
+		func(a Alert) { engine.Submit(alertSource{}, a) }, engine.RecoverRollout)
+	engine.SetRolloutFold(rolloutEng.foldReason)
 	loop.rollout = rolloutEng
 	m := fleet.NewMaster(fleet.MasterConfig{
 		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub, Logf: d.logf,

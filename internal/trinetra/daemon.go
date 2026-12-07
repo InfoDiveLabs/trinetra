@@ -931,6 +931,9 @@ func cmdDaemon(args []string) int {
 		return m != nil && m.rollout.Mode() != rollout.ModeOff
 	}
 	go startUpdateLoop(daemonCtx, getCfg, updLoop, func(a Alert) {
+		if m := fleetRT.provider.master; m != nil && m.rollout.coversOwnAlert(a) {
+			return
+		}
 		enqueueAndLog(alog, bus, q, a, false)
 	})
 
