@@ -704,6 +704,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	// Reconcile once, right after restoring managedState and before the shipper starts.
 	reconcileManagedValuesAtStart(managedState, d.logf)
 	live := newLiveBuilder(d.latestSnapshot, d.alertStatePath, func() HostInfo { return collectHostInfoFor(d.getCfg()) }, managedState)
+	live.update = newUpdateReporter(d.getCfg).Report
 
 	// Lease-based alert handoff (fleet_lease.go): while the master holds a valid lease, a
 	// firing/recovering alert is routed to it instead of delivered locally.

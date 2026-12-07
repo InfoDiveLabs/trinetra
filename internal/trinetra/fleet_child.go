@@ -161,7 +161,9 @@ type liveBuilder struct {
 	host           func() HostInfo
 	// managed reports this child's managed-config state on every LiveUpdate (nil until it has
 	// ever received a "managed_config" frame -- see managedChild.Report).
-	managed  *managedChild
+	managed *managedChild
+	// update reports this child's update posture; nil keeps LiveUpdate.Update unset.
+	update   func() *fleet.UpdateReport
 	mu       sync.Mutex
 	lastHost time.Time
 }
@@ -178,6 +180,9 @@ func (l *liveBuilder) Build() (fleet.LiveUpdate, error) {
 	u := fleet.LiveUpdate{Version: version.String(), Snapshot: sb, Managed: l.managed.Report()}
 	if b, err := os.ReadFile(l.alertStatePath); err == nil && json.Valid(b) {
 		u.AlertState = b
+	}
+	if l.update != nil {
+		u.Update = l.update()
 	}
 	l.mu.Lock()
 	due := time.Since(l.lastHost) >= 10*time.Minute
