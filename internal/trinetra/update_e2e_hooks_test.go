@@ -21,6 +21,7 @@ func TestE2EHooksIgnoredInReleaseBuild(t *testing.T) {
 	t.Setenv("TRINETRA_E2E_HEALTH_DEADLINE", "1s")
 	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_SOAK", "5s")
 	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_NODE_TIMEOUT", "1m")
+	t.Setenv("TRINETRA_E2E_NO_UPDATE_REPORT", "1")
 
 	if e2eHooksEnabled {
 		t.Fatal("e2eHooksEnabled is true in a default (non-testkeys) build")
@@ -39,6 +40,9 @@ func TestE2EHooksIgnoredInReleaseBuild(t *testing.T) {
 	}
 	if d, ok := e2eHealthDeadline(); ok {
 		t.Fatalf("e2eHealthDeadline honoured TRINETRA_E2E_HEALTH_DEADLINE in a default build: %v", d)
+	}
+	if e2eNoUpdateReport() {
+		t.Fatal("e2eNoUpdateReport honoured TRINETRA_E2E_NO_UPDATE_REPORT in a default build")
 	}
 	if l := e2eRolloutLimits(); l != (rollout.Limits{}) {
 		t.Fatalf("e2eRolloutLimits honoured the rollout env in a default build: %+v", l)

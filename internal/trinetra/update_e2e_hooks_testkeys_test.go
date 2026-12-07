@@ -61,3 +61,13 @@ func TestRolloutSetSettingsHonoursE2ELimits(t *testing.T) {
 		t.Fatalf("soak = %v", got)
 	}
 }
+
+func TestE2ENoUpdateReportInTestkeysBuild(t *testing.T) {
+	if e2eNoUpdateReport() {
+		t.Fatal("true without the env")
+	}
+	t.Setenv("TRINETRA_E2E_NO_UPDATE_REPORT", "1")
+	if !e2eNoUpdateReport() {
+		t.Fatal("false with the env set")
+	}
+}

@@ -43,3 +43,6 @@ func e2eAfterFirstRename() {}
 // e2eRolloutLimits is the zero value in a default build: rollout settings are always held
 // to their production minimums.
 func e2eRolloutLimits() rollout.Limits { return rollout.Limits{} }
+
+// e2eNoUpdateReport is always false in a default build: a child always reports its update posture.
+func e2eNoUpdateReport() bool { return false }

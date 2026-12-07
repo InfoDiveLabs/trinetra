@@ -83,3 +83,7 @@ func e2eRolloutLimits() rollout.Limits {
 	}
 	return l
 }
+
+// e2eNoUpdateReport is true when TRINETRA_E2E_NO_UPDATE_REPORT is set, so a child behaves
+// like a pre-rollout build that sends no update report.
+func e2eNoUpdateReport() bool { return os.Getenv("TRINETRA_E2E_NO_UPDATE_REPORT") != "" }

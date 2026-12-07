@@ -768,7 +768,9 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	reconcileManagedValuesAtStart(managedState, d.logf)
 	live := newLiveBuilder(d.latestSnapshot, d.alertStatePath, func() HostInfo { return collectHostInfoFor(d.getCfg()) }, managedState)
 	reporter := newUpdateReporter(d.getCfg)
-	live.update = reporter.Report
+	if !e2eNoUpdateReport() {
+		live.update = reporter.Report
+	}
 
 	// Lease-based alert handoff (fleet_lease.go): while the master holds a valid lease, a
 	// firing/recovering alert is routed to it instead of delivered locally.
