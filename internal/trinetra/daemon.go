@@ -523,49 +523,24 @@ func enqueueAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, qui
 	}
 }
 
-// deliverSyncAndLog is enqueueAndLog's synchronous twin, used ONLY as the fleet master's
-// alerting-engine delivery hook (fleetDeps.alert).
-func deliverSyncAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, quiet bool) bool {
-	title := a.plain().Title
+// logFleetAlert records a fleet master alert-engine history entry to the AlertLog and the
+// live event bus.
+func logFleetAlert(alog *AlertLog, bus *eventBus, ev AlertEvent) {
 	if alog != nil {
-		_ = alog.AppendAlertEvent(AlertEvent{
-			Time: a.Time, Key: a.Key, Title: title, Severity: a.Severity.String(),
-			Kind: a.Kind, Source: a.Source, FiredAt: a.Time,
-		})
+		_ = alog.AppendAlertEvent(ev)
 	}
 	bus.Publish(core.Event{
-		Kind: alertEventKind(a), Severity: a.Severity.String(), Source: a.Source, Title: title, Time: a.Time,
+		Kind: alertEventKind(Alert{Kind: ev.Kind, Source: ev.Source}), Severity: ev.Severity, Source: ev.Source, Title: ev.Title, Time: ev.Time,
 	})
+}
+
+// dispatchSync delivers a synchronously to every channel, reporting whether any accepted it.
+func dispatchSync(q *NotifierQueue, a Alert, quiet bool) bool {
 	d := q.disp.Load()
 	if d == nil {
 		return false
 	}
 	for _, r := range d.Dispatch(a, quiet) {
-		if r.Err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-// deliverSyncAndLogTo is deliverSyncAndLog narrowed to a specific channel-name subset:
-// identical alert-log/live-bus recording.
-func deliverSyncAndLogTo(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, quiet bool, channels []string) bool {
-	title := a.plain().Title
-	if alog != nil {
-		_ = alog.AppendAlertEvent(AlertEvent{
-			Time: a.Time, Key: a.Key, Title: title, Severity: a.Severity.String(),
-			Kind: a.Kind, Source: a.Source, FiredAt: a.Time,
-		})
-	}
-	bus.Publish(core.Event{
-		Kind: alertEventKind(a), Severity: a.Severity.String(), Source: a.Source, Title: title, Time: a.Time,
-	})
-	d := q.disp.Load()
-	if d == nil {
-		return false
-	}
-	for _, r := range d.DispatchTo(a, quiet, channels) {
 		if r.Err == nil {
 			return true
 		}
@@ -785,11 +760,12 @@ func cmdDaemon(args []string) int {
 			enqueueAndLog(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()))
 		},
 		deliverSync: func(a Alert) bool {
-			return deliverSyncAndLog(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()))
+			return dispatchSync(q, a, inQuietHours(getCfg().QuietHours, time.Now()))
 		},
 		deliverSyncTo: func(a Alert, channels []string) bool {
-			return deliverSyncAndLogTo(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()), channels)
+			return dispatchOnlyTo(q, a, inQuietHours(getCfg().QuietHours, time.Now()), channels)
 		},
+		history: func(ev AlertEvent) { logFleetAlert(alog, bus, ev) },
 		dispatchOnly: func(a Alert, channels []string) bool {
 			return dispatchOnlyTo(q, a, inQuietHours(getCfg().QuietHours, time.Now()), channels)
 		},
