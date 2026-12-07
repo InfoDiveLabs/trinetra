@@ -210,9 +210,6 @@ func handoffReceiptsPath(stateDir string) string {
 
 // appendHandoffReceipt durably (fsync'd) appends one receipt line to path.
 func appendHandoffReceipt(path string, r handoffReceipt) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err

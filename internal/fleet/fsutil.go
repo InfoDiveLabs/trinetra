@@ -11,6 +11,12 @@ func writeFileAtomic(path string, b []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	return writeFileAtomicNoMkdir(path, b, perm)
+}
+
+// writeFileAtomicNoMkdir is writeFileAtomic for a directory that must already exist, so a
+// writer racing a removal of its directory fails instead of resurrecting it.
+func writeFileAtomicNoMkdir(path string, b []byte, perm os.FileMode) error {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm)
 	if err != nil {
