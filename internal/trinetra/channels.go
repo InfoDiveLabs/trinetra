@@ -211,7 +211,7 @@ type hostPrefixNotifier struct {
 func (h hostPrefixNotifier) Name() string { return h.inner.Name() }
 
 func (h hostPrefixNotifier) Send(ctx context.Context, a Alert) error {
-	a.Title = titleWithHost(h.serverName, a.Title) // a is a value copy; the stored alert is untouched
+	a.Title = titleWithHost(textFor(a, h.serverName), a.Title) // a is a value copy; the stored alert is untouched
 	return h.inner.Send(ctx, a)
 }
 

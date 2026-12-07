@@ -299,7 +299,7 @@ func (c *Config) StatusAutoResolveAfter() time.Duration {
 }
 
 // FleetFallbackAfter is how long a child waits for the master's receipt of a routed alert
-// before delivering locally ("via local fallback: master unreachable"); default 2m.
+// before delivering locally ("via local fallback: master did not confirm delivery"); default 2m.
 func (c *Config) FleetFallbackAfter() time.Duration {
 	if d, err := time.ParseDuration(c.Fleet.FallbackAfter); err == nil && d > 0 {
 		return d

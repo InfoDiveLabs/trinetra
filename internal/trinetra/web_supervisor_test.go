@@ -3,6 +3,7 @@ package trinetra
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -379,4 +380,31 @@ func TestShouldStartWeb(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunStops_StopsWebChild(t *testing.T) {
+	h := setupWebTest(t)
+
+	var webStop atomic.Pointer[func()]
+	stop := startWeb("/run/trinetra/control.sock", "tok")
+	webStop.Store(&stop)
+	proc := h.nextSpawn(t)
+
+	runStops(&webStop)
+
+	if !proc.wasKilled() {
+		t.Fatal("runStops did not stop the web child")
+	}
+}
+
+func TestRunStops_SkipsUnsetAndToleratesDeferredStop(t *testing.T) {
+	h := setupWebTest(t)
+
+	var unset, webStop atomic.Pointer[func()]
+	stop := startWeb("/run/trinetra/control.sock", "tok")
+	webStop.Store(&stop)
+	h.nextSpawn(t)
+
+	runStops(&unset, &webStop)
+	stop()
 }

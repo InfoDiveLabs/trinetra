@@ -28,7 +28,7 @@ Two goroutines always run:
 | Goroutine | What it does | Cadence |
 |-----------|--------------|---------|
 | Sampler loop | Collects host metrics, evaluates anomaly checks, writes `status.json`, appends to the time-series store, feeds the watchdog | Ticks at `fast_interval` |
-| Telegram long-poller | Answers inbound bot commands (`/stats`, `/disk`, and so on) and handles owner enrollment | Blocks on Telegram's long-poll, replies in about a second |
+| Telegram long-poller | Answers inbound bot commands (`/report`, `/status`, `/mute`, and so on; see "Telegram commands" in the alerting chapter) and handles owner enrollment | Blocks on Telegram's long-poll, replies in about a second |
 
 When `web.enabled` is set and the control socket is up, the daemon also runs
 a third: a web supervisor goroutine that verifies and spawns `trinetra-web`
@@ -933,7 +933,7 @@ set of `Fleet.*` methods (status, nodes, rename, tags, revoke, remove,
 tokens).
 
 Some things still need the live child and are refused for a remote node in
-this release: container logs, config changes, alert acks, channel tests,
+this release: live container-log follow (the log snapshot works), config changes, alert acks, channel tests,
 `doctor`, and the live event stream. Thresholds shown for a remote node come
 from the master's config, not the child's.
 

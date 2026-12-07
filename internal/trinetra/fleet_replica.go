@@ -763,6 +763,9 @@ func (a *replicaAPI) EnrollmentPIN(context.Context) (string, bool, error) {
 func (a *replicaAPI) MonitorTargets(context.Context) ([]core.TargetView, error) {
 	return nil, errRemoteNode
 }
+func (a *replicaAPI) FollowContainerLogs(context.Context, string, int) (<-chan core.LogLine, error) {
+	return nil, errRemoteNode
+}
 func (a *replicaAPI) Subscribe(context.Context) (<-chan core.Event, error) {
 	return nil, errRemoteNode
 }

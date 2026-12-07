@@ -120,6 +120,10 @@ func (f *fakeAPI) ValidateChannel(cc config.ChannelConfig) error {
 	return f.validateErr
 }
 
+func (f *fakeAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	return nil, context.Canceled
+}
+
 func (f *fakeAPI) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 	return nil, nil
 }

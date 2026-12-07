@@ -166,9 +166,6 @@ keys are in place. See [Security](14-security.md) and
 
 Follow-ups, before or at the first public release:
 
-- **Reproducible-rebuild check in `trinetra-release cosign`**, so the
-  maintainer's co-signature also proves the CI binaries match the tagged
-  source, not only that they are the ones the maintainer was shown.
 - **A required reviewer on the `release` environment** once the repository
   is public (GitHub does not offer it for the private repository today; the
   offline co-signature is the approval gate meanwhile).

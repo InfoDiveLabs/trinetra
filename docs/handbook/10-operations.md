@@ -356,8 +356,14 @@ on at the same launch moment, when the repository goes public -- see
 2. A maintainer reviews the draft and co-signs it:
 
    ```bash
-   trinetra-release cosign vX.Y.Z --key maint.key
+   trinetra-release cosign vX.Y.Z --key maint.key --rebuild
    ```
+
+   `--rebuild` compiles the nine linux binaries locally from the tag with the
+   pinned Go toolchain and the exact release flags, and refuses to sign unless
+   every hash equals the manifest (see
+   [Security: Reproducible rebuild check](14-security.md#reproducible-rebuild-check)).
+   Always use it; run `trinetra-release` from a checkout you trust.
 
    This downloads the draft's manifest and CI signature, verifies the CI
    signature, shows exactly what is about to be signed (version, channel,
