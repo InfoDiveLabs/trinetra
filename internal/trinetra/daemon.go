@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"html"
 	"math/big"
 	"os"
 	"os/signal"
@@ -442,7 +441,7 @@ func eventToAlert(e Event, nowUnix int64) Alert {
 	}
 	return Alert{
 		Key:      e.Key,
-		Title:    html.EscapeString(e.Text),
+		Title:    e.Text,
 		Body:     "",
 		Severity: sev,
 		Kind:     e.Kind,
@@ -499,11 +498,12 @@ func enqueueAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, qui
 	if route := alertRoute.Load(); route != nil {
 		deliverLocally = (*route)(a)
 	}
+	title := a.plain().Title
 	if alog != nil {
 		_ = alog.AppendAlertEvent(AlertEvent{
 			Time:           a.Time,
 			Key:            a.Key,
-			Title:          a.Title,
+			Title:          title,
 			Severity:       a.Severity.String(),
 			Kind:           a.Kind,
 			Source:         a.Source,
@@ -515,7 +515,7 @@ func enqueueAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, qui
 		Kind:     alertEventKind(a),
 		Severity: a.Severity.String(),
 		Source:   a.Source,
-		Title:    a.Title,
+		Title:    title,
 		Time:     a.Time,
 	})
 	if deliverLocally {
@@ -526,14 +526,15 @@ func enqueueAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, qui
 // deliverSyncAndLog is enqueueAndLog's synchronous twin, used ONLY as the fleet master's
 // alerting-engine delivery hook (fleetDeps.alert).
 func deliverSyncAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, quiet bool) bool {
+	title := a.plain().Title
 	if alog != nil {
 		_ = alog.AppendAlertEvent(AlertEvent{
-			Time: a.Time, Key: a.Key, Title: a.Title, Severity: a.Severity.String(),
+			Time: a.Time, Key: a.Key, Title: title, Severity: a.Severity.String(),
 			Kind: a.Kind, Source: a.Source, FiredAt: a.Time,
 		})
 	}
 	bus.Publish(core.Event{
-		Kind: alertEventKind(a), Severity: a.Severity.String(), Source: a.Source, Title: a.Title, Time: a.Time,
+		Kind: alertEventKind(a), Severity: a.Severity.String(), Source: a.Source, Title: title, Time: a.Time,
 	})
 	d := q.disp.Load()
 	if d == nil {
@@ -550,14 +551,15 @@ func deliverSyncAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert,
 // deliverSyncAndLogTo is deliverSyncAndLog narrowed to a specific channel-name subset:
 // identical alert-log/live-bus recording.
 func deliverSyncAndLogTo(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, quiet bool, channels []string) bool {
+	title := a.plain().Title
 	if alog != nil {
 		_ = alog.AppendAlertEvent(AlertEvent{
-			Time: a.Time, Key: a.Key, Title: a.Title, Severity: a.Severity.String(),
+			Time: a.Time, Key: a.Key, Title: title, Severity: a.Severity.String(),
 			Kind: a.Kind, Source: a.Source, FiredAt: a.Time,
 		})
 	}
 	bus.Publish(core.Event{
-		Kind: alertEventKind(a), Severity: a.Severity.String(), Source: a.Source, Title: a.Title, Time: a.Time,
+		Kind: alertEventKind(a), Severity: a.Severity.String(), Source: a.Source, Title: title, Time: a.Time,
 	})
 	d := q.disp.Load()
 	if d == nil {
@@ -933,13 +935,7 @@ func cmdDaemon(args []string) int {
 						var bootCPU CPUStat
 						now := clock.Now().Unix()
 						snap := collectSnapshot(x, fs, &bootCPU, da, c0, store, now)
-						bootReportCh <- Alert{
-							Title:    formatBootReport([]DownEvent{ev}, renderStatus(snap, c0)),
-							Severity: SevInfo,
-							Kind:     "fire",
-							Source:   "boot",
-							Time:     now,
-						}
+						bootReportCh <- bootReportAlert([]DownEvent{ev}, renderStatus(snap, c0), now)
 					}()
 				}
 			}
@@ -1269,4 +1265,9 @@ func newEnrollPIN() string {
 		return ""
 	}
 	return fmt.Sprintf("%06d", n.Int64())
+}
+
+// bootReportAlert builds the boot/recovery report Alert; snap is renderStatus's HTML.
+func bootReportAlert(evs []DownEvent, snap string, now int64) Alert {
+	return Alert{Title: formatBootReport(evs, snap), Severity: SevInfo, Kind: "fire", Source: "boot", Time: now, HTML: true}
 }

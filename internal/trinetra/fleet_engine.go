@@ -945,7 +945,7 @@ func (e *fleetAlertEngine) HandleChildAlert(nodeID, nodeName string, tags []stri
 	if firedAt == 0 {
 		firedAt = ev.Time
 	}
-	a := Alert{Key: ev.Key, Title: ev.Title, Severity: sev, Kind: ev.Kind, Source: ev.Source, Time: firedAt}
+	a := Alert{Key: ev.Key, Title: legacyAlertTitle(ev.Source, ev.Title), Severity: sev, Kind: ev.Kind, Source: ev.Source, Time: firedAt}
 	deliveredLocally := ev.DeliveredLocally || !ev.RoutedToMaster
 	e.Submit(alertSource{NodeID: nodeID, NodeName: nodeName, Tags: tags, DeliveredLocally: deliveredLocally}, a)
 }

@@ -86,7 +86,7 @@ func alertHistoryRecords(log *AlertLog, sinceUnix int64, limit int) ([]core.Aler
 			Source:      ev.Source,
 			Time:        ev.Time,
 			Acked:       false,
-			Title:       ev.Title,
+			Title:       legacyAlertTitle(ev.Source, ev.Title),
 			Delivered:   anyDelivered(ev.Delivered),
 			DeliveredTo: deliveredChannels(ev.Delivered),
 		})

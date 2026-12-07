@@ -61,6 +61,8 @@ type Alert struct {
 	// Buttons, when non-nil, is an inline keyboard the telegram Notifier attaches to this
 	// Alert's message (SendMessageWithButtons).
 	Buttons [][]telegram.Button
+	// HTML reports that Title and Body are Telegram HTML markup rather than plain text.
+	HTML bool
 }
 
 // Notifier delivers an Alert over some channel (Telegram, email, webhook, ...).
