@@ -245,6 +245,10 @@ func (s slowHealth) Version() (string, error) {
 	return "0.5.0", nil
 }
 func (s slowHealth) SampleTS() (int64, error) { s.clk.sleep(guardProbeTimeout); return 0, nil }
+func (s slowHealth) FleetLink() (string, int64, error) {
+	s.clk.sleep(guardProbeTimeout)
+	return "", 0, nil
+}
 
 // TestGuardProbesCannotOverrunDeadline: probes are individually bounded and none starts
 // after the deadline.
