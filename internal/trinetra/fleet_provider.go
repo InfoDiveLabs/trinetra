@@ -32,6 +32,7 @@ type masterState struct {
 	// managed/managedPush are the master's managed-config fragment store and its push cadence.
 	managed     *managedFragmentStore
 	managedPush *managedPusher
+	rollout     *rolloutEngine
 	joinURL     string
 	pin         string
 	listen      string

@@ -1,0 +1,520 @@
+package trinetra
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/internal/rollout"
+	"github.com/InfoDiveLabs/trinetra/internal/update"
+)
+
+const (
+	rolloutReportGrace = 30 * time.Second
+	rolloutOfferTTL    = 5 * time.Minute
+	rolloutCacheWait   = 30 * time.Minute
+	rolloutSelfID      = "master"
+)
+
+type rolloutCache interface {
+	EnsureCached(ctx context.Context, src update.Source, version string, arches []string) (update.Manifest, error)
+	Has(version string, arches []string) bool
+	Manifest(version string) (update.Manifest, error)
+}
+
+type rolloutDeps struct {
+	store      *rolloutStore
+	cache      func() (rolloutCache, error)
+	nodes      func() []fleet.Node
+	link       func(id string) string
+	push       func(id string, f fleet.Frame) bool
+	audit      func(actor, action, target, detail string, now int64)
+	selfReport func() *fleet.UpdateReport
+	selfName   func() string
+	applySelf  func(version, origin string) error
+	source     func() update.Source
+	now        func() time.Time
+	logf       func(string, ...any)
+	async      func(func())
+	start      time.Time
+}
+
+// rolloutEngine carries out the rollout state machine: it feeds node reports into
+// rollout.Step, persists the result and only then performs the requested side effects.
+type rolloutEngine struct {
+	d  rolloutDeps
+	mu sync.Mutex
+
+	rmu       sync.Mutex
+	reports   map[string]*rollout.NodeReport
+	contactAt map[string]time.Time
+
+	caching   atomic.Bool
+	recovered bool
+}
+
+func newRolloutEngine(d rolloutDeps) *rolloutEngine {
+	if d.async == nil {
+		d.async = func(f func()) { go f() }
+	}
+	if d.now == nil {
+		d.now = time.Now
+	}
+	if d.logf == nil {
+		d.logf = func(string, ...any) {}
+	}
+	return &rolloutEngine{d: d, reports: map[string]*rollout.NodeReport{}, contactAt: map[string]time.Time{}}
+}
+
+func toNodeReport(u *fleet.UpdateReport) *rollout.NodeReport {
+	if u == nil {
+		return nil
+	}
+	r := &rollout.NodeReport{Arch: u.Arch, Channel: u.Channel, Accept: u.Accept, Running: u.Running, Floor: u.Floor, Binaries: u.Binaries, Bad: u.Bad}
+	if p := u.Pending; p != nil {
+		r.Pending = &rollout.PendingReport{Version: p.Version, Phase: p.Phase, Origin: p.Origin}
+	}
+	if l := u.Last; l != nil {
+		r.Last = &rollout.ResultReport{Version: l.Version, From: l.From, Outcome: l.Outcome, Detail: l.Detail, At: l.At, Origin: l.Origin}
+	}
+	if o := u.Offer; o != nil {
+		r.Offer = &rollout.OfferReport{RolloutID: o.RolloutID, Version: o.Version, State: o.State, Class: rollout.ErrorClass(o.Class), Error: o.Error, At: o.At}
+	}
+	return r
+}
+
+// Observe records a node's live report; a contact without an update report (an older
+// child) keeps whatever was known before.
+func (e *rolloutEngine) Observe(id string, now time.Time, u *fleet.LiveUpdate) {
+	if e == nil || u == nil {
+		return
+	}
+	e.rmu.Lock()
+	defer e.rmu.Unlock()
+	e.contactAt[id] = now
+	if u.Update != nil {
+		e.reports[id] = toNodeReport(u.Update)
+	}
+}
+
+func (e *rolloutEngine) reportOf(id string) *rollout.NodeReport {
+	e.rmu.Lock()
+	defer e.rmu.Unlock()
+	return e.reports[id]
+}
+
+func (e *rolloutEngine) ready(now time.Time, nodes []fleet.Node) bool {
+	if now.Sub(e.d.start) >= rolloutReportGrace {
+		return true
+	}
+	e.rmu.Lock()
+	defer e.rmu.Unlock()
+	for _, n := range nodes {
+		if n.Self || n.Revoked {
+			continue
+		}
+		if l := e.d.link(n.ID); l != rollout.LinkOnline && l != rollout.LinkLagging {
+			continue
+		}
+		if at, ok := e.contactAt[n.ID]; !ok || at.Before(e.d.start) {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *rolloutEngine) inputs(st rolloutState) rollout.Inputs {
+	in := rollout.Inputs{Holds: st.Holds, Pin: st.Pin}
+	for _, n := range e.d.nodes() {
+		if n.Self {
+			continue
+		}
+		in.Nodes = append(in.Nodes, rollout.NodeInput{ID: n.ID, Name: n.Name, Tags: n.Tags, Link: e.d.link(n.ID), Report: e.reportOf(n.ID), Revoked: n.Revoked})
+	}
+	self := rollout.NodeInput{ID: rolloutSelfID, Name: e.d.selfName(), Self: true, Link: rollout.LinkOnline}
+	if u := e.d.selfReport(); u != nil {
+		self.Report = toNodeReport(u)
+	}
+	in.Nodes = append(in.Nodes, self)
+	if a := st.Active; a != nil {
+		in.Release = rollout.ReleaseInfo{Version: a.Version, Channel: a.Channel}
+		if c, err := e.d.cache(); err != nil {
+			e.d.logf("rollout: release cache: %v", err)
+		} else if c.Has(a.Version, rolloutArches(in.Nodes)) {
+			in.Cached = true
+			if m, err := c.Manifest(a.Version); err == nil {
+				in.Release.MinUpgradeFrom = m.MinUpgradeFrom
+			}
+		}
+	}
+	return in
+}
+
+func rolloutArches(nodes []rollout.NodeInput) []string {
+	seen := map[string]bool{runtime.GOARCH: true}
+	for _, n := range nodes {
+		if n.Report != nil && n.Report.Arch != "" && !n.Revoked {
+			seen[n.Report.Arch] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for a := range seen {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func newRolloutID() (string, error) {
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+func (e *rolloutEngine) usable() (rolloutState, error) {
+	if err := e.d.store.Inert(); err != nil {
+		return rolloutState{}, err
+	}
+	return e.d.store.Snapshot(), nil
+}
+
+// Tick advances the active rollout one step.
+func (e *rolloutEngine) Tick(now time.Time) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, err := e.usable()
+	if err != nil || st.Settings.Mode == rollout.ModeOff || st.Active == nil || st.Active.Phase.Terminal() {
+		return
+	}
+	if !e.ready(now, e.d.nodes()) {
+		return
+	}
+	if !e.recovered {
+		e.recovered = true
+		e.recoverSelf(st.Active, now)
+	}
+	next, acts := rollout.Step(*st.Active, e.inputs(st), st.Settings, now)
+	if !reflect.DeepEqual(next, *st.Active) {
+		if err := e.d.store.Mutate(func(s *rolloutState) error { s.Active = &next; return nil }); err != nil {
+			e.d.logf("rollout: persist: %v", err)
+			return
+		}
+	}
+	e.execute(acts, "rollout", next, now)
+}
+
+// recoverSelf re-runs the master's own apply when a crash fell between persisting the
+// stage and starting the apply: nothing is pending, no new result exists and the master
+// still runs the old build.
+func (e *rolloutEngine) recoverSelf(a *rollout.Rollout, now time.Time) {
+	if a.Self == nil || a.Self.State != rollout.NodeApplying {
+		return
+	}
+	u := toNodeReport(e.d.selfReport())
+	if u == nil || u.Pending != nil || u.Running == a.Version {
+		return
+	}
+	if l := u.Last; l != nil && l.Version == a.Version && l.At > a.Self.BaseAt {
+		return
+	}
+	e.applySelf(*a, now)
+}
+
+func (e *rolloutEngine) applySelf(a rollout.Rollout, now time.Time) {
+	err := e.d.applySelf(a.Version, "fleet:"+a.ID)
+	if err == nil {
+		return
+	}
+	e.d.logf("rollout: master apply: %v", err)
+	if !errors.Is(err, errUpdateAlreadyRunning) && !errors.Is(err, errUpdateInProgress) {
+		e.d.audit("rollout", rollout.EventFailed, a.ID, "master apply: "+err.Error(), now.Unix())
+		return
+	}
+	_ = e.d.store.Mutate(func(s *rolloutState) error {
+		if s.Active != nil && s.Active.ID == a.ID && s.Active.Self != nil && s.Active.Self.State == rollout.NodeApplying {
+			s.Active.Self.State, s.Active.Self.StartedAt = rollout.NodePending, 0
+		}
+		return nil
+	})
+}
+
+func (e *rolloutEngine) execute(acts []rollout.Action, actor string, r rollout.Rollout, now time.Time) {
+	for _, a := range acts {
+		switch a.Kind {
+		case rollout.ActOffer:
+			e.pushOffer(a.NodeID, r, now)
+		case rollout.ActCancel:
+			b, _ := json.Marshal(fleet.UpdateCancelData{RolloutID: a.RolloutID})
+			e.d.push(a.NodeID, fleet.Frame{Type: fleet.FrameUpdateCancel, Data: b})
+		case rollout.ActApplySelf:
+			e.applySelf(r, now)
+		case rollout.ActEnsureCache:
+			e.ensureCached(r, now)
+		case rollout.ActAudit:
+			target := a.NodeID
+			if target == "" {
+				target = a.RolloutID
+			}
+			detail := fmt.Sprintf("rollout %s v%s", a.RolloutID, a.Version)
+			if a.Detail != "" {
+				detail += ": " + a.Detail
+			}
+			e.d.audit(actor, a.Event, target, detail, now.Unix())
+		}
+	}
+}
+
+func (e *rolloutEngine) pushOffer(id string, r rollout.Rollout, now time.Time) {
+	b, _ := json.Marshal(fleet.UpdateOfferData{RolloutID: r.ID, Version: r.Version, Expires: now.Add(rolloutOfferTTL).Unix()})
+	e.d.push(id, fleet.Frame{Type: fleet.FrameUpdateOffer, Data: b})
+}
+
+func (e *rolloutEngine) ensureCached(r rollout.Rollout, now time.Time) {
+	if !e.caching.CompareAndSwap(false, true) {
+		return
+	}
+	arches := rolloutArches(e.inputs(rolloutState{}).Nodes)
+	e.d.async(func() {
+		defer e.caching.Store(false)
+		c, err := e.d.cache()
+		if err == nil {
+			src := e.d.source()
+			if src == nil {
+				err = errors.New("update.source is none; import a bundle")
+			} else {
+				ctx, cancel := context.WithTimeout(context.Background(), rolloutCacheWait)
+				defer cancel()
+				_, err = c.EnsureCached(ctx, src, r.Version, arches)
+			}
+		}
+		if err != nil {
+			e.d.logf("rollout: cache %s: %v", r.Version, err)
+			e.d.audit("rollout", "fleet.release.cache_failed", r.Version, err.Error(), e.d.now().Unix())
+			return
+		}
+		e.d.audit("rollout", "fleet.release.cached", r.Version, fmt.Sprint(arches), e.d.now().Unix())
+	})
+}
+
+// OnConnect re-pushes an offer a node has not acknowledged yet.
+func (e *rolloutEngine) OnConnect(id string) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, err := e.usable()
+	if err != nil || st.Active == nil || st.Active.Paused || st.Active.Phase.Terminal() {
+		return
+	}
+	if rec := st.Active.Nodes[id]; rec != nil && rec.State == rollout.NodeOffered {
+		e.pushOffer(id, *st.Active, e.d.now())
+	}
+}
+
+// Create starts a rollout of version; an active catchup rollout is superseded.
+func (e *rolloutEngine) Create(version, channel, actor string, auto bool) (rollout.Rollout, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, err := e.usable()
+	if err != nil {
+		return rollout.Rollout{}, err
+	}
+	if st.Settings.Mode == rollout.ModeOff {
+		return rollout.Rollout{}, errors.New("fleet rollouts are off (mode=off)")
+	}
+	v, err := update.ParseVersion(version)
+	if err != nil {
+		return rollout.Rollout{}, err
+	}
+	if st.Pin != "" {
+		if p, err := update.ParseVersion(st.Pin); err == nil && update.CompareVersions(v, p) > 0 {
+			return rollout.Rollout{}, fmt.Errorf("version %s is above the pin %s", v, st.Pin)
+		}
+	}
+	now := e.d.now()
+	var acts []rollout.Action
+	var old rollout.Rollout
+	superseded := false
+	if a := st.Active; a != nil && !a.Phase.Terminal() {
+		if a.Phase != rollout.PhaseCatchup || a.Paused {
+			return rollout.Rollout{}, fmt.Errorf("rollout %s to %s is still active", a.ID, a.Version)
+		}
+		old, acts = rollout.Supersede(*a, v.String(), now)
+		superseded = true
+	}
+	id, err := newRolloutID()
+	if err != nil {
+		return rollout.Rollout{}, err
+	}
+	r := rollout.Rollout{ID: id, Version: v.String(), Channel: channel, Auto: auto, CreatedBy: actor, CreatedAt: now.Unix(), Phase: rollout.PhaseWaiting}
+	if err := e.d.store.Mutate(func(s *rolloutState) error {
+		if superseded {
+			s.Active = &old
+			s.archiveActive(now.Unix())
+		}
+		s.Active = &r
+		return nil
+	}); err != nil {
+		return rollout.Rollout{}, err
+	}
+	if superseded {
+		e.execute(acts, actor, old, now)
+	}
+	mode := "manual"
+	if auto {
+		mode = "auto"
+	}
+	e.d.audit(actor, rollout.EventCreate, r.ID, fmt.Sprintf("v%s %s (%s)", r.Version, r.Channel, mode), now.Unix())
+	return r, nil
+}
+
+func (e *rolloutEngine) operate(actor string, fn func(rollout.Rollout, time.Time) (rollout.Rollout, []rollout.Action, error)) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, err := e.usable()
+	if err != nil {
+		return err
+	}
+	if st.Active == nil {
+		return errors.New("no active rollout")
+	}
+	now := e.d.now()
+	next, acts, err := fn(*st.Active, now)
+	if err != nil {
+		return err
+	}
+	if err := e.d.store.Mutate(func(s *rolloutState) error {
+		s.Active = &next
+		s.archiveActive(now.Unix())
+		return nil
+	}); err != nil {
+		return err
+	}
+	e.execute(acts, actor, next, now)
+	return nil
+}
+
+// Pause stops new offers.
+func (e *rolloutEngine) Pause(reason, actor string) error {
+	return e.operate(actor, func(r rollout.Rollout, now time.Time) (rollout.Rollout, []rollout.Action, error) {
+		n, a := rollout.Pause(r, reason, actor, now)
+		return n, a, nil
+	})
+}
+
+// Resume clears a pause.
+func (e *rolloutEngine) Resume(actor string) error {
+	return e.operate(actor, func(r rollout.Rollout, now time.Time) (rollout.Rollout, []rollout.Action, error) {
+		n, a := rollout.Resume(r, actor, now)
+		return n, a, nil
+	})
+}
+
+// Abort ends the active rollout.
+func (e *rolloutEngine) Abort(actor string) error {
+	return e.operate(actor, func(r rollout.Rollout, now time.Time) (rollout.Rollout, []rollout.Action, error) {
+		n, a := rollout.Abort(r, actor, now)
+		return n, a, nil
+	})
+}
+
+// Retry puts a failed node back in line.
+func (e *rolloutEngine) Retry(nodeID, actor string) error {
+	return e.operate(actor, func(r rollout.Rollout, now time.Time) (rollout.Rollout, []rollout.Action, error) {
+		return rollout.Retry(r, nodeID, now)
+	})
+}
+
+// newMasterRolloutEngine wires the engine to the master's registry, tracker, hub and audit
+// log. Nothing is created on disk until a rollout needs it.
+func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracker *fleet.Tracker, hub *fleet.Hub, audit *auditLog, selfName func() string) *rolloutEngine {
+	store := openRolloutStore(filepath.Join(dir, "rollout.json"))
+	if err := store.Inert(); err != nil {
+		d.logf("fleet: %v; rollouts are disabled until it is fixed or removed", err)
+	}
+	slot := d.updates
+	if slot == nil {
+		slot = &updateSlot{}
+	}
+	var (
+		cacheMu sync.Mutex
+		cache   *releaseCache
+	)
+	getCache := func() (rolloutCache, error) {
+		cacheMu.Lock()
+		defer cacheMu.Unlock()
+		if cache == nil {
+			c, err := OpenReleaseCache(filepath.Join(dir, "releases"), update.ProductionKeys())
+			if err != nil {
+				return nil, err
+			}
+			cache = c
+		}
+		return cache, nil
+	}
+	return newRolloutEngine(rolloutDeps{
+		store: store,
+		cache: getCache,
+		nodes: reg.List,
+		link:  func(id string) string { return string(tracker.State(id)) },
+		push:  hub.Push,
+		audit: func(actor, action, target, detail string, now int64) {
+			if err := audit.Append(actor, action, target, detail, now); err != nil {
+				d.logf("fleet: audit: %v", err)
+			}
+		},
+		selfReport: newUpdateReporter(d.getCfg).Report,
+		selfName:   selfName,
+		applySelf: func(version, origin string) error {
+			c := d.getCfg()
+			rc, err := getCache()
+			if err != nil {
+				return err
+			}
+			cc, ok := rc.(*releaseCache)
+			if !ok {
+				return errors.New("rollout: release cache unavailable")
+			}
+			u := newUpdater(c)
+			u.src, u.actor = cc.Source(version), origin
+			opts := applyOptions{Version: version, Origin: origin}
+			done, err := slot.begin()
+			if err != nil {
+				return err
+			}
+			if err := u.preflightApply(c, opts); err != nil {
+				slot.abort()
+				return err
+			}
+			go func() {
+				_, err := u.apply(context.Background(), c, opts)
+				done(err)
+				if err != nil {
+					d.logf("fleet: master rollout apply: %v", err)
+				}
+			}()
+			return nil
+		},
+		source: func() update.Source { return updateSource(d.getCfg()) },
+		now:    time.Now,
+		logf:   d.logf,
+		start:  time.Now(),
+	})
+}

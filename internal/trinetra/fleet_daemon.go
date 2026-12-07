@@ -203,6 +203,8 @@ type masterLoop struct {
 	// managed drives the periodic managed-config push cadence (TickManaged); nil-safe (a
 	// bare-bones masterLoop from an older test suite never calls it).
 	managed *managedPusher
+	// rollout is the staged-rollout engine; nil-safe.
+	rollout *rolloutEngine
 	// mu serializes tick's liveness/alert pass with remove, so a node
 	// removed mid-tick can never be re-tracked and paged. Guards alerter.
 	mu          sync.Mutex
@@ -336,6 +338,7 @@ func (l *masterLoop) tick(now time.Time) {
 	}
 	// TickManaged self-gates to managedPushInterval (10m); nil-safe.
 	l.managed.TickManaged(now, nodeIDs)
+	l.tickRollout(now)
 	if now.Sub(l.lastFlush) >= 30*time.Second {
 		l.lastFlush = now
 		if err := l.reg.FlushIfDirty(); err != nil {
@@ -358,6 +361,8 @@ func (l *masterLoop) tick(now time.Time) {
 	default: // previous slice still running
 	}
 }
+
+func (l *masterLoop) tickRollout(now time.Time) { l.rollout.Tick(now) }
 
 // stillActive reports whether the condition key names is still true.
 func (l *masterLoop) stillActive(key string, ev fleet.Evaluation) bool {
@@ -499,6 +504,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 		return err
 	}
 	hub := fleet.NewHub(d.logf)
+	var rolloutEng *rolloutEngine
 
 	incidents, err := loadIncidentStore(filepath.Join(dir, "incidents.jsonl"))
 	if err != nil {
@@ -573,6 +579,9 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 		engine.PushLeaseNow(id, now)
 		engine.PushSilencesNow(id, now)
 		managedPush.PushOne(id)
+		if rolloutEng != nil {
+			rolloutEng.OnConnect(id)
+		}
 	})
 
 	sink := newReplicaSink(filepath.Join(dir, "nodes"), storeOptionsFor(cfg), func(nodeID string, ev AlertEvent) {
@@ -614,6 +623,8 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 
 	loop := newMasterLoop(reg, tracker, sink, engine, d, time.Now())
 	loop.managed = managedPush
+	rolloutEng = newMasterRolloutEngine(d, dir, reg, tracker, hub, audit, rt.provider.selfName)
+	loop.rollout = rolloutEng
 	m := fleet.NewMaster(fleet.MasterConfig{
 		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub, Logf: d.logf,
 		OnSkew: loop.observeSkew,
@@ -629,6 +640,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 				return // removed while this request was in flight
 			}
 			tracker.Seen(id, now.Unix(), backlog)
+			rolloutEng.Observe(id, now, u)
 		},
 	})
 	ln, err := net.Listen("tcp", cfg.FleetListen())
@@ -648,7 +660,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 
 	rt.provider.master = &masterState{reg: reg, tokens: toks, sink: sink, tracker: tracker, loop: loop,
 		hub: hub, engine: engine, audit: audit, silences: silences, alerting: alerting,
-		managed: managed, managedPush: managedPush,
+		managed: managed, managedPush: managedPush, rollout: rolloutEng,
 		joinURL: fleetJoinURL(cfg), pin: fleet.SPKIPin(ca.Cert), listen: ln.Addr().String(), getCfg: d.getCfg}
 	loopCtx, cancel := context.WithCancel(ctx)
 	loopDone := make(chan struct{})
