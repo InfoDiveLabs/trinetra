@@ -52,6 +52,7 @@ func (e *emailNotifier) Send(ctx context.Context, a Alert) error {
 // buildEmailMessage renders a as a plain-text RFC-822 message: From/To/ Subject/Date
 // headers, a blank line, then the body from formatAlert.
 func buildEmailMessage(from string, to []string, a Alert) []byte {
+	a = a.plain()
 	sanitizedTo := make([]string, len(to))
 	for i, addr := range to {
 		sanitizedTo[i] = sanitizeHeader(addr)

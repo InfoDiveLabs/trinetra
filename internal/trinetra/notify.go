@@ -2,6 +2,8 @@ package trinetra
 
 import (
 	"fmt"
+	"html"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -74,4 +76,45 @@ func formatDowntimeList(evs []DownEvent) string {
 		fmt.Fprintf(&b, "\n• %s  %s  (%s)", e.Type, start, humanDur(e.DurationSec))
 	}
 	return b.String()
+}
+
+// telegramText renders a for Telegram's HTML parse mode, escaping plain-text alerts once.
+func telegramText(a Alert) string {
+	if !a.HTML {
+		a.Title = html.EscapeString(a.Title)
+		a.Body = html.EscapeString(a.Body)
+	}
+	return formatAlert(a)
+}
+
+var htmlTag = regexp.MustCompile(`<[^>]*>`)
+
+// plain returns a with any HTML markup reduced to plain text.
+func (a Alert) plain() Alert {
+	if !a.HTML {
+		return a
+	}
+	a.Title = html.UnescapeString(htmlTag.ReplaceAllString(a.Title, ""))
+	a.Body = html.UnescapeString(htmlTag.ReplaceAllString(a.Body, ""))
+	a.HTML = false
+	return a
+}
+
+// textFor returns s in a's format: escaped when a carries HTML, unchanged otherwise.
+func textFor(a Alert, s string) string {
+	if a.HTML {
+		return html.EscapeString(s)
+	}
+	return s
+}
+
+var unescapeEscapeString = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&#34;", `"`, "&#39;", "'", "&amp;", "&")
+
+// legacyAlertTitle undoes the html.EscapeString that older releases applied to anomaly
+// alert titles before logging and forwarding them.
+func legacyAlertTitle(source, title string) string {
+	if source != "anomaly" {
+		return title
+	}
+	return unescapeEscapeString.Replace(title)
 }

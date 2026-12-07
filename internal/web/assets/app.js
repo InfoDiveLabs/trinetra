@@ -1173,7 +1173,9 @@
       : 'Sign-in was cancelled or timed out, or this device has no passkey for this site. Try again, type your name below, or choose “use another device” to scan a QR code with your phone.';
     if(n==='SecurityError') return 'This address does not match the site the passkey belongs to. Open the site using its usual address.';
     if(n==='InvalidStateError') return 'This device already has a passkey for this account. Sign in with it instead.';
-    if(n==='NotSupportedError') return 'This device cannot create the kind of passkey needed. Try another device, a password manager or a security key.';
+    if(n==='NotSupportedError') return creating
+      ? 'This device cannot create the kind of passkey needed. Try another device, a password manager or a security key.'
+      : 'This browser cannot use passkeys here. Try another browser, choose “use another device” to sign in with your phone, or use a security key.';
     return (e&&e.message)||'Something went wrong. Please try again.';
   }
   function pkLoginOptions(opts){
@@ -1218,7 +1220,7 @@
           .then(function(r){ if(!r.ok) throw new Error('could not start sign-in'); return r.json(); })
           .then(function(opts){ return navigator.credentials.get({publicKey:pkLoginOptions(opts),mediation:'conditional',signal:signal}); })
           .then(function(cred){ return pkFinishLogin(cred).then(signedIn); })
-          .catch(function(e){ if(e&&e.name==='AbortError') return; if(loginStatus) loginStatus.textContent=pkErrorText(e,false); });
+          .catch(function(e){ if(e&&(e.name==='AbortError'||e.name==='NotSupportedError')) return; if(loginStatus) loginStatus.textContent=pkErrorText(e,false); });
       }).catch(function(){});
     }
     loginBtn.addEventListener('click',function(){

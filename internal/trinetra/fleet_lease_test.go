@@ -379,7 +379,7 @@ func TestDeliverFallbackPrefixesTitleAndRecordsSecondEvent(t *testing.T) {
 		t.Fatalf("events = %+v, want 1", events)
 	}
 	e := events[0]
-	wantTitle := "via local fallback: master unreachable — CPU high"
+	wantTitle := "via local fallback: master did not confirm delivery — CPU high"
 	if e.Title != wantTitle {
 		t.Fatalf("title = %q, want %q", e.Title, wantTitle)
 	}

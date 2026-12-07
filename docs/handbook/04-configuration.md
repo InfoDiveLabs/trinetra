@@ -74,7 +74,7 @@ defaults do not fit your network:
 
 | Key | Default | Minimum | Meaning |
 | --- | --- | --- | --- |
-| `fleet.fallback_after` | `2m` | `5s` | How long a child waits for the master's delivery receipt on a routed alert before delivering it locally instead ("via local fallback: master unreachable"). |
+| `fleet.fallback_after` | `2m` | `5s` | How long a child waits for the master's delivery receipt on a routed alert before delivering it locally instead ("via local fallback: master did not confirm delivery"). |
 | `fleet.link_down_warn_after` | `10m` | `30s` | How long the link to the master must be down before the child raises its own local "fleet link down" warning alert. |
 
 ```bash

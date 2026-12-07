@@ -940,7 +940,7 @@ func TestFleetDepsAlertGoesThroughAsyncQueueNotSyncDispatch(t *testing.T) {
 	go q.Run(ctx)
 
 	alert := func(a Alert) { enqueueAndLog(alog, bus, q, a, false) }
-	deliverSync := func(a Alert) bool { return deliverSyncAndLog(alog, bus, q, a, false) }
+	deliverSync := func(a Alert) bool { return dispatchSync(q, a, false) }
 
 	// alert (the child link-alert path) must return almost immediately,
 	// well before the slow notifier's 200ms -- it only enqueues.
