@@ -157,6 +157,37 @@ func TestMocktgGetUpdatesScopedByToken(t *testing.T) {
 	}
 }
 
+// TestMocktgInjectChatAndCommands pins /_inject's optional chat override and the
+// /_commands record of setMyCommands.
+func TestMocktgInjectChatAndCommands(t *testing.T) {
+	srv := httptest.NewServer(newMux())
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/_inject?text=%2Fstatus&chat=555", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	var got struct {
+		Result []struct {
+			Message struct {
+				Chat struct {
+					ID int64 `json:"id"`
+				} `json:"chat"`
+			} `json:"message"`
+		} `json:"result"`
+	}
+	getJSONInto(t, srv.URL+"/bottok/getUpdates", &got)
+	if len(got.Result) != 1 || got.Result[0].Message.Chat.ID != 555 {
+		t.Fatalf("chat override = %+v", got)
+	}
+	post(t, srv.URL+"/bottok/setMyCommands", url.Values{"commands": {`[{"command":"mute"}]`}})
+	var cmds []string
+	getJSON(t, srv.URL+"/_commands", &cmds)
+	if len(cmds) != 1 || !strings.Contains(cmds[0], "mute") {
+		t.Fatalf("/_commands = %+v", cmds)
+	}
+}
+
 func post(t *testing.T, u string, form url.Values) {
 	t.Helper()
 	resp, err := http.PostForm(u, form)
