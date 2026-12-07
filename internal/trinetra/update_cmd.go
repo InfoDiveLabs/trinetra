@@ -39,6 +39,8 @@ type updater struct {
 	// src overrides the source an operation fetches from; nil means "build it
 	// from config" (updateSource(c)).
 	src update.Source
+	// rolloutHint says the "update available" alert should point at the fleet rollout command.
+	rolloutHint func() bool
 }
 
 // applyOptions are `trinetra update apply`'s flags, or the equivalent when

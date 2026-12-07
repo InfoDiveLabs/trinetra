@@ -381,3 +381,34 @@ func TestNotifyPendingResultLegacyLast(t *testing.T) {
 		t.Fatalf("alerts = %d, want 1: %+v", len(got), got)
 	}
 }
+
+func TestUpdateAvailableOnMasterNamesTheRolloutCommand(t *testing.T) {
+	st := update.State{Available: "0.5.0"}
+	plain, _ := updateAvailableAlert(st, mustVer("0.4.1"))
+	master, ok := updateAvailableAlertHint(st, mustVer("0.4.1"), true)
+	if !ok || master.Title == plain.Title || !strings.Contains(master.Title, "fleet rollout") {
+		t.Fatalf("master title = %q, plain = %q", master.Title, plain.Title)
+	}
+	if strings.Contains(master.Title, "sudo trinetra update apply") {
+		t.Fatalf("master still told to apply locally: %q", master.Title)
+	}
+}
+
+func TestUpdateLoopTickUsesRolloutHint(t *testing.T) {
+	p := testUpdatePaths(t)
+	update.SaveState(p.dir(), update.State{Available: "0.5.0"})
+	cfg := config.Default()
+	cfg.Update.Channel = "off"
+	u := updater{paths: p, keys: testKeys(), now: time.Now, running: mustVer("0.4.1"), rolloutHint: func() bool { return true }}
+	var got []Alert
+	updateLoopTick(context.Background(), u, cfg, func(a Alert) { got = append(got, a) })
+	found := false
+	for _, a := range got {
+		if a.Key == "update:available" && strings.Contains(a.Title, "fleet rollout") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("alerts = %+v", got)
+	}
+}

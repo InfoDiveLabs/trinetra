@@ -46,6 +46,8 @@ func (c *fakeRolloutCache) Has(string, []string) bool {
 
 func (c *fakeRolloutCache) Manifest(string) (update.Manifest, error) { return c.manifest, nil }
 
+func (c *fakeRolloutCache) Prune(int, string) error { return nil }
+
 type rolloutPush struct {
 	node  string
 	frame fleet.Frame
@@ -64,6 +66,8 @@ type rolloutHarness struct {
 	audits  []string
 	self    *fleet.UpdateReport
 	cacheOp int
+	src     update.Source
+	rc      rolloutCache
 	e       *rolloutEngine
 }
 
@@ -75,6 +79,8 @@ func newRolloutHarness(t *testing.T, mutate func(*rolloutState)) *rolloutHarness
 	t.Helper()
 	dir := t.TempDir()
 	h := &rolloutHarness{t: t, dir: dir, now: time.Unix(1_800_000_000, 0), cache: &fakeRolloutCache{cached: true}, states: map[string]string{}, self: selfReportFor("0.5.0")}
+	h.src = update.DirSource{Dir: dir}
+	h.rc = h.cache
 	h.store = openRolloutStore(filepath.Join(dir, "rollout.json"))
 	if err := h.store.Mutate(func(st *rolloutState) error {
 		st.Settings.IncludeMaster = false
@@ -92,7 +98,7 @@ func newRolloutHarness(t *testing.T, mutate func(*rolloutState)) *rolloutHarness
 func (h *rolloutHarness) build(store *rolloutStore) *rolloutEngine {
 	return newRolloutEngine(rolloutDeps{
 		store: store,
-		cache: func() (rolloutCache, error) { h.cacheOp++; return h.cache, nil },
+		cache: func() (rolloutCache, error) { h.cacheOp++; return h.rc, nil },
 		nodes: func() []fleet.Node { return h.nodes },
 		link:  func(id string) string { return h.states[id] },
 		push: func(id string, f fleet.Frame) bool {
@@ -111,11 +117,13 @@ func (h *rolloutHarness) build(store *rolloutStore) *rolloutEngine {
 			h.applied = append(h.applied, version+"|"+origin)
 			return nil
 		},
-		source: func() update.Source { return update.DirSource{Dir: h.dir} },
-		now:    func() time.Time { return h.now },
-		logf:   h.t.Logf,
-		async:  func(f func()) { f() },
-		start:  h.now,
+		source:     func() update.Source { return h.src },
+		keys:       testKeys(),
+		checkEvery: func() time.Duration { return 24 * time.Hour },
+		now:        func() time.Time { return h.now },
+		logf:       h.t.Logf,
+		async:      func(f func()) { f() },
+		start:      h.now,
 	})
 }
 

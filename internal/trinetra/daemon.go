@@ -16,6 +16,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/rollout"
 	"github.com/InfoDiveLabs/trinetra/internal/telegram"
 )
 
@@ -924,7 +925,12 @@ func cmdDaemon(args []string) int {
 
 	// self-update: start the background loop that checks for a new release on the configured
 	// cadence and turns update.State transitions into Alerts (update_daemon.go).
-	go startUpdateLoop(daemonCtx, getCfg, newUpdater(getCfg()), func(a Alert) {
+	updLoop := newUpdater(getCfg())
+	updLoop.rolloutHint = func() bool {
+		m := fleetRT.provider.master
+		return m != nil && m.rollout.Mode() != rollout.ModeOff
+	}
+	go startUpdateLoop(daemonCtx, getCfg, updLoop, func(a Alert) {
 		enqueueAndLog(alog, bus, q, a, false)
 	})
 

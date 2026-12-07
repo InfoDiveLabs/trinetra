@@ -25,12 +25,15 @@ const (
 	rolloutOfferTTL    = 5 * time.Minute
 	rolloutCacheWait   = 30 * time.Minute
 	rolloutSelfID      = "master"
+	rolloutCacheKeep   = 2
+	rolloutCheckWait   = 10 * time.Minute
 )
 
 type rolloutCache interface {
 	EnsureCached(ctx context.Context, src update.Source, version string, arches []string) (update.Manifest, error)
 	Has(version string, arches []string) bool
 	Manifest(version string) (update.Manifest, error)
+	Prune(keep int, inUse string) error
 }
 
 type rolloutDeps struct {
@@ -44,6 +47,8 @@ type rolloutDeps struct {
 	selfName   func() string
 	applySelf  func(version, origin string) error
 	source     func() update.Source
+	keys       update.KeySet
+	checkEvery func() time.Duration
 	now        func() time.Time
 	logf       func(string, ...any)
 	async      func(func())
@@ -61,6 +66,8 @@ type rolloutEngine struct {
 	contactAt map[string]time.Time
 
 	caching   atomic.Bool
+	checking  atomic.Bool
+	lastCheck atomic.Int64
 	recovered bool
 }
 
@@ -196,6 +203,7 @@ func (e *rolloutEngine) Tick(now time.Time) {
 	if e == nil {
 		return
 	}
+	e.maybeCheck(now)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	st, err := e.usable()
@@ -482,6 +490,8 @@ func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracke
 		},
 		selfReport: newUpdateReporter(d.getCfg).Report,
 		selfName:   selfName,
+		keys:       update.ProductionKeys(),
+		checkEvery: func() time.Duration { return d.getCfg().UpdateCheckInterval() },
 		applySelf: func(version, origin string) error {
 			c := d.getCfg()
 			rc, err := getCache()
@@ -517,4 +527,178 @@ func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracke
 		logf:   d.logf,
 		start:  time.Now(),
 	})
+}
+
+// Mode is the configured rollout mode.
+func (e *rolloutEngine) Mode() string {
+	if e == nil {
+		return rollout.ModeOff
+	}
+	return e.d.store.Snapshot().Settings.Mode
+}
+
+func (e *rolloutEngine) channelsInUse() []string {
+	seen := map[string]bool{}
+	add := func(r *rollout.NodeReport) {
+		if r != nil && (r.Channel == "stable" || r.Channel == "beta") {
+			seen[r.Channel] = true
+		}
+	}
+	for _, n := range e.d.nodes() {
+		if !n.Self && !n.Revoked {
+			add(e.reportOf(n.ID))
+		}
+	}
+	add(toNodeReport(e.d.selfReport()))
+	out := make([]string, 0, len(seen))
+	for c := range seen {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (e *rolloutEngine) maybeCheck(now time.Time) {
+	st, err := e.usable()
+	if err != nil || st.Settings.Mode == rollout.ModeOff || !e.ready(now, e.d.nodes()) {
+		return
+	}
+	last := e.lastCheck.Load()
+	for _, c := range st.Channels {
+		last = max(last, c.CheckedAt)
+	}
+	if last != 0 && now.Sub(time.Unix(last, 0)) < e.d.checkEvery() {
+		return
+	}
+	if !e.checking.CompareAndSwap(false, true) {
+		return
+	}
+	e.lastCheck.Store(now.Unix())
+	e.d.async(func() {
+		defer e.checking.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), rolloutCheckWait)
+		defer cancel()
+		if err := e.runCheck(ctx, "rollout"); err != nil {
+			e.d.logf("rollout: check: %v", err)
+		}
+	})
+}
+
+// Check fetches the channel pointers now and caches the releases they name.
+func (e *rolloutEngine) Check(ctx context.Context, actor string) error {
+	st, err := e.usable()
+	if err != nil {
+		return err
+	}
+	if st.Settings.Mode == rollout.ModeOff {
+		return errors.New("fleet rollouts are off (mode=off)")
+	}
+	if !e.checking.CompareAndSwap(false, true) {
+		return errors.New("a release check is already running")
+	}
+	defer e.checking.Store(false)
+	return e.runCheck(ctx, actor)
+}
+
+func (e *rolloutEngine) runCheck(ctx context.Context, actor string) error {
+	now := e.d.now()
+	st := e.d.store.Snapshot()
+	cache, cerr := e.d.cache()
+	src := e.d.source()
+	arches := rolloutArches(e.inputs(rolloutState{}).Nodes)
+	recs := map[string]ChannelRecord{}
+	for _, ch := range e.channelsInUse() {
+		rec := st.Channels[ch]
+		rec.CheckedAt, rec.Error = now.Unix(), ""
+		switch {
+		case src == nil:
+			rec.Error = "update.source is none; import a bundle"
+		default:
+			ptr, err := update.FetchLatest(ctx, src, e.d.keys, ch, now)
+			if err != nil {
+				rec.Error = err.Error()
+				break
+			}
+			rec.Version = ptr.Version
+			if t, err := time.Parse(time.RFC3339, ptr.Issued); err == nil {
+				rec.Issued = t.Unix()
+			}
+			if cerr != nil {
+				rec.Error = "cache: " + cerr.Error()
+				break
+			}
+			had := cache.Has(ptr.Version, arches)
+			if _, err := cache.EnsureCached(ctx, src, ptr.Version, arches); err != nil {
+				rec.Error = "cache: " + err.Error()
+			} else if !had {
+				e.d.audit(actor, "fleet.release.cached", ptr.Version, fmt.Sprint(arches), now.Unix())
+			}
+		}
+		recs[ch] = rec
+	}
+	if err := e.d.store.Mutate(func(s *rolloutState) error {
+		if s.Channels == nil {
+			s.Channels = map[string]ChannelRecord{}
+		}
+		for ch, rec := range recs {
+			s.Channels[ch] = rec
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if cerr == nil {
+		inUse := ""
+		if a := e.d.store.Snapshot().Active; a != nil {
+			inUse = a.Version
+		}
+		if err := cache.Prune(rolloutCacheKeep, inUse); err != nil {
+			e.d.logf("rollout: prune release cache: %v", err)
+		}
+	}
+	e.maybeAuto()
+	return nil
+}
+
+func (e *rolloutEngine) maybeAuto() {
+	st := e.d.store.Snapshot()
+	pointers := map[string]string{}
+	for ch, rec := range st.Channels {
+		if rec.Error == "" && rec.Version != "" {
+			pointers[ch] = rec.Version
+		}
+	}
+	choice, _ := rollout.Decide(st.Settings.Mode, pointers, st.Active, e.inputs(st).Nodes, st.Pin)
+	if choice == nil {
+		return
+	}
+	if _, err := e.Create(choice.Version, choice.Channel, "auto", true); err != nil {
+		e.d.logf("rollout: auto rollout to %s: %v", choice.Version, err)
+	}
+}
+
+// ImportRelease verifies a signed bundle directory and caches it for rollouts.
+func (e *rolloutEngine) ImportRelease(ctx context.Context, dir, actor string) (string, error) {
+	st, err := e.usable()
+	if err != nil {
+		return "", err
+	}
+	if st.Settings.Mode == rollout.ModeOff {
+		return "", errors.New("fleet rollouts are off (mode=off)")
+	}
+	src := update.DirSource{Dir: dir}
+	m, _, err := update.FetchRelease(ctx, src, e.d.keys, "")
+	if err != nil {
+		return "", err
+	}
+	c, err := e.d.cache()
+	if err != nil {
+		return "", err
+	}
+	arches := rolloutArches(e.inputs(rolloutState{}).Nodes)
+	if _, err := c.EnsureCached(ctx, src, m.Version, arches); err != nil {
+		return "", err
+	}
+	e.d.audit(actor, "fleet.release.import", m.Version, fmt.Sprint(arches), e.d.now().Unix())
+	return m.Version, nil
 }
