@@ -108,14 +108,14 @@ func TestUpdateStatusShowsLastCheck(t *testing.T) {
 // and, when a newer accepted release is known, "update available: X".
 func TestTelegramVersionShowsAvailableUpdate(t *testing.T) {
 	p := testUpdatePaths(t)
-	if got := handleCommand("/version", nil, Snapshot{}, nil); !strings.Contains(got, "trinetra ") || strings.Contains(got, "update available") {
+	if got := handleCommand("/version", viewCtx{Snap: Snapshot{}, Cfg: nil}); !strings.Contains(got, "trinetra ") || strings.Contains(got, "update available") {
 		t.Fatalf("/version with nothing available = %q", got)
 	}
 	update.SaveState(p.dir(), update.State{Available: "0.5.1"})
-	if got := handleCommand("/version", nil, Snapshot{}, nil); !strings.Contains(got, "update available: 0.5.1") {
+	if got := handleCommand("/version", viewCtx{Snap: Snapshot{}, Cfg: nil}); !strings.Contains(got, "update available: 0.5.1") {
 		t.Fatalf("/version = %q", got)
 	}
-	if !strings.Contains(helpText, "/version") {
+	if !strings.Contains(helpText(), "/version") {
 		t.Fatal("/version missing from /help")
 	}
 }
