@@ -187,6 +187,18 @@ Signed in, the UI is a handful of routes.
   filesystem and process:
 
   ![Monitoring](../assets/screenshots/monitoring.webp)
+
+  Clicking a container opens a drawer with its CPU and memory over the last
+  hour (the stored `docker:<name>:cpu` / `:mem` series; shown as "disabled"
+  when `collect.container_stats` is off, and "No history recorded yet" before
+  the first samples). Admins also get **View logs** and **Pause monitoring**.
+  Pausing disables the `docker:<name>` target, exactly like
+  `trinetra monitor disable docker:<name>`: the setting is saved in the config
+  file, the row shows a "paused" tag, and **Resume monitoring** reverses it.
+  Pausing stops new alerts for that container; an alert that is already firing
+  stays until the container is removed or monitoring is resumed. On a fleet
+  node's pages (`/n/<id>/...`) the pause button is disabled, because a node's
+  monitoring settings are changed on the node itself.
 - **History graphs.** Time-series charts of the metrics the daemon keeps,
   rendered client-side with uPlot. Same series the CLI and Telegram read; the
   page is just another view onto them.

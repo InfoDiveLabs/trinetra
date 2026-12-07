@@ -202,27 +202,36 @@
 
     var body=mkEl('div','db');
     var dl=mkEl('dl','kv');
-    Object.keys(d).forEach(function(k){ if(['detail','name','kind','state','metric'].indexOf(k)>-1)return; dl.appendChild(mkEl('dt',null,k)); dl.appendChild(mkEl('dd',null,d[k])); });
+    Object.keys(d).forEach(function(k){ if(['detail','name','kind','state','metric','paused','stats'].indexOf(k)>-1)return; dl.appendChild(mkEl('dt',null,k)); dl.appendChild(mkEl('dd',null,d[k])); });
     body.appendChild(dl);
 
-    // Per-metric history (#115): when the row names a stored series (data-metric,
-    // e.g. "cpu", "mem", "disk:/data"), draw a real sparkline from /api/series
-    // over the last 6h. Rows without a stored series (containers, services,
-    // processes) show no chart section -- their live values are in the kv list
-    // above -- rather than a decorative chart with no data (#114).
-    if(d.metric){
-      staticInto(body,'<div class="section-label"><span class="eyebrow">History · 6h</span></div>');
+    // History: a row naming one stored series (data-metric) gets a 6h sparkline;
+    // a container gets CPU and memory charts from its docker:<name>:cpu/mem series.
+    function histChart(label,metric,hours,unit){
+      staticInto(body,'<div class="section-label"><span class="eyebrow"></span></div>');
+      body.lastChild.firstChild.textContent=label;
       var cv=mkEl('canvas','spark'); cv.width=520; cv.height=90; cv.style.width='100%'; cv.style.height='90px';
       body.appendChild(cv);
       var note=mkEl('div','note'); note.style.padding='4px 0'; note.textContent='Loading history...'; body.appendChild(note);
-      var to=Math.floor(Date.now()/1000), from=to-6*3600;
-      fetch(nodeURL('/api/series?metric='+encodeURIComponent(d.metric)+'&from='+from+'&to='+to),{credentials:'same-origin'})
+      var to=Math.floor(Date.now()/1000), from=to-hours*3600;
+      fetch(nodeURL('/api/series?metric='+encodeURIComponent(metric)+'&from='+from+'&to='+to),{credentials:'same-origin'})
         .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
         .then(function(j){
           var s=j&&j.series; if(!s||!s.length||!s[0]||!s[0].length){ note.textContent='No history recorded yet.'; cv.style.display='none'; return; }
-          drawSpark(cv,s); note.style.display='none';
+          drawSpark(cv,s); note.textContent=unit?('latest '+(+s[1][s[1].length-1]).toFixed(1)+unit):''; if(!unit) note.style.display='none';
         })
         .catch(function(err){ note.textContent='Could not load history: '+err.message; cv.style.display='none'; });
+    }
+    if(d.metric){
+      histChart('History · 6h',d.metric,6,'');
+    } else if(kind==='container'){
+      if(d.stats==='true'){
+        histChart('CPU · 1h','docker:'+d.name+':cpu',1,'%');
+        histChart('Memory · 1h','docker:'+d.name+':mem',1,' MiB');
+      } else {
+        staticInto(body,'<div class="section-label"><span class="eyebrow">CPU / Memory · 1h</span></div>');
+        body.appendChild(mkEl('div','note','Container stats are disabled (collect.container_stats), so no history is recorded.'));
+      }
     }
 
     // Actions: the Restart button is gone (a monitor is not a container control
@@ -236,11 +245,40 @@
       if(kind==='container'){
         logBtn=mkEl('button','btn ghost','View logs'); actionRow.appendChild(logBtn);
       }
-      staticInto(actionRow,'<button class="btn ghost" disabled title="Not available yet">Pause monitoring</button>');
+      if(kind==='container'){
+        var pauseBtn=mkEl('button','btn ghost'), paused=d.paused==='true';
+        var remote=!!(document.body.dataset.nodePrefix);
+        var setPauseLabel=function(){ pauseBtn.textContent=paused?'Resume monitoring':'Pause monitoring'; };
+        setPauseLabel();
+        if(remote){ pauseBtn.disabled=true; pauseBtn.title='Monitoring is configured on the node itself, not from the fleet master'; }
+        else {
+          pauseBtn.title=paused?'Alerts for this container are paused':'Stop alerting on this container';
+          pauseBtn.addEventListener('click',function(){
+            pauseBtn.disabled=true;
+            var csrf=(document.querySelector('meta[name="csrf-token"]')||{}).content||'';
+            var want=paused; // enabled=true resumes
+            fetch('/api/container/monitoring',{method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':csrf,'Content-Type':'application/x-www-form-urlencoded'},body:'name='+encodeURIComponent(d.name||'')+'&enabled='+(want?'true':'false')})
+              .then(function(r){ if(!r.ok) return r.text().then(function(t){ throw new Error(t||('HTTP '+r.status)); }); })
+              .then(function(){
+                paused=!paused; row.dataset.paused=paused?'true':'false'; if(!paused) delete row.dataset.paused;
+                setPauseLabel(); pauseNote.textContent=paused?'Monitoring paused: no alerts for this container.':'';
+                var tag=row.querySelector('.paused-tag');
+                if(paused&&!tag){ var nm=row.querySelector('.card-title'); if(nm) nm.appendChild(mkEl('span','badge paused-tag','paused')); }
+                if(!paused&&tag) tag.remove();
+              })
+              .catch(function(err){ pauseNote.textContent='Could not update: '+err.message; })
+              .finally(function(){ pauseBtn.disabled=false; });
+          });
+        }
+        actionRow.appendChild(pauseBtn);
+      }
     } else {
       staticInto(actionRow,'<span class="note">'+role+' -- read-only</span>');
     }
     body.appendChild(actionRow);
+    var pauseNote=mkEl('div','note'); pauseNote.style.padding='4px 0';
+    if(kind==='container'&&d.paused==='true') pauseNote.textContent='Monitoring paused: no alerts for this container.';
+    body.appendChild(pauseNote);
     // Log output area, filled on demand when "View logs" is clicked. Built with
     // textContent so container output (untrusted) is never parsed as HTML.
     var logBox=null;
