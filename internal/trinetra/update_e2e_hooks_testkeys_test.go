@@ -5,6 +5,8 @@ package trinetra
 import (
 	"testing"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/rollout"
 )
 
 // TestE2ETimerHooksInTestkeysBuild pins the trinetra_testkeys side of the update-e2e timer
@@ -30,5 +32,32 @@ func TestE2ETimerHooksInTestkeysBuild(t *testing.T) {
 		if got := healthDeadline(); got != tc.wantHealth {
 			t.Errorf("env %q: healthDeadline() = %v, want %v", tc.env, got, tc.wantHealth)
 		}
+	}
+}
+
+func TestE2ERolloutLimitsInTestkeysBuild(t *testing.T) {
+	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_SOAK", "5s")
+	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_NODE_TIMEOUT", "1m")
+	if got := e2eRolloutLimits(); got.MinSoak != 5*time.Second || got.MinNodeTimeout != time.Minute {
+		t.Fatalf("limits = %+v", got)
+	}
+	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_SOAK", "bogus")
+	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_NODE_TIMEOUT", "-1m")
+	if got := e2eRolloutLimits(); got != (rollout.Limits{}) {
+		t.Fatalf("bad env honoured: %+v", got)
+	}
+}
+
+func TestRolloutSetSettingsHonoursE2ELimits(t *testing.T) {
+	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_SOAK", "5s")
+	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_NODE_TIMEOUT", "1m")
+	h := newRolloutHarness(t, nil)
+	s := rollout.DefaultSettings()
+	s.Soak, s.CanarySoak, s.NodeTimeout = rollout.Duration(5*time.Second), rollout.Duration(10*time.Second), rollout.Duration(time.Minute)
+	if err := h.e.SetSettings(s, "op"); err != nil {
+		t.Fatalf("test limits not applied: %v", err)
+	}
+	if got := h.store.Snapshot().Settings.Soak.D(); got != 5*time.Second {
+		t.Fatalf("soak = %v", got)
 	}
 }

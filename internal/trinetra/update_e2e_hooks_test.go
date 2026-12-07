@@ -6,6 +6,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/rollout"
 )
 
 // TestE2EHooksIgnoredInReleaseBuild pins that a default (non-testkeys) build never honours
@@ -17,6 +19,8 @@ func TestE2EHooksIgnoredInReleaseBuild(t *testing.T) {
 	t.Setenv("TRINETRA_E2E_SWAP_PAUSE_FILE", t.TempDir()+"/paused")
 	t.Setenv("TRINETRA_E2E_UPDATE_LOOP_INTERVAL", "1s")
 	t.Setenv("TRINETRA_E2E_HEALTH_DEADLINE", "1s")
+	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_SOAK", "5s")
+	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_NODE_TIMEOUT", "1m")
 
 	if e2eHooksEnabled {
 		t.Fatal("e2eHooksEnabled is true in a default (non-testkeys) build")
@@ -35,6 +39,9 @@ func TestE2EHooksIgnoredInReleaseBuild(t *testing.T) {
 	}
 	if d, ok := e2eHealthDeadline(); ok {
 		t.Fatalf("e2eHealthDeadline honoured TRINETRA_E2E_HEALTH_DEADLINE in a default build: %v", d)
+	}
+	if l := e2eRolloutLimits(); l != (rollout.Limits{}) {
+		t.Fatalf("e2eRolloutLimits honoured the rollout env in a default build: %+v", l)
 	}
 	if got := updateLoopEvery(); got != 5*time.Minute {
 		t.Fatalf("updateLoopEvery() = %v in a default build with the override set, want 5m", got)

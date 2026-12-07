@@ -839,3 +839,21 @@ func (e *rolloutEngine) expectsRestart(id string, now time.Time) bool {
 	}
 	return now.Unix()-rec.OfferedAt <= int64(st.Settings.NodeTimeout.D()/time.Second)
 }
+
+// SetSettings validates and stores the fleet rollout settings.
+func (e *rolloutEngine) SetSettings(s rollout.Settings, actor string) error {
+	if err := s.Validate(e2eRolloutLimits()); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, err := e.usable(); err != nil {
+		return err
+	}
+	if err := e.d.store.Mutate(func(st *rolloutState) error { st.Settings = s; return nil }); err != nil {
+		return err
+	}
+	e.d.audit(actor, "fleet.rollout.settings", "settings", fmt.Sprintf("mode=%s batch=%s soak=%s canary_soak=%s node_timeout=%s max_failures=%d include_master=%t",
+		s.Mode, s.BatchSize, s.Soak.D(), s.CanarySoak.D(), s.NodeTimeout.D(), s.MaxFailures, s.IncludeMaster), e.d.now().Unix())
+	return nil
+}

@@ -489,3 +489,40 @@ func TestRolloutTagRegexMatchesFleet(t *testing.T) {
 		}
 	}
 }
+
+func TestRolloutSetSettingsValidatesAndAudits(t *testing.T) {
+	h := newRolloutHarness(t, nil)
+	s := rollout.DefaultSettings()
+	s.Mode = rollout.ModeAuto
+	s.BatchSize = "2"
+	if err := h.e.SetSettings(s, "op"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.store.Snapshot().Settings; got.Mode != rollout.ModeAuto || got.BatchSize != "2" {
+		t.Fatalf("settings = %+v", got)
+	}
+	if !strings.Contains(strings.Join(h.audits, "\n"), "fleet.rollout.settings|settings") {
+		t.Fatalf("audits = %v", h.audits)
+	}
+	bad := s
+	bad.BatchSize = "0"
+	if err := h.e.SetSettings(bad, "op"); err == nil {
+		t.Fatal("invalid settings accepted")
+	}
+	if h.store.Snapshot().Settings.BatchSize != "2" {
+		t.Fatal("invalid settings changed the store")
+	}
+}
+
+func TestRolloutSetSettingsEnforcesProductionMinimums(t *testing.T) {
+	if e2eHooksEnabled {
+		t.Skip("testkeys build may lower the minimums")
+	}
+	t.Setenv("TRINETRA_E2E_ROLLOUT_MIN_SOAK", "5s")
+	h := newRolloutHarness(t, nil)
+	s := rollout.DefaultSettings()
+	s.Soak, s.CanarySoak = rollout.Duration(5*time.Second), rollout.Duration(10*time.Second)
+	if err := h.e.SetSettings(s, "op"); err == nil {
+		t.Fatal("a soak under one minute was accepted in a default build")
+	}
+}

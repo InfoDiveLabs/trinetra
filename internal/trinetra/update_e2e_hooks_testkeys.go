@@ -7,6 +7,8 @@ package trinetra
 import (
 	"os"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/rollout"
 )
 
 // e2eHooksEnabled is true only in a trinetra_testkeys build.
@@ -67,4 +69,17 @@ func e2eAfterFirstRename() {
 	}
 	_ = os.WriteFile(path, []byte("paused\n"), 0o644)
 	time.Sleep(2 * time.Minute)
+}
+
+// e2eRolloutLimits lowers the rollout soak and node-timeout minimums from
+// TRINETRA_E2E_ROLLOUT_MIN_SOAK and TRINETRA_E2E_ROLLOUT_MIN_NODE_TIMEOUT.
+func e2eRolloutLimits() rollout.Limits {
+	var l rollout.Limits
+	if d, ok := envDuration("TRINETRA_E2E_ROLLOUT_MIN_SOAK"); ok {
+		l.MinSoak = d
+	}
+	if d, ok := envDuration("TRINETRA_E2E_ROLLOUT_MIN_NODE_TIMEOUT"); ok {
+		l.MinNodeTimeout = d
+	}
+	return l
 }
