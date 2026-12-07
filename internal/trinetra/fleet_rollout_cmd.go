@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -30,23 +31,22 @@ const fleetRolloutUsage = `usage:
             window ("[mon,tue ]HH:MM-HH:MM[ TZ]" or "off")
   trinetra fleet rollout import <bundle-dir>                cache a signed release bundle`
 
-type rolloutAPIFn func() (core.RolloutAPI, error)
+type rolloutAPIFn func() (core.RolloutAPI, func(), error)
 
 func fleetRolloutCmd(args []string) int {
-	return fleetRolloutRun(func() (core.RolloutAPI, error) {
-		var api core.RolloutAPI
-		code := withDaemon(func(c *control.Client) error {
-			ro, ok := c.Fleet().(core.RolloutAPI)
-			if !ok {
-				return core.ErrRolloutUnsupported
-			}
-			api = ro
-			return nil
-		})
-		if code != 0 {
-			return nil, errRolloutReported
+	return fleetRolloutRun(func() (core.RolloutAPI, func(), error) {
+		tok, _ := os.ReadFile(controlTokenPath())
+		c, err := control.Dial(controlSocketPath(), strings.TrimSpace(string(tok)))
+		if err != nil {
+			fmt.Fprintln(stderr, errDaemonDown)
+			return nil, nil, errRolloutReported
 		}
-		return api, nil
+		ro, ok := c.Fleet().(core.RolloutAPI)
+		if !ok {
+			c.Close()
+			return nil, nil, core.ErrRolloutUnsupported
+		}
+		return ro, func() { c.Close() }, nil
 	}, args)
 }
 
@@ -221,13 +221,14 @@ func fleetRolloutRun(get rolloutAPIFn, args []string) int {
 		fmt.Fprintf(stderr, "unknown rollout command %q\n\n%s\n", cmd, fleetRolloutUsage)
 		return 2
 	}
-	api, err := get()
+	api, closeAPI, err := get()
 	if err != nil {
 		if !errors.Is(err, errRolloutReported) {
 			fmt.Fprintln(stderr, "fleet rollout:", rolloutErr(err))
 		}
 		return 1
 	}
+	defer closeAPI()
 	if err := run(api); err != nil {
 		fmt.Fprintln(stderr, "fleet rollout:", rolloutErr(err))
 		return 1

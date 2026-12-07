@@ -53,8 +53,33 @@ func runRolloutCLI(t *testing.T, f *fakeRolloutCLI, args ...string) (code int, o
 	t.Helper()
 	_, o, e := fleetCLIEnv(t)
 	t.Setenv("SUDO_USER", "ops")
-	code = fleetRolloutRun(func() (core.RolloutAPI, error) { return f, nil }, args)
+	code = fleetRolloutRun(func() (core.RolloutAPI, func(), error) { return f, func() {}, nil }, args)
 	return code, o.String(), e.String()
+}
+
+func TestRolloutCLIClosesTheDaemonConnectionAfterTheCall(t *testing.T) {
+	_, _, _ = fleetCLIEnv(t)
+	f := &fakeRolloutCLI{}
+	closed := false
+	var usedAfterClose bool
+	api := &closedCheckAPI{fakeRolloutCLI: f, closed: &closed, bad: &usedAfterClose}
+	code := fleetRolloutRun(func() (core.RolloutAPI, func(), error) { return api, func() { closed = true }, nil }, []string{"pause"})
+	if code != 0 || !closed || usedAfterClose {
+		t.Fatalf("code=%d closed=%v usedAfterClose=%v", code, closed, usedAfterClose)
+	}
+}
+
+type closedCheckAPI struct {
+	*fakeRolloutCLI
+	closed, bad *bool
+}
+
+func (a *closedCheckAPI) PauseRollout(reason, actor string) error {
+	if *a.closed {
+		*a.bad = true
+		return errors.New("use of closed network connection")
+	}
+	return a.fakeRolloutCLI.PauseRollout(reason, actor)
 }
 
 func sampleUpdatesView() core.FleetUpdatesView {
