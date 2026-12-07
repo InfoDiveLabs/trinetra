@@ -20,6 +20,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
 
 type fleetDeps struct {
@@ -765,7 +767,8 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	// Reconcile once, right after restoring managedState and before the shipper starts.
 	reconcileManagedValuesAtStart(managedState, d.logf)
 	live := newLiveBuilder(d.latestSnapshot, d.alertStatePath, func() HostInfo { return collectHostInfoFor(d.getCfg()) }, managedState)
-	live.update = newUpdateReporter(d.getCfg).Report
+	reporter := newUpdateReporter(d.getCfg)
+	live.update = reporter.Report
 
 	// Lease-based alert handoff (fleet_lease.go): while the master holds a valid lease, a
 	// firing/recovering alert is routed to it instead of delivered locally.
@@ -788,6 +791,15 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	// sh is declared with var (rather than :=) so OnFrame's closure -- which runs only later,
 	// off the stream's read loop, well after this literal finishes constructing it.
 	var sh *fleet.Shipper
+	slot := d.updates
+	if slot == nil {
+		slot = &updateSlot{}
+	}
+	agent := newRolloutAgent(rolloutAgentDeps{
+		path: filepath.Join(fleetChildDir(d.stateDir), "rollout.json"), cfg: d.getCfg, slot: slot, paths: defaultUpdatePaths(),
+		running: version.String, src: func() update.Source { return fleetReleaseSource{c: sh} }, logf: d.logf,
+	})
+	reporter.offer = agent.Report
 	sh = fleet.NewShipper(fleet.ShipperConfig{
 		MasterURL: cfg.Fleet.MasterURL, Pin: cfg.Fleet.CAPin, Identity: id, Outbox: ob,
 		Gaps:      &localGapFiller{store: d.store, alog: d.alog, rawRetention: configuredRawRetention(cfg), now: time.Now},
@@ -799,6 +811,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 			applyAckFrame(d.self, f)
 			applyManagedConfigFrame(managedState, f)
 			handleRPCFrame(d.self, sh, d.logf, f)
+			agent.HandleFrame(f)
 		},
 	})
 	cctx, cancel := context.WithCancel(ctx)
