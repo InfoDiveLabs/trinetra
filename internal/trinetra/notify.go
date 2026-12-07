@@ -51,12 +51,12 @@ func alertMarker(a Alert) string {
 
 func formatBootReport(evs []DownEvent, snap string) string {
 	var b strings.Builder
-	b.WriteString("🔌 trinetra back online")
+	b.WriteString("🔌 <b>trinetra back online</b>")
 	for _, e := range evs {
 		if e.Type == "power_down" {
 			start := time.Unix(e.Start, 0).Format("15:04")
 			end := time.Unix(e.End, 0).Format("15:04")
-			fmt.Fprintf(&b, "\nwas down %s→%s (%s)", start, end, humanDur(e.DurationSec))
+			fmt.Fprintf(&b, "\n🔴 was down %s → %s (%s)", start, end, humanDur(e.DurationSec))
 		}
 	}
 	if snap != "" {
@@ -65,26 +65,55 @@ func formatBootReport(evs []DownEvent, snap string) string {
 	return b.String()
 }
 
-func formatDowntimeList(evs []DownEvent) string {
+// formatDowntimeList renders downtime events as a Telegram card covering the last days days.
+func formatDowntimeList(evs []DownEvent, days int) string {
 	if len(evs) == 0 {
-		return "no downtime recorded in window ✅"
+		return fmt.Sprintf("🟢 no downtime in the last %dd", days)
 	}
-	var b strings.Builder
-	b.WriteString("downtime events:")
+	var total int64
 	for _, e := range evs {
-		start := time.Unix(e.Start, 0).Format("01-02 15:04")
-		fmt.Fprintf(&b, "\n• %s  %s  (%s)", e.Type, start, humanDur(e.DurationSec))
+		total += e.DurationSec
 	}
-	return b.String()
+	shown := evs
+	if len(shown) > maxTableRows {
+		shown = shown[len(shown)-maxTableRows:]
+	}
+	rows := make([][]string, 0, len(shown))
+	for _, e := range shown {
+		rows = append(rows, []string{e.Type, time.Unix(e.Start, 0).Format("01-02 15:04"), humanDur(e.DurationSec)})
+	}
+	out := cardHeader("📉", fmt.Sprintf("Downtime · last %dd · %d event%s · %s", days, len(evs), plural(len(evs)), humanDur(total))) + "\n" + preTable("llr", rows)
+	if extra := len(evs) - len(shown); extra > 0 {
+		out += fmt.Sprintf("\n+%d earlier", extra)
+	}
+	return out
 }
 
 // telegramText renders a for Telegram's HTML parse mode, escaping plain-text alerts once.
 func telegramText(a Alert) string {
-	if !a.HTML {
-		a.Title = html.EscapeString(a.Title)
-		a.Body = html.EscapeString(a.Body)
+	if a.HTML {
+		return formatAlert(a)
 	}
-	return formatAlert(a)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s <b>%s</b>\n%s", alertMarker(a), alertLabel(a), html.EscapeString(a.Title))
+	if a.Body != "" {
+		b.WriteString("\n<i>" + html.EscapeString(a.Body) + "</i>")
+	}
+	return b.String()
+}
+
+func alertLabel(a Alert) string {
+	if a.Kind == "recover" {
+		return "RECOVERED"
+	}
+	switch a.Severity {
+	case SevCritical:
+		return "CRITICAL"
+	case SevWarning:
+		return "WARNING"
+	default:
+		return "INFO"
+	}
 }
 
 var htmlTag = regexp.MustCompile(`<[^>]*>`)

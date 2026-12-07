@@ -167,6 +167,36 @@ func (c *Client) AnswerCallbackQuery(ctx context.Context, id, text string) error
 	return nil
 }
 
+// BotCommand is one entry of the bot's command menu.
+type BotCommand struct {
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+
+// SetMyCommands registers cmds as the bot's command menu.
+func (c *Client) SetMyCommands(ctx context.Context, cmds []BotCommand) error {
+	payload, err := json.Marshal(cmds)
+	if err != nil {
+		return err
+	}
+	form := url.Values{}
+	form.Set("commands", string(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/setMyCommands", strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("setMyCommands status %d", resp.StatusCode)
+	}
+	return nil
+}
+
 // chunkMessage splits s into parts of at most limit characters on newline boundaries; a
 // single line longer than the budget is hard-split.
 func chunkMessage(s string, limit int) []string {
