@@ -68,6 +68,8 @@ type rolloutEngine struct {
 	d  rolloutDeps
 	mu sync.Mutex
 
+	releases fleet.ReleaseStore
+
 	rmu       sync.Mutex
 	reports   map[string]*rollout.NodeReport
 	contactAt map[string]time.Time
@@ -480,7 +482,7 @@ func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracke
 		cacheMu sync.Mutex
 		cache   *releaseCache
 	)
-	getCache := func() (rolloutCache, error) {
+	openCache := func() (*releaseCache, error) {
 		cacheMu.Lock()
 		defer cacheMu.Unlock()
 		if cache == nil {
@@ -492,7 +494,8 @@ func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracke
 		}
 		return cache, nil
 	}
-	return newRolloutEngine(rolloutDeps{
+	getCache := func() (rolloutCache, error) { return openCache() }
+	eng := newRolloutEngine(rolloutDeps{
 		store: store,
 		cache: getCache,
 		nodes: reg.List,
@@ -545,7 +548,12 @@ func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracke
 		logf:   d.logf,
 		start:  time.Now(),
 	})
+	eng.releases = lazyReleaseStore{open: openCache}
+	return eng
 }
+
+// ReleaseStore is what the master serves cached releases to children from.
+func (e *rolloutEngine) ReleaseStore() fleet.ReleaseStore { return e.releases }
 
 // Mode is the configured rollout mode.
 func (e *rolloutEngine) Mode() string {

@@ -407,3 +407,24 @@ func (c *releaseCache) Source(version string) update.DirSource {
 	}
 	return update.DirSource{Dir: c.versionDir(v)}
 }
+
+// lazyReleaseStore serves the master's release cache over the fleet link, opening the cache on first use.
+type lazyReleaseStore struct{ open func() (*releaseCache, error) }
+
+var _ fleet.ReleaseStore = lazyReleaseStore{}
+
+func (l lazyReleaseStore) OpenRelease(version, name string) (io.ReadSeekCloser, time.Time, error) {
+	c, err := l.open()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return c.OpenRelease(version, name)
+}
+
+func (l lazyReleaseStore) OpenChannel(name string) (io.ReadSeekCloser, time.Time, error) {
+	c, err := l.open()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return c.OpenChannel(name)
+}

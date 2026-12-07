@@ -677,7 +677,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 	engine.SetRolloutFold(rolloutEng.foldReason)
 	loop.rollout = rolloutEng
 	m := fleet.NewMaster(fleet.MasterConfig{
-		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub, Logf: d.logf,
+		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub, Logf: d.logf, Releases: rolloutEng.ReleaseStore(),
 		OnSkew: loop.observeSkew,
 		OnContact: func(id string, now time.Time, u *fleet.LiveUpdate) {
 			backlog := int64(-1)

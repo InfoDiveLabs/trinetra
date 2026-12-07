@@ -393,3 +393,27 @@ func TestReleaseCacheSourceOfBadVersionReadsNothing(t *testing.T) {
 		t.Fatal("a bad version must not resolve to a readable directory")
 	}
 }
+
+func TestLazyReleaseStoreServesTheCacheAndOpensItOnDemand(t *testing.T) {
+	c, _ := newCache(t)
+	if _, err := c.EnsureCached(context.Background(), multiArchRelease(t, "0.7.0", "amd64"), "0.7.0", []string{"amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	opened := 0
+	st := lazyReleaseStore{open: func() (*releaseCache, error) { opened++; return c, nil }}
+	rc, _, err := st.OpenRelease("0.7.0", "manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc.Close()
+	if _, _, err := st.OpenRelease("0.8.0", "manifest.json"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("uncached version: %v", err)
+	}
+	if opened != 2 {
+		t.Fatalf("open called %d times", opened)
+	}
+	broken := lazyReleaseStore{open: func() (*releaseCache, error) { return nil, errors.New("disk gone") }}
+	if _, _, err := broken.OpenChannel("beta.json"); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a broken cache must be a server error, not a miss: %v", err)
+	}
+}
