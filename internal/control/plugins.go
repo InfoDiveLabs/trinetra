@@ -25,6 +25,7 @@ type pluginsParams struct {
 	UI        plugin.UIRequest        `json:"ui"`
 	Action    plugin.UIActionRequest  `json:"action"`
 	Push      plugin.PushRequest      `json:"push"`
+	Bind      plugin.BindRequest      `json:"bind"`
 }
 
 // pluginFileResult is the Plugins.File result.
@@ -83,6 +84,8 @@ func dispatchPlugins(api core.API, method string, params json.RawMessage) (json.
 		return marshalResult(m.InvokeAction(p.Action))
 	case "Plugins.Catalog":
 		return marshalResult(m.Catalog(p.Refresh))
+	case "Plugins.Bind":
+		return emptyOrErr(m.Bind(p.Bind))
 	case "Plugins.Push":
 		return marshalResult(m.Push(p.Push))
 	case "Plugins.NodeStates":

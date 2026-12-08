@@ -85,6 +85,8 @@ func cmdPluginRuntime(sub string, args []string) int {
 		err = pluginUpdate(args)
 	case "set":
 		err = pluginSet(args)
+	case "bind":
+		err = pluginBind(args)
 	case "list":
 		err = pluginList()
 	case "status":
@@ -270,6 +272,20 @@ func pluginDisableRemove(sub string, args []string) error {
 	})
 }
 
+func pluginBind(args []string) error {
+	pos, _ := splitFlags(args)
+	if len(pos) != 3 {
+		return usageError{"want a consumer, a capability and a provider", "trinetra plugin bind <consumer> <capability> <provider>"}
+	}
+	return pluginWithClient(func(m plugin.Manager) error {
+		err := m.Bind(plugin.BindRequest{Consumer: pos[0], Capability: pos[1], Provider: pos[2], Actor: pluginActor(), Via: "cli"})
+		if err == nil {
+			fmt.Fprintf(stdout, "%s now uses %s for %s\n", pos[0], pos[2], pos[1])
+		}
+		return err
+	})
+}
+
 func pluginUpdate(args []string) error {
 	pos, flags := splitFlags(args)
 	_, all := flags["all"]
@@ -433,6 +449,23 @@ func pluginStatus(args []string) error {
 	}
 	if len(s.Granted) > 0 {
 		fmt.Fprintf(stdout, "granted:  %s\n", permNames(s.Granted))
+	}
+	for _, r := range s.Requires {
+		line := fmt.Sprintf("requires: %s: %s", r.Capability, r.State)
+		if r.Provider != "" {
+			line += " (" + r.Provider
+			if r.Unverified {
+				line += ", unverified"
+			}
+			line += ")"
+		}
+		if r.Optional {
+			line += " [optional]"
+		}
+		fmt.Fprintln(stdout, line)
+	}
+	for _, p := range s.Provides {
+		fmt.Fprintf(stdout, "provides: %s.%d, used by %s\n", p.Capability, p.Minor, strings.Join(p.Consumers, ", "))
 	}
 	if len(s.Consents) > 0 {
 		fmt.Fprintln(stdout, "consents:")

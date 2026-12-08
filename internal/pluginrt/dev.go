@@ -80,6 +80,7 @@ func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 	m.dev[mf.ID] = devSession{rec: rec, token: tok, socket: sock, contracts: contracts}
 	m.rmu.Unlock()
 	m.audit(req.Actor, "cli", "plugin.install", mf.ID, mf.Version, "dev "+req.Dir)
+	m.resolveBindingsLocked(req.Actor, "cli")
 	return plugin.DevSession{ID: mf.ID, Token: tok, HostSocket: h.HostSocket(), PluginSocket: sock}, nil
 }
 
@@ -96,6 +97,7 @@ func (m *Manager) DevDetach(id string) error {
 	m.rmu.Lock()
 	delete(m.dev, id)
 	m.rmu.Unlock()
+	m.resolveBindingsLocked("system", "cli")
 	return nil
 }
 

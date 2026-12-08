@@ -41,6 +41,7 @@ func (m *fakeManager) Install(r plugin.InstallRequest) (plugin.InstallResult, er
 }
 func (m *fakeManager) Enable(r plugin.EnableRequest) error { m.rec("Enable", r); return nil }
 func (m *fakeManager) Disable(id, a, v string) error       { m.rec("Disable", idArgs{id, a, v}); return nil }
+func (m *fakeManager) Bind(r plugin.BindRequest) error     { m.rec("Bind", r); return nil }
 func (m *fakeManager) Remove(id, a, v string) error        { m.rec("Remove", idArgs{id, a, v}); return nil }
 func (m *fakeManager) Update(r plugin.UpdateRequest) ([]plugin.UpdateResult, error) {
 	m.rec("Update", r)
@@ -148,6 +149,7 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 	ui := plugin.UIRequest{PluginID: "demo", Node: "n1", Request: plugin.SlotRequest{Slot: plugin.SlotNavPage, SlotID: "main",
 		Context: plugin.SlotContext{Container: "c"}, User: plugin.UserContext{Name: "u", Role: plugin.RoleAdmin}}}
 	act := plugin.UIActionRequest{PluginID: "demo", Request: plugin.ActionRequest{Action: "go", Params: map[string]string{"a": "b"}, Confirmed: true}}
+	bind := plugin.BindRequest{Consumer: "slo", Capability: "checks@1", Provider: "uptime", Actor: "a", Via: "cli"}
 	push := plugin.PushRequest{ID: "demo", Nodes: []string{"a", "b"}, Tag: "t", Actor: "a", Via: "cli", Remove: true, AcknowledgedRisk: true}
 
 	steps := []struct {
@@ -180,6 +182,7 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 		{"Catalog", func() error { _, e := p.Catalog(true); return e }, true},
 		{"Push", func() error { _, e := p.Push(push); return e }, push},
 		{"NodeStates", func() error { _, e := p.NodeStates("demo"); return e }, "demo"},
+		{"Bind", func() error { return p.Bind(bind) }, bind},
 	}
 	if len(steps) != len(PluginsMethods) {
 		t.Fatalf("%d steps for %d methods", len(steps), len(PluginsMethods))

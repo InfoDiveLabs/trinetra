@@ -94,6 +94,8 @@ func (f *fakeManager) Enable(r plugin.EnableRequest) error {
 	return f.enableErr
 }
 
+func (f *fakeManager) Bind(plugin.BindRequest) error { return nil }
+
 func (f *fakeManager) Disable(id, actor, via string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

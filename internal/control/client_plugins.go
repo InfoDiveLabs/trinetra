@@ -69,6 +69,10 @@ func (p pluginsClient) Disable(id, actor, via string) error {
 	return p.c.call("Plugins.Disable", pluginsParams{ID: id, Actor: actor, Via: via}, nil)
 }
 
+func (p pluginsClient) Bind(r plugin.BindRequest) error {
+	return p.c.call("Plugins.Bind", pluginsParams{Bind: r}, nil)
+}
+
 func (p pluginsClient) Remove(id, actor, via string) error {
 	return p.c.call("Plugins.Remove", pluginsParams{ID: id, Actor: actor, Via: via}, nil)
 }

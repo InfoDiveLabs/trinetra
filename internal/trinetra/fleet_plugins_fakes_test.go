@@ -63,6 +63,8 @@ func (f *fleetFakeLifecycle) Enable(r plugin.EnableRequest) error {
 	return nil
 }
 
+func (f *fleetFakeLifecycle) Bind(plugin.BindRequest) error { return nil }
+
 func (f *fleetFakeLifecycle) Disable(id, actor, via string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

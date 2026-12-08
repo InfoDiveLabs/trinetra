@@ -336,3 +336,37 @@ func TestPluginCmdStatusAndDaemonDown(t *testing.T) {
 		t.Fatalf("daemon down: %d %q", code, eb.String())
 	}
 }
+
+func TestPluginCmdBind(t *testing.T) {
+	f := &bindFake{}
+	code, out, errOut := runPluginCmd(t, f, "", "bind", "slo", "checks@1", "uptime")
+	if code != 0 || !strings.Contains(out, "slo now uses uptime for checks@1") {
+		t.Fatalf("code %d out %q err %q", code, out, errOut)
+	}
+	r := f.reqs[0]
+	if r.Consumer != "slo" || r.Capability != "checks@1" || r.Provider != "uptime" || r.Via != "cli" || r.Actor == "" {
+		t.Fatalf("%+v", r)
+	}
+	if code, _, _ := runPluginCmd(t, f, "", "bind", "slo", "checks@1"); code != 2 {
+		t.Fatalf("code %d", code)
+	}
+}
+
+func TestPluginStatusShowsBindings(t *testing.T) {
+	st := statusWith(plugin.TrustVerified)
+	st.Requires = []plugin.RequirementStatus{{Capability: "checks@1", Provider: "comm", Unverified: true, State: plugin.ReqBound}}
+	st.Provides = []plugin.ProvideStatus{{Capability: "slo@1", Minor: 1, Consumers: []string{"a", "b"}}}
+	_, out, _ := runPluginCmd(t, &fakePluginMgr{status: st}, "", "status", "demo")
+	for _, want := range []string{"requires: checks@1: bound (comm, unverified)", "provides: slo@1.1, used by a, b"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %q", want, out)
+		}
+	}
+}
+
+type bindFake struct {
+	plugin.Manager
+	reqs []plugin.BindRequest
+}
+
+func (b *bindFake) Bind(r plugin.BindRequest) error { b.reqs = append(b.reqs, r); return nil }
