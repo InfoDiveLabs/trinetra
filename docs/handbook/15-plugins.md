@@ -142,6 +142,8 @@ These plugins are built by the Trinetra team and published in the same registry,
 
 **gpu** reads your graphics cards: NVIDIA through `nvidia-smi`, AMD through `/sys/class/drm` (utilisation, memory, temperature, power) and Intel by clock frequency only, since Intel utilisation needs perf. It adds a dashboard panel, a GPUs section on the host overview and graphs, and raises an alert when a card reaches `temp_warn` (default 85 C). Permissions: `hw.gpu` (opens only the NVIDIA and DRM device nodes), `metrics.publish`, `alerts.raise`. Needs host API 1.1. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/gpu) for how each vendor is read and the series names.
 
+**noise** finds the alerts that cry wolf. From the last 7 days of alert history it lists each alert with its fire count, whether it flaps (4 fire and recover cycles within an hour), its median time to recover and the share that recover within 2 minutes, and suggests a higher threshold (with the value, for built-in cpu, memory, swap, temperature and disk alerts), a for-duration, or a quiet window when most fires land in the same 3 hours of the day. It only suggests; it changes nothing. Needs host API 1.1. Permissions: `alerts.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/noise).
+
 ## Pushing plugins to a fleet
 
 On a [fleet](13-fleet.md) master you can install and enable a plugin on several nodes at once. The master must already have the plugin installed.
