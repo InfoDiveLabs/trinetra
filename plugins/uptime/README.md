@@ -1,15 +1,19 @@
 # Uptime
 
-HTTP(S), TCP, TLS certificate expiry and DNS checks for Trinetra, with latency graphs and alerts.
+HTTP(S), TCP, TLS certificate expiry, DNS, domain expiry, SMTP and IMAP checks for Trinetra, with latency graphs and alerts.
 
-Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`.
+Permissions:
+
+- `net.outbound`: to connect to the hosts you check, and to rdap.org for domain checks.
+- `metrics.publish`: to record the latency and days-left series.
+- `alerts.raise`: to raise and resolve the down and expiry alerts.
 
 ## Checks
 
 One per line in the `checks` setting:
 
 ```
-<kind> <target> [name=<n>] [interval=<d>] [timeout=<d>] [keyword=<text>] [expect=<code>] [record=<A|AAAA|CNAME|TXT>] [value=<expected>]
+<kind> <target> [name=<n>] [interval=<d>] [timeout=<d>] [keyword=<text>] [expect=<code>] [record=<A|AAAA|CNAME|TXT>] [value=<expected>] [starttls=<require|auto|off>]
 ```
 
 | Kind | Target | Passes when |
@@ -18,15 +22,24 @@ One per line in the `checks` setting:
 | `tcp` | `host:port` | the connection opens |
 | `tls` | `host:port` (port defaults to 443) | the certificate chain verifies for the host and has not expired |
 | `dns` | host name | the record exists and, with `value=`, matches it |
+| `domain` | domain name such as `example.com` | an RDAP lookup finds the registration and it has not expired |
+| `smtp` | `host[:port]` (port defaults to 25) | the banner is `220`, `EHLO` is accepted and, per `starttls=`, the TLS upgrade works |
+| `imap` | `host[:port]` (port defaults to 143) | the greeting is `* OK`, `CAPABILITY` works and, per `starttls=`, the TLS upgrade works |
+
+### Domain, SMTP and IMAP
+
+- `domain` asks `https://rdap.org/domain/<name>`, which redirects to the registry, and reads the `expiration` event. An unknown domain or TLD, a response without an expiration date, or an RDAP error makes the check fail with that reason. The lookup runs at most every 12 hours: a shorter `interval=` is raised to 12h, and the result is cached across settings changes. Names are sent to rdap.org and the registry, so leave this kind out if that is not acceptable.
+- `smtp` and `imap` on ports 465 and 993 use TLS from the first byte. On other ports `starttls=` decides: `auto` (default) upgrades when the server offers STARTTLS, `require` fails when it does not, `off` stays in plain text. When TLS is used the certificate must verify for the host and its days left are reported. The check never authenticates or sends mail; it ends with `QUIT` or `LOGOUT`. Banner text shown in the Uptime table is cut to 80 characters.
 
 Quote values containing spaces: `keyword="all systems go"`. `interval` is at least 10s, `timeout` at most 60s.
 
 ## Series and alerts
 
-- Two series per check, so the host's 200-series plugin limit fits 100 checks: `check.<name>.up` (1 or 0 every run) and `check.<name>.latency_ms` (http, tcp, dns; only on success) or `cert.<name>.days_left` (tls). Certificate days for https http checks are in the Uptime table and the expiry alert, not a series.
+- Two series per check, so the host's 200-series plugin limit fits 100 checks: `check.<name>.up` (1 or 0 every run) and `check.<name>.latency_ms` (http, tcp, dns; only on success) , `cert.<name>.days_left` (tls) or `domain.<name>.days_left` (domain). smtp and imap publish latency; their certificate days appear in the Uptime table and the expiry alert. Certificate days for https http checks are in the Uptime table and the expiry alert, not a series.
 - Past the host's series limit (for example after many renames) a check keeps running and alerting but is not recorded; the plugin status and the Uptime page list those checks. Checks beyond the 100th are not run and are reported the same way.
 - `check.<name>.down` is raised critical after `down_after_runs` consecutive failures and resolved on the first success.
 - `cert.<name>.expiring` is raised warning when the certificate has fewer than `cert_warn_days` days left and resolved on renewal.
+- `domain.<name>.expiring` is raised warning when the registration expires in `domain_warn_days` days or fewer (default 30) and resolved after renewal. A domain that has already expired also fails the check, so `check.<name>.down` follows after `down_after_runs` runs (12 hours apart).
 
 ## Build
 

@@ -41,10 +41,7 @@ func (s *Scheduler) Apply(checks []Check, defInterval, defTimeout time.Duration)
 	s.cancel = cancel
 	s.mu.Unlock()
 	for _, c := range checks {
-		iv, to := c.Interval, c.Timeout
-		if iv <= 0 {
-			iv = defInterval
-		}
+		iv, to := effectiveInterval(c, defInterval), c.Timeout
 		if to <= 0 {
 			to = defTimeout
 		}

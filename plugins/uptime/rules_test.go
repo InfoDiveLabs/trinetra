@@ -36,60 +36,60 @@ func eq(t *testing.T, got []Op, want ...string) {
 func TestDownAfterNRuns(t *testing.T) {
 	r := NewRules()
 	c := Check{Name: "web", Kind: KindHTTP}
-	eq(t, r.Observe(c, down(), 3, 14))
-	eq(t, r.Observe(c, down(), 3, 14))
-	eq(t, r.Observe(c, down(), 3, 14), "critical:check.web.down")
-	eq(t, r.Observe(c, down(), 3, 14))
-	eq(t, r.Observe(c, up(), 3, 14), "resolve:check.web.down")
-	eq(t, r.Observe(c, up(), 3, 14))
+	eq(t, r.Observe(c, down(), 3, 14, 30))
+	eq(t, r.Observe(c, down(), 3, 14, 30))
+	eq(t, r.Observe(c, down(), 3, 14, 30), "critical:check.web.down")
+	eq(t, r.Observe(c, down(), 3, 14, 30))
+	eq(t, r.Observe(c, up(), 3, 14, 30), "resolve:check.web.down")
+	eq(t, r.Observe(c, up(), 3, 14, 30))
 }
 
 func TestDownCounterResetsOnSuccess(t *testing.T) {
 	r := NewRules()
 	c := Check{Name: "web", Kind: KindHTTP}
-	r.Observe(c, down(), 3, 14)
-	r.Observe(c, down(), 3, 14)
-	r.Observe(c, up(), 3, 14)
-	eq(t, r.Observe(c, down(), 3, 14))
-	eq(t, r.Observe(c, down(), 3, 14))
-	eq(t, r.Observe(c, down(), 3, 14), "critical:check.web.down")
+	r.Observe(c, down(), 3, 14, 30)
+	r.Observe(c, down(), 3, 14, 30)
+	r.Observe(c, up(), 3, 14, 30)
+	eq(t, r.Observe(c, down(), 3, 14, 30))
+	eq(t, r.Observe(c, down(), 3, 14, 30))
+	eq(t, r.Observe(c, down(), 3, 14, 30), "critical:check.web.down")
 }
 
 func TestDownThresholdLoweredRaisesWithoutNewFailure(t *testing.T) {
 	r := NewRules()
 	c := Check{Name: "web", Kind: KindTCP}
-	r.Observe(c, down(), 5, 14)
-	r.Observe(c, down(), 5, 14)
-	eq(t, r.Observe(c, down(), 2, 14), "critical:check.web.down")
+	r.Observe(c, down(), 5, 14, 30)
+	r.Observe(c, down(), 5, 14, 30)
+	eq(t, r.Observe(c, down(), 2, 14, 30), "critical:check.web.down")
 }
 
 func TestCertExpiringRaisesAndResolves(t *testing.T) {
 	r := NewRules()
 	c := Check{Name: "site", Kind: KindTLS}
-	eq(t, r.Observe(c, cert(40, true), 3, 14))
-	eq(t, r.Observe(c, cert(13.5, true), 3, 14), "warning:cert.site.expiring")
-	eq(t, r.Observe(c, cert(12, true), 3, 14))
-	eq(t, r.Observe(c, cert(89, true), 3, 14), "resolve:cert.site.expiring")
-	eq(t, r.Observe(c, cert(89, true), 3, 14))
+	eq(t, r.Observe(c, cert(40, true), 3, 14, 30))
+	eq(t, r.Observe(c, cert(13.5, true), 3, 14, 30), "warning:cert.site.expiring")
+	eq(t, r.Observe(c, cert(12, true), 3, 14, 30))
+	eq(t, r.Observe(c, cert(89, true), 3, 14, 30), "resolve:cert.site.expiring")
+	eq(t, r.Observe(c, cert(89, true), 3, 14, 30))
 }
 
 func TestCertAlertSurvivesFailedProbeWithoutCert(t *testing.T) {
 	r := NewRules()
 	c := Check{Name: "site", Kind: KindTLS}
-	eq(t, r.Observe(c, cert(5, true), 1, 14), "warning:cert.site.expiring")
-	eq(t, r.Observe(c, down(), 3, 14))
+	eq(t, r.Observe(c, cert(5, true), 1, 14, 30), "warning:cert.site.expiring")
+	eq(t, r.Observe(c, down(), 3, 14, 30))
 }
 
 func TestExpiredCertRaisesCertAndDown(t *testing.T) {
 	r := NewRules()
 	c := Check{Name: "site", Kind: KindTLS}
-	eq(t, r.Observe(c, cert(-1, false), 1, 14), "critical:check.site.down", "warning:cert.site.expiring")
+	eq(t, r.Observe(c, cert(-1, false), 1, 14, 30), "critical:check.site.down", "warning:cert.site.expiring")
 }
 
 func TestForgetResolvesActive(t *testing.T) {
 	r := NewRules()
 	c := Check{Name: "web", Kind: KindTLS}
-	r.Observe(c, cert(1, false), 1, 14)
+	r.Observe(c, cert(1, false), 1, 14, 30)
 	eq(t, r.Forget("web"), "resolve:check.web.down", "resolve:cert.web.expiring")
 	eq(t, r.Forget("web"))
 }
@@ -97,7 +97,31 @@ func TestForgetResolvesActive(t *testing.T) {
 func TestRevertRetriesRaise(t *testing.T) {
 	r := NewRules()
 	c := Check{Name: "web", Kind: KindTCP}
-	ops := r.Observe(c, down(), 1, 14)
+	ops := r.Observe(c, down(), 1, 14, 30)
 	r.Revert(ops[0])
-	eq(t, r.Observe(c, down(), 1, 14), "critical:check.web.down")
+	eq(t, r.Observe(c, down(), 1, 14, 30), "critical:check.web.down")
+}
+
+func domain(days float64, ok bool) Result {
+	return Result{OK: ok, HasDomain: true, DomainDays: days}
+}
+
+func TestDomainExpiringAlert(t *testing.T) {
+	r := NewRules()
+	c := Check{Name: "mine", Kind: KindDomain, Target: "example.com"}
+	eq(t, r.Observe(c, domain(90, true), 3, 14, 30))
+	eq(t, r.Observe(c, domain(30, true), 3, 14, 30), "warning:domain.mine.expiring")
+	eq(t, r.Observe(c, domain(20, true), 3, 14, 30))
+	eq(t, r.Observe(c, domain(365, true), 3, 14, 30), "resolve:domain.mine.expiring")
+	eq(t, r.Observe(c, domain(365, true), 3, 14, 30))
+	eq(t, r.Observe(c, domain(-2, false), 1, 14, 30), "critical:check.mine.down", "warning:domain.mine.expiring")
+	eq(t, r.Forget("mine"), "resolve:check.mine.down", "resolve:domain.mine.expiring")
+}
+
+func TestDomainRevert(t *testing.T) {
+	r := NewRules()
+	c := Check{Name: "mine", Kind: KindDomain}
+	ops := r.Observe(c, domain(5, true), 3, 14, 30)
+	r.Revert(ops[0])
+	eq(t, r.Observe(c, domain(5, true), 3, 14, 30), "warning:domain.mine.expiring")
 }
