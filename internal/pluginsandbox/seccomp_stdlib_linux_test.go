@@ -29,3 +29,36 @@ func TestDenyTableMatchesStdlibConstants(t *testing.T) {
 		}
 	}
 }
+
+func TestCondTableMatchesStdlibConstants(t *testing.T) {
+	c := condAMD64
+	if runtime.GOARCH == "arm64" {
+		c = condARM64
+	}
+	for name, p := range map[string][2]int{
+		"socket":      {int(c.socket), syscall.SYS_SOCKET},
+		"socketpair":  {int(c.socketpair), syscall.SYS_SOCKETPAIR},
+		"personality": {int(c.personality), syscall.SYS_PERSONALITY},
+		"ioctl":       {int(c.ioctl), syscall.SYS_IOCTL},
+	} {
+		if p[0] != p[1] {
+			t.Errorf("%s: table %d, stdlib %d", name, p[0], p[1])
+		}
+	}
+	for name, nr := range map[string]int{"chroot": syscall.SYS_CHROOT} {
+		found := false
+		for _, v := range denyAMD64 {
+			if runtime.GOARCH == "amd64" && int(v) == nr {
+				found = true
+			}
+		}
+		for _, v := range denyARM64 {
+			if runtime.GOARCH == "arm64" && int(v) == nr {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: stdlib number %d not in deny table", name, nr)
+		}
+	}
+}

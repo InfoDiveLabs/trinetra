@@ -65,17 +65,26 @@ type Datastore struct {
 	Name  string
 	Total int64
 	Used  int64
+	// Error makes the usage listing report an error for the store and omit its sizes.
+	Error string
+	// Unmounted reports a removable datastore that is not mounted.
+	Unmounted bool
+}
+
+// Namespace is one backup namespace below the root of a datastore; NS is the slash-separated path.
+type Namespace struct {
+	Store, NS, Comment string
 }
 
 // Snapshot is one PBS backup snapshot; Verify is "ok", "failed" or empty for never verified.
 type Snapshot struct {
-	Store, Type, ID string
-	Time            int64
-	Size            int64
-	Comment         string
-	Verify          string
-	Protected       bool
-	Owner           string
+	Store, NS, Type, ID string
+	Time                int64
+	Size                int64
+	Comment             string
+	Verify              string
+	Protected           bool
+	Owner               string
 }
 
 // Task is one PBS worker task; Status is empty while the task runs.
@@ -92,6 +101,7 @@ type Data struct {
 	Guests     []Guest
 	Storages   []Storage
 	Datastores []Datastore
+	Namespaces []Namespace
 	Snapshots  []Snapshot
 	Tasks      []Task
 }
@@ -129,8 +139,8 @@ func DefaultData(now time.Time) *Data {
 		d.Storages = append(d.Storages, local, lvm, nfs)
 	}
 	d.Datastores = []Datastore{
-		{"main", 4 * tib, 1500295136256},
-		{"offsite", 2 * tib, 1900378987520},
+		{Name: "main", Total: 4 * tib, Used: 1500295136256},
+		{Name: "offsite", Total: 2 * tib, Used: 1900378987520},
 	}
 	hour := int64(3600)
 	n := now.Unix()
@@ -177,6 +187,7 @@ func (d *Data) clone() *Data {
 	c.Guests = append([]Guest(nil), d.Guests...)
 	c.Storages = append([]Storage(nil), d.Storages...)
 	c.Datastores = append([]Datastore(nil), d.Datastores...)
+	c.Namespaces = append([]Namespace(nil), d.Namespaces...)
 	c.Snapshots = append([]Snapshot(nil), d.Snapshots...)
 	c.Tasks = append([]Task(nil), d.Tasks...)
 	return &c
@@ -264,6 +275,14 @@ func (t Task) item(node string, seq int) map[string]any {
 }
 
 func (ds Datastore) usage() map[string]any {
+	if ds.Error != "" || ds.Unmounted {
+		r := map[string]any{"store": ds.Name, "backend-type": "filesystem", "mount-status": "notmounted"}
+		if ds.Error != "" {
+			r["mount-status"] = "nonremovable"
+			r["error"] = ds.Error
+		}
+		return r
+	}
 	return map[string]any{
 		"store": ds.Name, "total": ds.Total, "used": ds.Used, "avail": ds.Total - ds.Used,
 		"backend-type": "filesystem", "mount-status": "nonremovable",

@@ -180,6 +180,7 @@ const (
 	catVM = iota
 	catNode
 	catStorage
+	catPBS
 	catFailed
 	catStale
 	catUnknown
@@ -193,6 +194,8 @@ func catOf(key string) int {
 		return catNode
 	case strings.HasPrefix(key, "storage."):
 		return catStorage
+	case strings.HasPrefix(key, "pbs."):
+		return catPBS
 	case strings.HasSuffix(key, ".failed"):
 		return catFailed
 	case strings.HasSuffix(key, ".stale"):
@@ -221,12 +224,18 @@ type staleGroup struct {
 	Last            int64
 }
 
-func groupKey(typ, id string) string { return typ + "/" + id }
+// groupKey identifies a backup group; an empty ns is the root namespace.
+func groupKey(ns, typ, id string) string { return ns + "/" + typ + "/" + id }
 
-func latestByGroup(snaps []Snap) map[string]int64 {
-	m := map[string]int64{}
+// groupLabel is groupKey without the leading slash of the root namespace.
+func groupLabel(ns, typ, id string) string { return strings.TrimPrefix(groupKey(ns, typ, id), "/") }
+
+type groupID struct{ NS, Type, ID string }
+
+func latestByGroup(snaps []Snap) map[groupID]int64 {
+	m := map[groupID]int64{}
 	for _, s := range snaps {
-		if k := groupKey(s.Type, s.ID); s.Time > m[k] {
+		if k := (groupID{s.NS, s.Type, s.ID}); s.Time > m[k] {
 			m[k] = s.Time
 		}
 	}
@@ -236,7 +245,7 @@ func latestByGroup(snaps []Snap) map[string]int64 {
 func failedBackups(p *PBSData, now time.Time, maxAge time.Duration) map[string][]BackupTask {
 	latest := map[string]int64{}
 	for _, s := range p.Snaps {
-		if k := s.Store + "|" + groupKey(s.Type, s.ID); s.Time > latest[k] {
+		if k := s.Store + "|" + groupKey(s.NS, s.Type, s.ID); s.Time > latest[k] {
 			latest[k] = s.Time
 		}
 	}
@@ -246,7 +255,7 @@ func failedBackups(p *PBSData, now time.Time, maxAge time.Duration) map[string][
 		if !t.Failed() || t.Store == "" || t.Start < cutoff {
 			continue
 		}
-		if t.ID != "" && latest[t.Store+"|"+groupKey(t.Type, t.ID)] > t.Start {
+		if t.ID != "" && latest[t.Store+"|"+groupKey(t.NS, t.Type, t.ID)] > t.Start {
 			continue
 		}
 		out[t.Store] = append(out[t.Store], t)
@@ -260,34 +269,38 @@ func staleBackups(d *Data, now time.Time, maxAge time.Duration) []staleGroup {
 	for _, g := range d.PVE.Guests {
 		known[g.VMID] = g
 	}
-	names := map[string]string{}
+	names := map[groupID]string{}
 	for _, s := range d.PBS.Snaps {
 		if s.Comment != "" {
-			names[groupKey(s.Type, s.ID)] = s.Comment
+			names[groupID{s.NS, s.Type, s.ID}] = s.Comment
 		}
 	}
 	var out []staleGroup
 	for k, last := range latestByGroup(d.PBS.Snaps) {
-		typ, id, _ := strings.Cut(k, "/")
-		sg := staleGroup{Last: last, Kind: typ, Name: names[k]}
-		switch typ {
+		label := groupLabel(k.NS, k.Type, k.ID)
+		sg := staleGroup{Last: last, Kind: k.Type, Name: names[k]}
+		prefix := ""
+		if k.NS != "" {
+			prefix = idPart(k.NS) + "."
+		}
+		switch k.Type {
 		case "vm", "ct":
-			g, ok := known[id]
+			g, ok := known[k.ID]
 			if filter && !ok {
 				continue
 			}
 			if ok && g.Name != "" {
 				sg.Name = g.Name
 			}
-			sg.Key = "backup." + idPart(id) + ".stale"
+			sg.Key = "backup." + prefix + idPart(k.ID) + ".stale"
 		default:
-			sg.Key = "backup." + idPart(typ+"-"+id) + ".stale"
+			sg.Key = "backup." + prefix + idPart(k.Type+"-"+k.ID) + ".stale"
 		}
 		if sg.Name == "" {
-			sg.Name = k
+			sg.Name = label
 		}
 		if now.Sub(time.Unix(last, 0)) > maxAge {
-			sg.Name = trunc(sg.Name, 40) + " (" + k + ")"
+			sg.Name = trunc(sg.Name, 40) + " (" + label + ")"
 			out = append(out, sg)
 		}
 	}
@@ -303,6 +316,7 @@ func (e *engine) evaluate(d *Data, o alertOpts) []Op {
 	storageOK := !pve.Configured || pve.StorageErr == nil
 	dsOK := !pbs.Configured || (pbs.DSErr == nil && pbs.SnapErr == nil)
 	ok[catVM], ok[catNode], ok[catStorage] = guestsOK, nodesOK, storageOK
+	ok[catPBS] = !pbs.Configured || pbs.DSErr == nil
 	ok[catFailed] = dsOK && (!pbs.Configured || pbs.TaskErr == nil)
 	ok[catStale] = dsOK
 
@@ -361,6 +375,15 @@ func (e *engine) evaluate(d *Data, o alertOpts) []Op {
 				Body: fmt.Sprintf("%s of %s used.", bytesText(s.Used), bytesText(s.Total))})
 		}
 	}
+	if ok[catPBS] {
+		for _, ds := range pbs.Datastores {
+			if ds.Unavailable {
+				add(Op{Key: "pbs." + idPart(ds.Name) + ".unavailable", Severity: "warning",
+					Title: "Datastore " + trunc(ds.Name, 40) + " is unavailable",
+					Body:  fmt.Sprintf("Proxmox Backup Server reports datastore %s as unavailable: %s.", ds.Name, trunc(ds.Reason(), 300))})
+			}
+		}
+	}
 	if ok[catFailed] {
 		for store, ts := range failedBackups(pbs, o.now, o.maxAge) {
 			var lines []string
@@ -369,7 +392,7 @@ func (e *engine) evaluate(d *Data, o alertOpts) []Op {
 					lines = append(lines, fmt.Sprintf("and %d more", len(ts)-5))
 					break
 				}
-				who := groupKey(t.Type, t.ID)
+				who := groupLabel(t.NS, t.Type, t.ID)
 				if t.ID == "" {
 					who = "unknown guest"
 				}

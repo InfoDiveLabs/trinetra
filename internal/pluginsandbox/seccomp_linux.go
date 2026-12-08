@@ -26,6 +26,14 @@ const (
 	offNr   = 0
 	offArch = 4
 	offArg0 = 16
+	offArg1 = 24
+
+	afUnix  = 1
+	afInet  = 2
+	afInet6 = 10
+
+	tiocsti   = 0x5412
+	tioclinux = 0x541C
 
 	prSetSeccomp      = 22
 	seccompModeFilter = 2
@@ -51,11 +59,12 @@ func jump(code uint16, k uint32, jt, jf uint8) syscall.SockFilter {
 func DenyFilter(arch string) ([]syscall.SockFilter, error) {
 	var auditArch, sysClone uint32
 	var deny []uint32
+	var cond condNrs
 	switch arch {
 	case "amd64":
-		auditArch, sysClone, deny = auditArchX86_64, sysCloneAMD64, denyAMD64
+		auditArch, sysClone, deny, cond = auditArchX86_64, sysCloneAMD64, denyAMD64, condAMD64
 	case "arm64":
-		auditArch, sysClone, deny = auditArchAARCH64, sysCloneARM64, denyARM64
+		auditArch, sysClone, deny, cond = auditArchAARCH64, sysCloneARM64, denyARM64, condARM64
 	default:
 		return nil, fmt.Errorf("pluginsandbox: unsupported arch %q", arch)
 	}
@@ -74,6 +83,34 @@ func DenyFilter(arch string) ([]syscall.SockFilter, error) {
 	for _, nr := range deny {
 		p = append(p, jump(bpfJeqK, nr, 0, 1), stmt(bpfRetK, eperm))
 	}
+	allow := stmt(bpfRetK, seccompRetAllow)
+	deny1 := stmt(bpfRetK, eperm)
+	p = append(p,
+		// socket: AF_UNIX, AF_INET, AF_INET6 only
+		jump(bpfJeqK, cond.socket, 0, 6),
+		stmt(bpfLdWAbs, offArg0),
+		jump(bpfJeqK, afUnix, 3, 0),
+		jump(bpfJeqK, afInet, 2, 0),
+		jump(bpfJeqK, afInet6, 1, 0),
+		deny1, allow,
+		// socketpair: AF_UNIX only
+		jump(bpfJeqK, cond.socketpair, 0, 4),
+		stmt(bpfLdWAbs, offArg0),
+		jump(bpfJeqK, afUnix, 1, 0),
+		deny1, allow,
+		// personality: 0 and 0xffffffff (query) only
+		jump(bpfJeqK, cond.personality, 0, 5),
+		stmt(bpfLdWAbs, offArg0),
+		jump(bpfJeqK, 0, 2, 0),
+		jump(bpfJeqK, 0xffffffff, 1, 0),
+		deny1, allow,
+		// ioctl: TIOCSTI and TIOCLINUX
+		jump(bpfJeqK, cond.ioctl, 0, 5),
+		stmt(bpfLdWAbs, offArg1),
+		jump(bpfJeqK, tiocsti, 2, 0),
+		jump(bpfJeqK, tioclinux, 1, 0),
+		allow, deny1,
+	)
 	p = append(p,
 		jump(bpfJeqK, sysClone3, 0, 1), stmt(bpfRetK, enosys),
 		jump(bpfJeqK, sysClone, 0, 3),
