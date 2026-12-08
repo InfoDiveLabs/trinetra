@@ -249,14 +249,19 @@ func (c *pluginChild) installDeps(ctx context.Context, deps []fleet.PluginOffer,
 		if err != nil {
 			return installed, err
 		}
-		skip, err := c.decide(d, sha)
+		skip, by, err := c.decide(d, sha)
 		if err != nil {
 			return installed, fmt.Errorf("dependency %s: %w", d.ID, err)
 		}
 		if skip {
+			c.noteSatisfied(d, by)
 			continue
 		}
 		did, err := c.installShared(ctx, d, sha, fetch)
+		var sat errDepSatisfied
+		if errors.As(err, &sat) {
+			continue
+		}
 		if err != nil {
 			return installed, fmt.Errorf("dependency %s: %w", d.ID, err)
 		}
@@ -265,6 +270,21 @@ func (c *pluginChild) installDeps(ctx context.Context, deps []fleet.PluginOffer,
 		}
 	}
 	return installed, nil
+}
+
+// errDepSatisfied is returned by a dependency install that found another provider already serving the capability; offers waiting on the same package must install it themselves.
+type errDepSatisfied struct{ by string }
+
+func (e errDepSatisfied) Error() string { return "satisfied by " + e.by }
+
+const phaseSatisfied = "satisfied"
+
+// noteSatisfied records that dependency d needed no install because provider by serves it; a package already running under d's own id is not a note.
+func (c *pluginChild) noteSatisfied(d fleet.PluginOffer, by string) {
+	if by == d.ID {
+		return
+	}
+	c.report(fleet.PluginReport{ID: d.ID, Version: d.Version, Phase: phaseSatisfied, Size: d.Size, Error: "satisfied by " + by})
 }
 
 type depCall struct {
@@ -295,7 +315,14 @@ func (c *pluginChild) installShared(ctx context.Context, d fleet.PluginOffer, sh
 		case <-ctx.Done():
 			return false, ctx.Err()
 		}
-		if errors.Is(call.err, context.Canceled) && ctx.Err() == nil && attempt == 0 {
+		var sat errDepSatisfied
+		switch {
+		case errors.As(call.err, &sat):
+			if d.For == "" && attempt < 2 {
+				continue
+			}
+			return false, call.err
+		case errors.Is(call.err, context.Canceled) && ctx.Err() == nil && attempt == 0:
 			continue
 		}
 		return false, call.err
@@ -303,14 +330,14 @@ func (c *pluginChild) installShared(ctx context.Context, d fleet.PluginOffer, sh
 }
 
 // decide says whether dependency d is already satisfied on this node (skip), may be installed, or cannot be: the node's own provider is never replaced by an older one or re-enabled.
-func (c *pluginChild) decide(d fleet.PluginOffer, sha string) (skip bool, err error) {
+func (c *pluginChild) decide(d fleet.PluginOffer, sha string) (skip bool, by string, err error) {
 	lc := c.lifecycle()
 	if lc == nil {
-		return false, plugin.ErrUnavailable
+		return false, "", plugin.ErrUnavailable
 	}
 	ref, perr := plugin.ParseCapRef(d.For)
 	if perr != nil {
-		return false, perr
+		return false, "", perr
 	}
 	provides := func(st plugin.Status) bool {
 		for _, ps := range st.Provides {
@@ -322,33 +349,33 @@ func (c *pluginChild) decide(d fleet.PluginOffer, sha string) (skip bool, err er
 	}
 	if st, err := lc.Get(d.ID); err == nil {
 		if st.PackageSHA256 != sha && st.Trust != plugin.TrustVerified && st.Trust != plugin.TrustFirstParty {
-			return false, fmt.Errorf("a different copy of %s is installed on this node", d.ID)
+			return false, "", fmt.Errorf("a different copy of %s is installed on this node", d.ID)
 		}
 		switch {
 		case st.State != plugin.StateEnabled:
-			return false, fmt.Errorf("provider %s is disabled on this node", d.ID)
+			return false, "", fmt.Errorf("provider %s is disabled on this node", d.ID)
 		case st.PackageSHA256 == sha:
-			return true, nil
+			return true, d.ID, nil
 		case st.Trust == plugin.TrustVerified || st.Trust == plugin.TrustFirstParty:
 			if provides(st) {
-				return true, nil
+				return true, d.ID, nil
 			}
 			if cmpPluginVersion(d.Version, st.Version) <= 0 {
-				return false, fmt.Errorf("provider %s %s on this node cannot serve %s and is not older than the offered %s", d.ID, st.Version, d.For, d.Version)
+				return false, "", fmt.Errorf("provider %s %s on this node cannot serve %s and is not older than the offered %s", d.ID, st.Version, d.For, d.Version)
 			}
 		}
-		return false, nil
+		return false, "", nil
 	}
 	list, err := lc.List()
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	for _, st := range list {
 		if st.ID != d.ID && st.State == plugin.StateEnabled && (st.Trust == plugin.TrustVerified || st.Trust == plugin.TrustFirstParty) && provides(st) {
-			return true, nil
+			return true, st.ID, nil
 		}
 	}
-	return false, nil
+	return false, "", nil
 }
 
 func cmpPluginVersion(a, b string) int {
@@ -390,10 +417,14 @@ func (c *pluginChild) installOne(ctx context.Context, o fleet.PluginOffer, sha s
 		return plugin.ErrUnavailable
 	}
 	if o.For != "" {
-		skip, err := c.decide(o, sha)
+		skip, by, err := c.decide(o, sha)
 		if err != nil {
 			fail(err)
 			return err
+		}
+		if skip && by != o.ID {
+			c.noteSatisfied(o, by)
+			return errDepSatisfied{by}
 		}
 		if skip {
 			rep.Phase, rep.Received = phaseEnabled, rep.Size

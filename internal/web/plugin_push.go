@@ -93,6 +93,12 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 			}, http.StatusConflict)
 			return
 		}
+		if !remove {
+			if pv, err := m.Push(plugin.PushRequest{ID: id, Preview: true, Actor: auditUser(r), Via: "web"}); err == nil && len(pv.Deps) > 0 && r.PostForm.Get("confirm_deps") == "" {
+				http.Error(w, "confirm the providers that are also installed on each node", http.StatusBadRequest)
+				return
+			}
+		}
 		req := plugin.PushRequest{ID: id, Nodes: nodes, Tag: tag, Actor: auditUser(r), Via: "web", Remove: remove, DepsDigest: r.PostForm.Get("deps_digest")}
 		if !remove && isUnverifiedTrust(st.Trust) {
 			if !d.Cfg().PluginsAllowUnverified() {

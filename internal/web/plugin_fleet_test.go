@@ -174,3 +174,13 @@ func TestPushFormListsProviderDeps(t *testing.T) {
 		t.Fatalf("%d %+v", rr.Code, m.pushed)
 	}
 }
+
+func TestPushRequiresConfirmDepsCheckbox(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.pushDeps = []plugin.PlanStep{{ID: "up", Name: "Uptime", Version: "0.3.0"}}
+	e := masterPluginEnv(t, m)
+	form := map[string][]string{"node": {"web1"}, "shown_perms": {shownPermsFor(demoStatus().Manifest)}, "deps_digest": {plugin.DepsDigest(m.pushDeps)}}
+	if rr := e.post(RoleAdmin, "/integrations/demo/push", form); rr.Code != http.StatusBadRequest || len(m.pushed) != 0 {
+		t.Fatalf("push without the checkbox: %d %+v", rr.Code, m.pushed)
+	}
+}

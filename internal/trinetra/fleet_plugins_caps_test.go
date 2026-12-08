@@ -444,3 +444,108 @@ func TestChildTopLevelAndDependencyOfSameShaInstallOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestChildSatisfiedDepIsNotReportedEnabledAndTopLevelOfferStillInstalls(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	c := newTestPluginChild(t, lc, false)
+	up := []byte("provider bytes")
+	root := []byte("consumer bytes")
+	dep := fleet.PluginOffer{ID: "up", Version: "0.3.0", SHA256: shaOf(up), Size: int64(len(up)), Trust: plugin.TrustVerified, For: "checks@1", Consent: plugin.ConsentRecord{Actor: "root", Via: "cli"}}
+	cons := fleet.PluginOffer{ID: "slo", Version: "1.0.0", SHA256: shaOf(root), Size: int64(len(root)), Trust: plugin.TrustVerified, Consent: plugin.ConsentRecord{Actor: "root", Via: "cli"}, Deps: []fleet.PluginOffer{dep}}
+	top := dep
+	top.For = ""
+	pkgs := map[string][]byte{shaOf(up): up, shaOf(root): root}
+	gate := make(chan struct{})
+	started := make(chan struct{}, 8)
+	fetch := func(ctx context.Context, sha string, off int64) ([]byte, int64, error) {
+		if sha == shaOf(up) {
+			started <- struct{}{}
+			<-gate
+		}
+		d := pkgs[sha]
+		return d[off:], int64(len(d)), nil
+	}
+	send := func(o fleet.PluginOffer) {
+		b, _ := json.Marshal(o)
+		c.HandleFrame(fleet.Frame{Type: fleet.FramePluginOffer, Data: b}, fetch)
+	}
+	send(cons)
+	<-started
+	send(top)
+	time.Sleep(100 * time.Millisecond)
+	lc.mu.Lock()
+	lc.installed["other"] = provStatus("other", "1.0.0", plugin.StateEnabled, "o", 0)
+	lc.mu.Unlock()
+	close(gate)
+	c.wg.Wait()
+	n := 0
+	for _, in := range lc.installs {
+		if in.ExpectSHA256 == shaOf(up) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("top-level offer inherited the skip: %d installs of the provider", n)
+	}
+	for _, r := range c.Reports() {
+		if r.ID == "up" && r.Phase != phaseEnabled {
+			t.Fatalf("%+v", r)
+		}
+	}
+}
+
+func TestChildSatisfiedDepReportsNoteNotEnabled(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	lc.installed["other"] = provStatus("other", "1.0.0", plugin.StateEnabled, "o", 0)
+	c := runDepOffer(t, lc, "checks@1")
+	seen := false
+	for _, r := range c.Reports() {
+		if r.ID == "up" {
+			seen = true
+			if r.Phase == phaseEnabled || !strings.Contains(r.Error, "satisfied by other") {
+				t.Fatalf("%+v", r)
+			}
+		}
+	}
+	if !seen {
+		t.Fatal("no note for the satisfied dependency")
+	}
+}
+
+func TestChildSameShaTopLevelAndDepDownloadOnce(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	c := newTestPluginChild(t, lc, false)
+	up := []byte("provider bytes")
+	root := []byte("consumer bytes")
+	dep := fleet.PluginOffer{ID: "up", Version: "0.3.0", SHA256: shaOf(up), Size: int64(len(up)), Trust: plugin.TrustVerified, For: "checks@1", Consent: plugin.ConsentRecord{Actor: "root", Via: "cli"}}
+	cons := fleet.PluginOffer{ID: "slo", Version: "1.0.0", SHA256: shaOf(root), Size: int64(len(root)), Trust: plugin.TrustVerified, Consent: plugin.ConsentRecord{Actor: "root", Via: "cli"}, Deps: []fleet.PluginOffer{dep}}
+	top := dep
+	top.For = ""
+	pkgs := map[string][]byte{shaOf(up): up, shaOf(root): root}
+	gate := make(chan struct{})
+	var mu sync.Mutex
+	downloads := 0
+	fetch := func(ctx context.Context, sha string, off int64) ([]byte, int64, error) {
+		if sha == shaOf(up) {
+			mu.Lock()
+			downloads++
+			mu.Unlock()
+			<-gate
+		}
+		d := pkgs[sha]
+		return d[off:], int64(len(d)), nil
+	}
+	for _, o := range []fleet.PluginOffer{cons, top} {
+		b, _ := json.Marshal(o)
+		c.HandleFrame(fleet.Frame{Type: fleet.FramePluginOffer, Data: b}, fetch)
+	}
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	during := downloads
+	mu.Unlock()
+	close(gate)
+	c.wg.Wait()
+	if during != 1 || downloads != 1 {
+		t.Fatalf("downloads while blocked %d, total %d", during, downloads)
+	}
+}
