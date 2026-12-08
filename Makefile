@@ -41,7 +41,8 @@ build:
 	go build -ldflags "$(VERSION_LDFLAGS)" -o dist/$(WEB_BIN) ./cmd/trinetra-web
 
 # plugins builds plugins/<id> into dist/plugins/<id>/ (host platform; PLUGIN_MATRIX=1
-# adds linux amd64/arm64/arm). Limit it with PLUGINS="prometheus".
+# adds linux amd64/arm64/arm). Limit it with PLUGINS="prometheus". SIGN=testkeys also signs with the
+# TEST keys and packages into dist/plugins/packages/ for trinetra_testkeys builds only.
 plugins:
 	bash scripts/build-plugins.sh $(PLUGINS)
 

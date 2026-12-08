@@ -138,6 +138,18 @@ checks each manifest under `plugins/` and builds it for the host platform into `
 
 Install a package with `trinetra plugin install <file>` and enable it with `trinetra plugin enable <id>`, which shows the permission prompt.
 
+### Trying a verified install locally
+
+`make plugins` never signs. To install your plugin as *verified* on your own machine (to see the verified badge and the shorter consent flow), sign it with the deterministic test keys and run a daemon built to trust them:
+
+```
+make plugins SIGN=testkeys PLUGINS=uptime      # signs plugin.json, packages into dist/plugins/packages/
+go build -tags trinetra_testkeys -o /tmp/trinetra ./cmd/trinetra
+/tmp/trinetra plugin install dist/plugins/packages/uptime-0.1.0-linux-arm64.tgz   # "installed uptime 0.1.0 (verified)"
+```
+
+`SIGN=testkeys` builds `trinetra-registry` with `-tags trinetra_testkeys`, which adds `sign-testkeys -dir <build>` (writes `plugin.json.ci.sig` and `plugin.json.maint.sig` from the public test seeds) and then packages each platform. The command does not exist in a default `trinetra-registry`, and a default `trinetra` does not trust these keys, so the same package installs there as unverified. Test signatures cannot stand in for production ones. Never ship these packages.
+
 ### Sharing outside the registry
 
 A plugin in its own repository imports only `pkg/pluginsdk` (and `pkg/pluginsdk/pluginsdktest` in tests). To hand someone a package without going through the registry:
