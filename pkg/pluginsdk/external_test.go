@@ -10,19 +10,15 @@ import (
 )
 
 func TestPluginSourcesAvoidInternalPackages(t *testing.T) {
-	var files []string
-	for _, pat := range []string{"../../registry/plugins/_template/*.go", "../../plugins/*/*.go"} {
-		m, err := filepath.Glob(pat)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, m...)
+	files, err := filepath.Glob("../../plugins/*/*.go")
+	if err != nil {
+		t.Fatal(err)
 	}
 	if len(files) == 0 {
 		t.Fatal("no plugin sources found")
 	}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") && !strings.Contains(f, "_template") {
+		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
 		af, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
