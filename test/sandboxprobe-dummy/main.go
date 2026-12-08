@@ -1,4 +1,4 @@
-// Command trinetra-plugin-probedummy is an idle plugin that gives the conformance probe a neighbour to try to reach.
+// Command trinetra-plugin-probedummy is an idle plugin that gives the conformance probe a neighbour to try to reach; it ignores SIGTERM so a daemon stop must not wait on it.
 package main
 
 import (
@@ -17,7 +17,8 @@ import (
 var manifestJSON []byte
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signal.Ignore(syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	p := pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON})
 	if dir := os.Getenv("TRINETRA_PLUGIN_DATA_DIR"); dir != "" {

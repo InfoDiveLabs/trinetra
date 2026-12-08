@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -42,20 +41,8 @@ func runWithTimeout(d time.Duration, name string, args ...string) ([]byte, error
 		// negative pid => signal the process group led by the child.
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
-	cmd.Env = withoutEnv(os.Environ(), "NOTIFY_SOCKET")
 	cmd.WaitDelay = 2 * time.Second // stop waiting on inherited pipes shortly after Cancel
 	return cmd.CombinedOutput()
-}
-
-// withoutEnv returns env without the named variable.
-func withoutEnv(env []string, name string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		if !strings.HasPrefix(kv, name+"=") {
-			out = append(out, kv)
-		}
-	}
-	return out
 }
 
 type FileSource interface {

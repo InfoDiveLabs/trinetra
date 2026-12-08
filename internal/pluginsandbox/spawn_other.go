@@ -38,3 +38,6 @@ func DelegateCgroup() error { return nil }
 
 // LandlockABI is always 0 off linux.
 func LandlockABI() int { return 0 }
+
+// LandlockBindEnforced is always false off linux.
+func LandlockBindEnforced() bool { return false }

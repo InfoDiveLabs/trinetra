@@ -37,7 +37,7 @@ dump_state() {
 trap 'rc=$?; [ $rc -ne 0 ] && dump_state; exit $rc' EXIT
 
 note "pack plugins"
-for d in sandboxprobe sandboxprobe-dummy; do
+for d in sandboxprobe sandboxprobe-dummy sandboxprobe-net; do
 	"$root/test/sandboxprobe/pack.sh" "$root/test/$d" "$work/pk" >/dev/null
 done
 (cd "$root" && go build -o "$work/verify" ./test/sandboxprobe/verify)
@@ -80,7 +80,6 @@ ns-user | refuse)
 	sudo mkdir -p /etc/trinetra /var/lib/trinetra /run/trinetra /run/trinetra-plugin /run/trinetra-plugins /usr/local/lib/trinetra/plugins
 	sudo chown -R "$daemon_user" /etc/trinetra /var/lib/trinetra /run/trinetra /run/trinetra-plugin /run/trinetra-plugins /usr/local/lib/trinetra
 	if [ "$mode" = ns-user ]; then
-		sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
 		sudo /usr/local/bin/trinetra apparmor-install
 	fi
 	nohup /usr/local/bin/trinetra daemon >"$work/daemon.log" 2>&1 &
@@ -101,7 +100,7 @@ done
 t plugin list
 
 note "install and enable the probes"
-for p in probedummy sandboxprobe; do
+for p in probedummy sandboxprobe sandboxnet; do
 	t plugin install "$work/pk/$p.tgz"
 	printf 'yes\ny\ny\ny\ny\ny\n' | t plugin enable "$p"
 done
@@ -149,6 +148,15 @@ if [ "$mode" = ns-root ]; then
 fi
 
 install_grants
+if [ "$mode" = ns-user ] && [ "$(sysctl -n net.ipv4.ping_group_range | tr -s '[:space:]' ' ')" = "1 0 " ]; then
+	note "ping is refused with a hint while ping_group_range excludes the daemon"
+	for _ in $(seq 1 40); do
+		grep -aq 'does not allow unprivileged ping; set net.ipv4.ping_group_range' "$work/daemon.log" && break
+		sleep 3
+	done
+	chk "ping refusal names the sysctl" 'grep -aq "does not allow unprivileged ping; set net.ipv4.ping_group_range" "$work/daemon.log"'
+	sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
+fi
 skip=
 [ "$cgroup" = true ] || skip=mem_raised
 
@@ -165,7 +173,7 @@ collect() {
 
 note "wait for results"
 for _ in $(seq 1 60); do
-	missing=$( (collect sandboxprobe base; collect sandboxgrants grants) | awk 'NF<2' | wc -l)
+	missing=$( (collect sandboxprobe base; collect sandboxgrants grants; collect sandboxnet net) | awk 'NF<2' | wc -l)
 	[ "$missing" = 0 ] && break
 	sleep 3
 done
@@ -189,6 +197,7 @@ cg=
 [ "$cgroup" = true ] && cg=-cgroup
 collect sandboxprobe base | "$work/verify" -probe base -tier "$tier" $cg || fail=1
 collect sandboxgrants grants | "$work/verify" -probe grants -tier "$tier" -skip "$skip" $cg || fail=1
+collect sandboxnet net | "$work/verify" -probe net -tier "$tier" $cg || fail=1
 t plugin status sandboxprobe
 t plugin status sandboxgrants
 
@@ -204,7 +213,7 @@ fi
 
 note "plugins do not outlive the daemon"
 if [ "$mode" = systemd ]; then
-	sudo systemctl stop trinetra || { sleep 3; sudo systemctl stop trinetra; }
+	chk "systemctl stop trinetra succeeds first time" 'sudo systemctl stop trinetra'
 else
 	pat='trinetra daemon'
 	sudo pkill -TERM -f "$pat" || true

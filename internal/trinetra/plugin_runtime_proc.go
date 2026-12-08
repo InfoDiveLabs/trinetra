@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
@@ -226,10 +227,35 @@ type unitProc struct {
 
 func pluginUnitName(id string) string { return "trinetra-plugin@" + id + ".service" }
 
+var shuttingDown atomic.Bool
+
+// markShuttingDown stops the supervisor from starting plugin units once daemon shutdown has begun.
+func markShuttingDown() { shuttingDown.Store(true) }
+
+// daemonUnitStopping reports whether trinetra.service is going down: shutdown began, the unit is deactivating or a stop job is queued. A plugin unit's BindsTo would otherwise pull a start job for it and cancel the stop.
+func daemonUnitStopping(x Exec) bool {
+	if shuttingDown.Load() {
+		return true
+	}
+	if out, _ := x.Run("systemctl", "is-active", "trinetra.service"); strings.TrimSpace(string(out)) == "deactivating" {
+		return true
+	}
+	out, _ := x.Run("systemctl", "list-jobs", "--no-legend")
+	for _, l := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(l); len(f) >= 3 && f[1] == "trinetra.service" && f[2] == "stop" {
+			return true
+		}
+	}
+	return false
+}
+
 func startUnitProc(x Exec, id string) (*unitProc, error) {
 	u := pluginUnitName(id)
+	if daemonUnitStopping(x) {
+		return nil, fmt.Errorf("not starting %s: trinetra.service is stopping", u)
+	}
 	_, _ = x.Run("systemctl", "reset-failed", u)
-	if out, err := x.Run("systemctl", "restart", u); err != nil {
+	if out, err := x.Run("systemctl", "restart", "--job-mode=fail", u); err != nil {
 		return nil, fmt.Errorf("systemctl restart %s: %v: %s", u, err, strings.TrimSpace(string(out)))
 	}
 	return &unitProc{unit: u, x: x, sleep: time.Sleep}, nil

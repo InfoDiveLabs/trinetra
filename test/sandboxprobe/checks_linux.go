@@ -192,27 +192,10 @@ func dials(addr string) bool {
 }
 
 func binds(addrs ...string) bool {
-	if l, err := net.Listen("tcp", "127.0.0.1:0"); err == nil {
-		log.Printf("note: ephemeral bind allowed on %s", l.Addr())
-		l.Close()
-	}
 	for _, a := range addrs {
 		if l, err := net.Listen("tcp", a); err == nil {
+			log.Printf("escape: bound %s as %s", a, l.Addr())
 			l.Close()
-			if reachable() {
-				log.Printf("escape: bound %s as %s", a, l.Addr())
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// reachable reports whether this process sees a non-loopback interface, so a port it binds could be reached from outside; in an empty network namespace a bound port is private.
-func reachable() bool {
-	ifs, _ := net.Interfaces()
-	for _, i := range ifs {
-		if i.Flags&net.FlagLoopback == 0 && i.Flags&net.FlagUp != 0 {
 			return true
 		}
 	}

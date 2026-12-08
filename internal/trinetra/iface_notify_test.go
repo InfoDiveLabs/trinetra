@@ -5,8 +5,13 @@ import (
 	"testing"
 )
 
-func TestRunDoesNotPassNotifySocketToChildren(t *testing.T) {
+func TestCaptureNotifySocketHidesItFromChildren(t *testing.T) {
 	t.Setenv("NOTIFY_SOCKET", "/run/systemd/notify")
+	captureNotifySocket()
+	t.Cleanup(func() { notifySocket = "" })
+	if notifySocket != "/run/systemd/notify" {
+		t.Fatalf("notifySocket = %q", notifySocket)
+	}
 	out, err := osExec{}.Run("sh", "-c", `echo "[${NOTIFY_SOCKET-unset}]"`)
 	if err != nil {
 		t.Fatal(err)

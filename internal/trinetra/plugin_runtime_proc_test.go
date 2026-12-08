@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -209,7 +210,7 @@ func TestPluginRuntimeUnitProcWaitReturnsOnFailed(t *testing.T) {
 	for _, c := range calls {
 		joined += strings.Join(c, " ") + "\n"
 	}
-	for _, want := range []string{"systemctl restart trinetra-plugin@demo.service", "systemctl show -p ActiveState,Result trinetra-plugin@demo.service", "systemctl stop trinetra-plugin@demo.service"} {
+	for _, want := range []string{"systemctl restart --job-mode=fail trinetra-plugin@demo.service", "systemctl show -p ActiveState,Result trinetra-plugin@demo.service", "systemctl stop trinetra-plugin@demo.service"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in\n%s", want, joined)
 		}
@@ -274,7 +275,7 @@ func TestPluginRuntimeStartProcPicksSystemdWhenPresent(t *testing.T) {
 	if _, err := defaultPluginStartProc(rec, bin, "tok"); err != nil {
 		t.Fatal(err)
 	}
-	if !wrote || !rx.ran("systemctl restart trinetra-plugin@demo.service") {
+	if !wrote || !rx.ran("systemctl restart --job-mode=fail trinetra-plugin@demo.service") {
 		t.Fatalf("wrote=%v calls=%v", wrote, rx.calls)
 	}
 }
@@ -429,5 +430,57 @@ func TestLineLoggerSanitizesCutsAndRateLimits(t *testing.T) {
 	_, _ = l.Write([]byte("next\n"))
 	if len(got) != 2 || !strings.Contains(got[0], "32 lines dropped") {
 		t.Fatalf("summary missing: %q", got)
+	}
+}
+
+func recordingExec(answers map[string]string, calls *[]string) fakeExec {
+	return fakeExec{fn: func(name string, args ...string) ([]byte, error) {
+		line := name + " " + strings.Join(args, " ")
+		*calls = append(*calls, line)
+		for k, v := range answers {
+			if strings.HasPrefix(line, k) {
+				return []byte(v), nil
+			}
+		}
+		return nil, nil
+	}}
+}
+
+func TestUnitStartRestartsWithJobModeFail(t *testing.T) {
+	var calls []string
+	if _, err := startUnitProc(recordingExec(nil, &calls), "demo"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(calls, "systemctl restart --job-mode=fail trinetra-plugin@demo.service") {
+		t.Fatalf("restart must not be able to pull a start job for the daemon over a stop: %v", calls)
+	}
+}
+
+func TestUnitStartSkipsWhileDaemonUnitIsStopping(t *testing.T) {
+	for name, answers := range map[string]map[string]string{
+		"deactivating": {"systemctl is-active trinetra.service": "deactivating\n"},
+		"stop job":     {"systemctl list-jobs": "123 trinetra.service stop running\n"},
+	} {
+		var calls []string
+		if _, err := startUnitProc(recordingExec(answers, &calls), "demo"); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+		for _, c := range calls {
+			if strings.Contains(c, "restart") {
+				t.Errorf("%s: restarted the plugin unit: %v", name, calls)
+			}
+		}
+	}
+}
+
+func TestUnitStartSkipsAfterShutdownBegan(t *testing.T) {
+	markShuttingDown()
+	t.Cleanup(func() { shuttingDown.Store(false) })
+	var calls []string
+	if _, err := startUnitProc(recordingExec(nil, &calls), "demo"); err == nil {
+		t.Fatal("want an error")
+	}
+	if len(calls) != 0 {
+		t.Fatalf("no systemctl call expected: %v", calls)
 	}
 }

@@ -97,7 +97,7 @@ func TestLandlockDeniesOutsidePaths(t *testing.T) {
 		}
 	}
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = []string{landlockHelperEnv + "=" + dir}
+	cmd.Env = []string{landlockHelperEnv + "=" + dir, "GODEBUG=" + os.Getenv("GODEBUG")}
 	b, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, b)
@@ -299,5 +299,24 @@ func TestUserNSJailAsNobodyInner(t *testing.T) {
 	}
 	if got["fds"] != "0,1,2" || got["nnp"] != "1" || got["uid"] != "1000" || got["token"] != "tok <nil>" {
 		t.Errorf("identity or token: %v", got)
+	}
+}
+
+func TestLandlockBindEnforcedLeavesTheCallerFree(t *testing.T) {
+	abi := LandlockABI()
+	got := LandlockBindEnforced()
+	if abi < 4 && got {
+		t.Fatalf("abi %d cannot restrict bind", abi)
+	}
+	if abi >= 4 && !got {
+		t.Fatalf("abi %d but a raw TCP bind was not denied", abi)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("the check restricted the calling process: %v", err)
+	}
+	ln.Close()
+	if err := os.WriteFile(filepath.Join(t.TempDir(), "f"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("the check restricted file access of the calling process: %v", err)
 	}
 }

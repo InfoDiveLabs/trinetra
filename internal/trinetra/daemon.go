@@ -611,6 +611,7 @@ func alertEventKind(a Alert) string {
 }
 
 func cmdDaemon(args []string) int {
+	captureNotifySocket()
 	if e2eCrashOnStart == "1" {
 		fmt.Fprintln(stderr, "e2e crash")
 		return 1
@@ -698,6 +699,7 @@ func cmdDaemon(args []string) int {
 	signal.Notify(term, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		<-term
+		markShuttingDown()
 		_ = writeCleanStop(st.CleanStopPath(), clock.Now())
 		daemonCancel()
 		runStops(&fleetStop)

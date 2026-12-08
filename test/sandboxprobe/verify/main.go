@@ -21,8 +21,11 @@ func main() {
 	names := flag.Bool("names", false, "print the check names of the probe and exit")
 	flag.Parse()
 	checks := expect.BaseChecks
-	if *probe == "grants" {
+	switch *probe {
+	case "grants":
 		checks = expect.GrantsChecks
+	case "net":
+		checks = expect.NetChecks
 	}
 	if *skip != "" {
 		var kept []string

@@ -1,7 +1,23 @@
 name: plugins-isolation
 on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - "internal/pluginsandbox/**"
+      - "internal/pluginrt/**"
+      - "internal/icmpecho/**"
+      - "internal/hostlog/**"
+      - "test/sandboxprobe*/**"
+      - ".github/workflows/plugins-isolation.yml"
   push:
-    branches: ["smoke/**"]
+    branches: [develop, "smoke/**"]
+    paths:
+      - "internal/pluginsandbox/**"
+      - "internal/pluginrt/**"
+      - "internal/icmpecho/**"
+      - "internal/hostlog/**"
+      - "test/sandboxprobe*/**"
+      - ".github/workflows/plugins-isolation.yml"
   workflow_dispatch:
 permissions:
   contents: read

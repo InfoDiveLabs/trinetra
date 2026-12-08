@@ -27,6 +27,7 @@ const (
 	offArch = 4
 	offArg0 = 16
 	offArg1 = 24
+	offArg2 = 32
 
 	afUnix  = 1
 	afInet  = 2
@@ -88,12 +89,17 @@ func DenyFilter(arch string) ([]syscall.SockFilter, error) {
 	allow := stmt(bpfRetK, seccompRetAllow)
 	deny1 := stmt(bpfRetK, eperm)
 	p = append(p,
-		// socket: AF_UNIX, AF_INET, AF_INET6 only
-		jump(bpfJeqK, cond.socket, 0, 6),
+		// socket: AF_UNIX, or AF_INET/AF_INET6 with protocol 0, TCP or UDP (no MPTCP, ICMP, SCTP or raw)
+		jump(bpfJeqK, cond.socket, 0, 11),
 		stmt(bpfLdWAbs, offArg0),
-		jump(bpfJeqK, afUnix, 3, 0),
+		jump(bpfJeqK, afUnix, 8, 0),
 		jump(bpfJeqK, afInet, 2, 0),
 		jump(bpfJeqK, afInet6, 1, 0),
+		deny1,
+		stmt(bpfLdWAbs, offArg2),
+		jump(bpfJeqK, 0, 3, 0),
+		jump(bpfJeqK, 6, 2, 0),
+		jump(bpfJeqK, 17, 1, 0),
 		deny1, allow,
 		// socketpair: AF_UNIX only
 		jump(bpfJeqK, cond.socketpair, 0, 4),

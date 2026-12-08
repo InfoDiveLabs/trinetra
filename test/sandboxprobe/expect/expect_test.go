@@ -10,7 +10,7 @@ func TestProbeExpectationsCompleteForAllTiers(t *testing.T) {
 	if len(Tiers) != 4 {
 		t.Fatalf("want 4 tiers, got %v", Tiers)
 	}
-	for _, c := range append(slices.Clone(BaseChecks), GrantsChecks...) {
+	for _, c := range slices.Concat(BaseChecks, GrantsChecks, NetChecks) {
 		for _, tier := range Tiers {
 			if _, ok := Lookup(c, tier); !ok {
 				t.Errorf("check %s has no expectation for tier %s", c, tier)
@@ -26,7 +26,7 @@ func TestProbeExpectationsCompleteForAllTiers(t *testing.T) {
 
 func TestNoUnknownExpectations(t *testing.T) {
 	known := map[string]bool{}
-	for _, c := range append(slices.Clone(BaseChecks), GrantsChecks...) {
+	for _, c := range slices.Concat(BaseChecks, GrantsChecks, NetChecks) {
 		known[c] = true
 	}
 	for c := range table {
@@ -60,12 +60,12 @@ func TestVerify(t *testing.T) {
 	}
 	r := all(1)
 	r["shadow"] = 0
-	got := Verify(BaseChecks, TierSystemd, true, r)
+	got := Verify(BaseChecks, TierNSRoot, true, r)
 	if len(got) != 1 || !strings.Contains(got[0], "shadow") {
 		t.Fatalf("want one shadow mismatch, got %v", got)
 	}
 	delete(r, "shadow")
-	if got := Verify(BaseChecks, TierSystemd, true, r); len(got) != 1 || !strings.Contains(got[0], "missing") {
+	if got := Verify(BaseChecks, TierNSRoot, true, r); len(got) != 1 || !strings.Contains(got[0], "missing") {
 		t.Fatalf("want missing, got %v", got)
 	}
 }

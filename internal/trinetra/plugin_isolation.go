@@ -39,7 +39,9 @@ const (
 type isolationInfo struct {
 	Tier     pluginrt.Tier
 	NoCgroup bool
-	Reasons  string
+	// NoBindRestriction is set when Landlock TCP bind denial is unavailable or not enforced by the kernel.
+	NoBindRestriction bool
+	Reasons           string
 }
 
 // String renders the tier for status output, e.g. "namespaces-root (no cgroup limits)".
@@ -48,8 +50,17 @@ func (i isolationInfo) String() string {
 	if i.Tier == "" {
 		s = "unknown"
 	}
-	if i.NoCgroup && (i.Tier == pluginrt.TierNSRoot || i.Tier == pluginrt.TierNSUser) {
-		s += " (no cgroup limits)"
+	if i.Tier == pluginrt.TierNSRoot || i.Tier == pluginrt.TierNSUser {
+		var gaps []string
+		if i.NoCgroup {
+			gaps = append(gaps, "no cgroup limits")
+		}
+		if i.NoBindRestriction {
+			gaps = append(gaps, "no bind restriction")
+		}
+		if len(gaps) > 0 {
+			s += " (" + strings.Join(gaps, ", ") + ")"
+		}
 	}
 	return s
 }
@@ -80,6 +91,7 @@ var (
 	isolationProbeSystemd  = probeSystemdUnit
 	isolationCgroupLimits  = pluginsandbox.CgroupLimitsAvailable
 	isolationLandlockABI   = pluginsandbox.LandlockABI
+	isolationBindEnforced  = pluginsandbox.LandlockBindEnforced
 	delegatePluginCgroupFn = pluginsandbox.DelegateCgroup
 	systemdIsPID1          = func() bool {
 		b, err := os.ReadFile("/proc/1/comm")
@@ -180,11 +192,16 @@ func detectIsolation(x Exec, allowUnisolated, delegate bool) isolationInfo {
 			}
 		}
 		info.NoCgroup = !isolationCgroupLimits()
-		switch abi := isolationLandlockABI(); {
+		abi := isolationLandlockABI()
+		info.NoBindRestriction = abi < 4
+		switch {
 		case abi < 2:
 			notes = append(notes, "landlock unavailable (ABI < 2); plugin files are restricted by mounts only")
 		case abi < 4:
 			notes = append(notes, "no bind restriction (landlock ABI < 4)")
+		case !isolationBindEnforced():
+			notes = append(notes, fmt.Sprintf("no bind restriction (landlock ABI %d, but TCP bind denial is not enforced by this kernel)", abi))
+			info.NoBindRestriction = true
 		}
 	}
 	info.Reasons = strings.Join(notes, "; ")
