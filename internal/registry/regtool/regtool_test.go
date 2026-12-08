@@ -388,3 +388,19 @@ func TestIndexRefusesPackagesNotSignedByBothKeys(t *testing.T) {
 		t.Fatal("indexed a package whose maintainer signature is from an unknown key")
 	}
 }
+
+func TestCheckRefusesInternalImports(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "hello")
+	writeFile(t, filepath.Join(dir, "plugin.json"), manifestSrc, 0o644)
+	writeFile(t, filepath.Join(dir, "main.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk\"\n\nfunc main() {}\n", 0o644)
+	writeFile(t, filepath.Join(dir, "main_test.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/internal/plugin\"\n", 0o644)
+	if err := Check(dir); err != nil {
+		t.Fatalf("SDK import, internal only in a test: %v", err)
+	}
+	writeFile(t, filepath.Join(dir, "helper.go"), "package main\n\nimport \"github.com/InfoDiveLabs/trinetra/internal/core\"\n\nvar _ core.Severity\n", 0o644)
+	err := Check(dir)
+	if err == nil || !strings.Contains(err.Error(), "helper.go") || !strings.Contains(err.Error(), "internal/core") {
+		t.Fatalf("internal import in plugin code: %v", err)
+	}
+}
