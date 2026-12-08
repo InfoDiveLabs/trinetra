@@ -20,3 +20,9 @@ func PrepareDirs(Spec) error { return errUnsupported }
 
 // Probe is unsupported off linux.
 func Probe(bool) error { return errUnsupported }
+
+// Cleanup is a no-op off linux.
+func Cleanup(Spec) {}
+
+// CgroupApplied is always false off linux.
+func CgroupApplied(*exec.Cmd) bool { return false }

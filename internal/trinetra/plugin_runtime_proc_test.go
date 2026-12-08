@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -382,5 +383,15 @@ func TestStartExecProcRootRequiresSandboxUID(t *testing.T) {
 	pluginPrepareRuntimeDir = func(string, bool) error { return nil }
 	if _, err := startExecProc(plugin.Installed{ID: "demo"}, "/bin/true", "/run/h/host.sock", "/tok"); err == nil || !strings.Contains(err.Error(), "sandbox uid") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLineLoggerSplitsLines(t *testing.T) {
+	var got []string
+	l := &lineLogger{prefix: "p: ", logf: func(f string, a ...any) { got = append(got, fmt.Sprintf(f, a...)) }}
+	_, _ = l.Write([]byte("one\ntw"))
+	_, _ = l.Write([]byte("o\r\nthree"))
+	if strings.Join(got, "|") != "p: one|p: two" {
+		t.Fatalf("got %q", got)
 	}
 }

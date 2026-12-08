@@ -11,7 +11,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
 
@@ -26,9 +25,8 @@ const (
 
 var (
 	jailSystemDirs = []string{"/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin"}
-	jailEtcPaths   = []string{"/etc/ssl", "/etc/ca-certificates", "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/localtime", "/etc/passwd", "/etc/group"}
+	jailROPaths    = []string{"/etc/ssl", "/etc/ca-certificates", "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/localtime", "/etc/passwd", "/etc/group", "/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/alternatives", "/sys"}
 	jailDevices    = []string{"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"}
-	jailRootDirs   = []string{"/run", "/tmp"}
 )
 
 // Enter runs in the re-exec'd launcher child: it builds the jail described by TRINETRA_SANDBOX_SPEC and execs the plugin; it returns only on error.
@@ -44,10 +42,11 @@ func enter(probe bool) error {
 		return err
 	}
 	_ = os.Unsetenv(SpecEnv)
-	if err := stageToken(s); err != nil {
+	tok, err := os.ReadFile(s.TokenPath)
+	if err != nil {
 		return err
 	}
-	if err := buildRoot(s); err != nil {
+	if err := buildRoot(s, tok); err != nil {
 		return err
 	}
 	if !s.CgroupApplied {
@@ -84,31 +83,39 @@ func enter(probe bool) error {
 	return syscall.Exec(s.BinPath, []string{s.BinPath}, s.Env)
 }
 
-func stageToken(s Spec) error {
-	tok, err := os.ReadFile(s.TokenPath)
+func writeJailToken(s Spec, root string, tok []byte) error {
+	dir := filepath.Join(root, filepath.Dir(JailTokenPath))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	fd, err := syscall.Open(filepath.Join(root, JailTokenPath), syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o400)
 	if err != nil {
 		return err
 	}
-	dst := filepath.Join(s.RunDir, plugin.TokenFileName)
-	if err := os.WriteFile(dst, tok, 0o400); err != nil {
+	f := os.NewFile(uintptr(fd), JailTokenPath)
+	defer f.Close()
+	if _, err := f.Write(tok); err != nil {
 		return err
 	}
 	if s.UserNS {
 		return nil
 	}
-	return os.Chown(dst, s.UID, s.GID)
+	return f.Chown(s.UID, s.GID)
 }
 
-func buildRoot(s Spec) error {
+func buildRoot(s Spec, tok []byte) error {
 	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make mounts private: %w", err)
 	}
-	root, err := jailRootDir()
+	root, err := jailRootDir(s.ID)
 	if err != nil {
 		return err
 	}
 	if err := syscall.Mount("tmpfs", root, "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, "mode=0755,size=4m"); err != nil {
 		return fmt.Errorf("mount jail root: %w", err)
+	}
+	if err := writeJailToken(s, root, tok); err != nil {
+		return fmt.Errorf("stage token: %w", err)
 	}
 	at := func(p string) string { return filepath.Join(root, p) }
 	for _, d := range []string{"/proc", "/tmp", "/dev", "/.old"} {
@@ -146,11 +153,11 @@ func buildRoot(s Spec) error {
 			}
 		}
 	}
-	for _, p := range jailEtcPaths {
+	for _, p := range jailROPaths {
 		if _, err := os.Stat(p); err != nil {
 			continue
 		}
-		if err := bindMount(p, at(p), syscall.MS_RDONLY); err != nil {
+		if err := bindMount(p, at(p), syscall.MS_RDONLY); err != nil && !(s.UserNS && p == "/sys") {
 			return err
 		}
 	}
@@ -174,17 +181,21 @@ func buildRoot(s Spec) error {
 	return os.Remove("/.old")
 }
 
-func jailRootDir() (string, error) {
-	var last error
-	for _, base := range jailRootDirs {
-		dir := filepath.Join(base, "trinetra-jail")
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			last = err
-			continue
-		}
-		return dir, nil
+// jailRootPath is the host mountpoint of a plugin's jail root; the parent removes it with Cleanup after the plugin exits.
+func jailRootPath(id string) string {
+	base := "/tmp"
+	if fi, err := os.Stat("/run"); err == nil && fi.IsDir() {
+		base = "/run"
 	}
-	return "", fmt.Errorf("create jail root: %w", last)
+	return filepath.Join(base, "trinetra-jail-"+id)
+}
+
+func jailRootDir(id string) (string, error) {
+	dir := jailRootPath(id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("create jail root: %w", err)
+	}
+	return dir, nil
 }
 
 func buildDev(root string, gpu bool) error {

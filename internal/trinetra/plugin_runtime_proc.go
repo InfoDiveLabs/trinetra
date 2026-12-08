@@ -1,6 +1,7 @@
 package trinetra
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -344,13 +345,23 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		return nil, err
 	}
 	var cmd *exec.Cmd
+	var jail *pluginsandbox.Spec
 	if pluginIsRoot() {
-		c, err := jailCommand(rec, binPath, hostSock, tokenPath)
+		c, sp, err := jailCommand(rec, binPath, hostSock, tokenPath)
 		if err != nil {
 			return nil, err
 		}
-		cmd = c
+		cmd, jail = c, &sp
 		defer pluginsandbox.Started(cmd)
+		logf := func(string, ...any) {}
+		if d := currentPluginDeps; d != nil && d.logf != nil {
+			logf = d.logf
+		}
+		if !pluginsandbox.CgroupApplied(cmd) {
+			logf("plugin %s: running in namespaces without cgroup limits (rlimits only)", rec.ID)
+		}
+		cmd.Stdout = &lineLogger{logf: logf, prefix: "plugin " + rec.ID + ": "}
+		cmd.Stderr = &lineLogger{logf: logf, prefix: "plugin " + rec.ID + ": "}
 	} else {
 		dataDir, err := unprivilegedPluginDataDir(tokenPath)
 		if err != nil {
@@ -360,29 +371,77 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
 		setParentDeathSignal(cmd)
 	}
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if jail == nil {
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	}
 	if err := cmd.Start(); err != nil {
+		if jail != nil {
+			pluginsandbox.Cleanup(*jail)
+		}
 		return nil, err
+	}
+	if jail != nil {
+		return &jailProc{execProc: execProc{cmd: cmd}, spec: *jail}, nil
 	}
 	return &execProc{cmd: cmd}, nil
 }
 
+// jailProc is a jailed plugin process; it removes the jail's host leftovers once the process has exited.
+type jailProc struct {
+	execProc
+	spec pluginsandbox.Spec
+}
+
+func (p *jailProc) Wait() error {
+	err := p.execProc.Wait()
+	pluginsandbox.Cleanup(p.spec)
+	return err
+}
+
+// lineLogger writes each complete line it receives through logf.
+type lineLogger struct {
+	logf   func(string, ...any)
+	prefix string
+	mu     sync.Mutex
+	buf    []byte
+}
+
+func (l *lineLogger) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf = append(l.buf, b...)
+	for {
+		i := bytes.IndexByte(l.buf, '\n')
+		if i < 0 {
+			break
+		}
+		l.logf("%s%s", l.prefix, strings.TrimRight(string(l.buf[:i]), "\r"))
+		l.buf = l.buf[i+1:]
+	}
+	if len(l.buf) > 64<<10 {
+		l.logf("%s%s", l.prefix, l.buf)
+		l.buf = nil
+	}
+	return len(b), nil
+}
+
 // jailCommand prepares the plugin's directories and returns the namespace launcher command.
-func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string) (*exec.Cmd, error) {
+func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string) (*exec.Cmd, pluginsandbox.Spec, error) {
+	var zero pluginsandbox.Spec
 	if rec.SandboxUID == 0 {
-		return nil, fmt.Errorf("plugin %s has no sandbox uid", rec.ID)
+		return nil, zero, fmt.Errorf("plugin %s has no sandbox uid", rec.ID)
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return nil, err
+		return nil, zero, err
 	}
 	g, err := user.LookupGroup(pluginSystemUser)
 	if err != nil {
-		return nil, err
+		return nil, zero, err
 	}
 	supGID, err := strconv.Atoi(g.Gid)
 	if err != nil {
-		return nil, err
+		return nil, zero, err
 	}
 	has := map[plugin.Permission]bool{}
 	for _, p := range rec.Granted {
@@ -395,12 +454,13 @@ func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string) (*ex
 		UID: rec.SandboxUID, GID: rec.SandboxUID, SupGID: supGID,
 		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
 		Limits: pluginrt.DefaultLimits,
-		Env:    pluginEnv(rec.ID, hostSock, filepath.Join(runDir, plugin.TokenFileName), dataDir),
+		Env:    pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
 	}
 	if err := pluginsandbox.PrepareDirs(s); err != nil {
-		return nil, err
+		return nil, zero, err
 	}
-	return pluginsandbox.Command(self, s)
+	cmd, err := pluginsandbox.Command(self, s)
+	return cmd, s, err
 }
 
 // unprivilegedPluginDataDir creates the data dir next to the plugin's token, private to the daemon user.

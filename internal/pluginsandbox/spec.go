@@ -11,6 +11,9 @@ import (
 // SpecEnv is the environment variable that carries the JSON-encoded Spec to the launcher child.
 const SpecEnv = "TRINETRA_SANDBOX_SPEC"
 
+// JailTokenPath is where the plugin finds its token inside the jail: a root-owned tmpfs path the plugin cannot replace.
+const JailTokenPath = "/run/trinetra-token"
+
 // Spec describes one jailed plugin launch.
 type Spec struct {
 	ID, BinPath, DataDir, RunDir, HostDir, TokenPath string

@@ -39,7 +39,7 @@ func command(self string, s Spec, probe bool) (*exec.Cmd, error) {
 	if !s.Net && !s.Listen {
 		flags |= syscall.CLONE_NEWNET
 	}
-	attr := &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	attr := &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setsid: true}
 	if s.UserNS {
 		flags |= syscall.CLONE_NEWUSER
 		attr.UidMappings = []syscall.SysProcIDMap{{ContainerID: 1000, HostID: os.Getuid(), Size: 1}}
@@ -47,20 +47,20 @@ func command(self string, s Spec, probe bool) (*exec.Cmd, error) {
 		attr.AmbientCaps = []uintptr{capSysAdmin, capSysChroot, capSetpcap}
 	}
 	attr.Cloneflags = flags
-	var cg *os.File
+	var cg *cgroupHandle
 	if !probe {
 		cg = applyCgroup(s)
 	}
 	if cg != nil {
-		attr.UseCgroupFD = true
-		attr.CgroupFD = int(cg.Fd())
-		s.CgroupApplied = true
+		if cg.f != nil {
+			attr.UseCgroupFD = true
+			attr.CgroupFD = int(cg.f.Fd())
+			s.CgroupApplied = true
+		}
 	}
 	raw, err := json.Marshal(s)
 	if err != nil {
-		if cg != nil {
-			cg.Close()
-		}
+		cg.release()
 		return nil, err
 	}
 	args := []string{"plugin-exec"}
@@ -82,11 +82,65 @@ const (
 	capSysAdmin  = 21
 )
 
-// Started releases the cgroup descriptor held for cmd; call it after cmd.Start, whether or not Start succeeded.
+// Started releases the cgroup descriptor held for cmd, or on kernels without CLONE_INTO_CGROUP moves the started process into its cgroup; call it after cmd.Start, whether or not Start succeeded.
 func Started(cmd *exec.Cmd) {
-	if f, ok := cgroupFDs.LoadAndDelete(cmd); ok {
-		f.(*os.File).Close()
+	v, ok := cgroupFDs.LoadAndDelete(cmd)
+	if !ok {
+		return
 	}
+	h := v.(*cgroupHandle)
+	if h.f == nil && cmd.Process != nil {
+		_ = os.WriteFile(filepath.Join(h.dir, "cgroup.procs"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
+	}
+	h.release()
+}
+
+// CgroupApplied reports whether cmd, built by Command, runs under cgroup limits; false means it falls back to rlimits.
+func CgroupApplied(cmd *exec.Cmd) bool {
+	for _, e := range cmd.Env {
+		if raw, ok := strings.CutPrefix(e, SpecEnv+"="); ok {
+			var s Spec
+			return json.Unmarshal([]byte(raw), &s) == nil && s.CgroupApplied
+		}
+	}
+	return false
+}
+
+// Cleanup removes the host leftovers of a finished jail: its root mountpoint and per-plugin cgroup.
+func Cleanup(s Spec) {
+	_ = os.Remove(jailRootPath(s.ID))
+	_ = os.Remove(filepath.Join(cgroupRoot, "trinetra-plugins", s.ID))
+}
+
+type cgroupHandle struct {
+	dir string
+	f   *os.File
+}
+
+func (h *cgroupHandle) release() {
+	if h != nil && h.f != nil {
+		h.f.Close()
+		h.f = nil
+	}
+}
+
+var kernelHasCgroupFD = func() bool {
+	var u syscall.Utsname
+	if syscall.Uname(&u) != nil {
+		return false
+	}
+	var rel []byte
+	for _, c := range u.Release {
+		if c == 0 {
+			break
+		}
+		rel = append(rel, byte(c))
+	}
+	var maj, min int
+	if _, err := fmt.Sscanf(string(rel), "%d.%d", &maj, &min); err != nil {
+		return false
+	}
+	return maj > 5 || maj == 5 && min >= 7
 }
 
 func cpuMax(quota string) (string, error) {
@@ -98,7 +152,7 @@ func cpuMax(quota string) (string, error) {
 	return fmt.Sprintf("%d %d", pct*period/100, period), nil
 }
 
-func applyCgroup(s Spec) *os.File {
+func applyCgroup(s Spec) *cgroupHandle {
 	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
 		return nil
 	}
@@ -122,53 +176,16 @@ func applyCgroup(s Spec) *os.File {
 			return nil
 		}
 	}
+	_ = os.WriteFile(filepath.Join(dir, "memory.swap.max"), []byte("0"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "memory.oom.group"), []byte("1"), 0o644)
+	if !kernelHasCgroupFD() {
+		return &cgroupHandle{dir: dir}
+	}
 	f, err := os.Open(dir)
 	if err != nil {
 		return nil
 	}
-	return f
-}
-
-// PrepareDirs creates the plugin's data and run dirs and gives them to Spec.UID, migrating dirs left owned by the legacy shared user.
-func PrepareDirs(s Spec) error {
-	for _, d := range []string{s.DataDir, s.RunDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return err
-		}
-		if err := os.Chmod(filepath.Dir(d), 0o711); err != nil {
-			return err
-		}
-		if s.UserNS {
-			continue
-		}
-		fi, err := os.Lstat(d)
-		if err != nil {
-			return err
-		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		if !ok || int(st.Uid) == s.UID && int(st.Gid) == s.GID {
-			continue
-		}
-		if old, ok := legacyUID(); ok && int(st.Uid) == old {
-			if err := chownTree(d, s.UID, s.GID); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := os.Chown(d, s.UID, s.GID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func chownTree(root string, uid, gid int) error {
-	return filepath.WalkDir(root, func(p string, _ os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		return os.Lchown(p, uid, gid)
-	})
+	return &cgroupHandle{dir: dir, f: f}
 }
 
 // Probe reports whether this host can build the jail, by running a throwaway launch that stops before exec.
