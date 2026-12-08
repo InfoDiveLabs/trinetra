@@ -61,6 +61,27 @@ func TestRenderDropInCPUQuotaIsLiteral(t *testing.T) {
 	}
 }
 
+func TestDynamicUserNameIsUniqueShortAndNotTheStaticUser(t *testing.T) {
+	long := strings.Repeat("a", 32)
+	seen := map[string]string{}
+	for _, id := range []string{"uptime", "prometheus", "ab", long, long[:31] + "b", strings.Repeat("a", 31) + "c", "a-very-long-plugin-id-one", "a-very-long-plugin-id-two"} {
+		n := DynamicUserName(id)
+		if len(n) > 31 || n == "" {
+			t.Errorf("%q -> %q: length %d, systemd accepts at most 31", id, n, len(n))
+		}
+		if n == "trinetra-plugin" {
+			t.Errorf("%q maps to the static plugin user", id)
+		}
+		if prev, dup := seen[n]; dup {
+			t.Errorf("%q and %q share the dynamic user %q", prev, id, n)
+		}
+		seen[n] = id
+		if !strings.Contains(RenderDropIn(id, "/x", "/h", "/t", nil, DefaultLimits), "\nUser="+n+"\n") {
+			t.Errorf("drop-in for %q lacks User=%s", id, n)
+		}
+	}
+}
+
 func TestRenderDropInRejectsBadID(t *testing.T) {
 	for _, id := range []string{"../x", "A", "", "a b", "x\nExecStart=/bin/sh"} {
 		if got := RenderDropIn(id, "/x", "/h", "/t", nil, DefaultLimits); got != "" {
