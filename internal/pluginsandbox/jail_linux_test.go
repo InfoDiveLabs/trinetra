@@ -1013,7 +1013,7 @@ func TestCgroupWritesBytesAndRefusesFailedRaise(t *testing.T) {
 	prevRoot, prevK := cgroupRoot, kernelHasCgroupFD
 	cgroupRoot, kernelHasCgroupFD = root, func() bool { return false }
 	t.Cleanup(func() { cgroupRoot, kernelHasCgroupFD = prevRoot, prevK })
-	s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}}
+	s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RootDir: filepath.Join(t.TempDir(), "root")}
 	cmd, err := Command("/bin/true", s)
 	if err != nil {
 		t.Fatal(err)
@@ -1024,7 +1024,7 @@ func TestCgroupWritesBytesAndRefusesFailedRaise(t *testing.T) {
 			t.Fatalf("%s = %q, want %q", f, b, want)
 		}
 	}
-	s = Spec{ID: "bad", Limits: pluginrt.Limits{MemoryMax: "lots", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RequireCgroup: true}
+	s = Spec{ID: "bad", Limits: pluginrt.Limits{MemoryMax: "lots", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RootDir: filepath.Join(t.TempDir(), "root"), RequireCgroup: true}
 	if _, err := Command("/bin/true", s); err == nil || !strings.Contains(err.Error(), "resource limits could not be applied") {
 		t.Fatalf("failed write with raised limits: err = %v", err)
 	}
@@ -1057,7 +1057,7 @@ func TestCgroupRealWriteFailureRefusedWhenRequired(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(parent, "big", "memory.max"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RequireCgroup: true}
+	s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RootDir: filepath.Join(t.TempDir(), "root"), RequireCgroup: true}
 	h, err := applyCgroup(s)
 	if err == nil || h != nil || !strings.Contains(err.Error(), "memory.max") {
 		t.Fatalf("applyCgroup: h=%v err=%v", h, err)
@@ -1074,7 +1074,7 @@ func TestStartedFailsWhenProcsWriteFailsAndCgroupRequired(t *testing.T) {
 		prev := writeCgroupProcs
 		writeCgroupProcs = func(string, int) error { return errors.New("injected") }
 		t.Cleanup(func() { writeCgroupProcs = prev })
-		s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RequireCgroup: require}
+		s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RootDir: filepath.Join(t.TempDir(), "root"), RequireCgroup: require}
 		cmd, err := Command("/bin/true", s)
 		if err != nil {
 			t.Fatal(err)
