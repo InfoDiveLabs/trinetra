@@ -186,6 +186,28 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 			return nil, err
 		}
 		return plugin.DeliverResponse{}, nil
+	case plugin.CallServe:
+		var sr plugin.ServeRequest
+		if err := json.Unmarshal(req.Params, &sr); err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
+		f := p.served[serveKey(sr.Capability, sr.Method)]
+		p.mu.Unlock()
+		if f == nil {
+			return nil, errors.New("method not served")
+		}
+		cctx, cancel := context.WithTimeout(ctx, plugin.CapCallTimeout)
+		defer cancel()
+		out, err := f(cctx, sr.CallerID, sr.Request)
+		if err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(out)
+		if err != nil {
+			return nil, err
+		}
+		return plugin.ServeResponse{Response: b}, nil
 	case plugin.CallOnEvent:
 		var n plugin.EventNotice
 		if err := json.Unmarshal(req.Params, &n); err != nil {

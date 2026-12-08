@@ -56,6 +56,8 @@ type FakeHost struct {
 	capSeries map[string]map[string][]core.SeriesPoint
 	capUnav   map[string]string
 	capTrunc  map[string]bool
+	capReply  map[string]capReply
+	capGate   <-chan struct{}
 	pingFn    func(plugin.PingRequest) (plugin.PingResponse, error)
 	active    []core.AlertRecord
 	nodeSer   map[string][]core.SeriesPoint
@@ -282,6 +284,41 @@ func (h *FakeHost) SetCapTruncated(capRef string, v bool) {
 	h.mu.Unlock()
 }
 
+type capReply struct {
+	resp any
+	err  error
+}
+
+// SetCapReply sets what Plugin.CallCapability answers for method of capRef: resp, or err when non-nil.
+func (h *FakeHost) SetCapReply(capRef, method string, resp any, err error) {
+	h.mu.Lock()
+	if h.capReply == nil {
+		h.capReply = map[string]capReply{}
+	}
+	h.capReply[capRef+"\x00"+method] = capReply{resp, err}
+	h.mu.Unlock()
+}
+
+// SetCapGate makes every Plugin.CallCapability wait until gate is closed before it answers.
+func (h *FakeHost) SetCapGate(gate <-chan struct{}) {
+	h.mu.Lock()
+	h.capGate = gate
+	h.mu.Unlock()
+}
+
+// CallServe calls the plugin's Plugin.Serve handler for method of capRef as callerID and returns its raw response.
+func (h *FakeHost) CallServe(capRef, method, callerID string, req any) (json.RawMessage, error) {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	var out plugin.ServeResponse
+	if err := h.Call(plugin.CallServe, plugin.ServeRequest{Capability: capRef, Method: method, CallerID: callerID, Request: raw}, &out); err != nil {
+		return nil, err
+	}
+	return out.Response, nil
+}
+
 // SetCapUnavailable makes Plugin.CapSeries for capRef fail with ErrUnavailable and reason.
 func (h *FakeHost) SetCapUnavailable(capRef, reason string) {
 	h.mu.Lock()
@@ -470,7 +507,7 @@ func (h *FakeHost) serve(c net.Conn) {
 			h.stream(c, r, req.ID)
 			return
 		}
-		res, err := h.handle(req)
+		res, err := h.handleCall(req)
 		resp := plugin.Response{ID: req.ID}
 		if err != nil {
 			resp.Error = err.Error()
@@ -524,6 +561,34 @@ func decode(req plugin.Request, v any) error {
 		return nil
 	}
 	return json.Unmarshal(req.Params, v)
+}
+
+func (h *FakeHost) handleCall(req plugin.Request) (any, error) {
+	if req.Method != plugin.MethodCallCapability {
+		return h.handle(req)
+	}
+	var r plugin.CapCallRequest
+	if err := decode(req, &r); err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	gate := h.capGate
+	rep, ok := h.capReply[r.Capability+"\x00"+r.Method]
+	h.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: %s %s is not available: no reply set", plugin.ErrUnavailable, r.Capability, r.Method)
+	}
+	if rep.err != nil {
+		return nil, rep.err
+	}
+	b, err := json.Marshal(rep.resp)
+	if err != nil {
+		return nil, err
+	}
+	return plugin.CapCallResponse{Response: b}, nil
 }
 
 func (h *FakeHost) handle(req plugin.Request) (any, error) {

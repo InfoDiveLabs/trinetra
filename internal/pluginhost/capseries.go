@@ -59,6 +59,10 @@ func (h *Host) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSeries
 	if err != nil {
 		return plugin.CapSeriesResponse{}, err
 	}
+	if !h.capCalls.take(capPair{id, b.Provider}, h.d.Now(), false) {
+		h.capCalls.count(b.Provider, true)
+		return plugin.CapSeriesResponse{}, rateLimitedErr(b.Contract.Capability)
+	}
 	match, err := b.Contract.Select(r.Pattern)
 	if err != nil {
 		return plugin.CapSeriesResponse{}, fmt.Errorf("%w: %v", plugin.ErrPermissionDenied, err)

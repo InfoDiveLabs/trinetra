@@ -64,6 +64,10 @@ func (h *fakeHost) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSe
 	return plugin.CapSeriesResponse{Series: map[string][]core.SeriesPoint{"s": make([]core.SeriesPoint, h.capPoints)}}, nil
 }
 
+func (h *fakeHost) CallCapability(ctx context.Context, id string, r plugin.CapCallRequest) (plugin.CapCallResponse, error) {
+	return plugin.CapCallResponse{Response: r.Request}, nil
+}
+
 func (h *fakeHost) Ping(id string, r plugin.PingRequest) (plugin.PingResponse, error) {
 	return plugin.PingResponse{Addr: r.Host, Sent: 1, Received: 1, RTTMicros: []int64{250}}, nil
 }

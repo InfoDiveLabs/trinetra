@@ -45,6 +45,7 @@ func wireHost(d *pluginDeps) {
 		Inventory:   func() plugin.Inventory { return d.inventory },
 		Core:        d.self,
 		Caps:        lazyCaps{d},
+		Catalog:     func() capability.Catalog { return catalogOf(d.registry) },
 		Fleet:       fleetFn,
 		NodeAPI:     nodeAPI,
 		NodeID:      nodeID,

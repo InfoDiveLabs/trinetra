@@ -35,6 +35,10 @@ func gatedCalls(r *hostRig) map[string]func() error {
 			_, err := r.h.CapSeries(id, plugin.CapSeriesRequest{Capability: "checks@1", Pattern: "check.*.up"})
 			return err
 		},
+		plugin.MethodCallCapability: func() error {
+			_, err := r.h.CallCapability(context.Background(), id, plugin.CapCallRequest{Capability: "checks@1", Method: "list", Request: []byte("{}")})
+			return err
+		},
 		plugin.MethodPing: func() error {
 			_, err := r.h.Ping(id, plugin.PingRequest{Host: "127.0.0.1"})
 			return err

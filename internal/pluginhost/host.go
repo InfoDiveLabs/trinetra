@@ -2,6 +2,7 @@ package pluginhost
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"strings"
@@ -31,6 +32,9 @@ type HostDeps struct {
 	CoreVersion string
 	Now         func() time.Time
 
+	Serve   func(ctx context.Context, provider string, req plugin.ServeRequest) (json.RawMessage, error)
+	Catalog func() capability.Catalog
+
 	PingEcho    func(ctx context.Context, ip net.IP, count int, timeout, interval time.Duration) ([]time.Duration, error)
 	PingResolve func(ctx context.Context, network, host string) ([]net.IP, error)
 	PingAfter   func(d time.Duration) <-chan time.Time
@@ -46,6 +50,7 @@ type Host struct {
 	connected map[string]bool
 	refusals  map[string]error
 	ping      pingLimiter
+	capCalls  capLimiter
 }
 
 var _ plugin.Host = (*Host)(nil)

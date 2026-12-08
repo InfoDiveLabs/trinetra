@@ -35,19 +35,20 @@ const (
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
 var MethodPermissions = map[string][]Permission{
 	MethodHello: nil, MethodGetConfig: nil, MethodWatchConfig: nil, MethodReportStatus: nil, MethodLog: nil,
-	MethodPublishSeries: {PermMetricsPublish},
-	MethodRaiseAlert:    {PermAlertsRaise},
-	MethodResolveAlert:  {PermAlertsRaise},
-	MethodSnapshot:      {PermMetricsRead},
-	MethodSeries:        {PermMetricsRead},
-	MethodActiveAlerts:  {PermAlertsRead},
-	MethodContainers:    {PermDockerRead},
-	MethodContainerLogs: {PermDockerRead, PermLogsRead},
-	MethodFleetNodes:    {PermFleetRead},
-	MethodAlertHistory:  {PermAlertsRead},
-	MethodNotify:        {PermNotifySend},
-	MethodCapSeries:     nil,
-	MethodPing:          {PermNetICMP},
+	MethodPublishSeries:  {PermMetricsPublish},
+	MethodRaiseAlert:     {PermAlertsRaise},
+	MethodResolveAlert:   {PermAlertsRaise},
+	MethodSnapshot:       {PermMetricsRead},
+	MethodSeries:         {PermMetricsRead},
+	MethodActiveAlerts:   {PermAlertsRead},
+	MethodContainers:     {PermDockerRead},
+	MethodContainerLogs:  {PermDockerRead, PermLogsRead},
+	MethodFleetNodes:     {PermFleetRead},
+	MethodAlertHistory:   {PermAlertsRead},
+	MethodNotify:         {PermNotifySend},
+	MethodCapSeries:      nil,
+	MethodCallCapability: nil,
+	MethodPing:           {PermNetICMP},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -218,6 +219,31 @@ type CapSeriesResponse struct {
 	Truncated bool                          `json:"truncated,omitempty"`
 }
 
+// CapCallRequest asks the provider bound to Capability to run Method with the JSON Request.
+type CapCallRequest struct {
+	Capability string          `json:"capability"`
+	Method     string          `json:"method"`
+	Request    json.RawMessage `json:"request"`
+}
+
+// CapCallResponse is the provider's reply, already checked against the contract.
+type CapCallResponse struct {
+	Response json.RawMessage `json:"response"`
+}
+
+// ServeRequest is what the host sends a provider's Plugin.Serve; CallerID is always set by the host.
+type ServeRequest struct {
+	Capability string          `json:"capability"`
+	Method     string          `json:"method"`
+	CallerID   string          `json:"caller_id"`
+	Request    json.RawMessage `json:"request"`
+}
+
+// ServeResponse is a provider's reply to Plugin.Serve.
+type ServeResponse struct {
+	Response json.RawMessage `json:"response"`
+}
+
 // PingRequest asks the daemon to ping Host; Network is "", "ip4" or "ip6", Count defaults to 1 and TimeoutMS (per echo) to 1000.
 type PingRequest struct {
 	Host      string `json:"host"`
@@ -253,6 +279,7 @@ type Host interface {
 	AlertHistory(id string, r AlertHistoryRequest) ([]core.AlertRecord, error)
 	NotifyChannels(id string, r NotifyRequest) error
 	CapSeries(id string, r CapSeriesRequest) (CapSeriesResponse, error)
+	CallCapability(ctx context.Context, id string, r CapCallRequest) (CapCallResponse, error)
 	Ping(id string, r PingRequest) (PingResponse, error)
 }
 
