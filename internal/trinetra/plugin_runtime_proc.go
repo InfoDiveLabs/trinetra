@@ -345,7 +345,7 @@ func writePluginUnit(x Exec, rec plugin.Installed, binPath, hostSock, tokenPath 
 		}
 		reload = true
 	}
-	body := pluginrt.RenderDropIn(rec.ID, binPath, hostSock, tokenPath, rec.Granted, pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope))
+	body := pluginrt.RenderDropIn(rec.ID, binPath, hostSock, tokenPath, rec.Granted, pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), pluginHostPolicy(currentPluginDeps).LogRoots)
 	if body == "" {
 		return fmt.Errorf("plugin id %q is invalid", rec.ID)
 	}

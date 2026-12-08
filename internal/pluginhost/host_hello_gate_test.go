@@ -39,6 +39,11 @@ func gatedCalls(r *hostRig) map[string]func() error {
 			_, err := r.h.Ping(id, plugin.PingRequest{Host: "127.0.0.1"})
 			return err
 		},
+		plugin.MethodLogFiles: func() error { _, err := r.h.LogFiles(id); return err },
+		plugin.MethodReadLogFile: func() error {
+			_, err := r.h.ReadLogFile(id, plugin.ReadLogFileRequest{Path: "/var/log/a.log"})
+			return err
+		},
 		plugin.MethodActiveAlerts: func() error { _, err := r.h.ActiveAlerts(id); return err },
 		plugin.MethodContainers:   func() error { _, err := r.h.Containers(id); return err },
 		plugin.MethodContainerLogs: func() error {
@@ -92,6 +97,7 @@ func TestMethodsAllowedAfterHello(t *testing.T) {
 	r.enableNoHello(t, "probe", allPerms()...)
 	p, _ := r.inv.Get("probe")
 	p.Manifest.HostAPI = "^1.2"
+	p.GrantedScope.LogFiles = []string{"/var/log/*.log"}
 	r.inv.add(p)
 	if _, err := r.h.Hello("probe", identityReq(t, p.Manifest)); err != nil {
 		t.Fatal(err)

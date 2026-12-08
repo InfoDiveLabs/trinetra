@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/hostlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
@@ -34,6 +36,10 @@ type HostDeps struct {
 	PingEcho    func(ctx context.Context, ip net.IP, count int, timeout, interval time.Duration) ([]time.Duration, error)
 	PingResolve func(ctx context.Context, network, host string) ([]net.IP, error)
 	PingAfter   func(d time.Duration) <-chan time.Time
+
+	LogRoots func() []string
+	LogOpen  func(p hostlog.Policy, path string) (*os.File, os.FileInfo, error)
+	LogList  func(p hostlog.Policy, max int) ([]plugin.LogFileInfo, bool, error)
 }
 
 type watcher struct{ ch chan plugin.ConfigResponse }
@@ -46,6 +52,7 @@ type Host struct {
 	connected map[string]bool
 	refusals  map[string]error
 	ping      pingLimiter
+	logRead   logLimiter
 }
 
 var _ plugin.Host = (*Host)(nil)

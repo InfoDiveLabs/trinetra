@@ -96,6 +96,21 @@ func DynamicUserName(id string) string {
 
 func unitEscape(s string) string { return strings.ReplaceAll(s, "%", "%%") }
 
+var unitPathEscaper = strings.NewReplacer("%", "%%", " ", `\x20`, `\`, `\x5c`)
+
+// unitPath escapes an absolute path for a unit file; it reports false for a path with control characters or no leading slash.
+func unitPath(p string) (string, bool) {
+	if !strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 || p[i] == 0x7f {
+			return "", false
+		}
+	}
+	return unitPathEscaper.Replace(p), true
+}
+
 // gpuDeviceLines undoes the template's PrivateDevices=yes and allows only NVIDIA and DRM device nodes.
 // DevicePolicy=closed keeps /dev/null, /dev/zero, /dev/full, /dev/random and /dev/urandom reachable.
 var gpuDeviceLines = func() string {
@@ -112,8 +127,8 @@ var gpuDeviceLines = func() string {
 	return b.String()
 }()
 
-// RenderDropIn sets ExecStart, credentials, env and the per-permission network policy; it returns "" for an invalid id.
-func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Permission, lim Limits) string {
+// RenderDropIn sets ExecStart, credentials, env, the per-permission network policy and hides the log roots from every plugin; it returns "" for an invalid id.
+func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Permission, lim Limits, logRoots []string) string {
 	if !plugin.IDPattern.MatchString(id) {
 		return ""
 	}
@@ -146,6 +161,11 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	}
 	if !has[plugin.PermNetListen] {
 		b.WriteString("SocketBindDeny=any\n")
+	}
+	for _, r := range logRoots {
+		if p, ok := unitPath(r); ok {
+			fmt.Fprintf(&b, "InaccessiblePaths=-%s\n", p)
+		}
 	}
 	if has[plugin.PermHWGPU] {
 		b.WriteString(gpuDeviceLines)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/InfoDiveLabs/trinetra/internal/hostlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
@@ -35,6 +36,15 @@ const PolicyReasonPrefix = "not started by host policy: "
 
 // CheckHostPolicy refuses a scope that exceeds the ceilings of p; a ceiling left empty is the default.
 func CheckHostPolicy(s plugin.Scope, p HostPolicy) error {
+	roots := p.LogRoots
+	if len(roots) == 0 {
+		roots = DefaultHostPolicy.LogRoots
+	}
+	for _, pat := range s.LogFiles {
+		if err := hostlog.PatternAllowed(pat, roots); err != nil {
+			return &PolicyError{Msg: err.Error()}
+		}
+	}
 	r := s.Resources
 	if r == nil {
 		return nil
