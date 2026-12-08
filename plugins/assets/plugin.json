@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "assets",
+  "name": "Assets",
+  "version": "0.1.0",
+  "publisher": "InfoDiveLabs",
+  "description": "Per-server notes, costs and renewal dates, with renewal alerts and a monthly cost total per currency.",
+  "host_api": "^1.0",
+  "permissions": ["fleet.read", "alerts.raise"],
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "x-order": ["items", "warn_days"],
+    "properties": {
+      "items": {
+        "type": "array",
+        "title": "Items",
+        "description": "One item per line: <node-or-name> [cost=<number><currency>/<month|year>] [renews=YYYY-MM-DD] [provider=\"<text>\"] [note=\"<text>\"]. Example: web-1 cost=12.50EUR/month renews=2027-03-01 provider=\"Hetzner\"",
+        "items": {"type": "string", "title": "Item"},
+        "maxItems": 200,
+        "default": []
+      },
+      "warn_days": {
+        "type": "integer",
+        "title": "Warn when a renewal is within (days)",
+        "x-section": "alert.rules",
+        "minimum": 1,
+        "maximum": 365,
+        "default": 14
+      }
+    }
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "settings.form", "id": "settings", "title": "Assets settings", "min_role": "admin"},
+      {"slot": "alert.rules", "id": "rules", "title": "Renewal alert rules", "min_role": "admin"},
+      {"slot": "nav.page", "id": "assets", "title": "Assets", "min_role": "viewer"}
+    ]
+  }
+}

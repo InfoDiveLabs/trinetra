@@ -118,6 +118,8 @@ Only plugins installed from the registry are updated this way, and only to a ver
 
 Some plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
 
+These plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
+
 Three plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
 
 **uptime** adds HTTP(S), TCP, TLS-certificate-expiry, DNS, domain-expiry (RDAP), SMTP and IMAP checks, each with a graph, and alerts when a check fails several runs in a row, or a certificate or domain registration is about to expire. Domain checks send the domain name to rdap.org and run at most every 12 hours. Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. Checks are one per line in the `checks` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/uptime) for the syntax and series.
@@ -131,6 +133,10 @@ Three plugins are built by the Trinetra team and published in the same registry,
 **heartbeat** lets cron jobs, scripts and backups check in over HTTP (`curl https://host:9470/ping/<token>`, with `/start`, `/fail` and `/<exit-code>` variants) and alerts when a check-in is late or reports a failure, with the last output. Checks are `<name> every=1h grace=10m` or `<name> cron="30 2 * * *" tz=Europe/Berlin` lines; the page shows ping URLs and copy-paste snippets for curl, restic, borgmatic and Proxmox backups. It runs its own listener (default `0.0.0.0:9470`) and needs a `token_secret`. Permissions: `net.listen`, `metrics.publish`, `alerts.raise`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/heartbeat).
 
 **mcp** lets an AI assistant (Claude Code, Claude Desktop, Cursor) read your host over the Model Context Protocol: status, active alerts, metric history, fleet nodes and containers. It is read-only, listens on `127.0.0.1:9471` by default and needs a bearer token before it starts. Permissions: `net.listen`, `metrics.read`, `alerts.read`, `fleet.read`, `docker.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/mcp) for client configuration.
+
+**slo** tracks availability and latency objectives over a window you choose, shows the error budget left, and raises `slo.<name>.fast_burn` (critical) and `slo.<name>.slow_burn` (warning) using the multi-window burn-rate thresholds from the Google SRE workbook. Gaps in a series count as neither good nor bad. Permissions: `metrics.read`, `metrics.publish`, `alerts.raise`. Objectives are one per line in the `objectives` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/slo) for the syntax and series.
+
+**assets** keeps notes, costs and renewal dates for your servers and other things you pay for. It shows them next to each node's state and version, totals the monthly cost per currency without converting, and raises `renewal.<name>.due` when a renewal is close. Permissions: `fleet.read`, `alerts.raise`. Items are one per line in the `items` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/assets) for the syntax.
 
 ## Pushing plugins to a fleet
 
