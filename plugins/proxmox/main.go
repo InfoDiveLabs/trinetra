@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -17,8 +18,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version         = "0.1.0"
 	defaultInterval = 30 * time.Second
 	defaultTimeout  = 15 * time.Second
 	defaultFullPct  = 90
@@ -128,7 +131,7 @@ type app struct {
 }
 
 func newApp() *app {
-	a := &app{p: pluginsdk.New(pluginsdk.Options{Version: version}), now: time.Now, timeout: defaultTimeout, eng: newEngine(), warned: map[string]bool{}}
+	a := &app{p: pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON}), now: time.Now, timeout: defaultTimeout, eng: newEngine(), warned: map[string]bool{}}
 	a.p.OnConfig(a.apply)
 	a.p.HandleValidateConfig(validateConfig)
 	a.p.HandleSlot("cluster", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {

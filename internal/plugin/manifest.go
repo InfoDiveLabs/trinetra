@@ -140,6 +140,31 @@ type FileDecl struct {
 
 // DecodeManifest strictly decodes plugin.json (unknown fields and trailing bytes rejected) and validates it.
 func DecodeManifest(b []byte) (Manifest, error) {
+	m, err := decodeStrict(b)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := m.Validate(); err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
+
+// DecodeSourceManifest is DecodeManifest for a plugin.json in source form, whose binaries are not yet filled.
+func DecodeSourceManifest(b []byte) (Manifest, error) {
+	m, err := decodeStrict(b)
+	if err != nil {
+		return Manifest{}, err
+	}
+	probe := m
+	probe.Binaries = []Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("0", 64), Size: 1}}
+	if err := probe.Validate(); err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
+
+func decodeStrict(b []byte) (Manifest, error) {
 	var m Manifest
 	if len(b) > MaxManifestBytes {
 		return m, fmt.Errorf("manifest: larger than %d bytes", MaxManifestBytes)
@@ -151,9 +176,6 @@ func DecodeManifest(b []byte) (Manifest, error) {
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Manifest{}, errors.New("manifest: trailing bytes after the JSON document")
-	}
-	if err := m.Validate(); err != nil {
-		return Manifest{}, err
 	}
 	return m, nil
 }
@@ -417,4 +439,10 @@ func BinaryName(id string) string { return "trinetra-plugin-" + id }
 // BinaryPath is "bin/<os>-<arch>/trinetra-plugin-<id>".
 func BinaryPath(goos, goarch, id string) string {
 	return "bin/" + goos + "-" + goarch + "/" + BinaryName(id)
+}
+
+// IdentityJSON is the manifest encoded without its binaries, the form hashed to bind a plugin binary to its manifest.
+func (m Manifest) IdentityJSON() ([]byte, error) {
+	m.Binaries = nil
+	return json.Marshal(m)
 }

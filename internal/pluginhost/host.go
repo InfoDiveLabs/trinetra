@@ -94,6 +94,9 @@ func (h *Host) Hello(id string, req plugin.HelloRequest) (plugin.HelloResponse, 
 		if !found || p.State != plugin.StateEnabled {
 			return plugin.HelloResponse{}, fmt.Errorf("%w: %s is not enabled", plugin.ErrPermissionDenied, id)
 		}
+		if err := checkIdentity(id, req, p.Manifest); err != nil {
+			return plugin.HelloResponse{}, err
+		}
 	}
 	h.mu.Lock()
 	h.connected[id] = true
@@ -102,6 +105,22 @@ func (h *Host) Hello(id string, req plugin.HelloRequest) (plugin.HelloResponse, 
 		HostAPI: plugin.HostAPIString(), PluginID: id, Granted: granted, NodeID: h.d.NodeID,
 		TrinetraVersion: h.d.CoreVersion, Dev: dev,
 	}, nil
+}
+
+func checkIdentity(id string, req plugin.HelloRequest, m plugin.Manifest) error {
+	if req.PluginID == "" {
+		return fmt.Errorf("plugin %s sent no manifest identity: rebuild with pluginsdk from this release or newer", id)
+	}
+	if req.PluginID != id {
+		return fmt.Errorf("plugin_id %q does not match installed %q", req.PluginID, id)
+	}
+	if req.PluginVersion != m.Version {
+		return fmt.Errorf("plugin_version %q does not match installed %q", req.PluginVersion, m.Version)
+	}
+	if req.HostAPI != m.HostAPI {
+		return fmt.Errorf("host_api %q does not match installed %q", req.HostAPI, m.HostAPI)
+	}
+	return nil
 }
 
 // Connected reports whether id has said hello and its config stream has not since closed.

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -15,8 +16,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version         = "0.1.0"
 	defaultInterval = 15 * time.Second
 	minInterval     = 5 * time.Second
 	smiTimeout      = 5 * time.Second
@@ -59,7 +62,7 @@ type app struct {
 }
 
 func newApp(src Sources) *app {
-	a := &app{p: pluginsdk.New(pluginsdk.Options{Version: version}), src: src, rules: NewRules(), warn: defaultTempWarn}
+	a := &app{p: pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON}), src: src, rules: NewRules(), warn: defaultTempWarn}
 	a.p.OnConfig(a.apply)
 	a.p.HandleSlot("overview", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
 		return Panel(a.snapshot(), a.currentWarn()), nil

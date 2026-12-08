@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"net"
@@ -19,8 +20,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version      = "0.1.0"
 	minSecretLen = 16
 	evalInterval = 10 * time.Second
 )
@@ -47,7 +50,7 @@ func stateDir(getenv func(string) string) string {
 }
 
 func newApp(dataDir string, now func() time.Time) *app {
-	p := pluginsdk.New(pluginsdk.Options{Version: version})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON})
 	statePath := ""
 	if dataDir != "" {
 		statePath = filepath.Join(dataDir, "state.json")

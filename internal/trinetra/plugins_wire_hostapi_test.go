@@ -11,6 +11,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
 )
 
 type hostTestInventory struct {
@@ -54,6 +55,16 @@ func (i *hostTestInventory) Endpoint(id string) (string, string, bool) { return 
 func enabledInstalled(id string, perms ...plugin.Permission) plugin.Installed {
 	return plugin.Installed{ID: id, Version: "1.0.0", State: plugin.StateEnabled, Granted: perms,
 		Manifest: plugin.Manifest{ID: id, Permissions: perms}}
+}
+
+// sdkInstalled is an enabled plugin whose manifest is the one pluginsdktest.ManifestJSON(id) embeds.
+func sdkInstalled(t *testing.T, id string, perms ...plugin.Permission) plugin.Installed {
+	t.Helper()
+	m, err := plugin.DecodeManifest(pluginsdktest.ManifestJSON(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plugin.Installed{ID: id, Version: m.Version, State: plugin.StateEnabled, Granted: perms, Manifest: m}
 }
 
 func TestWireHostSetsRegistryAndUI(t *testing.T) {

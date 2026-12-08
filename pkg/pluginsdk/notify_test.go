@@ -11,7 +11,7 @@ import (
 
 func TestSDKNotifySendsReport(t *testing.T) {
 	h := pluginsdktest.New(t, "digest", []plugin.Permission{plugin.PermNotifySend}, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	if err := p.Notify("Weekly digest", "all quiet", "info"); err != nil {
 		t.Fatal(err)
@@ -24,7 +24,7 @@ func TestSDKNotifySendsReport(t *testing.T) {
 
 func TestSDKNotifyDeniedWithoutGrant(t *testing.T) {
 	h := pluginsdktest.New(t, "digest", nil, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	if err := p.Notify("t", "b", "info"); err == nil || !strings.Contains(err.Error(), "not permitted") {
 		t.Fatalf("%v", err)

@@ -11,6 +11,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
 )
 
 func TestPluginKillMidIncidentCoreAlertsStillDeliver(t *testing.T) {
@@ -26,7 +27,7 @@ func TestPluginKillMidIncidentCoreAlertsStillDeliver(t *testing.T) {
 	d := &pluginDeps{
 		stateDir:     stateDir,
 		hostDir:      filepath.Join(root, "run"),
-		inventory:    newHostTestInventory(enabledInstalled("probe", plugin.PermAlertsRaise)),
+		inventory:    newHostTestInventory(sdkInstalled(t, "probe", plugin.PermAlertsRaise)),
 		deliverAlert: func(a Alert) { q.Enqueue(a, false) },
 		submitSeries: func(int64, MetricSet) bool { return true },
 		now:          time.Now,
@@ -53,7 +54,7 @@ func TestPluginKillMidIncidentCoreAlertsStillDeliver(t *testing.T) {
 		plugin.EnvPluginID: "probe", plugin.EnvHostSocket: svc.HostSocket(),
 		plugin.EnvPluginSocket: filepath.Join(root, "p.sock"), plugin.EnvTokenFile: tokFile,
 	}
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	p.SetEnv(func(k string) string { return env[k] })
 	ctx, kill := context.WithCancel(context.Background())
 	done := make(chan error, 1)

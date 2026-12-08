@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,8 +19,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version      = "0.1.0"
 	dataDirEnv   = "TRINETRA_PLUGIN_DATA_DIR"
 	tickEvery    = 30 * time.Second
 	retryAfter   = 10 * time.Minute
@@ -60,7 +63,7 @@ type app struct {
 
 func newApp(dir string) *app {
 	a := &app{dir: dir, now: time.Now, kick: make(chan struct{}, 1), done: make(chan struct{})}
-	a.p = pluginsdk.New(pluginsdk.Options{Version: version})
+	a.p = pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON})
 	a.notify = a.p.Notify
 	a.sched = Schedule{Weekly: true, Hour: 9, Weekday: time.Monday, Loc: time.Local}
 	a.p.HandleValidateConfig(validateConfig)

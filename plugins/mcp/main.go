@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"log"
 	"net"
 	"os"
@@ -12,7 +13,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
-const version = "0.1.0"
+//go:embed plugin.json
+var manifestJSON []byte
 
 func settingsFrom(c pluginsdk.Config) settings {
 	return settings{listen: c.String("listen"), token: c.String("token"), origins: splitList(c.String("allowed_origins"))}
@@ -34,7 +36,7 @@ func validateSettings(c pluginsdk.Config) pluginsdk.FieldErrors {
 }
 
 func newPlugin() (*pluginsdk.Plugin, *server) {
-	p := pluginsdk.New(pluginsdk.Options{Version: version})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON})
 	srv := newServer(p, func(state, msg string) { _ = p.ReportStatus(state, msg) })
 	p.HandleValidateConfig(validateSettings)
 	p.OnConfig(func(c pluginsdk.Config) { srv.apply(settingsFrom(c)) })

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -15,8 +16,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version         = "0.1.0"
 	maxRules        = 50
 	logLines        = 500
 	maxPolled       = 40
@@ -42,7 +45,7 @@ type app struct {
 }
 
 func newApp() *app {
-	a := &app{p: pluginsdk.New(pluginsdk.Options{Version: version}), engine: NewEngine(), poll: defaultPoll, lastCount: map[string]int{}}
+	a := &app{p: pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON}), engine: NewEngine(), poll: defaultPoll, lastCount: map[string]int{}}
 	a.p.OnConfig(a.apply)
 	a.p.HandleValidateConfig(validateConfig)
 	a.p.HandleSlot("rules", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {

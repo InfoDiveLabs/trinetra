@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -467,7 +468,7 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		if err := decode(req, &hr); err != nil {
 			return nil, err
 		}
-		if err := plugin.HostAPICompatible("^" + hr.HostAPI); err != nil {
+		if err := plugin.HostAPICompatible("^" + strings.TrimPrefix(hr.HostAPI, "^")); err != nil {
 			return nil, err
 		}
 		h.hellos++

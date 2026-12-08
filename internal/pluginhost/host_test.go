@@ -66,7 +66,8 @@ func (r *hostRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
 func TestHelloReturnsGrantAndRejectsIncompatible(t *testing.T) {
 	r := newHostRig(t)
 	r.enable(t, "probe", plugin.PermMetricsRead)
-	resp, err := r.h.Hello("probe", plugin.HelloRequest{HostAPI: "1.0"})
+	probe, _ := r.inv.Get("probe")
+	resp, err := r.h.Hello("probe", identityReq(t, probe.Manifest))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestHelloReturnsGrantAndRejectsIncompatible(t *testing.T) {
 	}
 	r.inv.add(plugin.Installed{ID: "off", State: plugin.StateInstalled})
 	_, _ = r.reg.Register("off", nil, false)
-	if _, err := r.h.Hello("off", plugin.HelloRequest{HostAPI: "1.0"}); !errors.Is(err, plugin.ErrPermissionDenied) {
+	if _, err := r.h.Hello("off", identityReq(t, probe.Manifest)); !errors.Is(err, plugin.ErrPermissionDenied) {
 		t.Fatalf("disabled: %v", err)
 	}
 	_, _ = r.reg.Register("devp", nil, true)

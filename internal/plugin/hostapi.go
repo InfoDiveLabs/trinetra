@@ -98,6 +98,7 @@ const (
 type HelloRequest struct {
 	HostAPI       string `json:"host_api"`
 	PluginVersion string `json:"plugin_version"`
+	PluginID      string `json:"plugin_id"`
 }
 
 type HelloResponse struct {

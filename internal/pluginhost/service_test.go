@@ -98,7 +98,9 @@ func TestServiceListenSocketModes(t *testing.T) {
 func TestServiceRejectsFullAccessTokenOnHostSocket(t *testing.T) {
 	var out []AlertOut
 	inv := newFakeInv()
-	inv.add(enabledPlugin("probe", plugin.PermMetricsPublish))
+	ip := enabledPlugin("probe", plugin.PermMetricsPublish)
+	probeManifest := ip.Manifest
+	inv.add(ip)
 	s := newService(t, inv, &out)
 	dir := sockDir(t)
 	if err := s.Listen(dir); err != nil {
@@ -116,7 +118,7 @@ func TestServiceRejectsFullAccessTokenOnHostSocket(t *testing.T) {
 	if errMsg != "" {
 		t.Fatal(errMsg)
 	}
-	if r := c.call(t, plugin.MethodHello, plugin.HelloRequest{HostAPI: "1.0"}); !r.OK {
+	if r := c.call(t, plugin.MethodHello, identityReq(t, probeManifest)); !r.OK {
 		t.Fatalf("hello: %+v", r)
 	}
 	if r := c.call(t, plugin.MethodPublishSeries, plugin.PublishRequest{Metrics: map[string]float64{"a": 1}}); !r.OK {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"os"
 	"os/signal"
 	"syscall"
@@ -11,10 +12,13 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	p := pluginsdk.New(pluginsdk.Options{Version: "1.0.0"})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON})
 	p.OnConfig(func(c pluginsdk.Config) {
 		if c.String("mode") == "crash" {
 			os.Exit(3)
