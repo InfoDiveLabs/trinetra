@@ -13,6 +13,8 @@ import (
 
 const maxSigBytes = 4 << 10
 
+var errNotFound = errors.New("registry: not found")
+
 func (r *Registry) httpClient() *http.Client {
 	c := http.Client{Timeout: 30 * time.Second}
 	if r.o.HTTP != nil {
@@ -46,6 +48,9 @@ func (r *Registry) get(ctx context.Context, c *http.Client, u string, limit int6
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("%w: GET %s: %s", errNotFound, u, resp.Status)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("registry: GET %s: %s", u, resp.Status)
 	}
@@ -78,4 +83,28 @@ func (r *Registry) fetchIndex(ctx context.Context) (index, sig []byte, err error
 		return nil, nil, err
 	}
 	return index, sig, nil
+}
+
+func (r *Registry) fetchCapCatalog(ctx context.Context) (catalog, sig []byte, err error) {
+	base := ""
+	if r.o.BaseURL != nil {
+		base = r.o.BaseURL()
+	}
+	if base == "" {
+		return nil, nil, errors.New("registry: no registry URL configured")
+	}
+	if !strings.HasSuffix(base, "/") {
+		base += "/"
+	}
+	c := r.httpClient()
+	if catalog, err = r.get(ctx, c, base+"capabilities.json", MaxCapCatalogBytes); err != nil {
+		return nil, nil, err
+	}
+	if sig, err = r.get(ctx, c, base+"capabilities.json.sig", maxSigBytes); err != nil {
+		if errors.Is(err, errNotFound) {
+			err = fmt.Errorf("registry: capabilities.json has no signature: %v", err)
+		}
+		return nil, nil, err
+	}
+	return catalog, sig, nil
 }

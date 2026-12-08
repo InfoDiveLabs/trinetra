@@ -16,8 +16,10 @@ func prefixFor(kind string) (string, error) {
 		return plugin.ManifestSigPrefix, nil
 	case "index":
 		return plugin.IndexSigPrefix, nil
+	case "capabilities":
+		return plugin.CapabilitiesSigPrefix, nil
 	}
-	return "", fmt.Errorf("regtool: kind must be manifest or index, got %q", kind)
+	return "", fmt.Errorf("regtool: kind must be manifest, index or capabilities, got %q", kind)
 }
 
 // SignBytes returns the .sig file contents for msg, or nil when kind is unknown.
@@ -30,7 +32,7 @@ func SignBytes(priv ed25519.PrivateKey, kind string, msg []byte) []byte {
 	return []byte(base64.StdEncoding.EncodeToString(sig) + "\n")
 }
 
-// SignFile signs in with the seed at keyPath and writes the signature to out; kind is "manifest" or "index".
+// SignFile signs in with the seed at keyPath and writes the signature to out; kind is "manifest", "index" or "capabilities".
 func SignFile(keyPath, kind, in, out string) error {
 	if _, err := prefixFor(kind); err != nil {
 		return err

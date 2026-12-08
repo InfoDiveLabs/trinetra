@@ -17,6 +17,8 @@ type fakeServer struct {
 	mu       sync.Mutex
 	index    []byte
 	sig      []byte
+	cap      []byte
+	capSig   []byte
 	status   int
 	requests int
 	srv      *httptest.Server
@@ -37,6 +39,18 @@ func newFakeServer(t *testing.T) *fakeServer {
 			w.Write(f.index)
 		case "/index/index.json.sig":
 			w.Write(f.sig)
+		case "/index/capabilities.json":
+			if f.cap == nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write(f.cap)
+		case "/index/capabilities.json.sig":
+			if f.capSig == nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write(f.capSig)
 		default:
 			http.NotFound(w, r)
 		}

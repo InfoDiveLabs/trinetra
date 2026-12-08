@@ -67,3 +67,38 @@ func TestIndexCommandWritesEmptyIndexAndRefusesRegress(t *testing.T) {
 		t.Fatalf("resign: %d %q", code, e)
 	}
 }
+
+func TestCatalogCommandSignsAndVerifies(t *testing.T) {
+	dir := t.TempDir()
+	write := func(p, s string) {
+		t.Helper()
+		p = filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("capabilities/checks@1/0.json", `{"capability":"checks@1","minor":0,"title":"Checks","series":[{"pattern":"check.<name>.up"}]}`)
+	write("capabilities/checks@1/meta.json", `{"default_provider":"uptime"}`)
+	write("plugins/uptime/plugin.json", `{"id":"uptime","provides":["checks@1"]}`)
+	out := filepath.Join(dir, "capabilities.json")
+	args := []string{"catalog", "-dir", filepath.Join(dir, "capabilities"), "-plugins", filepath.Join(dir, "plugins"),
+		"-serial", "1", "-index-serial", "1", "-lifetime", "720h", "-out", out}
+	if code, _, e := runCLI(args...); code != 0 {
+		t.Fatalf("catalog: %d %q", code, e)
+	}
+	key := filepath.Join(dir, "key")
+	_, kout, _ := runCLI("keygen", "-out", key)
+	pub := strings.TrimSpace(strings.Split(strings.Split(kout, "\n")[0], "public: ")[1])
+	if code, _, e := runCLI("sign", "-key", key, "-kind", "capabilities", "-in", out, "-out", out+".sig"); code != 0 {
+		t.Fatalf("sign: %d %q", code, e)
+	}
+	if code, o, e := runCLI("verify", "-pubkey", pub, "-kind", "capabilities", "-in", out, "-sig", out+".sig"); code != 0 || !strings.Contains(o, "ok") {
+		t.Fatalf("verify: %d %q %q", code, o, e)
+	}
+	if code, _, _ := runCLI("verify", "-pubkey", pub, "-kind", "index", "-in", out, "-sig", out+".sig"); code == 0 {
+		t.Fatal("catalog signature verified as an index signature")
+	}
+}
