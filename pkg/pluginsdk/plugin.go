@@ -2,6 +2,7 @@ package pluginsdk
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +38,7 @@ type Plugin struct {
 	validate func(cfg Config) plugin.FieldErrors
 	event    func(plugin.EventNotice)
 	deliver  map[string]func(ctx context.Context, settings map[string]string, a plugin.DeliverAlert) error
+	served   map[string]func(ctx context.Context, callerID string, req json.RawMessage) (any, error)
 	onConfig func(Config)
 	hello    plugin.HelloResponse
 	cfg      Config
@@ -50,6 +52,7 @@ func New(opts Options) *Plugin {
 		slots:   map[string]func(context.Context, plugin.SlotRequest) ([]plugin.Widget, error){},
 		actions: map[string]func(context.Context, plugin.ActionRequest) (plugin.ActionResult, error){},
 		deliver: map[string]func(context.Context, map[string]string, plugin.DeliverAlert) error{},
+		served:  map[string]func(context.Context, string, json.RawMessage) (any, error){},
 	}
 }
 
@@ -292,6 +295,40 @@ func (p *Plugin) CapSeries(capRef, pattern string, from, to int64, res int) (ser
 	var out plugin.CapSeriesResponse
 	err = p.hostCall(plugin.MethodCapSeries, plugin.CapSeriesRequest{Capability: capRef, Pattern: pattern, From: from, To: to, Res: res}, &out)
 	return out.Series, out.Truncated, err
+}
+
+// Call asks the provider bound to capRef to run method with req and decodes its reply into resp; each call uses its own host connection, so a slow provider never delays Publish or ReportStatus.
+func (p *Plugin) Call(ctx context.Context, capRef, method string, req, resp any) error {
+	h, err := p.hostConn()
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	var out plugin.CapCallResponse
+	if err := h.oneShot(ctx, plugin.MethodCallCapability, plugin.CapCallRequest{Capability: capRef, Method: method, Request: raw}, &out); err != nil {
+		return err
+	}
+	if resp == nil || len(out.Response) == 0 {
+		return nil
+	}
+	return json.Unmarshal(out.Response, resp)
+}
+
+// Serve registers the handler for a contracted method this plugin provides; capRef is "name@major". The host sets callerID to the calling plugin's id; req is the validated request body.
+func (p *Plugin) Serve(capRef, method string, h func(ctx context.Context, callerID string, req json.RawMessage) (any, error)) {
+	p.mu.Lock()
+	p.served[serveKey(capRef, method)] = h
+	p.mu.Unlock()
+}
+
+func serveKey(capRef, method string) string {
+	if r, err := plugin.ParseCapRef(capRef); err == nil {
+		capRef = r.Key()
+	}
+	return capRef + "\x00" + method
 }
 
 // Ping asks the daemon to ping r.Host and returns one round-trip time per echo in microseconds, -1 for a lost one; it needs net.icmp and host_api ^1.2.

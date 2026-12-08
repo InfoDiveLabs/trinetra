@@ -58,7 +58,7 @@ func TestRemoveGuard(t *testing.T) {
 	e := newEnv(t)
 	e.consumersOn("up", "digest")
 	err := e.m.Remove("up", "root", "cli")
-	if err == nil || err.Error() != "up provides checks@1 to: digest, slo; uninstall them first or use --force" {
+	if err == nil || err.Error() != "plugin: removal blocked: up provides checks@1 to: digest, slo; uninstall them first or use --force" {
 		t.Fatal(err)
 	}
 	if _, err := e.store.Load("up"); err != nil {

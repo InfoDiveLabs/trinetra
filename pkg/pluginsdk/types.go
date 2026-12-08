@@ -51,6 +51,7 @@ var (
 	ErrPermissionDenied = plugin.ErrPermissionDenied
 	ErrProvider         = plugin.ErrProvider
 	ErrRateLimited      = plugin.ErrRateLimited
+	ErrTooLarge         = plugin.ErrTooLarge
 	ErrDeadline         = plugin.ErrDeadline
 	ErrBusy             = plugin.ErrBusy
 	ErrNoLogFile        = plugin.ErrNoLogFile

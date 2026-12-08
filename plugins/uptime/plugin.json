@@ -2,10 +2,11 @@
   "schema": 1,
   "id": "uptime",
   "name": "Uptime",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "InfoDiveLabs",
   "description": "HTTP(S), TCP, TLS certificate expiry, DNS, domain expiry, SMTP and IMAP checks with latency graphs and down/expiry alerts.",
-  "host_api": "^1.1",
+  "host_api": "^1.2",
+  "provides": ["checks@1"],
   "permissions": ["net.outbound", "metrics.publish", "metrics.read", "fleet.read", "alerts.raise"],
   "permission_reasons": {
     "net.outbound": "Runs the HTTP, TCP, TLS, DNS, domain, SMTP and IMAP checks against the configured targets.",

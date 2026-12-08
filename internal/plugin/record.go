@@ -85,6 +85,8 @@ type Health struct {
 	SeriesRejected int64        `json:"series_rejected"`
 	LogsDropped    int64        `json:"logs_dropped"`
 	EventsDropped  int64        `json:"events_dropped"`
+	ServeErrors    int64        `json:"serve_errors"`
+	ServeRejected  int64        `json:"serve_rejected"`
 	RecentLogs     []LogEntry   `json:"recent_logs,omitempty"`
 }
 
@@ -100,6 +102,7 @@ const (
 // RequirementStatus is the binding state of one capability a plugin requires.
 type RequirementStatus struct {
 	Capability string `json:"capability"`
+	Title      string `json:"title,omitempty"`
 	Optional   bool   `json:"optional,omitempty"`
 	Provider   string `json:"provider,omitempty"`
 	Unverified bool   `json:"unverified,omitempty"`
@@ -109,6 +112,7 @@ type RequirementStatus struct {
 // ProvideStatus describes one capability a plugin provides and who consumes it.
 type ProvideStatus struct {
 	Capability string   `json:"capability"`
+	Title      string   `json:"title,omitempty"`
 	Minor      int      `json:"minor"`
 	Official   bool     `json:"official"`
 	Consumers  []string `json:"consumers,omitempty"`

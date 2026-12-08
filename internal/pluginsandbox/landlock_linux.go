@@ -125,7 +125,7 @@ func applyLandlock(rules []landlockRule, denyBind bool) error {
 }
 
 func landlockAddPath(ruleset int, path string, rights uint64) error {
-	pfd, err := syscall.Open(path, syscall.O_PATH|syscall.O_CLOEXEC, 0)
+	pfd, err := syscall.Open(path, oPath|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil

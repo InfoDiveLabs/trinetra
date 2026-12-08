@@ -91,6 +91,7 @@ func (r *capRig) consumer(t *testing.T, id, hostAPI string, perms ...plugin.Perm
 	t.Helper()
 	p := enabledPlugin(id, perms...)
 	p.Manifest.HostAPI = hostAPI
+	p.Manifest.Requires = []plugin.Requirement{{Capability: "checks@1"}}
 	r.inv.add(p)
 	if _, err := r.reg.Register(id, perms, false); err != nil {
 		t.Fatal(err)

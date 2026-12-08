@@ -870,6 +870,20 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .pw-form input[type=text],.pw-form input[type=number],.pw-form input[type=password],.pw-form select,#integration-page input[type=text],#integration-page input[type=number],#integration-page input[type=password],#integration-page select,#integration-page textarea{width:100%; max-width:420px}
 .plugin-panels>.plugin-panel{min-width:0}
 .plugin-section{margin-top:14px}
+.cap-row{display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) auto; gap:6px 14px; align-items:center; padding:10px 0; border-top:1px solid var(--border-soft)}
+.cap-row:first-of-type{border-top:0}
+.cap-row .cap-name{display:grid; gap:2px; min-width:0}
+.cap-row .cap-name b{overflow-wrap:anywhere}
+.cap-row .cap-bind{grid-column:1/-1; display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0}
+.cap-row .cap-bind select{width:auto; max-width:260px}
+.cap-warn{color:var(--warn); font-size:12px}
+.plan-flow{display:grid; gap:0; counter-reset:plan; max-width:720px}
+.plan-step{position:relative; margin:0 0 14px 34px}
+.plan-step::before{counter-increment:plan; content:counter(plan); position:absolute; left:-34px; top:12px; width:22px; height:22px; border-radius:50%; border:1px solid var(--border); background:var(--surface); font:600 12px var(--font-mono); display:grid; place-items:center; color:var(--muted)}
+.plan-step:not(:last-child)::after{content:""; position:absolute; left:-23px; top:38px; bottom:-14px; border-left:1px dashed var(--border)}
+.plan-step .also{font-size:13px; margin:6px 0}
+#plugin-plan{max-width:760px}
+@media (max-width:640px){.cap-row{grid-template-columns:1fr}}
 .plugin-panels .plugin-slot{grid-template-columns:repeat(2,minmax(0,1fr))}
 .plugin-panels .plugin-slot>.plugin-widget{grid-column:1/-1}
 .plugin-panels .plugin-slot>.pw-stat{grid-column:auto}

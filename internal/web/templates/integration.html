@@ -35,11 +35,47 @@
     <div class="plugin-actions">
       {{if .HasPending}}<a class="btn primary" href="/integrations/{{.Plugin.ID}}/enable?pending=1">Review pending update</a>{{end}}
       {{if .NeedsConsent}}<a class="btn primary" href="/integrations/{{.Plugin.ID}}/enable">Review permissions and enable</a>{{end}}
+      {{if and .Caps.Affected (eq (printf "%s" .Plugin.State) "enabled")}}<div class="cap-warn" style="flex-basis:100%">Disabling {{.Plugin.Manifest.Name}} affects {{range $i, $c := .Caps.Affected}}{{if $i}}, {{end}}<a href="/integrations/{{$c}}">{{$c}}</a>{{end}}: they lose this provider until it is enabled again.</div>{{end}}
       {{if eq (printf "%s" .Plugin.State) "enabled"}}<form method="post" action="/integrations/{{.Plugin.ID}}/disable"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn ghost" type="submit">Disable</button></form>{{end}}
       {{if .Plugin.UpdateAvailable}}<form method="post" action="/integrations/{{.Plugin.ID}}/update"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn" type="submit">Update to {{.Plugin.UpdateAvailable}}</button></form>{{end}}
-      <form method="post" action="/integrations/{{.Plugin.ID}}/remove"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><label class="pw-confirm"><input type="checkbox" required> Remove this plugin</label> <button class="btn danger" type="submit">Remove</button></form>
+      {{if .ForceRemove}}<form method="post" action="/integrations/{{.Plugin.ID}}/remove"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="force" value="1"><button class="btn danger" type="submit">Remove and disable the plugins that use it</button></form>{{else}}
+      <form method="post" action="/integrations/{{.Plugin.ID}}/remove"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><label class="pw-confirm"><input type="checkbox" required> Remove this plugin</label> <button class="btn danger" type="submit">Remove</button></form>{{end}}
     </div>
   </div>
+
+  {{if .Caps.Uses}}
+  <div class="panel" id="plugin-uses"><div class="head"><span class="eyebrow">Uses</span></div>
+    {{range .Caps.Uses}}
+    <div class="cap-row">
+      <div class="cap-name"><b>{{.Title}}</b><span class="note mono">{{.Capability}}{{if .Optional}} &middot; optional{{end}}</span></div>
+      <div>{{if .Provider}}<a class="mono" href="/integrations/{{.Provider}}">{{.Provider}}</a>{{else}}<span class="note">no provider</span>{{end}}
+        {{if .Unverified}}<div class="cap-warn">uses an unverified plugin for {{.Title}}</div>{{end}}</div>
+      <span class="badge {{.StateClass}}">{{.State}}</span>
+      {{if .Options}}
+      <form class="cap-bind" method="post" action="/integrations/{{$.Plugin.ID}}/bind">
+        <input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="capability" value="{{.Capability}}">
+        <select name="provider" aria-label="Provider for {{.Title}}">{{range .Options}}<option value="{{.ID}}">{{.Name}} ({{.ID}}){{if .Unverified}} - unverified{{end}}</option>{{end}}</select>
+        <button class="btn" type="submit">{{if .Provider}}Use this provider{{else}}Choose provider{{end}}</button>
+      </form>
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+
+  {{if .Caps.Provides}}
+  <div class="panel" id="plugin-provides"><div class="head"><span class="eyebrow">Provides</span></div>
+    {{range .Caps.Provides}}
+    <div class="cap-row">
+      <div class="cap-name"><b>{{.Title}}</b><span class="note mono">{{.Capability}} &middot; minor {{.Minor}}</span></div>
+      <div>{{if .Consumers}}{{range $i, $c := .Consumers}}{{if $i}}, {{end}}<a class="mono" href="/integrations/{{$c}}">{{$c}}</a>{{end}}{{else}}<span class="note">no consumers</span>{{end}}</div>
+      {{if .Official}}<span class="badge ok">official</span>{{else}}<span class="badge warn">community</span>{{end}}
+      {{if not .Official}}<div class="cap-warn" style="grid-column:1/-1">contract differs from the registry</div>{{end}}
+      {{if .Unverified}}{{$t := .Title}}{{range .Consumers}}<div class="cap-warn" style="grid-column:1/-1">{{.}} uses an unverified plugin for {{$t}}</div>{{end}}{{end}}
+    </div>
+    {{end}}
+  </div>
+  {{end}}
 
   <div class="grid g-2">
     <div class="panel"><div class="head"><span class="eyebrow">Permissions</span></div>

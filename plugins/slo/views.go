@@ -58,6 +58,8 @@ func stateText(s ObjState) string {
 	switch {
 	case s.Err != "":
 		return "error"
+	case s.Waiting:
+		return statusWaiting
 	case !s.Checked:
 		return "waiting for first run"
 	case !s.Verdict.HasBudget:
@@ -68,6 +70,9 @@ func stateText(s ObjState) string {
 		return "slow burn"
 	case s.Verdict.Remaining < 0:
 		return "budget spent"
+	}
+	if s.Short {
+		return statusShort
 	}
 	return "ok"
 }

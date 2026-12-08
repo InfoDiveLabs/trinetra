@@ -4,8 +4,10 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"sort"
@@ -68,11 +70,45 @@ func newApp(prober *Prober) *app {
 		nodes, cells := a.locations.snapshot(a.now())
 		return append(out, LocationTables(cs, nodes, cells)...), nil
 	})
+	a.p.Serve("checks@1", "list", func(ctx context.Context, callerID string, req json.RawMessage) (any, error) {
+		return a.listChecks(), nil
+	})
 	a.p.HandleSlot("overview", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
 		cs, res := a.store.Snapshot()
 		return Overview(cs, res), nil
 	})
 	return a
+}
+
+type checkInfo struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+}
+
+const maxListTarget = 512
+
+// publicTarget drops credentials, query and fragment from a URL target and bounds its length.
+func publicTarget(t string) string {
+	if strings.Contains(t, "://") {
+		if u, err := url.Parse(t); err == nil {
+			u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+			t = u.String()
+		}
+	}
+	if r := []rune(t); len(r) > maxListTarget {
+		t = string(r[:maxListTarget])
+	}
+	return t
+}
+
+func (a *app) listChecks() map[string]any {
+	cs, _ := a.store.Snapshot()
+	out := make([]checkInfo, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, checkInfo{Name: c.Name, Kind: string(c.Kind), Target: publicTarget(c.Target)})
+	}
+	return map[string]any{"checks": out}
 }
 
 type parsed struct {
