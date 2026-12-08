@@ -352,6 +352,7 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, filepath.Join(filepath.Dir(tokenPath), "data"))
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	setParentDeathSignal(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
