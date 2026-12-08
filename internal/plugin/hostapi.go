@@ -25,6 +25,7 @@ const (
 	MethodContainerLogs = "Plugin.ContainerLogs"
 	MethodFleetNodes    = "Plugin.FleetNodes"
 	MethodAlertHistory  = "Plugin.AlertHistory"
+	MethodNotify        = "Plugin.Notify"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -40,6 +41,7 @@ var MethodPermissions = map[string][]Permission{
 	MethodContainerLogs: {PermDockerRead, PermLogsRead},
 	MethodFleetNodes:    {PermFleetRead},
 	MethodAlertHistory:  {PermAlertsRead},
+	MethodNotify:        {PermNotifySend},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -67,6 +69,7 @@ const (
 	CallInvokeAction   = "InvokeAction"
 	CallValidateConfig = "ValidateConfig"
 	CallOnEvent        = "OnEvent"
+	CallDeliver        = "Plugin.Deliver"
 )
 
 const (
@@ -74,6 +77,8 @@ const (
 	InvokeActionTimeout      = 10 * time.Second
 	ValidateConfigTimeout    = 2 * time.Second
 	OnEventTimeout           = 1 * time.Second
+	DeliverTimeout           = 10 * time.Second
+	MaxDeliverBody           = 16 << 10
 	MaxInflightCalls         = 4
 	EventQueueSize           = 64
 	DefaultSeriesCap         = 200
@@ -82,6 +87,9 @@ const (
 	MaxActiveAlertsPerPlugin = 200
 	DefaultAlertHistory      = 500
 	MaxAlertHistory          = 1000
+	NotifyPerHour            = 6
+	MaxNotifyTitleRunes      = 200
+	MaxNotifyBody            = 16 << 10
 	LogRatePerSec            = 10
 	LogBurst                 = 50
 	RecentLogLines           = 50
@@ -156,6 +164,13 @@ type AlertHistoryRequest struct {
 	Limit int   `json:"limit,omitempty"`
 }
 
+// NotifyRequest is a one-off report a plugin sends through the notification channels.
+type NotifyRequest struct {
+	Title    string `json:"title"`
+	Body     string `json:"body,omitempty"`
+	Severity string `json:"severity"` // info | warning | critical
+}
+
 type ContainerLogsRequest struct {
 	Name  string `json:"name"`
 	Lines int    `json:"lines"`
@@ -178,6 +193,7 @@ type Host interface {
 	ContainerLogs(id string, r ContainerLogsRequest) (string, error)
 	FleetNodes(id string) ([]core.NodeSummary, error)
 	AlertHistory(id string, r AlertHistoryRequest) ([]core.AlertRecord, error)
+	NotifyChannels(id string, r NotifyRequest) error
 }
 
 type ValidateConfigRequest struct {
@@ -200,3 +216,25 @@ const (
 	EventAlertRecovered = "alert.recover"
 	EventShutdown       = "shutdown"
 )
+
+// DeliverRequest asks a plugin to deliver one alert through one of its channel kinds.
+type DeliverRequest struct {
+	Kind     string            `json:"kind"`
+	Settings map[string]string `json:"settings,omitempty"`
+	Alert    DeliverAlert      `json:"alert"`
+}
+
+// DeliverAlert is the alert a channel plugin delivers; Kind is fire, recover or test.
+type DeliverAlert struct {
+	Key      string `json:"key"`
+	Title    string `json:"title"`
+	Body     string `json:"body,omitempty"`
+	Severity string `json:"severity"`
+	Kind     string `json:"kind"`
+	Source   string `json:"source,omitempty"`
+	Node     string `json:"node,omitempty"`
+	Time     int64  `json:"time"`
+}
+
+// DeliverResponse is the empty success reply to a deliver call; failures are call errors.
+type DeliverResponse struct{}

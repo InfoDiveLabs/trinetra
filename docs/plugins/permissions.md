@@ -16,6 +16,12 @@ A plugin can only do what its manifest requests and the operator approved. The c
 | `net.outbound` | can make outbound network connections | Network access to other hosts |
 | `net.listen` | can open a network port on this host | Binding a listener |
 | `hw.gpu` | can read your graphics cards (GPU) for utilisation, memory and temperature | Read-write access to NVIDIA and DRM device nodes (`/dev/nvidia*`) |
+| `alerts.deliver` | can receive the alerts sent to its channels, including their full text | Channel kinds in `contributes.channels`; the core calls `p.HandleDeliver` for each alert |
+| `notify.send` | can send messages through your notification channels | `Plugin.Notify` (`p.Notify()`) |
+
+`alerts.deliver` has no `Plugin.*` method: it lets the core call the plugin. The plugin receives the title and body of every alert routed to one of its channels, so grant it only to a plugin you trust with that text. It needs `net.outbound` as well to reach a chat service.
+
+`notify.send` lets a plugin push a report (a digest, a summary) to every channel whose routing allows it. It is not an alert: it is not tracked as firing, cannot be acknowledged and never resolves. At most 6 per hour per plugin.
 
 Calls that need no permission: `Plugin.Hello`, `Plugin.GetConfig`, `Plugin.WatchConfig`, `Plugin.ReportStatus`, `Plugin.Log`.
 

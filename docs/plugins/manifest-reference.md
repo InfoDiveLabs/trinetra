@@ -13,7 +13,7 @@ Every plugin ships a `plugin.json`. It is decoded strictly: unknown fields, trai
 | `publisher` | yes | 1-64 characters. |
 | `description` | no | At most 280 characters. |
 | `homepage` | no | Must start with `https://`. |
-| `host_api` | yes | Semver range of the host API you need, for example `^1.0`. An incompatible range is refused at install time. |
+| `host_api` | yes | Semver range of the host API you need, for example `^1.0`. Anything that uses a 1.1 feature, such as `contributes.channels`, needs `^1.1`. An incompatible range is refused at install time. |
 | `min_trinetra` | no | Oldest Trinetra version that can run the plugin. |
 | `permissions` | yes | List from the [permission vocabulary](permissions.md). No duplicates; reserved names are refused. |
 | `binaries` | yes | One entry per platform: `os` (`linux` or `darwin`), `arch` (`amd64`, `arm64`, `arm`), `sha256` (64 lowercase hex characters), `size` (positive). Filled in by `trinetra-registry hash`. |
@@ -87,6 +87,16 @@ Downloads the web UI serves for the plugin, stored at `files/<name>` in the pack
 | `name` | `^[a-z0-9][a-z0-9._-]{0,63}$`, unique. |
 | `title` | Link text. |
 | `content_type` | `application/json` or `text/plain`. |
+
+### `channels`
+
+Alert channel kinds the plugin delivers to. Declaring any needs the `alerts.deliver` permission. Operators add a channel of type `plugin:<plugin id>/<kind>` in the web UI (Notifications) or with `trinetra channel add <name> --type plugin:<id>/<kind>`; `trinetra channel types` lists what is available.
+
+| Field | Rule |
+|---|---|
+| `kind` | `^[a-z][a-z0-9-]{1,31}$`, unique in the plugin. At most 8 kinds. |
+| `title` | 1-64 characters, shown in the channel type list. |
+| `fields` | Up to 8 settings the operator fills in: `key` (`^[a-z][a-z0-9_]{0,63}$`), `title` (1-64 characters), and optional `secret` (masked in the UI), `required` and `description` (at most 200 characters). |
 
 ## Example
 

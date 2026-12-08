@@ -169,6 +169,23 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 			return plugin.ValidateConfigResult{}, nil
 		}
 		return plugin.ValidateConfigResult{Errors: f(Config{Values: vr.Values})}, nil
+	case plugin.CallDeliver:
+		var dr plugin.DeliverRequest
+		if err := json.Unmarshal(req.Params, &dr); err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
+		f := p.deliver[dr.Kind]
+		p.mu.Unlock()
+		if f == nil {
+			return nil, fmt.Errorf("no handler for channel kind %q", dr.Kind)
+		}
+		cctx, cancel := context.WithTimeout(ctx, plugin.DeliverTimeout)
+		defer cancel()
+		if err := f(cctx, dr.Settings, dr.Alert); err != nil {
+			return nil, err
+		}
+		return plugin.DeliverResponse{}, nil
 	case plugin.CallOnEvent:
 		var n plugin.EventNotice
 		if err := json.Unmarshal(req.Params, &n); err != nil {

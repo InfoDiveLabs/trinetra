@@ -28,14 +28,15 @@ type pstate struct {
 
 // Caller makes core-to-plugin calls over each plugin's own socket.
 type Caller struct {
-	inventory func() plugin.Inventory
-	mu        sync.Mutex
-	plugins   map[string]*pstate
+	inventory      func() plugin.Inventory
+	deliverTimeout time.Duration
+	mu             sync.Mutex
+	plugins        map[string]*pstate
 }
 
 // NewCaller returns a Caller resolving endpoints through inv.
 func NewCaller(inv func() plugin.Inventory) *Caller {
-	return &Caller{inventory: inv, plugins: map[string]*pstate{}}
+	return &Caller{inventory: inv, deliverTimeout: plugin.DeliverTimeout, plugins: map[string]*pstate{}}
 }
 
 func (c *Caller) state(id string) *pstate {
@@ -167,6 +168,28 @@ func (c *Caller) ValidateConfig(ctx context.Context, id string, values map[strin
 		return nil, nil
 	}
 	return plugin.FieldErrors(out.Errors), nil
+}
+
+// Deliver asks id to deliver one alert through a channel kind it declared; id must be enabled and hold alerts.deliver.
+func (c *Caller) Deliver(ctx context.Context, id string, req plugin.DeliverRequest) error {
+	if len(req.Alert.Body) > plugin.MaxDeliverBody {
+		return fmt.Errorf("%w: alert body is larger than %d bytes", plugin.ErrTooLarge, plugin.MaxDeliverBody)
+	}
+	var inv plugin.Inventory
+	if c.inventory != nil {
+		inv = c.inventory()
+	}
+	if inv == nil {
+		return plugin.ErrNotRunning
+	}
+	p, ok := inv.Get(id)
+	if !ok || p.State != plugin.StateEnabled {
+		return fmt.Errorf("%w: %s is not enabled", plugin.ErrNotRunning, id)
+	}
+	if len(plugin.Missing(p.Granted, []plugin.Permission{plugin.PermAlertsDeliver})) > 0 {
+		return fmt.Errorf("%w: %s lacks %s", plugin.ErrPermissionDenied, id, plugin.PermAlertsDeliver)
+	}
+	return c.Call(ctx, id, plugin.CallDeliver, req, &plugin.DeliverResponse{}, c.deliverTimeout)
 }
 
 // Event enqueues a notice for id, dropping it when the queue is full; it never blocks.

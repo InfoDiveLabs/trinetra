@@ -105,6 +105,8 @@
           <option value="ntfy" {{if eq .Type "ntfy"}}selected{{end}}>ntfy / Gotify</option>
           <option value="slack" {{if eq .Type "slack"}}selected{{end}}>Slack / Discord</option>
           <option value="webhook" {{if eq .Type "webhook"}}selected{{end}}>Generic webhook</option>
+          {{range .PluginKinds}}<option value="{{.Type}}" {{if eq $.Type .Type}}selected{{end}}>{{.Label}}</option>
+          {{end}}{{if .OrphanType}}<option value="{{.Type}}" selected>{{.Type}} (plugin not enabled)</option>{{end}}
         </select></label>
 
       <div data-cond="telegram" class="cond{{if eq .Type "telegram"}} on{{end}}">
@@ -143,6 +145,12 @@
           </select></label>
         <label class="field"><span class="lb">Body template (JSON)</span><textarea name="settings.template">{{index .SettingsMasked "template"}}</textarea><span class="hint">Vars: .Title .Body .Severity .Key .Source .Time</span></label>
       </div>
+      {{range .PluginKinds}}<div data-cond="{{.Type}}" class="cond{{if eq $.Type .Type}} on{{end}}">
+        {{range .Fields}}<label class="field"><span class="lb">{{.Title}}</span><input type="{{if .Secret}}password{{else}}text{{end}}" name="{{.Name}}" value="{{.Value}}" autocomplete="off"{{if .Secret}} placeholder="{{if .Set}}(set){{else}}(not set){{end}}"{{end}}>{{if .Description}}<span class="hint">{{.Description}}</span>{{end}}</label>
+        {{if and .Secret .Set}}<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;grid-column:1/-1;margin:-8px 0 14px"><span class="note">Leave blank to keep the current value.</span><label style="display:flex;align-items:center;gap:6px;width:auto;white-space:nowrap"><input type="checkbox" name="{{.ClearName}}" value="1"><span class="note">Clear the stored value</span></label></div>{{end}}
+        {{end}}
+      </div>
+      {{end}}
 
       <div class="section-label"><span class="eyebrow">Routing</span></div>
       <label class="field"><span class="lb">Minimum severity</span>

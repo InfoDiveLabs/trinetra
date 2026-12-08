@@ -20,6 +20,7 @@ type HostDeps struct {
 	Series      *SeriesGate
 	Alerts      *AlertBook
 	Logs        *LogSink
+	Reports     *Reports
 	Core        core.API
 	Fleet       func() core.FleetAPI
 	NodeAPI     func(id string) (core.API, error)
@@ -341,6 +342,17 @@ func (h *Host) ContainerLogs(id string, r plugin.ContainerLogsRequest) (string, 
 		n = maxContainerLogLines
 	}
 	return h.d.Core.ContainerLogs(r.Name, n)
+}
+
+// NotifyChannels sends one of id's reports through the notification channels.
+func (h *Host) NotifyChannels(id string, r plugin.NotifyRequest) error {
+	if err := h.need(id, plugin.PermNotifySend); err != nil {
+		return err
+	}
+	if h.d.Reports == nil {
+		return plugin.ErrUnavailable
+	}
+	return h.d.Reports.Send(id, r)
 }
 
 // FleetNodes lists fleet nodes on a master.

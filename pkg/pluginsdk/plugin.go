@@ -30,6 +30,7 @@ type Plugin struct {
 	actions  map[string]func(ctx context.Context, req plugin.ActionRequest) (plugin.ActionResult, error)
 	validate func(cfg Config) plugin.FieldErrors
 	event    func(plugin.EventNotice)
+	deliver  map[string]func(ctx context.Context, settings map[string]string, a plugin.DeliverAlert) error
 	onConfig func(Config)
 	hello    plugin.HelloResponse
 	cfg      Config
@@ -45,6 +46,7 @@ func New(opts Options) *Plugin {
 		opts: opts, getenv: os.Getenv,
 		slots:   map[string]func(context.Context, plugin.SlotRequest) ([]plugin.Widget, error){},
 		actions: map[string]func(context.Context, plugin.ActionRequest) (plugin.ActionResult, error){},
+		deliver: map[string]func(context.Context, map[string]string, plugin.DeliverAlert) error{},
 	}
 }
 
@@ -66,6 +68,13 @@ func (p *Plugin) HandleSlot(slotID string, f func(ctx context.Context, req plugi
 func (p *Plugin) HandleAction(actionID string, f func(ctx context.Context, req plugin.ActionRequest) (plugin.ActionResult, error)) {
 	p.mu.Lock()
 	p.actions[actionID] = f
+	p.mu.Unlock()
+}
+
+// HandleDeliver registers the delivery handler for a declared channel kind; a non-nil error is reported to the host as a failed delivery.
+func (p *Plugin) HandleDeliver(kind string, f func(ctx context.Context, settings map[string]string, a plugin.DeliverAlert) error) {
+	p.mu.Lock()
+	p.deliver[kind] = f
 	p.mu.Unlock()
 }
 
@@ -295,6 +304,11 @@ func (p *Plugin) RaiseAlert(key, severity, title, body string) error {
 // ResolveAlert resolves the alert key.
 func (p *Plugin) ResolveAlert(key, body string) error {
 	return p.hostCall(plugin.MethodResolveAlert, plugin.ResolveRequest{Key: key, Body: body}, nil)
+}
+
+// Notify sends a one-off message through the operator's notification channels; severity is info, warning or critical. It needs notify.send and is limited to 6 per hour.
+func (p *Plugin) Notify(title, body, severity string) error {
+	return p.hostCall(plugin.MethodNotify, plugin.NotifyRequest{Title: title, Body: body, Severity: severity}, nil)
 }
 
 // ReportStatus reports health: state is ok, degraded or error.

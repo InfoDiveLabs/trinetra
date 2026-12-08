@@ -19,13 +19,15 @@ const (
 	PermNetOutbound    Permission = "net.outbound"
 	PermNetListen      Permission = "net.listen"
 	PermHWGPU          Permission = "hw.gpu"
+	PermAlertsDeliver  Permission = "alerts.deliver"
+	PermNotifySend     Permission = "notify.send"
 	PermDockerControl  Permission = "docker.control"
 	PermExec           Permission = "exec"
 )
 
 // V1Permissions is the grantable vocabulary of host_api 1.
 var V1Permissions = []Permission{PermMetricsRead, PermMetricsPublish, PermAlertsRead, PermAlertsRaise,
-	PermDockerRead, PermLogsRead, PermFleetRead, PermNetOutbound, PermNetListen, PermHWGPU}
+	PermDockerRead, PermLogsRead, PermFleetRead, PermNetOutbound, PermNetListen, PermHWGPU, PermAlertsDeliver, PermNotifySend}
 
 // ReservedPermissions are names held for wave 2 and refused in v1 manifests.
 var ReservedPermissions = []Permission{PermDockerControl, PermExec}
@@ -56,6 +58,8 @@ var permDescriptions = map[Permission]string{
 	PermNetOutbound:    "can make outbound network connections",
 	PermNetListen:      "can open a network port on this host",
 	PermHWGPU:          "can read your graphics cards (GPU) for utilisation, memory and temperature",
+	PermAlertsDeliver:  "can receive the alerts sent to its channels, including their full text",
+	PermNotifySend:     "can send messages through your notification channels",
 }
 
 // Describe returns the plain-language consent line for p.

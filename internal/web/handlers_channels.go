@@ -145,6 +145,10 @@ type channelModalData struct {
 	// (maskChannelSettings): SettingsMasked never carries a secret value.
 	SettingsMasked map[string]string
 	SettingsSet    map[string]bool
+	// PluginKinds are the channel kinds offered by enabled plugins, with this channel's values.
+	PluginKinds []pluginKindView
+	// OrphanType is set when the channel's plugin kind is not currently offered.
+	OrphanType bool
 	// CSRF is threaded in directly.
 	CSRF string
 }
@@ -161,12 +165,15 @@ var newChannelModalData = channelModalData{
 }
 
 // channelModalFor builds cc's edit-modal data.
-func channelModalFor(cc config.ChannelConfig) channelModalData {
+func channelModalFor(cc config.ChannelConfig, kinds []pluginChannelKind) channelModalData {
 	sev := cc.MinSeverity
 	if sev == "" {
 		sev = "info"
 	}
 	masked, set := maskChannelSettings(cc.Type, cc.Settings)
+	if strings.HasPrefix(cc.Type, "plugin:") {
+		masked = map[string]string{}
+	}
 	param := channelNameParam(cc.Name)
 	return channelModalData{
 		ID:                     "chanModal-" + param,
@@ -183,6 +190,8 @@ func channelModalFor(cc config.ChannelConfig) channelModalData {
 		CriticalOverridesQuiet: cc.CriticalOverridesQuiet,
 		SettingsMasked:         masked,
 		SettingsSet:            set,
+		PluginKinds:            pluginKindViews(kinds, &cc),
+		OrphanType:             isOrphanPluginType(kinds, cc.Type),
 	}
 }
 
@@ -204,11 +213,13 @@ func buildChannelsPageData(r *http.Request, d Deps, testResult string) ChannelsP
 	cfg := d.Cfg()
 	page := newPageData(r, d, "Notifications", "Where alerts are sent")
 
+	kinds := pluginChannelKinds(d)
 	newModal := newChannelModalData
 	newModal.CSRF = page.CSRF
+	newModal.PluginKinds = pluginKindViews(kinds, nil)
 	modals := make([]channelModalData, 0, len(cfg.Channels))
 	for _, cc := range cfg.Channels {
-		m := channelModalFor(cc)
+		m := channelModalFor(cc, kinds)
 		m.CSRF = page.CSRF
 		modals = append(modals, m)
 	}
@@ -315,7 +326,7 @@ func channelSettingsFromForm(r *http.Request, typ string) map[string]string {
 
 // applyChannelForm applies every posted channel field onto the named channel via
 // config.Config.SetChannelField (reusing its existing validators, e.g. min_severity).
-func applyChannelForm(newCfg *config.Config, name string, r *http.Request) error {
+func applyChannelForm(newCfg *config.Config, name string, r *http.Request, kinds []pluginChannelKind) error {
 	typ := r.FormValue("type")
 	if err := newCfg.SetChannelField(name, "type", typ); err != nil {
 		return err
@@ -344,7 +355,7 @@ func applyChannelForm(newCfg *config.Config, name string, r *http.Request) error
 			return err
 		}
 	}
-	return nil
+	return applyPluginChannelSettings(newCfg, name, r, kinds)
 }
 
 // validateDeliverable rejects an ENABLED channel that could not build a working notifier,
@@ -397,7 +408,7 @@ func channelsAddHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		newCfg.AddChannel(config.ChannelConfig{Name: name})
-		if err := applyChannelForm(newCfg, name, r); err != nil {
+		if err := applyChannelForm(newCfg, name, r, pluginChannelKinds(d)); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -453,7 +464,7 @@ func channelsUpdateHandler(d Deps) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if err := applyChannelForm(newCfg, name, r); err != nil {
+		if err := applyChannelForm(newCfg, name, r, pluginChannelKinds(d)); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
