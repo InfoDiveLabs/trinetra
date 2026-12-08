@@ -8,6 +8,87 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+Plugins, batch 2: isolation on every host, host log files, ping and resource
+requests, and plugins that build on each other.
+
+### Upgrading
+
+- **Plugins now need isolation to run.** A host without a usable systemd and
+  without namespace support for the user the daemon runs as stops starting
+  plugins ("not started: this host cannot isolate plugins") unless
+  `plugins.allow_unisolated` is set to `true`. `sudo trinetra doctor` says why
+  and how to fix it; on Ubuntu 23.10 and later with a non-root daemon, run
+  `sudo trinetra apparmor-install`. Hosts running as root on systemd are
+  unaffected.
+- **Plugins built with an older SDK must be updated.** A plugin now has to
+  carry its own identity; one that does not (such as the first `uptime` and
+  `prometheus` releases) is refused with "rebuild with pluginsdk". `trinetra plugin update`
+  fetches the new versions.
+- **Plugins can no longer open `/var/log` directly** on systemd hosts. Reading
+  host logs is now the `logs.files` permission.
+- **beta.2 hosts cannot run the new plugin versions.** Plugins that need host
+  API ^1.2 (`uptime` 0.4.0, `slo` 0.3.0) install only on this release or
+  newer; `trinetra plugin install` on a beta.2 host reports them as
+  incompatible, and pinning an older version still works.
+
+### Added
+
+- **Four isolation tiers.** Plugins run in the strongest isolation the host
+  offers: systemd, then Trinetra's own namespace jail as root, then the same
+  jail through a user namespace for a non-root daemon. The tier is probed at
+  every start and shown by `trinetra plugin list`, `plugin status`, the
+  Integrations page and `trinetra doctor`; a start that finds a weaker tier
+  raises the info alert `plugins.isolation.weakened`. `plugins.allow_unisolated`
+  opts in to running with no isolation (a standing warning is shown).
+  `trinetra apparmor-install` installs the AppArmor profile non-root user
+  namespaces need on Ubuntu 23.10 and later.
+- **`logs.files` permission.** A plugin can read the host log files its
+  manifest names (up to 8 patterns, such as `/var/log/nginx/*.log`), through
+  the daemon. Patterns must lie in `plugins.log_roots` (default `/var/log`);
+  authentication, audit and journal logs are never served, and symbolic links
+  are never followed. The consent screen lists the exact patterns.
+- **`net.icmp` permission.** A plugin can ping through the daemon, up to 5
+  echoes a call, without any network access of its own.
+- **`resources.raise` permission.** A plugin can ask for more than the default
+  256M memory, 50% CPU and 64 tasks, up to the ceilings `plugins.max_memory`
+  (1G), `plugins.max_cpu` (200%) and `plugins.max_tasks` (512). A request above
+  a ceiling refuses the install. The consent screen shows the requested values.
+- **Scope-aware consent.** An update that adds a log pattern or asks for more
+  resources now waits for your consent, like a new permission.
+- **Capabilities.** Plugins can provide named services and data to other
+  plugins (`checks@1`) and require them, through contracts the host enforces.
+  `trinetra plugin bind <consumer> <capability> <provider>` chooses between
+  providers; the plugin pages show what a plugin uses and provides.
+  `trinetra plugin remove --force` disables the plugins that depend on the one
+  being removed. The registry signs a capabilities catalog next to the plugin
+  index. See the [capabilities guide](docs/plugins/capabilities.md).
+- **Install plans.** Installing a plugin that needs a provider shows it and
+  installs the verified default provider with it; fleet pushes confirm the
+  providers once for all nodes.
+- **Author tooling.** `trinetra plugin lint` checks a plugin's manifest and
+  source (undeclared and unused permissions, host API minimums, naming,
+  capabilities); `--fix` writes the README permissions block. Plugins embed
+  their `plugin.json`, and `<binary> manifest` prints it. Manifests gain
+  `permission_reasons`, shown on the consent screens.
+- **First-party plugins.** `uptime` 0.4.0 provides `checks@1`; `slo` 0.3.0 can
+  track an uptime check with `series=checks:<name>`. Both need host API ^1.2.
+
+### Changed
+
+- **`trinetra plugin install` now asks before installing required providers;
+  scripts pass `--yes`.**
+- Each plugin now gets its own user and group id where the host allows it, so
+  plugins cannot read each other's tokens or data. The host also refuses any
+  plugin call until the plugin has identified itself and matches its installed
+  manifest.
+
+### Security
+
+- **Plugin token files.** Fixed how a plugin's token file is created on hosts
+  that run plugins without systemd, so a plugin can no longer interfere with
+  it. The token is now staged out of the plugin's reach and opened without
+  following links. This also affected 0.7.0-beta.2.
+
 ## [0.7.0-beta.2] - 2026-12-08
 
 Beta of the plugin system. Install it on a beta-channel host
