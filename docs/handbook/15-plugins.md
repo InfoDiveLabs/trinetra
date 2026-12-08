@@ -124,6 +124,8 @@ These plugins are built by the Trinetra team and published in the same registry,
 
 **slo** tracks availability and latency objectives over a window you choose, shows the error budget left, and raises `slo.<name>.fast_burn` (critical) and `slo.<name>.slow_burn` (warning) using the multi-window burn-rate thresholds from the Google SRE workbook. Gaps in a series count as neither good nor bad. Permissions: `metrics.read`, `metrics.publish`, `alerts.raise`. Objectives are one per line in the `objectives` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/slo) for the syntax and series.
 
+**assets** keeps notes, costs and renewal dates for your servers and other things you pay for. It shows them next to each node's state and version, totals the monthly cost per currency without converting, and raises `renewal.<name>.due` when a renewal is close. Permissions: `fleet.read`, `alerts.raise`. Items are one per line in the `items` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/assets) for the syntax.
+
 ## Pushing plugins to a fleet
 
 On a [fleet](13-fleet.md) master you can install and enable a plugin on several nodes at once. The master must already have the plugin installed.
