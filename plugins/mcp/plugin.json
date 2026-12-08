@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "mcp",
+  "name": "MCP server",
+  "version": "0.1.0",
+  "publisher": "InfoDiveLabs",
+  "description": "Lets AI assistants such as Claude and Cursor read this host's status, alerts, metric history, fleet nodes and containers over the Model Context Protocol. Read-only, bearer-token protected.",
+  "host_api": "^1.0",
+  "permissions": ["net.listen", "metrics.read", "alerts.read", "fleet.read", "docker.read"],
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "listen": {
+        "type": "string",
+        "title": "Listen address",
+        "description": "host:port the MCP endpoint (/mcp) binds to. Keep 127.0.0.1 unless the assistant runs on another machine.",
+        "pattern": "^[A-Za-z0-9.:\\[\\]-]*:[0-9]{1,5}$",
+        "default": "127.0.0.1:9471"
+      },
+      "token": {
+        "type": "string",
+        "format": "secret",
+        "title": "Bearer token",
+        "description": "Required. Clients must send Authorization: Bearer <token>. The server does not listen until this is set."
+      },
+      "allowed_origins": {
+        "type": "string",
+        "title": "Allowed browser origins",
+        "description": "Optional, comma-separated, for example https://app.example.com. Requests that carry an Origin header are refused unless it is localhost or listed here. Desktop clients send no Origin."
+      }
+    },
+    "x-order": ["listen", "token", "allowed_origins"]
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "settings.form", "id": "settings", "title": "MCP server", "min_role": "admin"}
+    ]
+  }
+}
