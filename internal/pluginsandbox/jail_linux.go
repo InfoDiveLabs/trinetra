@@ -95,7 +95,9 @@ func enter(probe bool) error {
 	if err := parentAlive(); err != nil {
 		return err
 	}
-	closeInheritedFDs()
+	if err := closeInheritedFDs(); err != nil {
+		return err
+	}
 	if err := InstallSeccomp(); err != nil {
 		return err
 	}
@@ -124,20 +126,21 @@ func parentAlive() error {
 	return nil
 }
 
-// closeInheritedFDs marks every descriptor above stderr close-on-exec so the plugin sees only 0, 1 and 2.
-func closeInheritedFDs() {
+// closeInheritedFDs marks every descriptor above stderr close-on-exec so the plugin sees only 0, 1 and 2; it fails when neither close_range nor /proc/self/fd works.
+func closeInheritedFDs() error {
 	if _, _, e := syscall.RawSyscall(sysCloseRange, 3, 0xffffffff, closeRangeCloexec); e == 0 {
-		return
+		return nil
 	}
 	ents, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
-		return
+		return fmt.Errorf("cannot close inherited descriptors: %w", err)
 	}
 	for _, e := range ents {
 		if n, err := strconv.Atoi(e.Name()); err == nil && n > 2 {
 			syscall.CloseOnExec(n)
 		}
 	}
+	return nil
 }
 
 // dropAllCapabilities clears the ambient set and zeroes effective, permitted and inheritable.

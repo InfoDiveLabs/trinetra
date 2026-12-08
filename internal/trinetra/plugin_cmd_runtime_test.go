@@ -194,15 +194,15 @@ func TestPluginCmdSetParsesPairs(t *testing.T) {
 
 func TestPluginCmdListTable(t *testing.T) {
 	f := &fakePluginMgr{list: []plugin.Status{
-		{Installed: plugin.Installed{ID: "alpha", Version: "1.0.0", Trust: plugin.TrustVerified, State: plugin.StateEnabled}, UpdateAvailable: "1.1.0"},
+		{Installed: plugin.Installed{ID: "alpha", Version: "1.0.0", Trust: plugin.TrustVerified, State: plugin.StateEnabled}, UpdateAvailable: "1.1.0", Isolation: "namespaces-root (no cgroup limits)"},
 		{Installed: plugin.Installed{ID: "beta", Version: "0.2.0", Trust: plugin.TrustUnverified, State: plugin.StateInstalled}},
 	}}
 	_, out, _ := runPluginCmd(t, f, "", "list")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 3 || strings.Fields(lines[0])[0] != "ID" || strings.Join(strings.Fields(lines[0]), " ") != "ID VERSION TRUST STATE UPDATE" {
+	if len(lines) != 3 || strings.Fields(lines[0])[0] != "ID" || strings.Join(strings.Fields(lines[0]), " ") != "ID VERSION TRUST STATE UPDATE ISOLATION" {
 		t.Fatalf("out = %q", out)
 	}
-	if strings.Join(strings.Fields(lines[1]), " ") != "alpha 1.0.0 verified enabled 1.1.0" || strings.Join(strings.Fields(lines[2]), " ") != "beta 0.2.0 unverified installed -" {
+	if strings.Join(strings.Fields(lines[1]), " ") != "alpha 1.0.0 verified enabled 1.1.0 namespaces-root (no cgroup limits)" || strings.Join(strings.Fields(lines[2]), " ") != "beta 0.2.0 unverified installed - -" {
 		t.Fatalf("rows = %q", lines)
 	}
 }

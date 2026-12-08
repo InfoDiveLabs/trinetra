@@ -103,6 +103,16 @@ func startE2EDaemonFleet(t *testing.T, root string, keys update.KeySet, cfg *con
 	})
 	hasSystemd = func() bool { return false }
 	pluginIsRoot = func() bool { return false }
+	prevProbe := isolationProbeNS
+	isolationProbeNS = func(bool) error { return errors.New("namespaces disabled in this test") }
+	t.Cleanup(func() { isolationProbeNS = prevProbe })
+	setIsolationForTest(t, isolationInfo{})
+	pluginIsolation.mu.Lock()
+	pluginIsolation.set = false
+	pluginIsolation.mu.Unlock()
+	if cfg != nil {
+		cfg.Plugins.AllowUnisolated = true
+	}
 	pluginrt.SocketRoot = filepath.Join(root, "p")
 	stateDir := filepath.Join(root, "state")
 	if len(keys.CI) > 0 {

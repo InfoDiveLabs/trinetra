@@ -26,3 +26,9 @@ func Cleanup(Spec) {}
 
 // CgroupApplied is always false off linux.
 func CgroupApplied(*exec.Cmd) bool { return false }
+
+// CgroupLimitsAvailable is always false off linux.
+func CgroupLimitsAvailable() bool { return false }
+
+// DelegateCgroup is a no-op off linux.
+func DelegateCgroup() error { return nil }

@@ -87,7 +87,10 @@ func migrateTree(root string, uid, gid int) error {
 	if err := migrateDir(fd, uint64(st.Dev), uid, gid); err != nil {
 		return err
 	}
-	return syscall.Fchown(fd, uid, gid)
+	if err := syscall.Fchown(fd, uid, gid); err != nil {
+		return err
+	}
+	return syscall.Fchmod(fd, 0o700)
 }
 
 // migrateDir chowns the entries below dirfd; the caller keeps ownership of dirfd.

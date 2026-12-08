@@ -25,6 +25,14 @@ func wireRuntime(d *pluginDeps) {
 		return
 	}
 	currentPluginDeps = d
+	pluginAudit = func(e plugin.AuditEntry) { _ = store.AppendAudit(e) }
+	info := detectIsolation(pluginExecutor, pluginsAllowUnisolated(d))
+	pluginIsolation.put(info)
+	logf("plugins: isolation %s", describeIsolation(d))
+	if info.Reasons != "" {
+		logf("plugins: isolation: %s", info.Reasons)
+	}
+	recordIsolation(d, info)
 	var mgr *pluginrt.Manager
 	sup := newPluginSupervisor(d, func(id, reason string) {
 		if mgr != nil {
@@ -48,7 +56,8 @@ func wireRuntime(d *pluginDeps) {
 		WithDefaults:    plugin.WithDefaults,
 		Redact:          plugin.Redact,
 		Logf:            logf,
-		AllocateUID:     allocateSandboxUID,
+		AllocateUID:     func(used func(uid int) bool) (int, error) { return allocateSandboxUID(d, used) },
+		Isolation:       func() string { return describeIsolation(d) },
 	})
 	d.lifecycle = mgr
 	d.inventory = mgr.Inventory()
@@ -87,9 +96,9 @@ func pluginFetch(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-// allocateSandboxUID hands out a per-plugin uid only where plugins run under the namespace jail (root without systemd).
-func allocateSandboxUID(used func(uid int) bool) (int, error) {
-	if !pluginIsRoot() || hasSystemd() {
+// allocateSandboxUID hands out a per-plugin uid only where plugins run under the root namespace jail.
+func allocateSandboxUID(d *pluginDeps, used func(uid int) bool) (int, error) {
+	if !pluginIsRoot() || currentIsolation(d).Tier != pluginrt.TierNSRoot {
 		return 0, nil
 	}
 	return pluginsandbox.AllocateUID(func(uid int) bool { return used(uid) || pluginsandbox.SystemUIDInUse(uid) })

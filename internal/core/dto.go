@@ -298,6 +298,10 @@ type DoctorReport struct {
 	// StoreWarning is a non-empty guardrail message when the series count is abnormally high
 	// (#112), e.g. dead Swarm-task series accumulating faster than retention reaps them.
 	StoreWarning string `json:"store_warning,omitempty"`
+
+	// Isolation is the tier plugins run under on this host; IsolationNotes lists why stronger tiers were skipped and how to fix it.
+	Isolation      string   `json:"isolation,omitempty"`
+	IsolationNotes []string `json:"isolation_notes,omitempty"`
 }
 
 // Event is one live daemon event pushed to a core.API.Subscribe stream.

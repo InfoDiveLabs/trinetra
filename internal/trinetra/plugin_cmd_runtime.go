@@ -384,13 +384,17 @@ func pluginList() error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 8, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tVERSION\tTRUST\tSTATE\tUPDATE")
+	fmt.Fprintln(tw, "ID\tVERSION\tTRUST\tSTATE\tUPDATE\tISOLATION")
 	for _, s := range l {
 		up := s.UpdateAvailable
 		if up == "" {
 			up = "-"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.ID, s.Version, s.Trust, s.State, up)
+		iso := s.Isolation
+		if iso == "" {
+			iso = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Version, s.Trust, s.State, up, iso)
 	}
 	return tw.Flush()
 }
@@ -415,6 +419,9 @@ func pluginStatus(args []string) error {
 	}
 	fmt.Fprintln(stdout)
 	fmt.Fprintf(stdout, "running:  %v (restarts %d)\n", s.Running, s.Restarts)
+	if s.Isolation != "" {
+		fmt.Fprintf(stdout, "isolation: %s\n", s.Isolation)
+	}
 	h := s.Health
 	status := h.Status.State
 	if status == "" {

@@ -13,7 +13,7 @@
         <a href="/integrations/{{.ID}}"><b>{{.Manifest.Name}}</b></a>
         <span class="badge {{.TrustClass}}">{{.TrustLabel}}</span>
       </div>
-      <div class="note mono">{{.ID}} {{.Version}} &middot; {{.Manifest.Publisher}}</div>
+      <div class="note mono">{{.ID}} {{.Version}} &middot; {{.Manifest.Publisher}}{{if .Isolation}} &middot; isolation: {{.Isolation}}{{end}}</div>
       <p class="note">{{.Manifest.Description}}</p>
       <div class="plugin-badges">
         <span class="badge">{{.StateLabel}}</span>

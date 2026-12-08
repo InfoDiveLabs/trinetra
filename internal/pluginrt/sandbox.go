@@ -31,44 +31,57 @@ func DropInPath(id string) string {
 	return "/etc/systemd/system/trinetra-plugin@" + id + ".service.d/50-trinetra.conf"
 }
 
+// hardenedServiceProps are the [Service] properties shared by the template unit and the tier-1 probe, in unit-file order.
+var hardenedServiceProps = []string{
+	"Type=simple",
+	"Restart=no",
+	"DynamicUser=yes",
+	"SupplementaryGroups=trinetra-plugin",
+	"NoNewPrivileges=yes",
+	"ProtectSystem=strict",
+	"ProtectHome=yes",
+	"PrivateTmp=yes",
+	"PrivateDevices=yes",
+	"ProtectKernelTunables=yes",
+	"ProtectKernelModules=yes",
+	"ProtectKernelLogs=yes",
+	"ProtectControlGroups=yes",
+	"ProtectClock=yes",
+	"ProtectHostname=yes",
+	"ProtectProc=invisible",
+	"RestrictSUIDSGID=yes",
+	"RestrictNamespaces=yes",
+	"RestrictRealtime=yes",
+	"LockPersonality=yes",
+	"MemoryDenyWriteExecute=yes",
+	"SystemCallArchitectures=native",
+	"SystemCallFilter=@system-service",
+	"CapabilityBoundingSet=",
+	"AmbientCapabilities=",
+	"UMask=0077",
+	"StateDirectory=trinetra-plugins/%i",
+	"RuntimeDirectory=trinetra-plugin/%i",
+	"RuntimeDirectoryMode=0700",
+}
+
 // RenderTemplateUnit is the shared hardened template.
 func RenderTemplateUnit() string {
-	return `[Unit]
-Description=Trinetra plugin %i
-BindsTo=trinetra.service
-After=trinetra.service
+	return "[Unit]\nDescription=Trinetra plugin %i\nBindsTo=trinetra.service\nAfter=trinetra.service\n\n[Service]\n" +
+		strings.Join(hardenedServiceProps, "\n") + "\n"
+}
 
-[Service]
-Type=simple
-Restart=no
-DynamicUser=yes
-SupplementaryGroups=trinetra-plugin
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-ProtectHostname=yes
-ProtectProc=invisible
-RestrictSUIDSGID=yes
-RestrictNamespaces=yes
-RestrictRealtime=yes
-LockPersonality=yes
-MemoryDenyWriteExecute=yes
-SystemCallArchitectures=native
-SystemCallFilter=@system-service
-CapabilityBoundingSet=
-AmbientCapabilities=
-UMask=0077
-StateDirectory=trinetra-plugins/%i
-RuntimeDirectory=trinetra-plugin/%i
-RuntimeDirectoryMode=0700
-`
+// ProbeUnitProperties are the template's sandboxing properties for a transient probe unit, without the instance-specific entries.
+func ProbeUnitProperties() []string {
+	var out []string
+	for _, p := range hardenedServiceProps {
+		k, _, _ := strings.Cut(p, "=")
+		switch k {
+		case "Type", "Restart", "StateDirectory", "RuntimeDirectory", "RuntimeDirectoryMode":
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // DynamicUserName is the per-plugin systemd dynamic user; it never equals the static trinetra-plugin user (systemd would reuse that one) and stays within systemd's 31 character limit.

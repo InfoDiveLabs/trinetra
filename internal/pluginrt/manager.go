@@ -60,6 +60,8 @@ type Deps struct {
 	Logf            func(string, ...any)
 	// AllocateUID picks a per-plugin sandbox uid on hosts that jail plugins by namespace; nil or a zero result means none is needed.
 	AllocateUID func(used func(uid int) bool) (int, error)
+	// Isolation describes the isolation plugins run under, for status output.
+	Isolation func() string
 }
 
 // Manager implements plugin.Lifecycle; Inventory() is its read view.
@@ -940,6 +942,9 @@ func (m *Manager) Get(id string) (plugin.Status, error) {
 func (m *Manager) status(rec plugin.Installed) plugin.Status {
 	st := plugin.Status{Installed: rec}
 	st.Running, st.Restarts = m.running(rec.ID)
+	if m.d.Isolation != nil {
+		st.Isolation = m.d.Isolation()
+	}
 	if h := m.host(); h != nil {
 		st.Health = h.Health(rec.ID)
 	}

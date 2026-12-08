@@ -76,6 +76,11 @@ func cmdInstall(args []string) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if pluginIsRoot() {
+		if err := delegatePluginCgroupFn(); err != nil {
+			fmt.Fprintf(stderr, "warning: plugin cgroup limits not enabled: %v\n", err)
+		}
+	}
 	// An existing serverwatch install is migrated in place first (see
 	// migrate_legacy.go); planning only looks, so a refusal changes nothing.
 	plan, err := planLegacyMigration(defaultMigrationPaths(), opts)
@@ -852,6 +857,7 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 		ProcessesOn:       c.ProcessesEnabled(),
 		SmartAttrsOn:      c.SmartAttrsEnabled(),
 	}
+	rep.Isolation, rep.IsolationNotes = doctorIsolationFn(x, c)
 
 	if store == nil {
 		rep.StoreStats = "unavailable"
@@ -898,6 +904,12 @@ func renderDoctorReport(w io.Writer, rep core.DoctorReport) {
 	fmt.Fprintf(w, "collectors: container_stats=%s net_throughput=%s services=%s processes=%s smart_attrs=%s\n",
 		onOff(rep.ContainerStatsOn), onOff(rep.NetThroughputOn), onOff(rep.ServicesOn),
 		onOff(rep.ProcessesOn), onOff(rep.SmartAttrsOn))
+	if rep.Isolation != "" {
+		fmt.Fprintf(w, "plugin isolation: %s\n", rep.Isolation)
+		for _, n := range rep.IsolationNotes {
+			fmt.Fprintf(w, "  %s\n", n)
+		}
+	}
 	fmt.Fprintf(w, "time-series: %s\n", rep.StoreStats)
 	if rep.StoreWarning != "" {
 		fmt.Fprintf(w, "WARNING: %s\n", rep.StoreWarning)

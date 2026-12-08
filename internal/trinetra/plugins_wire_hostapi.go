@@ -6,6 +6,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
 
 // pluginAlertBook is the live plugin alert store consulted by the inproc core API.
@@ -73,7 +74,7 @@ func wireHost(d *pluginDeps) {
 		if d.hostDir == "" {
 			return
 		}
-		if pluginIsRoot() && !hasSystemd() {
+		if pluginIsRoot() && currentIsolation(d).Tier != pluginrt.TierSystemd {
 			if err := pluginEnsureUser(); err != nil {
 				logf("plugins: %v", err)
 			}

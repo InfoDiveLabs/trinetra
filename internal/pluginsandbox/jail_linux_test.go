@@ -402,6 +402,9 @@ func TestJailMigrationNeverFollowsSymlinks(t *testing.T) {
 	if owner(t, filepath.Join(s.DataDir, "dirlink")) != s.UID || owner(t, s.DataDir) != s.UID {
 		t.Fatal("links and top dir should be migrated")
 	}
+	if fi, err := os.Stat(s.DataDir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("top data dir mode = %v %v, want 0700", fi, err)
+	}
 }
 
 func TestJailMigrationSkipsHardlinksAndRunsOnce(t *testing.T) {
@@ -706,11 +709,37 @@ func TestKillCgroupFileAndPidFallback(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir2, "cgroup.procs"), []byte(fmt.Sprintln(child.Process.Pid)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	prev := killProcess
+	fake := t.TempDir()
+	prevProc := procMount
+	procMount = fake
+	t.Cleanup(func() { procMount = prevProc })
+	pd := filepath.Join(fake, fmt.Sprint(child.Process.Pid))
+	if err := os.MkdirAll(pd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cgFile := filepath.Join(pd, "cgroup")
+	if err := os.WriteFile(cgFile, []byte("0::/other/trinetra-plugins/"+filepath.Base(dir2)+"x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	killProcess = func(pid int, verify func() bool) error {
-		err := prev(pid, verify)
+		var err error
+		if verify() {
+			err = syscall.Kill(pid, syscall.SIGKILL)
+		}
 		_ = os.WriteFile(filepath.Join(dir2, "cgroup.procs"), nil, 0o644)
 		return err
+	}
+	if err := killCgroup(dir2); err != nil {
+		t.Fatal(err)
+	}
+	if child.Process.Signal(syscall.Signal(0)) != nil {
+		t.Fatal("a process outside the plugin cgroup was killed")
+	}
+	if err := os.WriteFile(filepath.Join(dir2, "cgroup.procs"), []byte(fmt.Sprintln(child.Process.Pid)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cgFile, []byte("0::/trinetra-plugins/"+filepath.Base(dir2)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	if err := killCgroup(dir2); err != nil {
 		t.Fatal(err)
@@ -750,11 +779,50 @@ func TestKillStalePidOnlyWhenExeMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Process.Kill()
-	writePidFile(s, other.Process.Pid)
+	st, ok := procStartTime(other.Process.Pid)
+	if !ok {
+		t.Fatal("no start time")
+	}
+	if err := os.WriteFile(pidFilePath(s), []byte(fmt.Sprintf("%d %s1\n", other.Process.Pid, st)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := killStalePid(s); err != nil {
 		t.Fatal(err)
 	}
 	if other.Process.Signal(syscall.Signal(0)) != nil {
-		t.Fatal("a process with a different exe was killed")
+		t.Fatal("a process with a different start time was killed")
+	}
+}
+
+func TestPidFileRecordsStartTime(t *testing.T) {
+	dir := t.TempDir()
+	s := Spec{ID: "pf2", RootDir: filepath.Join(dir, "root")}
+	writePidFile(s, os.Getpid())
+	b, err := os.ReadFile(pidFilePath(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := procStartTime(os.Getpid())
+	if got := strings.TrimSpace(string(b)); got != fmt.Sprintf("%d %s", os.Getpid(), st) {
+		t.Fatalf("pidfile = %q", got)
+	}
+}
+
+func TestDelegateCgroupEnablesControllers(t *testing.T) {
+	root := t.TempDir()
+	prev := cgroupRoot
+	cgroupRoot = root
+	t.Cleanup(func() { cgroupRoot = prev })
+	if err := DelegateCgroup(); err != nil {
+		t.Fatalf("no cgroup v2: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu memory pids\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := DelegateCgroup(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "trinetra-plugins", "cgroup.subtree_control")); string(b) != "+memory +cpu +pids" {
+		t.Fatalf("subtree_control = %q", b)
 	}
 }

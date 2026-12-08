@@ -21,6 +21,7 @@
   <div class="panel plugin-card">
     <div class="head"><b>{{.Plugin.Manifest.Name}}</b><span class="badge {{.Plugin.TrustClass}}">{{.Plugin.TrustLabel}}</span></div>
     <div class="note mono">{{.Plugin.ID}} {{.Plugin.Version}} &middot; {{.Plugin.Manifest.Publisher}}</div>
+    {{if .Plugin.Isolation}}<div class="note mono">Isolation: {{.Plugin.Isolation}}</div>{{end}}
     <p class="note">{{.Plugin.Manifest.Description}}</p>
     <div class="plugin-badges">
       <span class="badge">{{.Plugin.StateLabel}}</span>

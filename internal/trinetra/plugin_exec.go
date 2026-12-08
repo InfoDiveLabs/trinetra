@@ -11,7 +11,9 @@ func cmdPluginExec(args []string) int {
 		return runPluginExec(false)
 	case len(args) == 1 && args[0] == "--probe":
 		return runPluginExec(true)
+	case len(args) == 1 && args[0] == "--probe-noop":
+		return 0
 	}
-	fmt.Fprintln(stderr, "usage: trinetra plugin-exec [--probe]")
+	fmt.Fprintln(stderr, "usage: trinetra plugin-exec [--probe|--probe-noop]")
 	return 2
 }
