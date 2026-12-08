@@ -1,6 +1,8 @@
 package control
 
 import (
+	"time"
+
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
@@ -26,12 +28,19 @@ func (p pluginsClient) fresh() (*Client, error) {
 }
 
 func (p pluginsClient) callFresh(method string, params, result any) error {
+	return p.callFreshWithin(callTimeout, method, params, result)
+}
+
+// pluginDownloadTimeout bounds install and update, which download packages and can be slow on a poor link.
+var pluginDownloadTimeout = 16 * time.Minute
+
+func (p pluginsClient) callFreshWithin(timeout time.Duration, method string, params, result any) error {
 	nc, err := p.fresh()
 	if err != nil {
 		return err
 	}
 	defer nc.Close()
-	return nc.call(method, params, result)
+	return nc.callWithin(timeout, method, params, result)
 }
 
 func (p pluginsClient) List() ([]plugin.Status, error) {
@@ -48,7 +57,7 @@ func (p pluginsClient) Get(id string) (plugin.Status, error) {
 
 func (p pluginsClient) Install(r plugin.InstallRequest) (plugin.InstallResult, error) {
 	var out plugin.InstallResult
-	err := p.c.call("Plugins.Install", pluginsParams{Install: r}, &out)
+	err := p.callFreshWithin(pluginDownloadTimeout, "Plugins.Install", pluginsParams{Install: r}, &out)
 	return out, err
 }
 
@@ -66,7 +75,7 @@ func (p pluginsClient) Remove(id, actor, via string) error {
 
 func (p pluginsClient) Update(r plugin.UpdateRequest) ([]plugin.UpdateResult, error) {
 	var out []plugin.UpdateResult
-	err := p.c.call("Plugins.Update", pluginsParams{Update: r}, &out)
+	err := p.callFreshWithin(pluginDownloadTimeout, "Plugins.Update", pluginsParams{Update: r}, &out)
 	return out, err
 }
 
