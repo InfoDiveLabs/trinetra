@@ -116,13 +116,7 @@ Only plugins installed from the registry are updated this way, and only to a ver
 
 ## First-party plugins
 
-Some plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
-
 These plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
-
-These plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
-
-Three plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
 
 **uptime** adds HTTP(S), TCP, TLS-certificate-expiry, DNS, domain-expiry (RDAP), SMTP and IMAP checks, each with a graph, and alerts when a check fails several runs in a row, or a certificate or domain registration is about to expire. Domain checks send the domain name to rdap.org and run at most every 12 hours. Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. Checks are one per line in the `checks` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/uptime) for the syntax and series.
 
