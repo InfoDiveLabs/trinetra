@@ -71,7 +71,7 @@ func buildCapsView(m plugin.Manager, st plugin.Status) capsView {
 			log.Printf("web: plugin list: %v", err)
 		}
 		for _, o := range list {
-			if o.ID != st.ID && o.State != plugin.StateRevoked && o.State != plugin.StateIncompatible {
+			if o.ID != st.ID && o.State == plugin.StateEnabled {
 				others = append(others, o)
 			}
 		}
@@ -249,12 +249,17 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 			}
 		}
 		for _, s := range plan.Steps[:last] {
-			if s.Installed {
-				continue
-			}
-			if err := installAndEnableStep(m, d, r, s); err != nil {
+			redirect, err := installAndEnableStep(m, d, r, s)
+			switch {
+			case errors.Is(err, errPlanChanged):
+				http.Error(w, s.ID+" "+err.Error(), http.StatusConflict)
+				return
+			case err != nil:
 				log.Printf("web: plugin plan step %q: %v", s.ID, err)
 				redirectIntegrations(w, r, "/integrations", "install-error")
+				return
+			case redirect != "":
+				http.Redirect(w, r, redirect, http.StatusSeeOther)
 				return
 			}
 		}
@@ -270,10 +275,16 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 		switch {
 		case isUnverifiedTrust(res.Trust):
 			http.Redirect(w, r, target+"/enable", http.StatusSeeOther)
-		case res.Pending || res.Updated || root.Installed:
+		case res.Pending:
+			http.Redirect(w, r, target+"/enable?pending=1", http.StatusSeeOther)
+		case res.Updated || root.Installed:
 			http.Redirect(w, r, target, http.StatusSeeOther)
 		default:
-			if err := enableAccepted(m, d, r, res.ID); err != nil {
+			if err := enableAccepted(m, d, r, res.ID, root.SHA256); err != nil {
+				if errors.Is(err, errPlanChanged) {
+					http.Error(w, res.ID+" "+err.Error(), http.StatusConflict)
+					return
+				}
 				log.Printf("web: plugin enable %q: %v", res.ID, err)
 				redirectIntegrations(w, r, target, "enable-error")
 				return
@@ -283,23 +294,35 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 	}
 }
 
-func installAndEnableStep(m plugin.Manager, d Deps, r *http.Request, s plugin.PlanStep) error {
+var errPlanChanged = errors.New("changed since you reviewed it; review again")
+
+// installAndEnableStep installs a provider step pinned to its reviewed sha and enables it; a non-empty redirect means an update awaits consent.
+func installAndEnableStep(m plugin.Manager, d Deps, r *http.Request, s plugin.PlanStep) (redirect string, err error) {
 	res, err := m.Install(plugin.InstallRequest{Ref: s.ID + "@" + s.Version, Actor: auditUser(r), Via: "web", RequireVerified: true, ExpectSHA256: s.SHA256})
 	if err != nil {
-		return err
+		return "", err
 	}
 	logAudit(d, r, "plugin.install", res.ID, "", res.Version)
-	if res.Pending || res.Updated {
-		return nil
+	switch {
+	case res.Pending:
+		return "/integrations/" + url.PathEscape(res.ID) + "/enable?pending=1", nil
+	case res.Updated:
+		return "", nil
 	}
-	return enableAccepted(m, d, r, res.ID)
+	return "", enableAccepted(m, d, r, res.ID, s.SHA256)
 }
 
-// enableAccepted enables id with the permissions its installed manifest declares, which the plan page showed and the user confirmed.
-func enableAccepted(m plugin.Manager, d Deps, r *http.Request, id string) error {
+// enableAccepted enables id with the permissions its installed manifest declares, once the installed package is the one the plan showed.
+func enableAccepted(m plugin.Manager, d Deps, r *http.Request, id, sha string) error {
 	st, err := m.Get(id)
 	if err != nil {
 		return err
+	}
+	if !strings.EqualFold(st.PackageSHA256, sha) {
+		return errPlanChanged
+	}
+	if st.State == plugin.StateEnabled {
+		return nil
 	}
 	perms := st.Manifest.Permissions
 	if err := m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: perms, ConsentDigest: plugin.ConsentDigest(st.Manifest, perms)}); err != nil {

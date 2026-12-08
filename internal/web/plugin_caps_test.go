@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -204,9 +205,10 @@ func TestCapsInstallPlanInstallsInOrderAndEnables(t *testing.T) {
 	m := newFakeManager()
 	m.plan = demoPlan()
 	up := demoStatus()
-	up.ID, up.Manifest.ID = "uptime", "uptime"
+	up.ID, up.Manifest.ID, up.PackageSHA256 = "uptime", "uptime", "aa11"
 	dg := demoStatus()
-	dg.ID, dg.Manifest.ID = "digest", "digest"
+	dg.ID, dg.Manifest.ID, dg.PackageSHA256 = "digest", "digest", "bb22"
+	up.State, dg.State = plugin.StateInstalled, plugin.StateInstalled
 	m.statuses["uptime"], m.statuses["digest"] = up, dg
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/install-plan", planForm(m))
@@ -269,7 +271,7 @@ func TestCapsInstallPlanUnverifiedRootGoesToConsent(t *testing.T) {
 	m.plan = demoPlan()
 	m.plan.Steps[1].Trust = plugin.TrustUnverified
 	up := demoStatus()
-	up.ID, up.Manifest.ID = "uptime", "uptime"
+	up.ID, up.Manifest.ID, up.PackageSHA256 = "uptime", "uptime", "aa11"
 	m.statuses["uptime"] = up
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/install-plan", planForm(m))
@@ -318,31 +320,96 @@ func TestCapsDisableListsConsumers(t *testing.T) {
 	mustContain(t, body, "Disabling Uptime affects", "digest", "report")
 }
 
-func TestCapsRemoveGuardAndForce(t *testing.T) {
+func TestCapsRemoveGuardComesFromManager(t *testing.T) {
 	m := newFakeManager(capProvider("uptime", "Uptime", plugin.TrustVerified, "digest"))
+	m.removeErr = fmt.Errorf("%w: uptime provides checks@1 to: digest; uninstall them first or use --force", plugin.ErrRemoveGuard)
 	m.forceResult = []string{"digest"}
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/uptime/remove", nil)
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("guard code %d", rr.Code)
 	}
-	body := rr.Body.String()
-	mustContain(t, body, "uptime provides", "digest", `name="force" value="1"`)
-	if len(m.removed) != 0 || len(m.forced) != 0 {
-		t.Fatalf("removed early: %v %v", m.removed, m.forced)
+	mustContain(t, rr.Body.String(), "uptime provides checks@1 to: digest", `name="force" value="1"`)
+	if len(m.forced) != 0 {
+		t.Fatal("forced early")
 	}
 	rr = e.post(RoleAdmin, "/integrations/uptime/remove", map[string][]string{"force": {"1"}})
-	if rr.Code != http.StatusSeeOther || len(m.forced) != 1 || len(m.removed) != 0 {
-		t.Fatalf("force: %d %v %v", rr.Code, m.forced, m.removed)
+	if rr.Code != http.StatusSeeOther || len(m.forced) != 1 {
+		t.Fatalf("force: %d %v", rr.Code, m.forced)
 	}
 	mustContain(t, readAuditActions(t, e.d.StateDir), "plugin.remove")
 }
 
-func TestCapsRemoveWithoutConsumersIsPlain(t *testing.T) {
-	m := newFakeManager(capProvider("uptime", "Uptime", plugin.TrustVerified))
+func TestCapsRemoveUnguardedEvenWithListedConsumers(t *testing.T) {
+	m := newFakeManager(capProvider("uptime", "Uptime", plugin.TrustVerified, "digest"))
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/uptime/remove", nil)
 	if rr.Code != http.StatusSeeOther || len(m.removed) != 1 || len(m.forced) != 0 {
 		t.Fatalf("%d %v %v", rr.Code, m.removed, m.forced)
 	}
+}
+
+func TestCapsRemoveOtherErrorIsNotAGuard(t *testing.T) {
+	m := newFakeManager(capProvider("uptime", "Uptime", plugin.TrustVerified))
+	m.removeErr = errString("disk on fire")
+	e := newPluginEnv(t, m)
+	if rr := e.post(RoleAdmin, "/integrations/uptime/remove", nil); rr.Code != http.StatusInternalServerError {
+		t.Fatalf("%d", rr.Code)
+	}
+}
+
+func TestCapsInstallRendersPlanForNotesAlone(t *testing.T) {
+	m := newFakeManager()
+	m.plan = plugin.InstallPlan{Steps: []plugin.PlanStep{{ID: "digest", Name: "Digest", Version: "2.0.0", Trust: plugin.TrustVerified, SHA256: "bb22"}},
+		Notes: []string{"choose a provider: trinetra plugin bind digest checks@1 pingy"}}
+	e := newPluginEnv(t, m)
+	rr := e.post(RoleAdmin, "/integrations/install", map[string][]string{"ref": {"digest@2.0.0"}})
+	if rr.Code != http.StatusOK || len(m.installed) != 0 {
+		t.Fatalf("%d %+v", rr.Code, m.installed)
+	}
+	mustContain(t, rr.Body.String(), "choose a provider", "/integrations/install-plan")
+}
+
+func TestCapsInstallPlanUpdatesInstalledProviderAndHandsOffPending(t *testing.T) {
+	m := newFakeManager()
+	m.plan = demoPlan()
+	m.plan.Steps[0].Installed = true
+	m.pending = map[string]bool{"uptime": true}
+	e := newPluginEnv(t, m)
+	rr := e.post(RoleAdmin, "/integrations/install-plan", planForm(m))
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/integrations/uptime/enable?pending=1" {
+		t.Fatalf("%d %s", rr.Code, rr.Header().Get("Location"))
+	}
+	if len(m.installed) != 1 || m.installed[0].Ref != "uptime@1.0.0" || m.installed[0].ExpectSHA256 != "aa11" || !m.installed[0].RequireVerified {
+		t.Fatalf("installs: %+v", m.installed)
+	}
+	if len(m.enabled) != 0 {
+		t.Fatal("enabled before consent")
+	}
+}
+
+func TestCapsInstallPlanRefusesChangedPackage(t *testing.T) {
+	m := newFakeManager()
+	m.plan = demoPlan()
+	up := demoStatus()
+	up.ID, up.Manifest.ID, up.PackageSHA256 = "uptime", "uptime", "other"
+	m.statuses["uptime"] = up
+	e := newPluginEnv(t, m)
+	rr := e.post(RoleAdmin, "/integrations/install-plan", planForm(m))
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "changed since you reviewed it; review again") {
+		t.Fatalf("%d %s", rr.Code, rr.Body.String())
+	}
+	if len(m.enabled) != 0 {
+		t.Fatal("enabled a changed package")
+	}
+}
+
+func TestCapsBindOptionsOnlyEnabledProviders(t *testing.T) {
+	c := capConsumer(plugin.RequirementStatus{Capability: "checks@1", Title: "Service checks", State: plugin.ReqChoose})
+	off := capProvider("sleepy", "Sleepy", plugin.TrustVerified)
+	off.State = plugin.StateInstalled
+	e := newPluginEnv(t, newFakeManager(c, capProvider("uptime", "Uptime", plugin.TrustVerified), off))
+	body := e.get(RoleAdmin, "/integrations/digest").Body.String()
+	mustContain(t, body, `<option value="uptime"`)
+	mustNotContain(t, body, `<option value="sleepy"`)
 }

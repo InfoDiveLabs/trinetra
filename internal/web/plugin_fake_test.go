@@ -46,6 +46,8 @@ type fakeManager struct {
 	plan        plugin.InstallPlan
 	planErr     error
 	forced      []string
+	removeErr   error
+	pending     map[string]bool
 	forceResult []string
 	calls       []string
 
@@ -104,7 +106,7 @@ func (f *fakeManager) Install(r plugin.InstallRequest) (plugin.InstallResult, er
 			trust = st.Trust
 		}
 	}
-	return plugin.InstallResult{ID: id, Version: "1.0.0", Trust: trust}, nil
+	return plugin.InstallResult{ID: id, Version: "1.0.0", Trust: trust, Pending: f.pending[id]}, nil
 }
 
 func (f *fakeManager) Enable(r plugin.EnableRequest) error {
@@ -145,6 +147,9 @@ func (f *fakeManager) Disable(id, actor, via string) error {
 func (f *fakeManager) Remove(id, actor, via string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeErr != nil {
+		return f.removeErr
+	}
 	f.removed = append(f.removed, id)
 	return nil
 }

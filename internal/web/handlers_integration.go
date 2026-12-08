@@ -2,7 +2,6 @@ package web
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -336,21 +335,7 @@ func integrationRemoveHandler(d Deps) http.HandlerFunc {
 			renderNotFound(w, r, d, "plugins are unavailable")
 			return
 		}
-		st, err := m.Get(id)
-		if err != nil {
-			renderPluginErr(w, r, d, err)
-			return
-		}
-		consumers := buildCapsView(m, st).Affected
-		if len(consumers) > 0 {
-			if r.FormValue("force") != "1" {
-				renderIntegrationDetail(w, r, d, id, integrationPageOpts{
-					Flash:    fmt.Sprintf("%s provides capabilities that %s use. Remove it and disable them, or keep it.", id, strings.Join(consumers, ", ")),
-					FlashErr: true,
-					Force:    true,
-				}, http.StatusConflict)
-				return
-			}
+		if r.PostFormValue("force") == "1" {
 			disabled, err := m.RemoveForce(id, auditUser(r), "web")
 			if err != nil {
 				renderPluginErr(w, r, d, err)
@@ -361,6 +346,14 @@ func integrationRemoveHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		if err := m.Remove(id, auditUser(r), "web"); err != nil {
+			if errors.Is(err, plugin.ErrRemoveGuard) {
+				renderIntegrationDetail(w, r, d, id, integrationPageOpts{
+					Flash:    strings.TrimPrefix(err.Error(), plugin.ErrRemoveGuard.Error()+": "),
+					FlashErr: true,
+					Force:    true,
+				}, http.StatusConflict)
+				return
+			}
 			renderPluginErr(w, r, d, err)
 			return
 		}
