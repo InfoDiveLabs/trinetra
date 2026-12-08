@@ -141,6 +141,8 @@ type SeriesRequest struct {
 	From   int64  `json:"from"`
 	To     int64  `json:"to"`
 	Res    int    `json:"res"`
+	// Node reads another fleet node's replica; empty or core.SelfNodeID is this node.
+	Node string `json:"node,omitempty"`
 }
 
 type ContainerLogsRequest struct {

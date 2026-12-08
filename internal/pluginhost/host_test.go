@@ -21,6 +21,9 @@ type hostRig struct {
 	tk   *control.Tokens
 	inv  *fakeInv
 	core *fakeCore
+
+	fleet core.FleetAPI
+	nodes map[string]core.API
 }
 
 func newHostRig(t *testing.T) *hostRig {
@@ -30,6 +33,7 @@ func newHostRig(t *testing.T) *hostRig {
 	inv := newFakeInv()
 	dir := t.TempDir()
 	fc := &fakeCore{}
+	rig := &hostRig{reg: reg, tk: tk, inv: inv, core: fc, nodes: map[string]core.API{}}
 	var out []AlertOut
 	book, err := OpenAlertBook(filepath.Join(dir, "alerts.json"), func(a AlertOut) { out = append(out, a) }, nil)
 	if err != nil {
@@ -39,8 +43,16 @@ func newHostRig(t *testing.T) *hostRig {
 		Inventory: func() plugin.Inventory { return inv }, Registrar: reg,
 		Series: NewSeriesGate(dir, func(int64, map[string]float64) bool { return true }, nil),
 		Alerts: book, Logs: NewLogSink(nil, nil), Core: fc, NodeID: "node-1", CoreVersion: "v9",
+		Fleet: func() core.FleetAPI { return rig.fleet },
+		NodeAPI: func(id string) (core.API, error) {
+			if n, ok := rig.nodes[id]; ok {
+				return n, nil
+			}
+			return nil, core.ErrNoSuchNode
+		},
 	})
-	return &hostRig{h: h, reg: reg, tk: tk, inv: inv, core: fc}
+	rig.h = h
+	return rig
 }
 
 func (r *hostRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
@@ -58,7 +70,7 @@ func TestHelloReturnsGrantAndRejectsIncompatible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.PluginID != "probe" || resp.NodeID != "node-1" || resp.TrinetraVersion != "v9" || resp.HostAPI != "1.0" ||
+	if resp.PluginID != "probe" || resp.NodeID != "node-1" || resp.TrinetraVersion != "v9" || resp.HostAPI != "1.1" ||
 		len(resp.Granted) != 1 || resp.Granted[0] != plugin.PermMetricsRead {
 		t.Fatalf("%+v", resp)
 	}
@@ -245,5 +257,58 @@ func TestSilentConnectionClosedAfterHelloTimeout(t *testing.T) {
 	}
 	if r.h.Connected("probe") {
 		t.Fatal("silent peer marked connected")
+	}
+}
+
+func TestNodeSeriesNeedsFleetRead(t *testing.T) {
+	r := newHostRig(t)
+	r.fleet = &fakeFleet{}
+	r.nodes["n2"] = &fakeCore{}
+	r.enable(t, "probe", plugin.PermMetricsRead)
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "cpu", Node: "n2"}); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("%v", err)
+	}
+	r.enable(t, "fleety", plugin.PermFleetRead)
+	if _, err := r.h.Series("fleety", plugin.SeriesRequest{Metric: "cpu", Node: "n2"}); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("needs metrics.read too: %v", err)
+	}
+}
+
+func TestNodeSeriesReadsReplica(t *testing.T) {
+	r := newHostRig(t)
+	r.fleet = &fakeFleet{}
+	n2 := &fakeCore{}
+	r.nodes["n2"] = n2
+	r.enable(t, "probe", plugin.PermMetricsRead, plugin.PermFleetRead)
+	pts, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "cpu", From: 5, Node: "n2"})
+	if err != nil || len(pts) != 1 || pts[0].TS != 5 || n2.lastMetric != "cpu" || r.core.lastMetric != "" {
+		t.Fatalf("%v %v remote=%q local=%q", pts, err, n2.lastMetric, r.core.lastMetric)
+	}
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "cpu", Node: core.SelfNodeID}); err != nil || r.core.lastMetric != "cpu" {
+		t.Fatalf("self node reads locally: %v", err)
+	}
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "cpu", Node: "gone"}); !errors.Is(err, core.ErrNoSuchNode) {
+		t.Fatalf("%v", err)
+	}
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "plugin.probe.x", Node: "n2"}); err != nil || n2.lastMetric != "plugin.probe.x" {
+		t.Fatalf("own namespace on a node: %v", err)
+	}
+}
+
+func TestNodeSeriesNotMaster(t *testing.T) {
+	r := newHostRig(t)
+	r.enable(t, "probe", plugin.PermMetricsRead, plugin.PermFleetRead)
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "cpu", Node: "n2"}); !errors.Is(err, core.ErrNotMaster) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestNodeSeriesRefusesOtherPluginNamespace(t *testing.T) {
+	r := newHostRig(t)
+	r.fleet = &fakeFleet{}
+	r.nodes["n2"] = &fakeCore{}
+	r.enable(t, "probe", plugin.PermMetricsRead, plugin.PermFleetRead)
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "plugin.other.x", Node: "n2"}); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("%v", err)
 	}
 }

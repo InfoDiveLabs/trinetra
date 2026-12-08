@@ -68,6 +68,7 @@ Returning the plugin from a constructor instead of building it inside `main` is 
 | `HandleSlot`, `HandleAction`, `HandleEvent` | Answer UI, action and event calls. | none |
 | `Snapshot()` | Live host metrics. | `metrics.read` |
 | `Series(metric, from, to, res)` | Stored history for a metric. | `metrics.read` |
+| `NodeSeries(node, metric, from, to, res)` | Stored history of a metric on another fleet node, from the master's replica. Fails on a non-master or an unknown node. | `metrics.read`, `fleet.read` |
 | `ActiveAlerts()` | Alerts active on this node. | `alerts.read` |
 | `Containers()` | Docker containers with CPU and memory use. | `docker.read` |
 | `ContainerLogs(name, lines)` | The last lines of a container's log. | `docker.read`, `logs.read` |

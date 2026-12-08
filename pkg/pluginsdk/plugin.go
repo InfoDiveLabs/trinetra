@@ -252,6 +252,13 @@ func (p *Plugin) Series(metric string, from, to int64, res int) ([]core.SeriesPo
 	return out, err
 }
 
+// NodeSeries is Series for another fleet node's replicated history; it needs metrics.read and fleet.read and works on a master.
+func (p *Plugin) NodeSeries(node, metric string, from, to int64, res int) ([]core.SeriesPoint, error) {
+	var out []core.SeriesPoint
+	err := p.hostCall(plugin.MethodSeries, plugin.SeriesRequest{Metric: metric, From: from, To: to, Res: res, Node: node}, &out)
+	return out, err
+}
+
 // ActiveAlerts returns the alerts currently active on this node; it needs alerts.read.
 func (p *Plugin) ActiveAlerts() ([]core.AlertRecord, error) {
 	var out []core.AlertRecord

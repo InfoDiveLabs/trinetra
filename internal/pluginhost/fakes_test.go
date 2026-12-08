@@ -103,3 +103,5 @@ func (c *fakeCore) Series(m string, from, to int64, res core.Resolution) ([]core
 func (c *fakeCore) Monitoring() (core.MonitoringView, error)      { return c.mon, nil }
 func (c *fakeCore) ActiveAlerts() ([]core.AlertRecord, error)     { return c.alerts, nil }
 func (c *fakeCore) ContainerLogs(n string, l int) (string, error) { c.lastLines = l; return "log", nil }
+
+type fakeFleet struct{ core.FleetAPI }

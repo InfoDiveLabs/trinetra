@@ -35,7 +35,7 @@ func TestSDKHelloAndConfigAgainstFakeHost(t *testing.T) {
 	p := pluginsdk.New(pluginsdk.Options{Version: "1.2.3"})
 	h.Start(p)
 	hello := p.Hello()
-	if hello.PluginID != "probe" || hello.NodeID != "fake-node" || hello.HostAPI != "1.0" || len(hello.Granted) != 1 {
+	if hello.PluginID != "probe" || hello.NodeID != "fake-node" || hello.HostAPI != "1.1" || len(hello.Granted) != 1 {
 		t.Fatalf("%+v", hello)
 	}
 	cfg := p.Config()
@@ -331,5 +331,30 @@ func TestSDKReadCallsDeniedWithoutGrant(t *testing.T) {
 	}
 	if _, err := p.ActiveAlerts(); err == nil {
 		t.Fatal("alerts without alerts.read")
+	}
+}
+
+func TestSDKNodeSeries(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsRead, plugin.PermFleetRead}, nil)
+	h.SetSeries("cpu", []core.SeriesPoint{{TS: 1, Avg: 1}})
+	h.SetNodeSeries("n2", "cpu", []core.SeriesPoint{{TS: 2, Avg: 7}})
+	p := pluginsdk.New(pluginsdk.Options{})
+	h.Start(p)
+	pts, err := p.NodeSeries("n2", "cpu", 0, 100, 0)
+	if err != nil || len(pts) != 1 || pts[0].Avg != 7 {
+		t.Fatalf("%+v %v", pts, err)
+	}
+	if pts, err := p.NodeSeries("", "cpu", 0, 100, 0); err != nil || len(pts) != 1 || pts[0].Avg != 1 {
+		t.Fatalf("local %+v %v", pts, err)
+	}
+}
+
+func TestSDKNodeSeriesNeedsFleetRead(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsRead}, nil)
+	h.SetNodeSeries("n2", "cpu", []core.SeriesPoint{{TS: 2}})
+	p := pluginsdk.New(pluginsdk.Options{})
+	h.Start(p)
+	if _, err := p.NodeSeries("n2", "cpu", 0, 100, 0); err == nil || !strings.Contains(err.Error(), "fleet.read") {
+		t.Fatalf("%v", err)
 	}
 }

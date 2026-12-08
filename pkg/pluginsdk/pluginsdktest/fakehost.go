@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -49,6 +50,7 @@ type FakeHost struct {
 	contLogs  map[string]string
 	series    map[string][]core.SeriesPoint
 	active    []core.AlertRecord
+	nodeSer   map[string][]core.SeriesPoint
 	watchers  map[chan plugin.ConfigResponse]struct{}
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -226,6 +228,16 @@ func (h *FakeHost) SetSeries(metric string, pts []core.SeriesPoint) {
 		h.series = map[string][]core.SeriesPoint{}
 	}
 	h.series[metric] = pts
+	h.mu.Unlock()
+}
+
+// SetNodeSeries sets the points Plugin.Series returns for metric on fleet node.
+func (h *FakeHost) SetNodeSeries(node, metric string, pts []core.SeriesPoint) {
+	h.mu.Lock()
+	if h.nodeSer == nil {
+		h.nodeSer = map[string][]core.SeriesPoint{}
+	}
+	h.nodeSer[node+"\x00"+metric] = pts
 	h.mu.Unlock()
 }
 
@@ -456,6 +468,12 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		var r plugin.SeriesRequest
 		if err := decode(req, &r); err != nil {
 			return nil, err
+		}
+		if r.Node != "" && r.Node != core.SelfNodeID {
+			if len(plugin.Missing(h.granted, []plugin.Permission{plugin.PermFleetRead})) > 0 {
+				return nil, fmt.Errorf("%w: series of node %s needs fleet.read", plugin.ErrPermissionDenied, r.Node)
+			}
+			return h.nodeSer[r.Node+"\x00"+r.Metric], nil
 		}
 		return h.series[r.Metric], nil
 	case plugin.MethodActiveAlerts:

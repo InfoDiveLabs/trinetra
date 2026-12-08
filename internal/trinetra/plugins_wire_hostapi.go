@@ -26,11 +26,13 @@ func wireHost(d *pluginDeps) {
 	}
 	nodeID := core.SelfNodeID
 	var fleetFn func() core.FleetAPI
+	var nodeAPI func(string) (core.API, error)
 	if d.fleet != nil {
 		if d.fleet.nodeID != "" {
 			nodeID = d.fleet.nodeID
 		}
 		fleetFn = d.fleet.Fleet
+		nodeAPI = d.fleet.Node
 	}
 	var submit func(int64, map[string]float64) bool
 	if d.submitSeries != nil {
@@ -41,6 +43,7 @@ func wireHost(d *pluginDeps) {
 		Inventory:   func() plugin.Inventory { return d.inventory },
 		Core:        d.self,
 		Fleet:       fleetFn,
+		NodeAPI:     nodeAPI,
 		NodeID:      nodeID,
 		CoreVersion: d.coreVersion,
 		Submit:      submit,

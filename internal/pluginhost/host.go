@@ -22,6 +22,7 @@ type HostDeps struct {
 	Logs        *LogSink
 	Core        core.API
 	Fleet       func() core.FleetAPI
+	NodeAPI     func(id string) (core.API, error)
 	NodeID      string
 	CoreVersion string
 	Now         func() time.Time
@@ -243,7 +244,7 @@ func (h *Host) Snapshot(id string) (core.DashboardView, error) {
 	return v, nil
 }
 
-// Series reads a metric history; other plugins' namespaces are refused.
+// Series reads a metric history, of this node or (with fleet.read) a fleet node; other plugins' namespaces are refused.
 func (h *Host) Series(id string, r plugin.SeriesRequest) ([]core.SeriesPoint, error) {
 	if err := h.need(id, plugin.PermMetricsRead); err != nil {
 		return nil, err
@@ -255,7 +256,21 @@ func (h *Host) Series(id string, r plugin.SeriesRequest) ([]core.SeriesPoint, er
 	if res < core.ResRaw || res > core.ResAuto {
 		res = core.ResAuto
 	}
-	return h.d.Core.Series(r.Metric, r.From, r.To, res)
+	api := h.d.Core
+	if r.Node != "" && r.Node != core.SelfNodeID {
+		if err := h.need(id, plugin.PermFleetRead); err != nil {
+			return nil, err
+		}
+		if h.d.Fleet == nil || h.d.NodeAPI == nil || h.d.Fleet() == nil {
+			return nil, core.ErrNotMaster
+		}
+		n, err := h.d.NodeAPI(r.Node)
+		if err != nil {
+			return nil, err
+		}
+		api = n
+	}
+	return api.Series(r.Metric, r.From, r.To, res)
 }
 
 // ActiveAlerts lists the active alerts.
