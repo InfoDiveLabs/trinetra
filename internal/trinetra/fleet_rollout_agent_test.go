@@ -222,6 +222,35 @@ func TestRolloutAgentDuplicateOfferAppliesOnce(t *testing.T) {
 	}
 }
 
+func (f *agentFixture) rolledBack(rolloutID string, at time.Time) {
+	f.t.Helper()
+	st, _ := update.LoadState(f.paths.dir())
+	st.Last = &update.Result{Version: "0.5.1", From: "0.5.0", Outcome: "rolled_back", Origin: "fleet:" + rolloutID, At: at.Unix()}
+	if err := update.SaveState(f.paths.dir(), st); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestRolloutAgentReofferAfterRollbackAppliesAgain(t *testing.T) {
+	f := newAgentFixture(t)
+	f.offer("r1", "0.5.1", f.future())
+	f.waitState("done")
+	f.now = f.now.Add(10 * time.Second)
+	f.rolledBack("r1", f.now)
+	f.now = f.now.Add(10 * time.Second)
+	f.offer("r1", "0.5.1", f.future())
+	f.waitState("done")
+	if f.applyCount() != 2 {
+		t.Fatalf("a retried node must apply again: applies = %d", f.applyCount())
+	}
+	f.now = f.now.Add(10 * time.Second)
+	f.offer("r1", "0.5.1", f.future())
+	time.Sleep(50 * time.Millisecond)
+	if f.applyCount() != 2 {
+		t.Fatalf("an old rollback must not re-trigger the apply: applies = %d", f.applyCount())
+	}
+}
+
 func TestRolloutAgentBusySlot(t *testing.T) {
 	f := newAgentFixture(t)
 	if _, err := f.slot.begin(); err != nil {
