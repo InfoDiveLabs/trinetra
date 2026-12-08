@@ -59,20 +59,23 @@ func RoleRank(r Role) int {
 
 // Manifest is plugin.json.
 type Manifest struct {
-	Schema       int           `json:"schema"`
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Version      string        `json:"version"`
-	Publisher    string        `json:"publisher"`
-	Description  string        `json:"description"`
-	Homepage     string        `json:"homepage,omitempty"`
-	HostAPI      string        `json:"host_api"`
-	MinTrinetra  string        `json:"min_trinetra,omitempty"`
-	Permissions  []Permission  `json:"permissions"`
-	Binaries     []Binary      `json:"binaries"`
-	ConfigSchema *ConfigSchema `json:"config_schema,omitempty"`
-	Contributes  Contributes   `json:"contributes"`
-	Activation   Activation    `json:"activation,omitempty"`
+	Schema      int          `json:"schema"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Version     string       `json:"version"`
+	Publisher   string       `json:"publisher"`
+	Description string       `json:"description"`
+	License     string       `json:"license,omitempty"`
+	Homepage    string       `json:"homepage,omitempty"`
+	HostAPI     string       `json:"host_api"`
+	MinTrinetra string       `json:"min_trinetra,omitempty"`
+	Permissions []Permission `json:"permissions"`
+	// PermissionReasons is consent text shown per permission and rendered into the README.
+	PermissionReasons map[Permission]string `json:"permission_reasons,omitempty"`
+	Binaries          []Binary              `json:"binaries"`
+	ConfigSchema      *ConfigSchema         `json:"config_schema,omitempty"`
+	Contributes       Contributes           `json:"contributes"`
+	Activation        Activation            `json:"activation,omitempty"`
 }
 
 // Binary is one per-platform executable in the package.

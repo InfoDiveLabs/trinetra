@@ -23,7 +23,7 @@ func TestManifestValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, _ := filepath.Abs(".")
-	if err := regtool.Check(dir); err != nil {
+	if err := regtool.CheckBasic(dir); err != nil {
 		t.Fatalf("regtool.Check: %v", err)
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,

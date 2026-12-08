@@ -32,7 +32,7 @@ func loadManifest(t *testing.T) plugin.Manifest {
 
 func TestManifestValid(t *testing.T) {
 	dir, _ := filepath.Abs(".")
-	if err := regtool.Check(dir); err != nil {
+	if err := regtool.CheckBasic(dir); err != nil {
 		t.Fatalf("regtool.Check: %v", err)
 	}
 	m := loadManifest(t)

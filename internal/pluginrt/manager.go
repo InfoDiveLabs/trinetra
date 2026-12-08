@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -405,6 +406,9 @@ func (m *Manager) fetchAndVerify(req plugin.InstallRequest) (v *verified, err er
 		if want != "" && !strings.EqualFold(want, pkg.SHA256) {
 			return nil, fmt.Errorf("plugin install: package sha256 %s does not match the expected %s", pkg.SHA256, want)
 		}
+	}
+	if errs := lint.Errors(lint.Manifest(pkg.Manifest, lint.ModeHost), lint.ModeHost); len(errs) > 0 {
+		return nil, fmt.Errorf("plugin install: %s", errs[0])
 	}
 	if fromReg {
 		if id, _ := parseRef(req.Ref); pkg.Manifest.ID != id {
