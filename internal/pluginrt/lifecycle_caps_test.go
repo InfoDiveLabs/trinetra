@@ -180,3 +180,43 @@ func TestStatusCarriesConsentNotes(t *testing.T) {
 		t.Fatalf("%q %v", st.ConsentNotes, err)
 	}
 }
+
+func TestRemoveForceDisablesOnlyDirectConsumers(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("up", verifiedProvider("up"))
+	e.mustEnable("up")
+	e.installCap("mid", capSpec{provides: "other-cap@1", src: namedContract("other-cap@1"), requires: reqChecks(""), signed: true})
+	e.mustEnable("mid")
+	e.installCap("top", namedCap("", "other-cap@1"))
+	e.mustEnable("top")
+	got, err := e.m.RemoveForce("up", "root", "cli")
+	if err != nil || !slices.Equal(got, []string{"mid"}) {
+		t.Fatalf("%v %v", got, err)
+	}
+	if rec, _ := e.store.Load("top"); rec.State != plugin.StateEnabled {
+		t.Fatalf("top = %s", rec.State)
+	}
+}
+
+func TestRemoveForceRestoresConsumersWhenRemovalFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("directory permissions do not bind root")
+	}
+	e := newEnv(t)
+	e.consumersOn("up")
+	root := filepath.Join(e.store.root(), "up")
+	if err := os.Chmod(root, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	if _, err := e.m.RemoveForce("up", "root", "cli"); err == nil {
+		t.Fatal("removal succeeded")
+	}
+	_ = os.Chmod(root, 0o700)
+	if rec, _ := e.store.Load("slo"); rec.State != plugin.StateEnabled {
+		t.Fatalf("slo = %s", rec.State)
+	}
+	if !slices.Contains(e.auditDetails("plugin.enable"), "restored after failed removal of up") {
+		t.Fatal(e.auditDetails("plugin.enable"))
+	}
+}

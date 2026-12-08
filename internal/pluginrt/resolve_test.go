@@ -87,8 +87,6 @@ func TestPlanOptionalNotInstalled(t *testing.T) {
 
 func TestPlanRefusesCommunityOnlyProvider(t *testing.T) {
 	e := newEnv(t)
-	e.installCap("comm", capSpec{provides: "checks@1"})
-	e.mustEnable("comm")
 	e.addCap("slo", capSpec{requires: reqChecks(""), signed: true})
 	e.useCatalog(planCatalog{def: map[string]string{"checks@1": "comm"}, unverif: map[string]bool{"checks@1": true},
 		providers: map[string][]string{"checks@1": {"comm", "other"}}})
@@ -140,5 +138,41 @@ func TestPlanDefaultProviderTooOldIsRefused(t *testing.T) {
 	e.useCatalog(planCatalog{def: map[string]string{"checks@1": "up"}})
 	if _, err := e.m.Plan("slo"); err == nil || !strings.HasPrefix(err.Error(), "checks@1 has no verified provider") {
 		t.Fatal(err)
+	}
+}
+
+func TestPlanProceedsWithInstalledCommunityProvider(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("comm", capSpec{provides: "checks@1"})
+	e.mustEnable("comm")
+	e.addCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	p, err := e.m.Plan("slo")
+	if err != nil || !slices.Equal(stepIDs(p), []string{"slo"}) {
+		t.Fatalf("%+v %v", p, err)
+	}
+	want := "choose a provider: trinetra plugin bind slo checks@1 comm"
+	if !slices.Contains(p.Notes, want) {
+		t.Fatalf("%q", p.Notes)
+	}
+	e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	if got := e.req("slo"); got.State == plugin.ReqBound {
+		t.Fatalf("community provider was auto-bound: %+v", got)
+	}
+}
+
+func TestPlanStepsArePinnedToTheirPackage(t *testing.T) {
+	e := newEnv(t)
+	e.addCap("slo", capSpec{signed: true})
+	p, err := e.m.Plan("slo")
+	if err != nil || len(p.Steps) != 1 || len(p.Steps[0].SHA256) != 64 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	e.addCap("slo", capSpec{signed: true, version: "1.1.0"})
+	_, err = e.m.Install(plugin.InstallRequest{Ref: "slo", Actor: "root", Via: "cli", ExpectSHA256: p.Steps[0].SHA256})
+	if err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Load("slo"); err == nil {
+		t.Fatal("moved package was installed")
 	}
 }

@@ -75,11 +75,14 @@ type PlanStep struct {
 	Provides    []string     `json:"provides,omitempty"`
 	For         string       `json:"for,omitempty"` // the plugin this step was added for
 	Installed   bool         `json:"installed,omitempty"`
+	SHA256      string       `json:"sha256"`            // the package the plan was made from; installs pin it
+	Details     []string     `json:"details,omitempty"` // scope details the consent screen shows
 }
 
 // InstallPlan lists what installing a plugin installs, providers first and the requested plugin last.
 type InstallPlan struct {
 	Steps []PlanStep `json:"steps"`
+	Notes []string   `json:"notes,omitempty"`
 }
 
 type PackageInfo struct {

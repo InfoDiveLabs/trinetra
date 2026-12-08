@@ -30,13 +30,19 @@ func (m *Manager) Plan(ref string) (plugin.InstallPlan, error) {
 		return plugin.InstallPlan{}, err
 	}
 	_, installed := recs.byID[root.ID]
-	p.steps = append(p.steps, stepOf(root, v.trust, "", installed))
-	return plugin.InstallPlan{Steps: p.steps}, nil
+	p.steps = append(p.steps, stepOf(root, v.trust, "", installed, v.pkg.SHA256))
+	return plugin.InstallPlan{Steps: p.steps, Notes: p.notes}, nil
 }
 
-func stepOf(mf plugin.Manifest, trust plugin.Trust, forID string, installed bool) plugin.PlanStep {
+func stepOf(mf plugin.Manifest, trust plugin.Trust, forID string, installed bool, sha string) plugin.PlanStep {
+	var details []string
+	for _, l := range plugin.ConsentLines(mf, mf.Permissions) {
+		for _, d := range l.Details {
+			details = append(details, l.Name+": "+d)
+		}
+	}
 	return plugin.PlanStep{ID: mf.ID, Name: mf.Name, Version: mf.Version, Trust: trust, Permissions: mf.Permissions,
-		Provides: mf.Provides, For: forID, Installed: installed}
+		Provides: mf.Provides, For: forID, Installed: installed, SHA256: sha, Details: details}
 }
 
 type planner struct {
@@ -45,6 +51,7 @@ type planner struct {
 	cat      capability.Catalog
 	bindings []Binding
 	steps    []plugin.PlanStep
+	notes    []string
 	minors   map[string]int // capability key -> contract minor of a provider already in the plan
 }
 
@@ -60,6 +67,10 @@ func (p *planner) resolve(mf plugin.Manifest, chain []string, depth int) error {
 			if i := slices.Index(chain, id); i >= 0 && i%2 == 0 {
 				return cycleError(append(slices.Clone(chain), key, id))
 			}
+			continue
+		}
+		if id, ok := p.communityProvider(mf.ID, key, ref.Minor); ok {
+			p.notes = append(p.notes, fmt.Sprintf("choose a provider: trinetra plugin bind %s %s %s", mf.ID, key, id))
 			continue
 		}
 		if err := p.addDefault(mf.ID, key, ref.Minor, chain, depth); err != nil {
@@ -81,6 +92,16 @@ func (p *planner) satisfiedBy(consumer, key string, floor int) (string, bool) {
 	for _, rec := range p.recs.list {
 		if rec.ID != consumer && isVerified(rec.Trust) && rec.State != plugin.StateRevoked && rec.State != plugin.StateIncompatible &&
 			p.provides(rec, key, floor) {
+			return rec.ID, true
+		}
+	}
+	return "", false
+}
+
+// communityProvider finds an installed, enabled, unverified provider of key; the admin binds it by hand, it is never auto-bound.
+func (p *planner) communityProvider(consumer, key string, floor int) (string, bool) {
+	for _, rec := range p.recs.list {
+		if rec.ID != consumer && !isVerified(rec.Trust) && rec.State == plugin.StateEnabled && p.provides(rec, key, floor) {
 			return rec.ID, true
 		}
 	}
@@ -132,7 +153,7 @@ func (p *planner) addDefault(consumer, key string, floor int, chain []string, de
 		return err
 	}
 	_, installed := p.recs.byID[id]
-	p.steps = append(p.steps, stepOf(mf, v.trust, consumer, installed))
+	p.steps = append(p.steps, stepOf(mf, v.trust, consumer, installed, v.pkg.SHA256))
 	for k, pc := range v.pkg.Contracts {
 		p.minors[k] = max(p.minors[k], pc.Minor)
 	}
@@ -202,7 +223,7 @@ func (m *Manager) RemoveForce(id, actor, via string) ([]string, error) {
 	return m.removeLocked(id, actor, via, true)
 }
 
-// removeLocked removes id; with force it first disables the consumers that would lose their only provider, and those consumers' own dependents.
+// removeLocked removes id; with force it first disables the consumers that would lose their only provider.
 func (m *Manager) removeLocked(id, actor, via string, force bool) ([]string, error) {
 	rec, err := m.d.Store.Load(id)
 	if err != nil {
@@ -217,31 +238,31 @@ func (m *Manager) removeLocked(id, actor, via string, force bool) ([]string, err
 		if err != nil {
 			return nil, err
 		}
-		removed := map[string]bool{id: true}
-		for {
-			deps := m.dependents(removed, r)
-			if len(deps) == 0 {
-				break
-			}
-			if !force {
-				return nil, removeGuardError(id, deps)
-			}
-			for _, c := range flatten(deps) {
-				removed[c] = true
-				disabled = append(disabled, c)
-			}
+		deps := m.dependents(map[string]bool{id: true}, r)
+		if len(deps) > 0 && !force {
+			return nil, removeGuardError(id, deps)
 		}
+		disabled = flatten(deps)
+	}
+	var done []string
+	fail := func(err error) ([]string, error) {
+		m.restoreConsumers(done, id, actor, via)
+		return nil, err
 	}
 	for _, c := range disabled {
 		if err := m.disableLocked(c, actor, via, "forced by removal of "+id); err != nil {
-			return disabled, err
+			return fail(err)
 		}
+		done = append(done, c)
 	}
 	if err := m.disableLocked(id, actor, via, ""); err != nil {
-		return disabled, err
+		return fail(err)
+	}
+	if rec.State == plugin.StateEnabled {
+		done = append([]string{id}, done...)
 	}
 	if err := m.d.Store.Delete(id); err != nil {
-		return disabled, err
+		return fail(err)
 	}
 	if f, ok := m.host().(SeriesForgetter); ok {
 		f.Forget(id)
@@ -249,6 +270,24 @@ func (m *Manager) removeLocked(id, actor, via string, force bool) ([]string, err
 	m.audit(actor, via, "plugin.remove", id, rec.Version, "")
 	m.resolveBindingsLocked(actor, via)
 	return disabled, nil
+}
+
+// restoreConsumers re-enables the plugins a failed removal had disabled, providers first, with their declared permissions.
+func (m *Manager) restoreConsumers(ids []string, removed, actor, via string) {
+	for _, c := range ids {
+		rec, err := m.d.Store.Load(c)
+		if err != nil {
+			continue
+		}
+		perms := rec.Manifest.Permissions
+		err = m.enableLocked(plugin.EnableRequest{ID: c, Actor: actor, Via: via, Accepted: perms, AcknowledgedRisk: !isVerified(rec.Trust),
+			ConsentDigest: plugin.ConsentDigest(rec.Manifest, perms)})
+		if err != nil {
+			m.audit(actor, via, "plugin.failed", c, rec.Version, fmt.Sprintf("could not restore after failed removal of %s: %v", removed, err))
+			continue
+		}
+		m.audit(actor, via, "plugin.enable", c, rec.Version, "restored after failed removal of "+removed)
+	}
 }
 
 type capChanges struct{ newRequires, newProvides, removed, affected []string }
