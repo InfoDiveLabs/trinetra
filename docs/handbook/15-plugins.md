@@ -138,6 +138,8 @@ These plugins are built by the Trinetra team and published in the same registry,
 
 **proxmox** monitors Proxmox VE (and optionally Proxmox Backup Server) with read-only API tokens: a Proxmox page with node status, guests, storage and recent backups, a dashboard panel, CPU and memory graphs, and alerts for stopped guests, offline nodes, full storage, and failed or stale backups. Works with Proxmox's self-signed certificates (paste the CA or turn off verification). Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/proxmox) for the token roles, settings and alert list.
 
+**gpu** reads your graphics cards: NVIDIA through `nvidia-smi`, AMD through `/sys/class/drm` (utilisation, memory, temperature, power) and Intel by clock frequency only, since Intel utilisation needs perf. It adds a dashboard panel, a GPUs section on the host overview and graphs, and raises an alert when a card reaches `temp_warn` (default 85 C). Permissions: `hw.gpu` (opens only the NVIDIA and DRM device nodes), `metrics.publish`, `alerts.raise`. Needs host API 1.1. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/gpu) for how each vendor is read and the series names.
+
 ## Pushing plugins to a fleet
 
 On a [fleet](13-fleet.md) master you can install and enable a plugin on several nodes at once. The master must already have the plugin installed.
