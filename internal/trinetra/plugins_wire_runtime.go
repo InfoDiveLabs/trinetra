@@ -59,6 +59,7 @@ func wireRuntime(d *pluginDeps) {
 		AllocateUID:     func(used func(uid int) bool) (int, error) { return allocateSandboxUID(d, used) },
 		Isolation:       func() string { return describeIsolation(d) },
 		Unisolated:      func() bool { return pluginsUnisolated(d) },
+		HostPolicy:      func() pluginrt.HostPolicy { return pluginHostPolicy(d) },
 	})
 	d.lifecycle = mgr
 	d.caps = mgr

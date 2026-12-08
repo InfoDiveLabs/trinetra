@@ -19,9 +19,12 @@ const (
 func PermissionsBlock(m plugin.Manifest) string {
 	var b strings.Builder
 	b.WriteString(permsOpen + "\n")
-	for _, p := range m.Permissions {
-		reason := strings.Join(strings.Fields(m.PermissionReasons[p]), " ")
-		fmt.Fprintf(&b, "- `%s`: %s\n", p, reason)
+	for _, l := range plugin.ConsentLines(m, m.Permissions) {
+		reason := strings.Join(strings.Fields(m.PermissionReasons[plugin.Permission(l.Name)]), " ")
+		fmt.Fprintf(&b, "- `%s`: %s\n", l.Name, reason)
+		for _, d := range l.Details {
+			fmt.Fprintf(&b, "  - `%s`\n", d)
+		}
 	}
 	b.WriteString(permsClose)
 	return b.String()

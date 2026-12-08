@@ -72,10 +72,18 @@ func Manifest(m plugin.Manifest, mode Mode) []Finding {
 		}
 	}
 	capsAPI := plugin.CapsMinAPIError(m)
+	permAPI := map[string]bool{}
+	for _, err := range plugin.PermsMinAPIErrors(m) {
+		permAPI[err.Error()] = true
+		add("perm-api", "%v", err)
+	}
 	for _, err := range plugin.ManifestMinAPIErrors(m) {
-		if capsAPI == nil || err.Error() != capsAPI.Error() {
+		if (capsAPI == nil || err.Error() != capsAPI.Error()) && !permAPI[err.Error()] {
 			add("channels-api", "%v", err)
 		}
+	}
+	if mode != ModeHost {
+		fs = append(fs, scopeFindings(m)...)
 	}
 	if mode != ModeRegistry {
 		return fs

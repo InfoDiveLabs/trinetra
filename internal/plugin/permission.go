@@ -23,11 +23,15 @@ const (
 	PermNotifySend     Permission = "notify.send"
 	PermDockerControl  Permission = "docker.control"
 	PermExec           Permission = "exec"
+	PermLogsFiles      Permission = "logs.files"
+	PermNetICMP        Permission = "net.icmp"
+	PermResourcesRaise Permission = "resources.raise"
 )
 
 // V1Permissions is the grantable vocabulary of host_api 1.
 var V1Permissions = []Permission{PermMetricsRead, PermMetricsPublish, PermAlertsRead, PermAlertsRaise,
-	PermDockerRead, PermLogsRead, PermFleetRead, PermNetOutbound, PermNetListen, PermHWGPU, PermAlertsDeliver, PermNotifySend}
+	PermDockerRead, PermLogsRead, PermFleetRead, PermNetOutbound, PermNetListen, PermHWGPU, PermAlertsDeliver, PermNotifySend,
+	PermLogsFiles, PermNetICMP, PermResourcesRaise}
 
 // ReservedPermissions are names held for wave 2 and refused in v1 manifests.
 var ReservedPermissions = []Permission{PermDockerControl, PermExec}
@@ -60,6 +64,9 @@ var permDescriptions = map[Permission]string{
 	PermHWGPU:          "can read your graphics cards (GPU) for utilisation, memory and temperature",
 	PermAlertsDeliver:  "can receive the alerts sent to its channels, including their full text",
 	PermNotifySend:     "can send messages through your notification channels",
+	PermLogsFiles:      "can read these log files on this host, which may contain secrets",
+	PermNetICMP:        "can send ping (ICMP echo) requests to any address and look up host names",
+	PermResourcesRaise: "can use more memory, CPU or tasks than the default plugin limits",
 }
 
 // Describe returns the plain-language consent line for p.

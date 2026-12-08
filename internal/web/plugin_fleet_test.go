@@ -38,14 +38,14 @@ func TestPushFormMasterOnly(t *testing.T) {
 	if body := e.get(RoleAdmin, "/integrations/demo").Body.String(); !strings.Contains(body, "installed") {
 		t.Error("node state table missing")
 	}
-	rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"node": {"web1", "web2"}, "shown_perms": {shownPermsFor(demoStatus().Manifest.Permissions)}})
+	rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"node": {"web1", "web2"}, "shown_perms": {shownPermsFor(demoStatus().Manifest)}})
 	if rr.Code != http.StatusSeeOther || len(m.pushed) != 1 || len(m.pushed[0].Nodes) != 2 || m.pushed[0].Via != "web" {
 		t.Fatalf("push: %d %+v", rr.Code, m.pushed)
 	}
 	if !strings.Contains(readAuditActions(t, e.d.StateDir), "plugin.push") {
 		t.Error("push not audited")
 	}
-	if rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"shown_perms": {shownPermsFor(demoStatus().Manifest.Permissions)}}); rr.Code != http.StatusBadRequest {
+	if rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"shown_perms": {shownPermsFor(demoStatus().Manifest)}}); rr.Code != http.StatusBadRequest {
 		t.Errorf("push with no target = %d", rr.Code)
 	}
 }
@@ -61,16 +61,16 @@ func TestPushUnverifiedShowsNodesAndRequiresEveryPermission(t *testing.T) {
 		t.Errorf("push warning must name the selected nodes, not this host")
 	}
 	nodes := []string{"web1"}
-	if rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"shown_perms": {shownPermsFor(unverifiedStatus().Manifest.Permissions)}, "node": nodes, "accept": {"net.outbound"}, "ack_risk": {"1"}}); rr.Code != http.StatusBadRequest {
+	if rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"shown_perms": {shownPermsFor(unverifiedStatus().Manifest)}, "node": nodes, "accept": {"net.outbound"}, "ack_risk": {"1"}}); rr.Code != http.StatusBadRequest {
 		t.Errorf("partial accept = %d", rr.Code)
 	}
-	if rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"shown_perms": {shownPermsFor(unverifiedStatus().Manifest.Permissions)}, "node": nodes, "accept": {"net.outbound", "metrics.publish"}}); rr.Code != http.StatusBadRequest {
+	if rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"shown_perms": {shownPermsFor(unverifiedStatus().Manifest)}, "node": nodes, "accept": {"net.outbound", "metrics.publish"}}); rr.Code != http.StatusBadRequest {
 		t.Errorf("no ack = %d", rr.Code)
 	}
 	if len(m.pushed) != 0 {
 		t.Fatal("push ran without full consent")
 	}
-	rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"shown_perms": {shownPermsFor(unverifiedStatus().Manifest.Permissions)}, "node": nodes, "accept": {"net.outbound", "metrics.publish"}, "ack_risk": {"1"}})
+	rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"shown_perms": {shownPermsFor(unverifiedStatus().Manifest)}, "node": nodes, "accept": {"net.outbound", "metrics.publish"}, "ack_risk": {"1"}})
 	if rr.Code != http.StatusSeeOther || len(m.pushed) != 1 || !m.pushed[0].AcknowledgedRisk || len(m.pushed[0].Accepted) != 2 {
 		t.Errorf("full consent push: %d %+v", rr.Code, m.pushed)
 	}
@@ -85,7 +85,7 @@ func TestPushRefusesWhenPermissionsChangedSinceRender(t *testing.T) {
 			if !strings.Contains(body, `name="shown_perms"`) {
 				t.Fatal("push form does not carry the shown permission set")
 			}
-			shown := shownPermsFor(st.Manifest.Permissions)
+			shown := shownPermsFor(st.Manifest)
 			st.Manifest.Permissions = append(append([]plugin.Permission(nil), st.Manifest.Permissions...), plugin.PermNetListen)
 			m.statuses["demo"] = st
 			form := map[string][]string{"node": {"web1"}, "shown_perms": {shown}, "ack_risk": {"1"}, "accept": {"net.outbound", "metrics.publish", "net.listen"}}

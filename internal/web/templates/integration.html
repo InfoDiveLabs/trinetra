@@ -43,7 +43,7 @@
 
   <div class="grid g-2">
     <div class="panel"><div class="head"><span class="eyebrow">Permissions</span></div>
-      {{if .Perms}}{{range .Perms}}<div class="row"><span class="mono">{{.Name}}</span><div class="note">{{.Desc}}</div></div>{{end}}{{else}}<div class="note">No special permissions.</div>{{end}}
+      {{if .Perms}}{{range .Perms}}<div class="row"><span class="mono">{{.Name}}</span><div class="note">{{.Desc}}</div>{{range .Details}}<div class="note mono perm-detail">{{.}}</div>{{end}}</div>{{end}}{{else}}<div class="note">No special permissions.</div>{{end}}
       {{if .Consents}}<div class="head" style="margin-top:14px"><span class="eyebrow">Consents</span></div>
       {{range .Consents}}<div class="note">{{timeText .Time}} &middot; {{.Actor}} via {{.Via}} &middot; v{{.Version}}</div>{{end}}{{end}}
     </div>
@@ -83,11 +83,12 @@
       <div class="field"><span class="lb">Nodes</span>
         {{range .Push.Nodes}}<label class="chk"><input type="checkbox" name="node" value="{{.ID}}"> {{.Name}}</label> {{end}}
       </div>
+      <div class="note">Each node applies its own limits and log roots; a node that refuses shows failed with the reason.</div>
       {{if .Push.Tags}}<label class="field"><span class="lb">Or every node with tag</span><select name="tag"><option value="">(none)</option>{{range .Push.Tags}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>{{end}}
       {{if .Push.Unverified}}
       <div class="flash err plugin-risk">{{range .Push.Warning}}<p>{{.}}</p>{{end}}</div>
       <div class="note">The permissions below will be granted on every selected node.</div>
-      {{range .Push.Perms}}<label class="chk"><input type="checkbox" name="accept" value="{{.Name}}" required> <span class="mono">{{.Name}}</span> {{.Desc}}</label>{{end}}
+      {{range .Push.Perms}}<label class="chk"><input type="checkbox" name="accept" value="{{.Name}}" required> <span class="mono">{{.Name}}</span> {{.Desc}}</label>{{range .Details}}<div class="note mono perm-detail">{{.}}</div>{{end}}{{end}}
       <label class="chk"><input type="checkbox" name="ack_risk" value="1" required> I understand the risk of running this unverified plugin on those nodes.</label>
       {{end}}
       <button class="btn primary" type="submit">Push</button>

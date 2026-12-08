@@ -107,9 +107,8 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 	perms := st.Manifest.Permissions
 	if st.Trust != plugin.TrustUnverified {
 		fmt.Fprintf(stdout, "Push %s %s to %s.\nIt will run with these permissions on each node:\n", st.Manifest.Name, st.Version, targets)
-		for _, p := range perms {
-			fmt.Fprintf(stdout, "  - %s: %s\n", p, plugin.Describe(p))
-		}
+		printConsentLines(st.Manifest, perms)
+		fmt.Fprintln(stdout, "Each node applies its own limits and log roots; a node that refuses shows failed with the reason.")
 		if !in.yes("Push this plugin?") {
 			return errPushDeclined
 		}
@@ -125,12 +124,15 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 		return errPushDeclined
 	}
 	req.AcknowledgedRisk = true
-	for _, p := range perms {
+	fmt.Fprintln(stdout, "Each node applies its own limits and log roots; a node that refuses shows failed with the reason.")
+	for _, l := range plugin.ConsentLines(st.Manifest, perms) {
+		p := plugin.Permission(l.Name)
 		if acceptSet[p] {
 			req.Accepted = append(req.Accepted, p)
 			continue
 		}
-		if !in.yes(fmt.Sprintf("Allow %s (%s) on every target node?", p, plugin.Describe(p))) {
+		printConsentDetails(l)
+		if !in.yes(fmt.Sprintf("Allow %s (%s) on every target node?", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))) {
 			return errPushDeclined
 		}
 		req.Accepted = append(req.Accepted, p)

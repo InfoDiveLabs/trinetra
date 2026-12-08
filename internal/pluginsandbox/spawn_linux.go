@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
 
@@ -76,7 +77,10 @@ func command(self string, s Spec, mode launchMode) (*exec.Cmd, error) {
 		if err := reclaimStale(s); err != nil {
 			return nil, err
 		}
-		cg = applyCgroup(s)
+		var cgErr error
+		if cg, cgErr = applyCgroup(s); cgErr != nil && s.RequireCgroup {
+			return nil, fmt.Errorf("resource limits could not be applied: %w", cgErr)
+		}
 	}
 	if cg != nil && cg.f != nil {
 		attr.UseCgroupFD = true
@@ -197,56 +201,60 @@ var kernelHasCgroupFD = func() bool {
 
 func cpuMax(quota string) (string, error) {
 	const period = 100000
-	pct, err := strconv.Atoi(strings.TrimSuffix(quota, "%"))
-	if err != nil || !strings.HasSuffix(quota, "%") || pct <= 0 {
-		return "", fmt.Errorf("cpu quota %q must be a positive percentage", quota)
+	pct, err := plugin.ParseCPUPercent(quota)
+	if err != nil {
+		return "", err
 	}
 	return fmt.Sprintf("%d %d", pct*period/100, period), nil
 }
 
-// applyCgroup creates the plugin's limited cgroup under trinetra-plugins; it does not touch the root cgroup, so it returns nil (rlimit fallback) when the controllers are not delegated there.
-func applyCgroup(s Spec) *cgroupHandle {
+// applyCgroup creates the plugin's limited cgroup under trinetra-plugins; it returns nil (rlimit fallback) when the controllers are not delegated there, and an error when a delegated cgroup could not be configured.
+func applyCgroup(s Spec) (*cgroupHandle, error) {
 	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
-		return nil
+		return nil, nil
 	}
 	cpu, err := cpuMax(s.Limits.CPUQuota)
-	if err != nil || s.Limits.MemoryMax == "" || s.Limits.TasksMax <= 0 {
-		return nil
+	if err != nil {
+		return nil, err
+	}
+	mem, err := plugin.ParseMemoryMiB(s.Limits.MemoryMax)
+	if err != nil || s.Limits.TasksMax <= 0 {
+		return nil, fmt.Errorf("invalid limits %+v", s.Limits)
 	}
 	parent := filepath.Join(cgroupRoot, "trinetra-plugins")
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return nil
+		return nil, err
 	}
 	have, err := os.ReadFile(filepath.Join(parent, "cgroup.controllers"))
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	for _, c := range []string{"memory", "cpu", "pids"} {
 		if !strings.Contains(" "+strings.TrimSpace(string(have))+" ", " "+c+" ") {
-			return nil
+			return nil, nil
 		}
 	}
 	_ = os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +cpu +pids"), 0o644)
 	dir := filepath.Join(parent, s.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil
+		return nil, err
 	}
-	for _, kv := range [][2]string{{"memory.max", s.Limits.MemoryMax}, {"cpu.max", cpu}, {"pids.max", strconv.Itoa(s.Limits.TasksMax)}} {
+	for _, kv := range [][2]string{{"memory.max", strconv.FormatInt(int64(mem)<<20, 10)}, {"cpu.max", cpu}, {"pids.max", strconv.Itoa(s.Limits.TasksMax)}} {
 		if err := os.WriteFile(filepath.Join(dir, kv[0]), []byte(kv[1]), 0o644); err != nil {
 			_ = os.Remove(dir)
-			return nil
+			return nil, err
 		}
 	}
 	_ = os.WriteFile(filepath.Join(dir, "memory.swap.max"), []byte("0"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "memory.oom.group"), []byte("1"), 0o644)
 	if !kernelHasCgroupFD() {
-		return &cgroupHandle{dir: dir}
+		return &cgroupHandle{dir: dir}, nil
 	}
 	f, err := os.Open(dir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return &cgroupHandle{dir: dir, f: f}
+	return &cgroupHandle{dir: dir, f: f}, nil
 }
 
 // Probe reports whether this host can build the jail, by running a throwaway launch that stops before exec.
