@@ -116,6 +116,9 @@ func TestDetectIsolationProbesSystemdAndFallsThrough(t *testing.T) {
 	isolationProbeNS = func(bool) error { return nil }
 	isolationCgroupLimits = func() bool { return false }
 	isolationProbeSystemd = func(Exec) ([]string, error) { return nil, nil }
+	prevBF := isolationBindFilterNS
+	t.Cleanup(func() { isolationBindFilterNS = prevBF })
+	isolationBindFilterNS = func(string) error { return nil }
 	if i := detectIsolation(nil, false, false); i.Tier != pluginrt.TierSystemd {
 		t.Fatalf("probe ok: %v", i)
 	}
@@ -340,7 +343,7 @@ func TestDoctorIsolationNotes(t *testing.T) {
 	isolationLandlockABI = func() int { return 8 }
 	isolationBindEnforced = func() bool { return true }
 	line, notes = doctorIsolation(nil, config.Default())
-	if !strings.HasPrefix(line, "namespaces-user (no cgroup limits)") || !strings.Contains(strings.Join(notes, "\n"), "cgroup v2") {
+	if !strings.HasPrefix(line, "namespaces-user (no cgroup limits, no UDP bind restriction)") || !strings.Contains(strings.Join(notes, "\n"), "cgroup v2") || !strings.Contains(strings.Join(notes, "\n"), "needs a root daemon") {
 		t.Fatalf("%q %v", line, notes)
 	}
 }
@@ -349,6 +352,8 @@ func init() {
 	isolationProbeNS = func(bool) error { return errors.New("namespace probes are disabled in tests") }
 	isolationProbeSystemd = func(Exec) ([]string, error) { return nil, errors.New("systemd probes are disabled in tests") }
 	isolationCgroupLimits = func() bool { return false }
+	isolationBindFilterNS = func(string) error { return errors.New("bind filter probes are disabled in tests") }
+	isolationBindFilterSystemd = func(Exec, []string) error { return errors.New("bind filter probes are disabled in tests") }
 }
 
 func stubIsolationHost(t *testing.T) {
@@ -770,18 +775,5 @@ func TestSystemdBPFProbeFailsClosed(t *testing.T) {
 	x := fakeExec{fn: func(string, ...string) ([]byte, error) { return nil, errors.New("no systemctl") }}
 	if systemdHasBPFFramework(x) {
 		t.Error("an erroring systemctl must not be assumed to enforce")
-	}
-}
-
-func TestConsentUsesTheRunningTiersBindRestriction(t *testing.T) {
-	clearIsolationForTest(t)
-	m := plugin.Manifest{ID: "x", Version: "1.0.0", Permissions: []plugin.Permission{plugin.PermNetOutbound}}
-	pluginIsolation.put(isolationInfo{Tier: pluginrt.TierNSRoot, NoBindRestriction: true})
-	if d := plugin.ConsentLines(m, m.Permissions)[0].Desc; !strings.Contains(d, "may also receive connections") {
-		t.Fatalf("%q", d)
-	}
-	pluginIsolation.put(isolationInfo{Tier: pluginrt.TierNSRoot})
-	if d := plugin.ConsentLines(m, m.Permissions)[0].Desc; strings.Contains(d, "receive") {
-		t.Fatalf("%q", d)
 	}
 }

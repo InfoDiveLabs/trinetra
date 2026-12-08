@@ -52,6 +52,7 @@ type fakeManager struct {
 	calls       []string
 
 	installErr error
+	listErr    error
 	enableErr  error
 	setCfgErr  error
 	updateRes  []plugin.UpdateResult
@@ -70,6 +71,9 @@ func newFakeManager(sts ...plugin.Status) *fakeManager {
 func (f *fakeManager) List() ([]plugin.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	var out []plugin.Status
 	for _, s := range f.statuses {
 		out = append(out, s)

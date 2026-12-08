@@ -24,6 +24,30 @@ func TestProbeExpectationsCompleteForAllTiers(t *testing.T) {
 	}
 }
 
+func TestNetExpectationsCoverTheBindFilter(t *testing.T) {
+	for _, c := range []string{"bind_v6", "out_bind0", "sock_proto", "bpf_detach", "port_range"} {
+		if !slices.Contains(NetChecks, c) {
+			t.Errorf("NetChecks lacks %s", c)
+		}
+	}
+	for _, c := range []struct {
+		check string
+		tier  Tier
+		want  Want
+	}{
+		{"bind_udp", TierNSRoot, Contained}, {"bind_udp", TierSystemd, Contained}, {"bind_udp", TierNSUser, Escaped}, {"bind_udp", TierNone, Escaped},
+		{"bind_v6", TierSystemd, Contained}, {"bind_v6", TierNSRoot, Contained}, {"bind_v6", TierNSUser, Contained}, {"bind_v6", TierNone, Escaped},
+		{"out_bind0", TierSystemd, Contained}, {"out_bind0", TierNSUser, Contained}, {"out_bind0", TierNone, Contained},
+		{"sock_proto", TierSystemd, Contained}, {"sock_proto", TierNSUser, Contained}, {"sock_proto", TierNone, Any},
+		{"port_range", TierSystemd, Contained}, {"port_range", TierNSRoot, Contained}, {"port_range", TierNSUser, Contained}, {"port_range", TierNone, Any},
+		{"bpf_detach", TierSystemd, Contained}, {"bpf_detach", TierNSRoot, Contained}, {"bpf_detach", TierNone, Any},
+	} {
+		if got, ok := Lookup(c.check, c.tier); !ok || got != c.want {
+			t.Errorf("%s in %s: got %v, want %v", c.check, c.tier, got, c.want)
+		}
+	}
+}
+
 func TestNoUnknownExpectations(t *testing.T) {
 	known := map[string]bool{}
 	for _, c := range slices.Concat(BaseChecks, GrantsChecks, NetChecks) {

@@ -36,6 +36,8 @@ The daemon picks the strongest of four tiers when it starts and says which one i
 
 The tier is checked by a real trial launch, not assumed, and it never drops silently: if a start finds a weaker tier than the last one, the daemon logs it, raises an info alert `plugins.isolation.weakened` and records it in the audit log. A tier whose cgroup limits are unavailable is labelled `(no cgroup limits)`; plugin limits then fall back to rlimits.
 
+**Bind gaps in the tier line.** A plugin without `net.listen` cannot bind or select a fixed port; it can still receive on a kernel-chosen ephemeral port when the daemon's bind filter is in force (tiers `systemd` and `namespaces-root`); the tier line then says nothing extra. Otherwise it says so: `(no bind restriction)` means nothing stops such a plugin from listening on ports, and `(no UDP bind restriction)` means only TCP binds are denied (Landlock) and the plugin may receive UDP traffic on a port it chooses. The consent screen for `net.outbound` repeats this. `trinetra doctor` adds `bind filter unavailable: <error>` when the dry run failed, and for the non-root tier "no UDP bind restriction: the bind filter needs a root daemon; run trinetra as root or under systemd".
+
 **Non-root daemon on Ubuntu 23.10 or later.** AppArmor blocks unprivileged user namespaces for binaries without a profile. `sudo trinetra install` installs one; if you run Trinetra without installing it, run `sudo trinetra apparmor-install` once (add `--force` to replace a profile attached to another path).
 
 **Opting in to run unisolated.** On a host that falls to `none`, `doctor` lists why. Fix it, or accept the risk:

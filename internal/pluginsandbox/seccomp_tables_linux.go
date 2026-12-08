@@ -77,11 +77,11 @@ var denyARM64 = []uint32{
 }
 
 // Syscalls with argument-dependent rules.
-type condNrs struct{ socket, socketpair, personality, ioctl, prctl uint32 }
+type condNrs struct{ socket, socketpair, personality, ioctl, prctl, setsockopt uint32 }
 
 var (
-	condAMD64 = condNrs{socket: 41, socketpair: 53, personality: 135, ioctl: 16, prctl: 157}
-	condARM64 = condNrs{socket: 198, socketpair: 199, personality: 92, ioctl: 29, prctl: 167}
+	condAMD64 = condNrs{socket: 41, socketpair: 53, personality: 135, ioctl: 16, prctl: 157, setsockopt: 54}
+	condARM64 = condNrs{socket: 198, socketpair: 199, personality: 92, ioctl: 29, prctl: 167, setsockopt: 208}
 )
 
 const (

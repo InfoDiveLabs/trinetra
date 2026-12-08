@@ -249,7 +249,7 @@ func daemonUnitStopping(x Exec) bool {
 	}
 	out, _ := x.Run("systemctl", "list-jobs", "--no-legend")
 	for _, l := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(l); len(f) >= 3 && f[1] == "trinetra.service" && f[2] == "stop" {
+		if f := strings.Fields(l); len(f) >= 3 && f[1] == "trinetra.service" && (f[2] == "stop" || f[2] == "restart" || f[2] == "try-restart") {
 			return true
 		}
 	}
@@ -386,9 +386,16 @@ func writePluginUnit(x Exec, rec plugin.Installed, binPath, hostSock, tokenPath 
 		}
 		reload = true
 	}
-	body := pluginrt.RenderDropIn(rec.ID, binPath, hostSock, tokenPath, rec.Granted, pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), pluginHostPolicy(currentPluginDeps).LogRoots)
+	filterSelf := ""
+	if currentIsolation(currentPluginDeps).BindFilter {
+		var err error
+		if filterSelf, err = os.Executable(); err != nil {
+			return fmt.Errorf("bind restriction could not be applied: %w", err)
+		}
+	}
+	body := pluginrt.RenderDropIn(rec.ID, binPath, hostSock, tokenPath, rec.Granted, pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), pluginHostPolicy(currentPluginDeps).LogRoots, filterSelf)
 	if body == "" {
-		return fmt.Errorf("plugin id %q is invalid", rec.ID)
+		return fmt.Errorf("plugin %q has an invalid id or the unit cannot be rendered", rec.ID)
 	}
 	path := pluginDropInPath(rec.ID)
 	if cur, err := os.ReadFile(path); err != nil || string(cur) != body {
@@ -706,7 +713,8 @@ func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string, user
 		UID: uid, GID: gid, SupGID: supGID, UserNS: userNS,
 		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
 		Limits: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), RequireCgroup: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope) != pluginrt.DefaultLimits,
-		Env: pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
+		RequireBindFilter: requireBindFilter(currentIsolation(currentPluginDeps), userNS, rec.Granted),
+		Env:               pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
 	}
 	if err := pluginsandbox.PrepareDirs(s); err != nil {
 		return nil, zero, err

@@ -5,10 +5,13 @@ package pluginsandbox
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
@@ -26,7 +29,29 @@ func CgroupLimitsAvailable() bool {
 	}
 	h.release()
 	_ = removeCgroup(h.dir)
-	return true
+	return h.limited
+}
+
+// moveSelfToLeaf moves this process (every thread) into <root>/daemon when it runs directly in the root cgroup, because cgroup v2 refuses controllers for a cgroup that holds processes.
+func moveSelfToLeaf() error {
+	b, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return err
+	}
+	var own string
+	for _, l := range strings.Split(string(b), "\n") {
+		if p, ok := strings.CutPrefix(l, "0::"); ok {
+			own = filepath.Join("/sys/fs/cgroup", p)
+		}
+	}
+	if own != filepath.Clean(cgroupRoot) {
+		return fmt.Errorf("the daemon runs in %q, not in the cgroup root", own)
+	}
+	leaf := filepath.Join(cgroupRoot, "daemon")
+	if err := os.MkdirAll(leaf, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(leaf, "cgroup.procs"), []byte(strconv.Itoa(os.Getpid())), 0o644)
 }
 
 // DelegateCgroup creates the trinetra-plugins cgroup and enables the memory, cpu and pids controllers for it, so plugins get real limits; it returns every step that failed and does nothing when cgroup v2 is not mounted.
@@ -35,13 +60,23 @@ func DelegateCgroup() error {
 		return nil
 	}
 	var errs []string
+	moved := false
 	have, _ := os.ReadFile(filepath.Join(cgroupRoot, "cgroup.subtree_control"))
 	enabled := " " + strings.Join(strings.Fields(string(have)), " ") + " "
 	for _, c := range []string{"memory", "cpu", "pids"} {
 		if strings.Contains(enabled, " "+c+" ") {
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(cgroupRoot, "cgroup.subtree_control"), []byte("+"+c), 0o644); err != nil {
+		err := os.WriteFile(filepath.Join(cgroupRoot, "cgroup.subtree_control"), []byte("+"+c), 0o644)
+		if errors.Is(err, syscall.EBUSY) && !moved {
+			moved = true
+			if merr := moveSelfToLeaf(); merr != nil {
+				errs = append(errs, "move the daemon out of the root cgroup: "+merr.Error())
+			} else {
+				err = os.WriteFile(filepath.Join(cgroupRoot, "cgroup.subtree_control"), []byte("+"+c), 0o644)
+			}
+		}
+		if err != nil {
 			errs = append(errs, fmt.Sprintf("enable %s in the root cgroup: %v", c, err))
 		}
 	}

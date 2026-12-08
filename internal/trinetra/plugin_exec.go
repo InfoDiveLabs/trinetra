@@ -1,6 +1,10 @@
 package trinetra
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
+)
 
 const pluginDataRoot = "/var/lib/trinetra-plugins"
 
@@ -23,7 +27,19 @@ func cmdPluginExec(args []string) int {
 		return runPluginExec(execUnisolated)
 	case len(args) == 1 && args[0] == "--probe-noop":
 		return 0
+	case len(args) == 1 && (args[0] == "--bind-filter" || args[0] == "--sock-filter"):
+		return reportExecErr(pluginsandbox.BindFilterSelf(args[0] == "--bind-filter"))
+	case len(args) == 1 && args[0] == "--bind-verify":
+		return reportExecErr(pluginsandbox.BindFilterVerify())
 	}
-	fmt.Fprintln(stderr, "usage: trinetra plugin-exec [--probe|--weak|--probe-noop]")
+	fmt.Fprintln(stderr, "usage: trinetra plugin-exec [--probe|--weak|--probe-noop|--bind-filter|--sock-filter|--bind-verify]")
 	return 2
+}
+
+func reportExecErr(err error) int {
+	if err != nil {
+		fmt.Fprintln(stderr, "plugin-exec:", err)
+		return 1
+	}
+	return 0
 }

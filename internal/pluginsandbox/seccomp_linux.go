@@ -29,6 +29,9 @@ const (
 	offArg1 = 24
 	offArg2 = 32
 
+	solIP            = 0
+	ipLocalPortRange = 51
+
 	afUnix  = 1
 	afInet  = 2
 	afInet6 = 10
@@ -106,6 +109,13 @@ func DenyFilter(arch string) ([]syscall.SockFilter, error) {
 		stmt(bpfLdWAbs, offArg0),
 		jump(bpfJeqK, afUnix, 1, 0),
 		deny1, allow,
+		// setsockopt: IP_LOCAL_PORT_RANGE (SOL_IP 51) would pin the port a bind to 0 or a listen picks
+		jump(bpfJeqK, cond.setsockopt, 0, 6),
+		stmt(bpfLdWAbs, offArg1),
+		jump(bpfJeqK, solIP, 0, 2),
+		stmt(bpfLdWAbs, offArg2),
+		jump(bpfJeqK, ipLocalPortRange, 1, 0),
+		allow, deny1,
 		// personality: 0 and 0xffffffff (query) only
 		jump(bpfJeqK, cond.personality, 0, 5),
 		stmt(bpfLdWAbs, offArg0),

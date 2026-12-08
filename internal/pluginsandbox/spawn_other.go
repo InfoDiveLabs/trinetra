@@ -41,3 +41,18 @@ func LandlockABI() int { return 0 }
 
 // LandlockBindEnforced is always false off linux.
 func LandlockBindEnforced() bool { return false }
+
+// AttachBindFilter is unsupported off linux.
+func AttachBindFilter(string) error { return errUnsupported }
+
+// AttachSockFilter is unsupported off linux.
+func AttachSockFilter(string) error { return errUnsupported }
+
+// BindFilterSelf is unsupported off linux.
+func BindFilterSelf(bool) error { return errUnsupported }
+
+// BindFilterVerify is unsupported off linux.
+func BindFilterVerify() error { return errUnsupported }
+
+// BindFilterAvailable is unsupported off linux.
+func BindFilterAvailable(string) error { return errUnsupported }

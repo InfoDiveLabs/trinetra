@@ -26,6 +26,17 @@ func permLines(m plugin.Manifest, ps []plugin.Permission) []permLine {
 	return out
 }
 
+// useDaemonBindGap makes consent text take the bind gap from the isolation line the daemon reports through d.Plugins; this process never probes the host, and an unreachable daemon shows the strongest note.
+func useDaemonBindGap(d Deps) {
+	plugin.HostBindGap = plugin.BindGapFrom(func() ([]plugin.Status, error) {
+		m := pluginManager(d)
+		if m == nil {
+			return nil, errors.New("plugins are unavailable")
+		}
+		return m.List()
+	})
+}
+
 type integrationPageOpts struct {
 	Overlay  map[string]string
 	Errs     plugin.FieldErrors

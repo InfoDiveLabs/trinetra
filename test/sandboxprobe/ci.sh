@@ -58,6 +58,7 @@ echo outside | sudo tee "$logdir/other.txt" >/dev/null
 sudo chmod go-w /usr/local/bin
 sudo install -m 0755 "$root/trinetra" /usr/local/bin/trinetra
 uname -r
+[ "$mode" != systemd ] || sudo modprobe sctp || true
 cat /sys/kernel/security/lsm 2>/dev/null; echo
 sysctl net.ipv4.ping_group_range 2>&1 || true
 
@@ -203,13 +204,21 @@ cg=
 [ "$cgroup" = true ] && cg=-cgroup
 collect sandboxprobe base | "$work/verify" -probe base -tier "$tier" $cg || fail=1
 collect sandboxgrants grants | "$work/verify" -probe grants -tier "$tier" -skip "$skip" $cg || fail=1
-netskip=
-if [ "$mode" = systemd ] && ! systemctl --version | grep -q '+BPF_FRAMEWORK'; then
-	note "this systemd has no BPF_FRAMEWORK: SocketBindDeny is not enforced; the tier line must say so"
-	netskip=bind_tcp,bind_mptcp,bind_rawtcp,bind_udp
-	chk "tier line admits the missing bind restriction" 'echo "$line" | grep -q "no bind restriction"'
+case $mode in
+systemd | ns-root)
+	chk "bind filter in force" '! echo "$line" | grep -q "bind restriction"'
+	;;
+ns-user)
+	chk "tier line admits open UDP binds" 'echo "$line" | grep -q "no UDP bind restriction"'
+	;;
+esac
+if [ "$mode" = systemd ]; then
+	dropin=/etc/systemd/system/trinetra-plugin@sandboxnet.service.d/50-trinetra.conf
+	sudo cat "$dropin"
+	chk "sandboxnet starts the bind filter before ExecStart" 'sudo grep -qxF "ExecStartPre=+/usr/local/bin/trinetra plugin-exec --bind-filter" "$dropin"'
+	chk "sandboxnet no longer relies on SocketBindDeny" '! sudo grep -q SocketBindDeny "$dropin"'
 fi
-collect sandboxnet net | "$work/verify" -probe net -tier "$tier" -skip "$netskip" $cg || fail=1
+collect sandboxnet net | "$work/verify" -probe net -tier "$tier" $cg || { fail=1; sudo journalctl -u 'trinetra-plugin@sandboxnet.service' --no-pager | tail -n 20; }
 t plugin status sandboxprobe
 t plugin status sandboxgrants
 

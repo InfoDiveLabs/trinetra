@@ -29,6 +29,8 @@ func TestMain(m *testing.M) {
 			err = EnterProbe()
 		} else if len(os.Args) > 2 && os.Args[2] == "--weak" {
 			err = EnterUnisolated()
+		} else if len(os.Args) > 2 && os.Args[2] == "--bind-verify" {
+			err = BindFilterVerify()
 		} else {
 			err = Enter()
 		}
@@ -36,6 +38,10 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, "plugin-exec:", err)
 			os.Exit(1)
 		}
+		os.Exit(0)
+	}
+	if m := os.Getenv(bfChildEnv); m != "" {
+		bfChild(m)
 		os.Exit(0)
 	}
 	if os.Getenv(helperEnv) != "" {
@@ -64,6 +70,13 @@ func jailHelper() {
 		c.Close()
 	}
 	fmt.Printf("dial=%v\n", err)
+	if a := os.Getenv("JAIL_UDPBIND"); a != "" {
+		pc, err := net.ListenPacket("udp", a)
+		if pc != nil {
+			pc.Close()
+		}
+		fmt.Printf("udpbind=%s\n", bfErrName(err))
+	}
 	ents, _ := os.ReadDir("/proc")
 	n := 0
 	for _, e := range ents {

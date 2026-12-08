@@ -121,7 +121,7 @@ func TestDenyFilterCoversList(t *testing.T) {
 				}
 			}
 			for nr := uint32(0); nr < 600; nr++ {
-				if _, ok := set[nr]; ok || nr == c.clone || nr == 435 || nr == c.cond.socket || nr == c.cond.socketpair || nr == c.cond.personality || nr == c.cond.ioctl || nr == c.cond.prctl {
+				if _, ok := set[nr]; ok || nr == c.clone || nr == 435 || nr == c.cond.socket || nr == c.cond.socketpair || nr == c.cond.personality || nr == c.cond.ioctl || nr == c.cond.prctl || nr == c.cond.setsockopt {
 					continue
 				}
 				if got := runBPF(t, prog, c.audit, nr, 0); got != seccompRetAllow {
@@ -154,6 +154,17 @@ func TestDenyFilterCoversList(t *testing.T) {
 			chk("prctl PR_SET_PDEATHSIG", c.cond.prctl, 1, 0, wantEPERM)
 			chk("prctl PR_SET_NAME", c.cond.prctl, 15, 0, seccompRetAllow)
 			chk("prctl PR_GET_PDEATHSIG", c.cond.prctl, 2, 0, seccompRetAllow)
+			for _, lvl := range []uint32{0, 1, 6, 17, 41} {
+				for _, opt := range []uint32{1, 2, 50, 51, 52} {
+					want := uint32(seccompRetAllow)
+					if lvl == 0 && opt == 51 {
+						want = wantEPERM
+					}
+					if got := runBPF3(t, prog, c.audit, c.cond.setsockopt, 5, lvl, opt); got != want {
+						t.Errorf("setsockopt level %d optname %d: got %#x, want %#x", lvl, opt, got, want)
+					}
+				}
+			}
 			chk("ioctl TIOCSTI", c.cond.ioctl, 0, 0x5412, wantEPERM)
 			chk("ioctl TIOCLINUX", c.cond.ioctl, 0, 0x541C, wantEPERM)
 			chk("ioctl TCGETS", c.cond.ioctl, 0, 0x5401, seccompRetAllow)
