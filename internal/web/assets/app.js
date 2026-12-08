@@ -1792,6 +1792,8 @@
         var u=new uPlot({width:el.clientWidth||600,height:el.clientHeight||180,series:series,cursor:{show:true},legend:{show:metrics.length>1},axes:swAxesOpt()},swPluginMerge(responses),el);
         swRegisterChart(u,el);
         el._pluginChart=u;
+        el.addEventListener('mouseenter',function(){ el.classList.add('hov'); });
+        el.addEventListener('mouseleave',function(){ el.classList.remove('hov'); });
       });
     });
   }
