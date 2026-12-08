@@ -169,9 +169,17 @@ func (m *Manager) startLocked(rec *plugin.Installed) error {
 	return nil
 }
 
-// ensureSandboxUID allocates and persists rec's sandbox uid on first use; removing the record frees it.
+// ensureSandboxUID allocates rec's sandbox uid on first use and persists it by updating only that field of the stored record, never the caller's in-flight copy; removing the record frees it.
 func (m *Manager) ensureSandboxUID(rec *plugin.Installed) error {
 	if m.d.AllocateUID == nil || rec.SandboxUID != 0 {
+		return nil
+	}
+	stored, err := m.d.Store.Load(rec.ID)
+	if err != nil {
+		return err
+	}
+	if stored.SandboxUID != 0 {
+		rec.SandboxUID = stored.SandboxUID
 		return nil
 	}
 	others, err := m.d.Store.List()
@@ -189,12 +197,11 @@ func (m *Manager) ensureSandboxUID(rec *plugin.Installed) error {
 	if err != nil || uid == 0 {
 		return err
 	}
-	next := *rec
-	next.SandboxUID = uid
-	if err := m.d.Store.Save(next); err != nil {
+	stored.SandboxUID = uid
+	if err := m.d.Store.Save(stored); err != nil {
 		return err
 	}
-	*rec = next
+	rec.SandboxUID = uid
 	return nil
 }
 

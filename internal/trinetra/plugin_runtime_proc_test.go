@@ -395,3 +395,33 @@ func TestLineLoggerSplitsLines(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestLineLoggerSanitizesCutsAndRateLimits(t *testing.T) {
+	var got []string
+	logf := func(f string, a ...any) { got = append(got, fmt.Sprintf(f, a...)) }
+	now := time.Unix(1000, 0)
+	lim := &logLimiter{now: func() time.Time { return now }}
+	l := &lineLogger{prefix: "p: ", logf: logf, lim: lim}
+	_, _ = l.Write([]byte("a\x1b[31mb\tc\x00\n"))
+	if got[0] != "p: a[31mb\tc" {
+		t.Fatalf("sanitize: %q", got[0])
+	}
+	got = nil
+	_, _ = l.Write([]byte(strings.Repeat("x", 5000) + "\n"))
+	if len(got[0]) != len("p: ")+pluginLogMaxLine {
+		t.Fatalf("line not cut: %d", len(got[0]))
+	}
+	got = nil
+	for i := 0; i < 80; i++ {
+		_, _ = l.Write([]byte("line\n"))
+	}
+	if len(got) != pluginLogLinesPerS-2 {
+		t.Fatalf("logged %d lines in the window", len(got))
+	}
+	now = now.Add(2 * time.Second)
+	got = nil
+	_, _ = l.Write([]byte("next\n"))
+	if len(got) != 2 || !strings.Contains(got[0], "32 lines dropped") {
+		t.Fatalf("summary missing: %q", got)
+	}
+}

@@ -4,6 +4,8 @@ package pluginsandbox
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -19,9 +21,10 @@ import (
 )
 
 var (
-	cgroupRoot = "/sys/fs/cgroup"
-	cgroupFDs  sync.Map
-	legacyUID  = func() (int, bool) {
+	cgroupRoot  = "/sys/fs/cgroup"
+	cgroupFDs   sync.Map
+	parentPipes sync.Map
+	legacyUID   = func() (int, bool) {
 		u, err := user.Lookup("trinetra-plugin")
 		if err != nil {
 			return 0, false
@@ -31,7 +34,7 @@ var (
 	}
 )
 
-// Command builds the launcher command for s; call Started after cmd.Start to release the cgroup descriptor.
+// Command builds the launcher command for s; call Started after cmd.Start and Cleanup once the process has exited.
 func Command(self string, s Spec) (*exec.Cmd, error) { return command(self, s, false) }
 
 func command(self string, s Spec, probe bool) (*exec.Cmd, error) {
@@ -49,19 +52,28 @@ func command(self string, s Spec, probe bool) (*exec.Cmd, error) {
 	attr.Cloneflags = flags
 	var cg *cgroupHandle
 	if !probe {
+		if err := reclaimStale(s); err != nil {
+			return nil, err
+		}
 		cg = applyCgroup(s)
 	}
-	if cg != nil {
-		if cg.f != nil {
-			attr.UseCgroupFD = true
-			attr.CgroupFD = int(cg.f.Fd())
-			s.CgroupApplied = true
-		}
+	if cg != nil && cg.f != nil {
+		attr.UseCgroupFD = true
+		attr.CgroupFD = int(cg.f.Fd())
+		s.CgroupApplied = true
 	}
 	raw, err := json.Marshal(s)
 	if err != nil {
 		cg.release()
 		return nil, err
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		cg.release()
+		return nil, err
+	}
+	if old, ok := parentPipes.Swap(s.ID, w); ok {
+		old.(*os.File).Close()
 	}
 	args := []string{"plugin-exec"}
 	if probe {
@@ -69,6 +81,7 @@ func command(self string, s Spec, probe bool) (*exec.Cmd, error) {
 	}
 	cmd := exec.Command(self, args...)
 	cmd.Env = []string{SpecEnv + "=" + string(raw)}
+	cmd.ExtraFiles = []*os.File{r}
 	cmd.SysProcAttr = attr
 	if cg != nil {
 		cgroupFDs.Store(cmd, cg)
@@ -82,34 +95,49 @@ const (
 	capSysAdmin  = 21
 )
 
-// Started releases the cgroup descriptor held for cmd, or on kernels without CLONE_INTO_CGROUP moves the started process into its cgroup; call it after cmd.Start, whether or not Start succeeded.
+func specOf(cmd *exec.Cmd) (Spec, bool) {
+	for _, e := range cmd.Env {
+		if raw, ok := strings.CutPrefix(e, SpecEnv+"="); ok {
+			var s Spec
+			return s, json.Unmarshal([]byte(raw), &s) == nil
+		}
+	}
+	return Spec{}, false
+}
+
+// Started releases the descriptors the parent no longer needs after cmd.Start. On kernels without CLONE_INTO_CGROUP it moves the process into its cgroup, and without cgroup limits it records the pid for stale-instance cleanup. Call it whether or not Start succeeded.
 func Started(cmd *exec.Cmd) {
-	v, ok := cgroupFDs.LoadAndDelete(cmd)
-	if !ok {
-		return
+	if len(cmd.ExtraFiles) > 0 && cmd.ExtraFiles[0] != nil {
+		cmd.ExtraFiles[0].Close()
 	}
-	h := v.(*cgroupHandle)
-	if h.f == nil && cmd.Process != nil {
-		_ = os.WriteFile(filepath.Join(h.dir, "cgroup.procs"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
+	s, ok := specOf(cmd)
+	if ok && !s.CgroupApplied && cmd.Process != nil {
+		writePidFile(s, cmd.Process.Pid)
 	}
-	h.release()
+	if v, ok := cgroupFDs.LoadAndDelete(cmd); ok {
+		h := v.(*cgroupHandle)
+		if h.f == nil && cmd.Process != nil {
+			_ = os.WriteFile(filepath.Join(h.dir, "cgroup.procs"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
+		}
+		h.release()
+	}
 }
 
 // CgroupApplied reports whether cmd, built by Command, runs under cgroup limits; false means it falls back to rlimits.
 func CgroupApplied(cmd *exec.Cmd) bool {
-	for _, e := range cmd.Env {
-		if raw, ok := strings.CutPrefix(e, SpecEnv+"="); ok {
-			var s Spec
-			return json.Unmarshal([]byte(raw), &s) == nil && s.CgroupApplied
-		}
-	}
-	return false
+	s, ok := specOf(cmd)
+	return ok && s.CgroupApplied
 }
 
-// Cleanup removes the host leftovers of a finished jail: its root mountpoint and per-plugin cgroup.
+// Cleanup ends any process left in the plugin's cgroup and removes the cgroup, pidfile and launch pipe once the plugin has exited.
 func Cleanup(s Spec) {
-	_ = os.Remove(jailRootPath(s.ID))
-	_ = os.Remove(filepath.Join(cgroupRoot, "trinetra-plugins", s.ID))
+	dir := filepath.Join(cgroupRoot, "trinetra-plugins", s.ID)
+	_ = killCgroup(dir)
+	_ = removeCgroup(dir)
+	_ = os.Remove(pidFilePath(s))
+	if w, ok := parentPipes.LoadAndDelete(s.ID); ok {
+		w.(*os.File).Close()
+	}
 }
 
 type cgroupHandle struct {
@@ -152,6 +180,7 @@ func cpuMax(quota string) (string, error) {
 	return fmt.Sprintf("%d %d", pct*period/100, period), nil
 }
 
+// applyCgroup creates the plugin's limited cgroup under trinetra-plugins; it does not touch the root cgroup, so it returns nil (rlimit fallback) when the controllers are not delegated there.
 func applyCgroup(s Spec) *cgroupHandle {
 	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
 		return nil
@@ -164,7 +193,15 @@ func applyCgroup(s Spec) *cgroupHandle {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return nil
 	}
-	_ = os.WriteFile(filepath.Join(cgroupRoot, "cgroup.subtree_control"), []byte("+memory +cpu +pids"), 0o644)
+	have, err := os.ReadFile(filepath.Join(parent, "cgroup.controllers"))
+	if err != nil {
+		return nil
+	}
+	for _, c := range []string{"memory", "cpu", "pids"} {
+		if !strings.Contains(" "+strings.TrimSpace(string(have))+" ", " "+c+" ") {
+			return nil
+		}
+	}
 	_ = os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +cpu +pids"), 0o644)
 	dir := filepath.Join(parent, s.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -199,11 +236,16 @@ func Probe(userNS bool) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
+	var rnd [6]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return err
+	}
 	s := Spec{
-		ID: "probe", BinPath: self, UID: UIDMax, GID: UIDMax, SupGID: UIDMax, UserNS: userNS,
-		DataDir: filepath.Join(tmp, "data"), RunDir: filepath.Join(tmp, "run"), HostDir: filepath.Join(tmp, "host"),
+		ID: "probe-" + hex.EncodeToString(rnd[:]), BinPath: self, UID: UIDMax, GID: UIDMax, SupGID: UIDMax, UserNS: userNS,
+		DataDir: filepath.Join(tmp, "data"), RunDir: filepath.Join(tmp, "run"), HostDir: filepath.Join(tmp, "host"), RootDir: filepath.Join(tmp, "root"),
 		TokenPath: filepath.Join(tmp, "token"), Limits: pluginrt.DefaultLimits, Env: []string{"PATH=/usr/bin:/bin"},
 	}
+	defer Cleanup(s)
 	if err := os.Mkdir(s.HostDir, 0o700); err != nil {
 		return err
 	}
@@ -219,7 +261,12 @@ func Probe(userNS bool) error {
 	}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
+	err = cmd.Start()
+	Started(cmd)
+	if err == nil {
+		err = cmd.Wait()
+	}
+	if err != nil {
 		return fmt.Errorf("namespace probe: %v: %s", err, strings.TrimSpace(out.String()))
 	}
 	return nil

@@ -346,6 +346,8 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 	}
 	var cmd *exec.Cmd
 	var jail *pluginsandbox.Spec
+	var lim *logLimiter
+	limFlush := func() {}
 	if pluginIsRoot() {
 		c, sp, err := jailCommand(rec, binPath, hostSock, tokenPath)
 		if err != nil {
@@ -360,8 +362,11 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		if !pluginsandbox.CgroupApplied(cmd) {
 			logf("plugin %s: running in namespaces without cgroup limits (rlimits only)", rec.ID)
 		}
-		cmd.Stdout = &lineLogger{logf: logf, prefix: "plugin " + rec.ID + ": "}
-		cmd.Stderr = &lineLogger{logf: logf, prefix: "plugin " + rec.ID + ": "}
+		prefix := "plugin " + rec.ID + ": "
+		lim = &logLimiter{now: time.Now}
+		limFlush = func() { lim.flush(logf, prefix) }
+		cmd.Stdout = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+		cmd.Stderr = &lineLogger{logf: logf, prefix: prefix, lim: lim}
 	} else {
 		dataDir, err := unprivilegedPluginDataDir(tokenPath)
 		if err != nil {
@@ -381,7 +386,7 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		return nil, err
 	}
 	if jail != nil {
-		return &jailProc{execProc: execProc{cmd: cmd}, spec: *jail}, nil
+		return &jailProc{execProc: execProc{cmd: cmd}, spec: *jail, flush: limFlush}, nil
 	}
 	return &execProc{cmd: cmd}, nil
 }
@@ -389,21 +394,86 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 // jailProc is a jailed plugin process; it removes the jail's host leftovers once the process has exited.
 type jailProc struct {
 	execProc
-	spec pluginsandbox.Spec
+	spec  pluginsandbox.Spec
+	flush func()
 }
 
 func (p *jailProc) Wait() error {
 	err := p.execProc.Wait()
+	p.flush()
 	pluginsandbox.Cleanup(p.spec)
 	return err
 }
 
-// lineLogger writes each complete line it receives through logf.
+const (
+	pluginLogMaxLine   = 2048
+	pluginLogLinesPerS = 50
+)
+
+// logLimiter caps how many plugin output lines reach the daemon log per second and summarises the rest.
+type logLimiter struct {
+	mu      sync.Mutex
+	now     func() time.Time
+	start   time.Time
+	n       int
+	dropped int
+}
+
+// allow reports whether another line may be logged, emitting a one-line summary through logf when a window that dropped lines ends.
+func (l *logLimiter) allow(logf func(string, ...any), prefix string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	if now.Sub(l.start) >= time.Second {
+		if l.dropped > 0 {
+			logf("%s%d lines dropped", prefix, l.dropped)
+		}
+		l.start, l.n, l.dropped = now, 0, 0
+	}
+	if l.n >= pluginLogLinesPerS {
+		l.dropped++
+		return false
+	}
+	l.n++
+	return true
+}
+
+func (l *logLimiter) flush(logf func(string, ...any), prefix string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.dropped > 0 {
+		logf("%s%d lines dropped", prefix, l.dropped)
+		l.dropped = 0
+	}
+}
+
+// lineLogger writes each complete line it receives through logf, with control characters removed, long lines cut and the rate limited.
 type lineLogger struct {
 	logf   func(string, ...any)
 	prefix string
+	lim    *logLimiter
 	mu     sync.Mutex
 	buf    []byte
+}
+
+func sanitizeLogLine(b []byte) string {
+	out := make([]rune, 0, len(b))
+	for _, r := range string(b) {
+		if (r < 0x20 && r != '\t') || r == 0x7f {
+			continue
+		}
+		out = append(out, r)
+		if len(out) >= pluginLogMaxLine {
+			break
+		}
+	}
+	return string(out)
+}
+
+func (l *lineLogger) emit(line []byte) {
+	if l.lim == nil || l.lim.allow(l.logf, l.prefix) {
+		l.logf("%s%s", l.prefix, sanitizeLogLine(line))
+	}
 }
 
 func (l *lineLogger) Write(b []byte) (int, error) {
@@ -415,11 +485,11 @@ func (l *lineLogger) Write(b []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		l.logf("%s%s", l.prefix, strings.TrimRight(string(l.buf[:i]), "\r"))
+		l.emit(l.buf[:i])
 		l.buf = l.buf[i+1:]
 	}
 	if len(l.buf) > 64<<10 {
-		l.logf("%s%s", l.prefix, l.buf)
+		l.emit(l.buf)
 		l.buf = nil
 	}
 	return len(b), nil
@@ -449,8 +519,12 @@ func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string) (*ex
 	}
 	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
 	dataDir := filepath.Join(pluginDataRoot, rec.ID)
+	libDir := ""
+	if currentPluginDeps != nil {
+		libDir = currentPluginDeps.libDir
+	}
 	s := pluginsandbox.Spec{
-		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
+		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"), LibDir: libDir, HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
 		UID: rec.SandboxUID, GID: rec.SandboxUID, SupGID: supGID,
 		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
 		Limits: pluginrt.DefaultLimits,

@@ -91,10 +91,11 @@ type startCall struct {
 }
 
 type fakeSup struct {
-	mu      sync.Mutex
-	running map[string]bool
-	starts  []startCall
-	stops   []string
+	failStart error
+	mu        sync.Mutex
+	running   map[string]bool
+	starts    []startCall
+	stops     []string
 }
 
 func newFakeSup() *fakeSup { return &fakeSup{running: map[string]bool{}} }
@@ -102,6 +103,9 @@ func newFakeSup() *fakeSup { return &fakeSup{running: map[string]bool{}} }
 func (s *fakeSup) Start(rec plugin.Installed, bin, token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failStart != nil {
+		return s.failStart
+	}
 	s.running[rec.ID] = true
 	s.starts = append(s.starts, startCall{rec, bin, token})
 	return nil
@@ -863,5 +867,58 @@ func TestStartAllocatesPersistsAndFreesSandboxUID(t *testing.T) {
 	e.installEnabled("gamma")
 	if rec, _ := e.store.Load("gamma"); rec.SandboxUID != 1000 {
 		t.Fatalf("freed uid not reused: %d", rec.SandboxUID)
+	}
+}
+
+func allocFrom(base int) func(func(int) bool) (int, error) {
+	return func(used func(int) bool) (int, error) {
+		for uid := base; ; uid++ {
+			if !used(uid) {
+				return uid, nil
+			}
+		}
+	}
+}
+
+func TestFailedFirstEnableOnlyPersistsSandboxUID(t *testing.T) {
+	e := newEnv(t)
+	e.m.d.AllocateUID = allocFrom(2000)
+	e.addRegistryPackage("demo", "1.0.0", true)
+	res, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := e.store.Load("demo")
+	e.sup.failStart = errors.New("boom")
+	if err := e.m.Enable(plugin.EnableRequest{ID: "demo", Actor: "root", Via: "cli", Accepted: res.Permissions}); err == nil {
+		t.Fatal("enable should fail")
+	}
+	after, _ := e.store.Load("demo")
+	if after.SandboxUID != 2000 {
+		t.Fatalf("uid %d", after.SandboxUID)
+	}
+	after.SandboxUID = 0
+	if after.State != before.State || len(after.Granted) != len(before.Granted) || len(after.Consents) != len(before.Consents) || after.UpdatedAt != before.UpdatedAt {
+		t.Fatalf("in-flight record leaked into storage:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
+
+func TestFailedUpdateStartKeepsStoredRecordExceptSandboxUID(t *testing.T) {
+	e := newEnv(t)
+	e.installEnabled("demo")
+	before, _ := e.store.Load("demo")
+	e.m.d.AllocateUID = allocFrom(3000)
+	e.addRegistryPackage("demo", "1.1.0", true)
+	e.sup.failStart = errors.New("boom")
+	if res, err := e.m.Update(plugin.UpdateRequest{ID: "demo", Actor: "root", Via: "cli"}); err == nil && (len(res) != 1 || res[0].Error == "") {
+		t.Fatalf("update should fail on start: %+v", res)
+	}
+	after, _ := e.store.Load("demo")
+	if after.SandboxUID != 3000 {
+		t.Fatalf("uid %d", after.SandboxUID)
+	}
+	after.SandboxUID = 0
+	if after.Version != before.Version || after.State != before.State || after.UpdatedAt != before.UpdatedAt || after.PackageSHA256 != before.PackageSHA256 {
+		t.Fatalf("stored record changed:\nbefore %+v\nafter  %+v", before, after)
 	}
 }

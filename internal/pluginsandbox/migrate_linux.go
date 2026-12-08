@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"syscall"
 )
 
-// PrepareDirs creates the plugin's data and run dirs and gives them to Spec.UID. Dirs still owned by the legacy shared user are migrated once (children first, the top dir last, so its owner marks completion).
+// PrepareDirs creates the plugin's data and run dirs and the shared jail root dir, and gives the plugin dirs to Spec.UID. Dirs still owned by the legacy shared user are migrated once (children first, the top dir last, so its owner marks completion); a dir already owned by Spec.UID is left alone.
 func PrepareDirs(s Spec) error {
+	if err := prepareRootDir(s.RootDir); err != nil {
+		return err
+	}
 	for _, d := range []string{s.DataDir, s.RunDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
@@ -33,8 +35,10 @@ func PrepareDirs(s Spec) error {
 		if int(st.Uid) == s.UID && int(st.Gid) == s.GID {
 			continue
 		}
-		if old, ok := legacyUID(); ok && int(st.Uid) == old {
-			killUIDProcesses("/proc", old)
+		if old, ok := legacyUID(); ok && old > 0 && int(st.Uid) == old {
+			if err := killLegacyProcesses("/proc", old, filepath.Join(s.LibDir, s.ID)); err != nil {
+				return err
+			}
 			if err := migrateTree(d, s.UID, s.GID); err != nil {
 				return fmt.Errorf("migrate %s: %w", d, err)
 			}
@@ -47,41 +51,43 @@ func PrepareDirs(s Spec) error {
 	return nil
 }
 
-func killUIDProcesses(procRoot string, uid int) {
-	ents, err := os.ReadDir(procRoot)
+// prepareRootDir makes sure the jail root mountpoint exists as an empty directory owned by the caller and closed to others; the launcher mounts its tmpfs on it inside a private mount namespace, so nothing persists on the host.
+func prepareRootDir(dir string) error {
+	if dir == "" || !filepath.IsAbs(dir) {
+		return fmt.Errorf("jail root dir %q must be an absolute path", dir)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	fi, err := os.Lstat(dir)
 	if err != nil {
-		return
+		return err
 	}
-	for _, e := range ents {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		if info, err := e.Info(); err == nil {
-			if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) == uid {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-			}
-		}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.IsDir() || !ok || int(st.Uid) != os.Geteuid() || fi.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("jail root dir %s must be a directory owned by uid %d with mode 0700", dir, os.Geteuid())
 	}
+	return nil
 }
 
-// migrateTree chowns a plugin-controlled tree without ever following a symlink: every step is relative to an O_NOFOLLOW directory descriptor, hard-linked files and other filesystems are skipped.
+// migrateHook runs between opening an entry and chowning it; tests use it to swap the name for another file.
+var migrateHook func(dirfd int, name string)
+
+// migrateTree chowns a plugin-controlled tree without ever following a symlink: every entry is opened O_PATH|O_NOFOLLOW relative to its parent descriptor and chowned through that descriptor, hard-linked files and other filesystems are skipped.
 func migrateTree(root string, uid, gid int) error {
 	fd, err := syscall.Open(root, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
+	defer syscall.Close(fd)
 	var st syscall.Stat_t
 	if err := syscall.Fstat(fd, &st); err != nil {
-		syscall.Close(fd)
 		return err
 	}
-	err = migrateDir(fd, st.Dev, uid, gid)
-	if err == nil {
-		err = syscall.Fchown(fd, uid, gid)
+	if err := migrateDir(fd, uint64(st.Dev), uid, gid); err != nil {
+		return err
 	}
-	syscall.Close(fd)
-	return err
+	return syscall.Fchown(fd, uid, gid)
 }
 
 // migrateDir chowns the entries below dirfd; the caller keeps ownership of dirfd.
@@ -91,52 +97,62 @@ func migrateDir(dirfd int, dev uint64, uid, gid int) error {
 		return err
 	}
 	f := os.NewFile(uintptr(dup), "dir")
-	defer f.Close()
 	names, err := f.Readdirnames(-1)
+	f.Close()
 	if err != nil {
 		return err
 	}
 	for _, name := range names {
-		var st syscall.Stat_t
-		if err := syscall.Fstatat(dirfd, name, &st, atSymlinkNoFollow); err != nil {
-			continue
-		}
-		switch st.Mode & syscall.S_IFMT {
-		case syscall.S_IFDIR:
-			if uint64(st.Dev) != dev {
-				continue
-			}
-			sub, err := syscall.Openat(dirfd, name, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
-			if err != nil {
-				continue
-			}
-			var sst syscall.Stat_t
-			if err := syscall.Fstat(sub, &sst); err != nil || sst.Ino != st.Ino || sst.Dev != st.Dev {
-				syscall.Close(sub)
-				continue
-			}
-			err = migrateDir(sub, dev, uid, gid)
-			syscall.Close(sub)
-			if err != nil {
-				return err
-			}
-			if err := syscall.Fchownat(dirfd, name, uid, gid, atSymlinkNoFollow); err != nil {
-				return err
-			}
-		case syscall.S_IFREG:
-			if st.Nlink > 1 {
-				continue
-			}
-			if err := syscall.Fchownat(dirfd, name, uid, gid, atSymlinkNoFollow); err != nil {
-				return err
-			}
-		default:
-			if err := syscall.Fchownat(dirfd, name, uid, gid, atSymlinkNoFollow); err != nil {
-				return err
-			}
+		if err := migrateEntry(dirfd, name, dev, uid, gid); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-const atSymlinkNoFollow = 0x100
+func migrateEntry(dirfd int, name string, dev uint64, uid, gid int) error {
+	fd, err := syscall.Openat(dirfd, name, syscall.O_PATH|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		if err == syscall.ENOENT {
+			return nil
+		}
+		return fmt.Errorf("open %s: %w", name, err)
+	}
+	defer syscall.Close(fd)
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if uint64(st.Dev) != dev {
+		return nil
+	}
+	if migrateHook != nil {
+		migrateHook(dirfd, name)
+	}
+	switch st.Mode & syscall.S_IFMT {
+	case syscall.S_IFDIR:
+		sub, err := syscall.Openat(dirfd, name, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+		if err != nil {
+			return fmt.Errorf("open dir %s: %w", name, err)
+		}
+		defer syscall.Close(sub)
+		var sst syscall.Stat_t
+		if err := syscall.Fstat(sub, &sst); err != nil {
+			return err
+		}
+		if sst.Ino != st.Ino || sst.Dev != st.Dev {
+			return fmt.Errorf("%s changed during migration", name)
+		}
+		if err := migrateDir(sub, dev, uid, gid); err != nil {
+			return err
+		}
+		return syscall.Fchown(sub, uid, gid)
+	case syscall.S_IFREG:
+		if st.Nlink > 1 {
+			return nil
+		}
+	}
+	return syscall.Fchownat(fd, "", uid, gid, atEmptyPath)
+}
+
+const atEmptyPath = 0x1000

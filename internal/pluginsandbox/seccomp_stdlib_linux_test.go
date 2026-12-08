@@ -40,6 +40,7 @@ func TestCondTableMatchesStdlibConstants(t *testing.T) {
 		"socketpair":  {int(c.socketpair), syscall.SYS_SOCKETPAIR},
 		"personality": {int(c.personality), syscall.SYS_PERSONALITY},
 		"ioctl":       {int(c.ioctl), syscall.SYS_IOCTL},
+		"prctl":       {int(c.prctl), syscall.SYS_PRCTL},
 	} {
 		if p[0] != p[1] {
 			t.Errorf("%s: table %d, stdlib %d", name, p[0], p[1])

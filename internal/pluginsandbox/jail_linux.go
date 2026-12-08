@@ -10,17 +10,33 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
 
 const (
-	prSetPdeathsig  = 1
-	prCapbsetDrop   = 24
-	prSetNoNewPrivs = 38
-	capLastCapPath  = "/proc/sys/kernel/cap_last_cap"
-	fallbackLastCap = 40
-	keptMountFlags  = syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC | syscall.MS_NOATIME | syscall.MS_NODIRATIME | syscall.MS_RELATIME
+	prSetPdeathsig     = 1
+	prCapbsetDrop      = 24
+	prSetSecurebits    = 28
+	prSetNoNewPrivs    = 38
+	prCapAmbient       = 47
+	capAmbientClearAll = 4
+	capLastCapPath     = "/proc/sys/kernel/cap_last_cap"
+	fallbackLastCap    = 40
+
+	// SECBIT_NOROOT|NOROOT_LOCKED|NO_SETUID_FIXUP|NO_SETUID_FIXUP_LOCKED|KEEP_CAPS_LOCKED
+	securebits = 1 | 2 | 4 | 8 | 32
+
+	capVersion3 = 0x20080522
+
+	sysCloseRange     = 436
+	closeRangeCloexec = 4
+
+	// parentFD is the read end of the pipe whose write end the daemon holds; EOF on it means the daemon is gone.
+	parentFD = 3
+
+	stRdonly, stNosuid, stNodev, stNoexec, stNoatime, stNodiratime, stRelatime = 1, 2, 4, 8, 0x400, 0x800, 0x1000
 )
 
 var (
@@ -49,14 +65,13 @@ func enter(probe bool) error {
 	if err := buildRoot(s, tok); err != nil {
 		return err
 	}
-	if !s.CgroupApplied {
-		if err := applyRlimits(s.Limits); err != nil {
-			return err
-		}
+	if err := applyRlimits(s.Limits, s.CgroupApplied, s.UserNS); err != nil {
+		return err
 	}
 	if err := dropBoundingSet(); err != nil {
 		return err
 	}
+	_, _, _ = syscall.RawSyscall6(syscall.SYS_PRCTL, prSetSecurebits, securebits, 0, 0, 0, 0)
 	if !s.UserNS {
 		if err := syscall.Setgroups([]int{s.SupGID}); err != nil {
 			return fmt.Errorf("setgroups: %w", err)
@@ -68,19 +83,77 @@ func enter(probe bool) error {
 			return fmt.Errorf("setuid: %w", err)
 		}
 	}
+	if err := dropAllCapabilities(); err != nil {
+		return err
+	}
 	if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); e != 0 {
 		return fmt.Errorf("PR_SET_NO_NEW_PRIVS: %w", e)
 	}
-	if err := InstallSeccomp(); err != nil {
-		return err
-	}
 	if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetPdeathsig, uintptr(syscall.SIGKILL), 0, 0, 0, 0); e != 0 {
 		return fmt.Errorf("PR_SET_PDEATHSIG: %w", e)
+	}
+	if err := parentAlive(); err != nil {
+		return err
+	}
+	closeInheritedFDs()
+	if err := InstallSeccomp(); err != nil {
+		return err
 	}
 	if probe {
 		return nil
 	}
 	return syscall.Exec(s.BinPath, []string{s.BinPath}, s.Env)
+}
+
+// parentAlive fails when the daemon's end of the launch pipe is already closed, which covers the window in which setuid cleared parent-death.
+func parentAlive() error {
+	type pollFD struct {
+		fd      int32
+		events  int16
+		revents int16
+	}
+	p := pollFD{fd: parentFD}
+	ts := syscall.Timespec{}
+	n, _, e := syscall.RawSyscall6(syscall.SYS_PPOLL, uintptr(unsafe.Pointer(&p)), 1, uintptr(unsafe.Pointer(&ts)), 0, 0, 0)
+	if e != 0 {
+		return fmt.Errorf("poll launch pipe: %w", e)
+	}
+	if n > 0 && p.revents&(0x10|0x8|0x20) != 0 {
+		return fmt.Errorf("daemon exited during launch")
+	}
+	return nil
+}
+
+// closeInheritedFDs marks every descriptor above stderr close-on-exec so the plugin sees only 0, 1 and 2.
+func closeInheritedFDs() {
+	if _, _, e := syscall.RawSyscall(sysCloseRange, 3, 0xffffffff, closeRangeCloexec); e == 0 {
+		return
+	}
+	ents, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if n, err := strconv.Atoi(e.Name()); err == nil && n > 2 {
+			syscall.CloseOnExec(n)
+		}
+	}
+}
+
+// dropAllCapabilities clears the ambient set and zeroes effective, permitted and inheritable.
+func dropAllCapabilities() error {
+	if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prCapAmbient, capAmbientClearAll, 0, 0, 0, 0); e != 0 && e != syscall.EINVAL {
+		return fmt.Errorf("clear ambient capabilities: %w", e)
+	}
+	hdr := struct {
+		version uint32
+		pid     int32
+	}{version: capVersion3}
+	var data [2]struct{ effective, permitted, inheritable uint32 }
+	if _, _, e := syscall.RawSyscall(syscall.SYS_CAPSET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data[0])), 0); e != 0 {
+		return fmt.Errorf("capset: %w", e)
+	}
+	return nil
 }
 
 func writeJailToken(s Spec, root string, tok []byte) error {
@@ -107,9 +180,9 @@ func buildRoot(s Spec, tok []byte) error {
 	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make mounts private: %w", err)
 	}
-	root, err := jailRootDir(s.ID)
-	if err != nil {
-		return err
+	root := s.RootDir
+	if fi, err := os.Lstat(root); err != nil || !fi.IsDir() {
+		return fmt.Errorf("jail root %q is not a directory", root)
 	}
 	if err := syscall.Mount("tmpfs", root, "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, "mode=0755,size=4m"); err != nil {
 		return fmt.Errorf("mount jail root: %w", err)
@@ -161,10 +234,22 @@ func buildRoot(s Spec, tok []byte) error {
 			return err
 		}
 	}
+	hidden, err := hideLibDir(s, at)
+	if err != nil {
+		return err
+	}
 	if err := bindMount(s.BinPath, at(s.BinPath), syscall.MS_RDONLY); err != nil {
 		return err
 	}
-	for _, p := range []string{s.DataDir, s.RunDir, s.HostDir} {
+	if hidden != "" {
+		if err := syscall.Mount("", hidden, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, ""); err != nil {
+			return fmt.Errorf("remount plugin library dir read-only: %w", err)
+		}
+	}
+	if err := bindMount(s.HostDir, at(s.HostDir), syscall.MS_RDONLY); err != nil {
+		return err
+	}
+	for _, p := range []string{s.DataDir, s.RunDir} {
 		if err := bindMount(p, at(p), 0); err != nil {
 			return err
 		}
@@ -181,21 +266,36 @@ func buildRoot(s Spec, tok []byte) error {
 	return os.Remove("/.old")
 }
 
-// jailRootPath is the host mountpoint of a plugin's jail root; the parent removes it with Cleanup after the plugin exits.
-func jailRootPath(id string) string {
-	base := "/tmp"
-	if fi, err := os.Stat("/run"); err == nil && fi.IsDir() {
-		base = "/run"
+// hideLibDir mounts an empty tmpfs over the visible part of the plugin library dir, so only the plugin's own binary (bound next) shows through a bound /usr. It returns the mountpoint to remount read-only afterwards, or "" when the dir is not under a system dir.
+func hideLibDir(s Spec, at func(string) string) (string, error) {
+	if s.LibDir == "" {
+		return "", nil
 	}
-	return filepath.Join(base, "trinetra-jail-"+id)
-}
-
-func jailRootDir(id string) (string, error) {
-	dir := jailRootPath(id)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create jail root: %w", err)
+	under := false
+	for _, d := range jailSystemDirs {
+		if strings.HasPrefix(s.LibDir+"/", d+"/") {
+			under = true
+		}
 	}
-	return dir, nil
+	if !under {
+		return "", nil
+	}
+	anc := s.LibDir
+	for anc != "/" {
+		if _, err := os.Lstat(at(anc)); err == nil {
+			break
+		}
+		anc = filepath.Dir(anc)
+	}
+	for _, d := range jailSystemDirs {
+		if anc == d {
+			return "", fmt.Errorf("plugin library dir %s is not present in the jail", s.LibDir)
+		}
+	}
+	if err := syscall.Mount("tmpfs", at(anc), "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "mode=0755,size=64k"); err != nil {
+		return "", fmt.Errorf("hide plugin library dir: %w", err)
+	}
+	return at(anc), nil
 }
 
 func buildDev(root string, gpu bool) error {
@@ -250,7 +350,7 @@ func bindNode(src, dst string, dir bool) error {
 	if err := syscall.Mount(src, dst, "", flags, ""); err != nil {
 		return fmt.Errorf("bind %s: %w", src, err)
 	}
-	return nil
+	return remountBind(dst, syscall.MS_NOSUID|syscall.MS_NOEXEC)
 }
 
 func ensureMountPoint(dst string, dir bool) error {
@@ -270,7 +370,7 @@ func ensureMountPoint(dst string, dir bool) error {
 	return f.Close()
 }
 
-// bindMount bind-mounts src at dst and remounts it with extra flags, preserving the source's locked flags and adding nosuid and nodev.
+// bindMount bind-mounts src at dst and remounts it nosuid and nodev plus extra flags, keeping the source's own mount flags.
 func bindMount(src, dst string, extra uintptr) error {
 	fi, err := os.Stat(src)
 	if err != nil {
@@ -282,25 +382,50 @@ func bindMount(src, dst string, extra uintptr) error {
 	if err := syscall.Mount(src, dst, "", syscall.MS_BIND, ""); err != nil {
 		return fmt.Errorf("bind %s: %w", src, err)
 	}
+	return remountBind(dst, syscall.MS_NOSUID|syscall.MS_NODEV|extra)
+}
+
+// statfsMountFlags maps statfs f_flags (ST_*) to mount(2) flags (MS_*).
+func statfsMountFlags(f int64) uintptr {
+	var m uintptr
+	for st, ms := range map[int64]uintptr{
+		stRdonly: syscall.MS_RDONLY, stNosuid: syscall.MS_NOSUID, stNodev: syscall.MS_NODEV, stNoexec: syscall.MS_NOEXEC,
+		stNoatime: syscall.MS_NOATIME, stNodiratime: syscall.MS_NODIRATIME, stRelatime: syscall.MS_RELATIME,
+	} {
+		if f&st != 0 {
+			m |= ms
+		}
+	}
+	return m
+}
+
+func remountBind(dst string, flags uintptr) error {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(dst, &st); err != nil {
 		return fmt.Errorf("statfs %s: %w", dst, err)
 	}
-	flags := uintptr(syscall.MS_BIND|syscall.MS_REMOUNT|syscall.MS_NOSUID|syscall.MS_NODEV) | extra | (uintptr(st.Flags) & keptMountFlags)
-	if err := syscall.Mount("", dst, "", flags, ""); err != nil {
-		return fmt.Errorf("remount %s: %w", src, err)
+	if err := syscall.Mount("", dst, "", syscall.MS_BIND|syscall.MS_REMOUNT|flags|statfsMountFlags(int64(st.Flags)), ""); err != nil {
+		return fmt.Errorf("remount %s: %w", dst, err)
 	}
 	return nil
 }
 
-func applyRlimits(lim pluginrt.Limits) error {
+func applyRlimits(lim pluginrt.Limits, cgroup, userns bool) error {
 	rls, err := pluginrt.Rlimits(lim)
 	if err != nil {
 		return err
 	}
 	for _, r := range rls {
 		cur, max := r.Cur, r.Max
-		if r.Resource == rlimitNproc {
+		switch r.Resource {
+		case syscall.RLIMIT_DATA:
+			if cgroup {
+				continue
+			}
+		case rlimitNproc:
+			if cgroup || userns {
+				continue
+			}
 			cur, max = uint64(lim.TasksMax), uint64(lim.TasksMax)
 		}
 		if err := syscall.Setrlimit(r.Resource, &syscall.Rlimit{Cur: cur, Max: max}); err != nil {

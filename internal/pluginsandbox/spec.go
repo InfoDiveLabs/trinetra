@@ -17,11 +17,13 @@ const JailTokenPath = "/run/trinetra-token"
 // Spec describes one jailed plugin launch.
 type Spec struct {
 	ID, BinPath, DataDir, RunDir, HostDir, TokenPath string
-	UID, GID, SupGID                                 int
-	Net, Listen, GPU, UserNS                         bool
-	Limits                                           pluginrt.Limits
-	Env                                              []string
-	CgroupApplied                                    bool
+	// RootDir is an empty root-owned directory the launcher mounts the jail tmpfs on; LibDir is the plugin library root hidden from the jail.
+	RootDir, LibDir          string
+	UID, GID, SupGID         int
+	Net, Listen, GPU, UserNS bool
+	Limits                   pluginrt.Limits
+	Env                      []string
+	CgroupApplied            bool
 }
 
 func decodeSpec() (Spec, error) {
