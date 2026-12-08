@@ -23,13 +23,14 @@ commands:
   keygen   -out <file>
   hash     -dir <build> -manifest plugin.json
   package  -dir <build> -os <os> -arch <arch> -out <tgz> [-unsigned]
-  sign     -key <file> -kind manifest|index -in <f> -out <f.sig>
+  sign     -key <file> -kind manifest|index|capabilities -in <f> -out <f.sig>
   index    -packages <dir> -base-url <url> -serial <n> -lifetime 21d [-prev <index.json>] [-revoked <revoked.json>] -out index.json
-  verify   -pubkey <b64> -kind manifest|index -in <f> -sig <f.sig>
+  catalog  -dir <capabilities> -plugins <plugins> -serial <n> -index-serial <n> -lifetime 720h -out capabilities.json
+  verify   -pubkey <b64> -kind manifest|index|capabilities -in <f> -sig <f.sig>
   check    -dir <plugin dir>
 
 A registry package needs plugin.json.ci.sig (sign -kind manifest with the release CI key) and
-plugin.json.maint.sig (trinetra-release plugin-cosign); the index is signed with the release pointer key.`
+plugin.json.maint.sig (trinetra-release plugin-cosign); the index and capabilities.json are signed with the release pointer key.`
 
 var commands = map[string]func(args []string, stdout, stderr io.Writer) error{
 	"keygen":  cmdKeygen,
@@ -37,6 +38,7 @@ var commands = map[string]func(args []string, stdout, stderr io.Writer) error{
 	"package": cmdPackage,
 	"sign":    cmdSign,
 	"index":   cmdIndex,
+	"catalog": cmdCatalog,
 	"verify":  cmdVerify,
 	"check":   cmdCheck,
 }
@@ -141,7 +143,7 @@ func cmdPackage(args []string, stdout, stderr io.Writer) error {
 func cmdSign(args []string, stdout, stderr io.Writer) error {
 	fs := newFlags("sign", stderr)
 	key := fs.String("key", "", "private seed file")
-	kind := fs.String("kind", "", "manifest or index")
+	kind := fs.String("kind", "", "manifest, index or capabilities")
 	in := fs.String("in", "", "file to sign")
 	out := fs.String("out", "", "signature file to write")
 	if err := fs.Parse(args); err != nil {
@@ -215,10 +217,46 @@ func cmdIndex(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+func cmdCatalog(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("catalog", stderr)
+	dir := fs.String("dir", "", "capabilities source directory")
+	plugins := fs.String("plugins", "", "plugins source directory")
+	serial := fs.Int64("serial", 0, "catalog serial (must exceed the previous catalog's)")
+	indexSerial := fs.Int64("index-serial", 0, "serial of the index this catalog is built against")
+	life := fs.String("lifetime", "720h", "catalog lifetime")
+	out := fs.String("out", "", "capabilities.json to write")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := need(fs, map[string]string{"dir": *dir, "plugins": *plugins, "out": *out}); err != nil {
+		return err
+	}
+	if *serial <= 0 {
+		return fmt.Errorf("-serial is required")
+	}
+	if *indexSerial <= 0 {
+		return fmt.Errorf("-index-serial is required: the serial of the index this catalog is built against")
+	}
+	lifetime, err := regtool.ParseLifetime(*life)
+	if err != nil {
+		return err
+	}
+	c, raw, err := regtool.BuildCatalog(regtool.CatalogOptions{Dir: *dir, PluginsDir: *plugins, Serial: *serial,
+		IndexSerial: *indexSerial, Lifetime: lifetime, Now: time.Now()})
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(*out, raw, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "serial %d: %d capabilities, expires %s\n", c.Serial, len(c.Capabilities), c.Expires)
+	return nil
+}
+
 func cmdVerify(args []string, stdout, stderr io.Writer) error {
 	fs := newFlags("verify", stderr)
 	pub := fs.String("pubkey", "", "base64 public key")
-	kind := fs.String("kind", "", "manifest or index")
+	kind := fs.String("kind", "", "manifest, index or capabilities")
 	in := fs.String("in", "", "signed file")
 	sig := fs.String("sig", "", "signature file")
 	if err := fs.Parse(args); err != nil {
