@@ -2,11 +2,17 @@
   "schema": 1,
   "id": "channels",
   "name": "Channels",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
   "description": "Alert channels for Microsoft Teams, Matrix, PagerDuty, Opsgenie and Pushover.",
   "host_api": "^1.1",
   "permissions": ["alerts.deliver", "net.outbound"],
+  "permission_reasons": {
+    "alerts.deliver": "Receives alerts from the host so it can forward them to Teams, Matrix, PagerDuty, Opsgenie and Pushover.",
+    "net.outbound": "Sends each alert to the chat or paging service's HTTPS API."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/channels",
   "binaries": [],
   "contributes": {
     "channels": [

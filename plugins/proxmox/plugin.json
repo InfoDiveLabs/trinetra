@@ -2,11 +2,18 @@
   "schema": 1,
   "id": "proxmox",
   "name": "Proxmox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
-  "description": "Proxmox VE nodes, VMs, containers and storage, plus optional Proxmox Backup Server status, with graphs and alerts for stopped guests, offline nodes, full storage and failed or missing backups.",
+  "description": "Proxmox VE nodes, VMs, containers, storage and optional Backup Server status, with graphs and alerts for stopped guests, full storage and failed backups.",
   "host_api": "^1.0",
   "permissions": ["net.outbound", "metrics.publish", "alerts.raise"],
+  "permission_reasons": {
+    "net.outbound": "Calls the Proxmox VE and Proxmox Backup Server HTTPS APIs.",
+    "metrics.publish": "Publishes node, guest, storage and backup readings as metric series.",
+    "alerts.raise": "Raises alerts for stopped guests, offline nodes, full storage and failed or missing backups."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/proxmox",
   "binaries": [],
   "config_schema": {
     "type": "object",

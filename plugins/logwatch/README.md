@@ -50,3 +50,12 @@ Problems in the setting are reported with the line and column, for example `line
 make plugins PLUGINS=logwatch   # host platform, into dist/plugins/logwatch
 PLUGIN_MATRIX=1 make plugins PLUGINS=logwatch   # linux amd64/arm64/arm
 ```
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `docker.read`: Lists running containers to decide which logs match a rule's container pattern.
+- `logs.read`: Reads container log lines to match them against the configured patterns.
+- `alerts.raise`: Raises an alert when a rule's pattern matches.
+- `metrics.publish`: Publishes match counts per rule as metric series.
+<!-- /trinetra:permissions -->

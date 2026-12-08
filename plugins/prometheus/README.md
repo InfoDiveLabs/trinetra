@@ -34,3 +34,11 @@ scrape_configs:
 Download `grafana-dashboard.json` from the plugin's card and import it in Grafana.
 
 This plugin is the worked example in [docs/plugins/authoring.md](../../docs/plugins/authoring.md).
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `metrics.read`: Reads the host's current metrics to expose them at /metrics.
+- `net.listen`: Opens the HTTP port that Prometheus scrapes.
+- `fleet.read`: Reads every fleet node's status to export per-node series on a master.
+<!-- /trinetra:permissions -->

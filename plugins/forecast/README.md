@@ -37,3 +37,11 @@ Flat or shrinking usage (growth of 0.01 points per day or less) and projections 
 ```
 make plugins PLUGINS=forecast
 ```
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `metrics.read`: Reads disk, memory and ZFS pool usage history to fit a trend.
+- `metrics.publish`: Publishes the days-until-full series for each resource.
+- `alerts.raise`: Raises an alert when a resource is projected to fill within the configured days.
+<!-- /trinetra:permissions -->

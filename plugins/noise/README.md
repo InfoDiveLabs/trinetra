@@ -36,3 +36,9 @@ The host returns at most 1000 events per call. The plugin pages backwards throug
 ```
 make plugins PLUGINS=noise
 ```
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `alerts.read`: Reads the last 7 days of alert history to find noisy and flapping alerts.
+<!-- /trinetra:permissions -->

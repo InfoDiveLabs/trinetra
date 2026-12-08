@@ -103,3 +103,13 @@ To reach a remote host, tunnel the port (`ssh -L 9471:127.0.0.1:9471 host`) rath
 ## Not included
 
 Resources, prompts, SSE streaming and subscriptions.
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `net.listen`: Opens the HTTP port that serves the Model Context Protocol endpoint.
+- `metrics.read`: Lets assistants read metric history through the MCP tools.
+- `alerts.read`: Lets assistants read active alerts and alert history.
+- `fleet.read`: Lets assistants list fleet nodes and their status.
+- `docker.read`: Lets assistants list containers.
+<!-- /trinetra:permissions -->

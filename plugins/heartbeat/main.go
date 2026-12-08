@@ -194,6 +194,8 @@ func (a *app) status(running, notRun int) (state, msg string) {
 
 func (a *app) run(ctx context.Context) error {
 	defer a.srv.stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -209,6 +211,7 @@ func (a *app) run(ctx context.Context) error {
 		}
 	}()
 	err := a.p.Run(ctx)
+	cancel()
 	<-done
 	return err
 }

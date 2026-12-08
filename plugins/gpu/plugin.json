@@ -2,11 +2,18 @@
   "schema": 1,
   "id": "gpu",
   "name": "GPU",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
   "description": "GPU utilisation, memory, temperature and power for NVIDIA, AMD and Intel cards, with graphs and an overheating alert.",
   "host_api": "^1.1",
   "permissions": ["hw.gpu", "metrics.publish", "alerts.raise"],
+  "permission_reasons": {
+    "hw.gpu": "Reads GPU devices and vendor tools (nvidia-smi, rocm-smi, /dev/dri) to get utilisation, memory, temperature and power.",
+    "metrics.publish": "Publishes the GPU readings as metric series for graphs.",
+    "alerts.raise": "Raises an alert when a GPU runs hotter than the configured temperature."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/gpu",
   "binaries": [],
   "config_schema": {
     "type": "object",

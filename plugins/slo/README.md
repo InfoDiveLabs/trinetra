@@ -58,3 +58,11 @@ The page lists every objective with its good percentage, budget left, burn rates
 ```
 make plugins PLUGINS=slo
 ```
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `metrics.read`: Reads the metric history that each objective's good/bad test is evaluated on.
+- `metrics.publish`: Publishes error-budget and burn-rate series.
+- `alerts.raise`: Raises an alert when an error budget burns too fast.
+<!-- /trinetra:permissions -->

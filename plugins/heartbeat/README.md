@@ -82,3 +82,11 @@ The Heartbeat page also shows a Proxmox vzdump hook script.
 ```
 make plugins PLUGINS=heartbeat
 ```
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `net.listen`: Opens the HTTP port that cron jobs and scripts call to check in.
+- `metrics.publish`: Publishes check status and age as metric series.
+- `alerts.raise`: Raises an alert when a check-in is late or reports a failure.
+<!-- /trinetra:permissions -->

@@ -2,11 +2,18 @@
   "schema": 1,
   "id": "heartbeat",
   "name": "Heartbeat",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
   "description": "Cron jobs, scripts and backups check in over HTTP. Alerts when a check-in is late or reports a failure, with the last output.",
   "host_api": "^1.0",
   "permissions": ["net.listen", "metrics.publish", "alerts.raise"],
+  "permission_reasons": {
+    "net.listen": "Opens the HTTP port that cron jobs and scripts call to check in.",
+    "metrics.publish": "Publishes check status and age as metric series.",
+    "alerts.raise": "Raises an alert when a check-in is late or reports a failure."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/heartbeat",
   "binaries": [],
   "config_schema": {
     "type": "object",

@@ -58,3 +58,10 @@ Critical alerts use `priority_critical`: `1` (high priority) by default, or `0` 
 ## Limits
 
 Alert keys longer than 255 bytes (PagerDuty) or 512 bytes (Opsgenie) are replaced by a SHA-256 digest so fire and recovery still match. Titles and bodies are shortened to each service's limit (PagerDuty summary 1024 characters, Opsgenie message 130, Pushover title 250 and message 1024).
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `alerts.deliver`: Receives alerts from the host so it can forward them to Teams, Matrix, PagerDuty, Opsgenie and Pushover.
+- `net.outbound`: Sends each alert to the chat or paging service's HTTPS API.
+<!-- /trinetra:permissions -->
