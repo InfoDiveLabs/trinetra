@@ -1,0 +1,303 @@
+package main
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/update"
+)
+
+const (
+	kindRelease = "release"
+	kindPlugin  = "plugin"
+
+	defaultReleaseRepo = "InfoDiveLabs/trinetra"
+	defaultPluginRepo  = "InfoDiveLabs/trinetra-plugins"
+
+	maxBuildFileBytes = 1 << 20
+)
+
+type cosignOpts struct {
+	target      string
+	repo        string
+	keyFile     string
+	source      string
+	testkeys    bool
+	rebuild     bool
+	pending     bool
+	forceResign bool
+}
+
+type cosignTarget struct {
+	kind    string
+	id      string
+	version string
+	tag     string
+}
+
+func defaultRepo(kind string) string {
+	if kind == kindPlugin {
+		return defaultPluginRepo
+	}
+	return defaultReleaseRepo
+}
+
+// parseCosign parses cosign's arguments; the target and flags may come in any order.
+func parseCosign(args []string) (cosignOpts, error) {
+	var o cosignOpts
+	rebuild, source, args, err := splitRebuildFlags(args)
+	if err != nil {
+		return o, err
+	}
+	o.rebuild, o.source = rebuild, source
+	value := func(i *int, a string) (string, error) {
+		*i++
+		if *i >= len(args) {
+			return "", fmt.Errorf("cosign: %s requires a value", a)
+		}
+		return args[*i], nil
+	}
+	var positional []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--testkeys" || a == "-testkeys":
+			o.testkeys = true
+		case a == "--pending" || a == "-pending":
+			o.pending = true
+		case a == "--force-resign" || a == "-force-resign":
+			o.forceResign = true
+		case a == "--repo" || a == "-repo":
+			if o.repo, err = value(&i, a); err != nil {
+				return o, err
+			}
+		case strings.HasPrefix(a, "--repo="):
+			o.repo = strings.TrimPrefix(a, "--repo=")
+		case strings.HasPrefix(a, "-repo="):
+			o.repo = strings.TrimPrefix(a, "-repo=")
+		case a == "--key" || a == "-key":
+			if o.keyFile, err = value(&i, a); err != nil {
+				return o, err
+			}
+		case strings.HasPrefix(a, "--key="):
+			o.keyFile = strings.TrimPrefix(a, "--key=")
+		case strings.HasPrefix(a, "-key="):
+			o.keyFile = strings.TrimPrefix(a, "-key=")
+		case strings.HasPrefix(a, "-") && a != "-":
+			return o, fmt.Errorf("cosign: unknown flag %q", a)
+		default:
+			positional = append(positional, a)
+		}
+	}
+	if len(positional) > 1 {
+		return o, errors.New("cosign: expected at most one target, e.g. v1.2.3 or uptime-v0.1.0")
+	}
+	if len(positional) == 1 {
+		o.target = positional[0]
+	}
+	if o.pending && (o.target != "" || o.rebuild || o.forceResign) {
+		return o, errors.New("cosign: --pending only lists; it takes no target and no signing flags")
+	}
+	if o.testkeys && o.repo == "" {
+		return o, errors.New("cosign: --testkeys requires an explicit --repo (a test repository, never the real one by default)")
+	}
+	return o, nil
+}
+
+// classifyTarget decides whether t names a release (vX.Y.Z[-pre]) or a registry plugin
+// (<id>-vX.Y.Z or <id>@X.Y.Z).
+func classifyTarget(t string) (cosignTarget, error) {
+	bad := fmt.Errorf("cosign: %q is neither a release (vX.Y.Z) nor a plugin (<id>-vX.Y.Z or <id>@X.Y.Z)", t)
+	if _, err := update.ParseVersion(t); err == nil {
+		return cosignTarget{kind: kindRelease, version: strings.TrimPrefix(t, "v"), tag: t}, nil
+	}
+	plug := func(id, ver string) (cosignTarget, error) {
+		if !plugin.IDPattern.MatchString(id) || strings.HasPrefix(ver, "v") {
+			return cosignTarget{}, bad
+		}
+		if _, err := update.ParseVersion(ver); err != nil {
+			return cosignTarget{}, bad
+		}
+		return cosignTarget{kind: kindPlugin, id: id, version: ver, tag: id + "-v" + ver}, nil
+	}
+	if id, ver, ok := strings.Cut(t, "@"); ok {
+		return plug(id, ver)
+	}
+	for i := 0; i+2 < len(t); i++ {
+		if t[i:i+2] == "-v" {
+			if tg, err := plug(t[:i], t[i+2:]); err == nil {
+				return tg, nil
+			}
+		}
+	}
+	return cosignTarget{}, bad
+}
+
+// keySession decrypts the maintainer key at most once and zeroes it on close.
+type keySession struct {
+	loader func() (ed25519.PrivateKey, error)
+	key    ed25519.PrivateKey
+}
+
+func newKeySession(loader func() (ed25519.PrivateKey, error)) *keySession {
+	return &keySession{loader: loader}
+}
+
+func (s *keySession) load() (ed25519.PrivateKey, error) {
+	if s.key != nil {
+		return s.key, nil
+	}
+	k, err := s.loader()
+	if err != nil {
+		return nil, err
+	}
+	s.key = k
+	return k, nil
+}
+
+func (s *keySession) close() {
+	for i := range s.key {
+		s.key[i] = 0
+	}
+	s.key = nil
+}
+
+type releaseView struct {
+	IsDraft bool `json:"isDraft"`
+	Assets  []struct {
+		Name string `json:"name"`
+	} `json:"assets"`
+}
+
+func (v releaseView) has(name string) bool {
+	for _, a := range v.Assets {
+		if a.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// cosignPlugin co-signs a registry plugin draft: it downloads the CI-signed build, shows
+// what is being signed, signs plugin.json, uploads the signature and starts release.yml.
+func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySession, out io.Writer) error {
+	raw, err := ghOutput("release", "view", tg.tag, "--repo", o.repo, "--json", "isDraft,assets")
+	if err != nil {
+		return fmt.Errorf("cosign: look up %s in %s: %w", tg.tag, o.repo, err)
+	}
+	var view releaseView
+	if err := json.Unmarshal(raw, &view); err != nil {
+		return fmt.Errorf("cosign: read release %s: %w", tg.tag, err)
+	}
+	if !view.IsDraft {
+		return fmt.Errorf("cosign: %s in %s is not a draft; refusing", tg.tag, o.repo)
+	}
+	asset := tg.id + "-" + tg.version + "-build.tgz"
+	if !view.has(asset) {
+		return fmt.Errorf("cosign: %s has no %s asset", tg.tag, asset)
+	}
+	if view.has(plugin.ManifestMaintSigName) && !o.forceResign {
+		return fmt.Errorf("cosign: %s already has a maintainer signature (%s); pass --force-resign to replace it", tg.tag, plugin.ManifestMaintSigName)
+	}
+
+	tmp, err := os.MkdirTemp("", "trinetra-cosign-plugin-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	dl := filepath.Join(tmp, "dl")
+	build := filepath.Join(tmp, "build")
+	for _, d := range []string{dl, build} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	if err := ghRun("release", "download", tg.tag, "--repo", o.repo, "--pattern", asset, "--dir", dl); err != nil {
+		return fmt.Errorf("cosign: download: %w", err)
+	}
+	if err := extractBuild(filepath.Join(dl, asset), build); err != nil {
+		return fmt.Errorf("cosign: %w", err)
+	}
+	mb, err := os.ReadFile(filepath.Join(build, "plugin.json"))
+	if err != nil {
+		return fmt.Errorf("cosign: %w", err)
+	}
+	m, err := plugin.DecodeManifest(mb)
+	if err != nil {
+		return fmt.Errorf("cosign: %w", err)
+	}
+	if m.ID != tg.id || m.Version != tg.version {
+		return fmt.Errorf("cosign: the draft's plugin.json is %s %s, which does not match target %s", m.ID, m.Version, tg.tag)
+	}
+
+	confirm := func(want string) error { return requireInteractiveConfirmation(want) }
+	if err := pluginCosign(build, prod, out, confirm, sess.load); err != nil {
+		return err
+	}
+	sig := filepath.Join(build, plugin.ManifestMaintSigName)
+	if err := ghRun("release", "upload", tg.tag, sig, "-R", o.repo, "--clobber"); err != nil {
+		return fmt.Errorf("cosign: upload: %w", err)
+	}
+	if err := ghRun("workflow", "run", "release.yml", "-R", o.repo, "-f", "tag="+tg.tag); err != nil {
+		return fmt.Errorf("cosign: signature uploaded, but starting release.yml failed (run it manually with tag=%s): %w", tg.tag, err)
+	}
+	fmt.Fprintf(out, "co-signed %s; release.yml is packaging and indexing it\nfollow it: https://github.com/%s/actions/workflows/release.yml\n", tg.tag, o.repo)
+	return nil
+}
+
+// extractBuild unpacks plugin.json and its CI signature from the build tarball into dir;
+// every other entry is ignored.
+func extractBuild(tgz, dir string) error {
+	f, err := os.Open(tgz)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("build archive: %w", err)
+	}
+	tr := tar.NewReader(gz)
+	want := map[string]bool{"plugin.json": true, plugin.ManifestCISigName: true}
+	got := map[string]bool{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("build archive: %w", err)
+		}
+		name := path.Clean(h.Name)
+		if h.Typeflag != tar.TypeReg || !want[name] {
+			continue
+		}
+		b, err := io.ReadAll(io.LimitReader(tr, maxBuildFileBytes+1))
+		if err != nil {
+			return fmt.Errorf("build archive: %w", err)
+		}
+		if len(b) > maxBuildFileBytes {
+			return fmt.Errorf("build archive: %s is larger than %d bytes", name, maxBuildFileBytes)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			return err
+		}
+		got[name] = true
+	}
+	for n := range want {
+		if !got[n] {
+			return fmt.Errorf("build archive has no %s", n)
+		}
+	}
+	return nil
+}

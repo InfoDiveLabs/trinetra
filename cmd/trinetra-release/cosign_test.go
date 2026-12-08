@@ -277,3 +277,18 @@ func TestKeyReview(t *testing.T) {
 		t.Fatalf("rotation review = %q", got)
 	}
 }
+
+// parseCosignArgs wraps parseCosign for a single release target with the default repo.
+func parseCosignArgs(args []string) (version, repo, keyFile string, testkeys bool, err error) {
+	o, err := parseCosign(args)
+	if err != nil {
+		return "", "", "", false, err
+	}
+	if o.target == "" {
+		return "", "", "", false, errors.New("cosign: expected exactly one version argument, e.g. v1.2.3")
+	}
+	if o.repo == "" {
+		o.repo = defaultReleaseRepo
+	}
+	return o.target, o.repo, o.keyFile, o.testkeys, nil
+}
