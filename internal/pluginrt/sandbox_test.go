@@ -54,6 +54,33 @@ func TestRenderDropInListen(t *testing.T) {
 	golden(t, "dropin_listen.golden", dropIn(plugin.PermNetListen))
 }
 
+func TestRenderDropInGPU(t *testing.T) {
+	golden(t, "dropin_gpu.golden", dropIn(plugin.PermHWGPU))
+}
+
+func TestRenderDropInGPUOnlyWithPermission(t *testing.T) {
+	for _, perms := range [][]plugin.Permission{nil, {plugin.PermMetricsRead}, {plugin.PermNetOutbound, plugin.PermNetListen}} {
+		got := dropIn(perms...)
+		for _, bad := range []string{"PrivateDevices", "DevicePolicy", "DeviceAllow"} {
+			if strings.Contains(got, bad) {
+				t.Fatalf("%v: %s without hw.gpu:\n%s", perms, bad, got)
+			}
+		}
+	}
+	got := dropIn(plugin.PermHWGPU)
+	for _, want := range []string{"\nPrivateDevices=no\n", "\nDevicePolicy=closed\n", "\nDeviceAllow=/dev/nvidiactl rw\n"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestTemplateUnitKeepsPrivateDevices(t *testing.T) {
+	if !strings.Contains(RenderTemplateUnit(), "\nPrivateDevices=yes\n") {
+		t.Fatal("template unit must keep PrivateDevices=yes")
+	}
+}
+
 func TestRenderDropInCPUQuotaIsLiteral(t *testing.T) {
 	got := dropIn(plugin.PermMetricsRead)
 	if !strings.Contains(got, "\nCPUQuota=50%\n") {

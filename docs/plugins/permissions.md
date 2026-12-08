@@ -15,6 +15,7 @@ A plugin can only do what its manifest requests and the operator approved. The c
 | `fleet.read` | can see the fleet's nodes and their status | `Plugin.FleetNodes` (`p.FleetNodes()`) |
 | `net.outbound` | can make outbound network connections | Network access to other hosts |
 | `net.listen` | can open a network port on this host | Binding a listener |
+| `hw.gpu` | can read your graphics cards (GPU) for utilisation, memory and temperature | Read-write access to NVIDIA and DRM device nodes (`/dev/nvidia*`) |
 
 Calls that need no permission: `Plugin.Hello`, `Plugin.GetConfig`, `Plugin.WatchConfig`, `Plugin.ReportStatus`, `Plugin.Log`.
 
@@ -44,6 +45,7 @@ Each plugin runs as its own process, as a systemd service with a dynamic user:
 - Defaults: 256M memory, 50% of one CPU, 64 tasks.
 - Without `net.outbound` or `net.listen` the plugin gets Unix sockets only and all IP traffic is denied. With either, IPv4 and IPv6 are allowed.
 - Without `net.listen`, binding sockets is denied.
+- With `hw.gpu` the unit sets `PrivateDevices=no` and `DevicePolicy=closed`, and allows only the NVIDIA and DRM device nodes (read-write) on top of the standard pseudo devices. Without it the plugin sees a private `/dev`.
 
 Where systemd is not available, the runtime falls back to a child process running as the `trinetra-plugin` user with `no_new_privs` and resource limits: data memory capped at the plugin's memory limit, and a task ceiling of 512 shared by all plugins (they share one user, so per-plugin task and CPU limits need systemd). There is no filesystem or system call sandbox. Treat it as development only.
 
