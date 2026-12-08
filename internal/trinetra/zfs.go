@@ -21,7 +21,9 @@ type ZPool struct {
 	Health  string `json:"health"`
 }
 
-// ZStatus is the part of `zpool status -p` for one pool that the monitor uses.
+// ZStatus is the part of `zpool status -p` for one pool that the monitor uses. The error
+// counters are the highest value on any vdev row, because zfs reports corrected errors only on
+// the leaf device.
 type ZStatus struct {
 	State         string `json:"state"`
 	ScanLine      string `json:"scan_line,omitempty"`
@@ -32,9 +34,9 @@ type ZStatus struct {
 	CksumErr      uint64 `json:"cksum_err,omitempty"`
 }
 
-// Scrubbing reports whether a scrub or resilver is running.
+// Scrubbing reports whether a scrub or resilver is running or paused.
 func (z ZStatus) Scrubbing() bool {
-	return strings.Contains(z.ScanLine, "in progress")
+	return strings.Contains(z.ScanLine, "in progress") || strings.HasPrefix(z.ScanLine, "scrub paused")
 }
 
 var zpoolListArgs = []string{"list", "-Hp", "-o", "name,size,alloc,free,frag,cap,health"}
@@ -113,12 +115,18 @@ func parseZpoolStatus(s string) map[string]ZStatus {
 			inConfig = true
 		case inConfig:
 			f := strings.Fields(line)
-			if len(f) >= 5 && f[0] == pool {
-				z := out[pool]
-				z.ReadErr, z.WriteErr, z.CksumErr = zNum(f[2]), zNum(f[3]), zNum(f[4])
-				out[pool] = z
-				inConfig = false
+			if len(f) < 5 {
+				continue
 			}
+			r, errR := strconv.ParseUint(f[2], 10, 64)
+			w, errW := strconv.ParseUint(f[3], 10, 64)
+			c, errC := strconv.ParseUint(f[4], 10, 64)
+			if errR != nil || errW != nil || errC != nil {
+				continue
+			}
+			z := out[pool]
+			z.ReadErr, z.WriteErr, z.CksumErr = max(z.ReadErr, r), max(z.WriteErr, w), max(z.CksumErr, c)
+			out[pool] = z
 		}
 	}
 	return out
@@ -171,12 +179,14 @@ func zfsMetricSet(s Snapshot) MetricSet {
 const (
 	zfsScrubSuffix = ":scrub"
 	zfsCapSuffix   = ":cap"
+	zfsErrSuffix   = ":errors"
 )
 
 // zfsPoolOfKey maps any zfs check key back to its pool name.
 func zfsPoolOfKey(key string) string {
 	k := strings.TrimPrefix(key, "zfs:")
 	k = strings.TrimSuffix(k, zfsScrubSuffix)
+	k = strings.TrimSuffix(k, zfsErrSuffix)
 	return strings.TrimSuffix(k, zfsCapSuffix)
 }
 
@@ -228,6 +238,11 @@ func buildZFSChecks(snap Snapshot, c *config.Config, interval int) []Check {
 				FireMsg:    fmt.Sprintf("ZFS pool %s is %d%% full", p.Name, p.CapPct),
 				RecoverMsg: fmt.Sprintf("ZFS pool %s capacity back to %d%%", p.Name, p.CapPct)})
 		}
+		if st, ok := snap.ZFSStatus[p.Name]; ok && st.Errors != "" {
+			bad := st.Errors != "No known data errors"
+			checks = append(checks, binaryCheck(key+zfsErrSuffix, bad, zfsErrMsg(p.Name, st.Errors),
+				fmt.Sprintf("ZFS pool %s has no known data errors", p.Name), interval))
+		}
 		if st, ok := snap.ZFSStatus[p.Name]; ok && st.LastScrubUnix > 0 {
 			days := float64(now-st.LastScrubUnix) / 86400
 			checks = append(checks, Check{Key: key + zfsScrubSuffix, Value: days, Threshold: float64(maxDays),
@@ -237,4 +252,14 @@ func buildZFSChecks(snap Snapshot, c *config.Config, interval int) []Check {
 		}
 	}
 	return checks
+}
+
+func zfsErrMsg(pool, errors string) string {
+	f := strings.Fields(errors)
+	if len(f) >= 3 && f[1] == "data" {
+		if _, err := strconv.ParseUint(f[0], 10, 64); err == nil {
+			return fmt.Sprintf("ZFS pool %s has %s data errors", pool, f[0])
+		}
+	}
+	return fmt.Sprintf("ZFS pool %s reports: %s", pool, errors)
 }

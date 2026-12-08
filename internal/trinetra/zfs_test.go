@@ -170,8 +170,8 @@ func TestParseZpoolStatusDegradedWithErrors(t *testing.T) {
 	if st.LastScrubUnix != time.Date(2024, 11, 4, 3, 0, 7, 0, time.Local).Unix() {
 		t.Errorf("LastScrubUnix = %d", st.LastScrubUnix)
 	}
-	if st.ReadErr != 0 || st.WriteErr != 0 || st.CksumErr != 0 {
-		t.Errorf("pool row has zero errors here, got %+v", st)
+	if st.ReadErr != 3 || st.WriteErr != 7 || st.CksumErr != 12 {
+		t.Errorf("worst-device counters = %d/%d/%d, want 3/7/12", st.ReadErr, st.WriteErr, st.CksumErr)
 	}
 	if m["tank"].State != "ONLINE" {
 		t.Errorf("second pool lost: %+v", m["tank"])
@@ -179,7 +179,7 @@ func TestParseZpoolStatusDegradedWithErrors(t *testing.T) {
 
 	pe := parseZpoolStatus(zstatusDegradedPoolErrs)["backup"]
 	if pe.ReadErr != 3 || pe.WriteErr != 7 || pe.CksumErr != 12 {
-		t.Errorf("pool-level error counters = %d/%d/%d, want 3/7/12", pe.ReadErr, pe.WriteErr, pe.CksumErr)
+		t.Errorf("error counters = %d/%d/%d, want 3/7/12", pe.ReadErr, pe.WriteErr, pe.CksumErr)
 	}
 }
 

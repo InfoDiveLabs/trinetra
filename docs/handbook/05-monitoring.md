@@ -154,10 +154,15 @@ to collect only when `zpool` is installed. Each pool gets these checks:
 - `zfs:<pool>:cap` fires when the pool is at or above the disk threshold
   (`thresholds.disk_pct`, default 90%). Override it per pool with
   `trinetra monitor threshold zfs:<pool>:cap <pct>`.
+- `zfs:<pool>:errors` is a critical check that fires when `zpool status` reports
+  data errors ("ZFS pool tank has 800 data errors"), even if the pool is still
+  `ONLINE`. Corrected device errors alone (a non-zero CKSUM on one disk that
+  ZFS repaired from a mirror) do not alert; clear them with `zpool clear`.
 - `zfs:<pool>:scrub` is a warning when the last completed scrub is older than
   `collect.zfs_scrub_max_days` (default 35). A pool that has never been
-  scrubbed, or is scrubbing now, does not raise it; the host page shows
-  "never" or "in progress".
+  scrubbed, or is scrubbing now, does not raise it. A resilver or a cancelled
+  scrub replaces ZFS's last-scrub record, so the pool then reads as "never"
+  until the next scrub. The host page shows "never", "in progress" or the date.
 
 Series recorded each slow cycle: `zfs:<pool>:cap_pct`, `zfs:<pool>:frag_pct`
 and `zfs:<pool>:alloc_bytes`. The web host page lists every pool with its
