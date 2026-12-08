@@ -494,3 +494,11 @@ func TestEnablePendingPrintsRebinds(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 }
+
+func TestUpdatePrintsEnableToStart(t *testing.T) {
+	f := &fakePluginMgr{updates: []plugin.UpdateResult{{ID: "demo", From: "1.0.0", To: "1.1.0", NeedsEnable: true}}}
+	_, out, _ := runPluginCmd(t, f, "", "update", "demo")
+	if !strings.Contains(out, "demo 1.0.0 -> 1.1.0: updated; enable to start: trinetra plugin enable demo") {
+		t.Fatalf("%q", out)
+	}
+}

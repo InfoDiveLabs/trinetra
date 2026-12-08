@@ -128,6 +128,8 @@ func resolveIntegrationFlash(r *http.Request) (string, bool) {
 		return "Plugin enabled.", false
 	case "disabled":
 		return "Plugin disabled.", false
+	case "updated-enable":
+		return "Updated; the plugin is not enabled, so enable it to start it.", false
 	case "enable-error":
 		return "The plugin could not be enabled. See the daemon log for details.", true
 	case "pushed":

@@ -431,6 +431,10 @@ func pluginUpdate(args []string) error {
 			fmt.Fprintf(stdout, "%s: %s\n", r.ID, r.Error)
 		case len(r.NeedsConsent) > 0:
 			fmt.Fprintf(stdout, "%s %s -> %s: run: trinetra plugin enable %s (new permissions: %s)\n", r.ID, r.From, r.To, r.ID, permNames(r.NeedsConsent))
+		case r.Pending:
+			fmt.Fprintf(stdout, "%s %s -> %s: pending review; run: trinetra plugin enable %s\n", r.ID, r.From, r.To, r.ID)
+		case r.NeedsEnable:
+			fmt.Fprintf(stdout, "%s %s -> %s: updated; enable to start: trinetra plugin enable %s\n", r.ID, r.From, r.To, r.ID)
 		case r.From == r.To:
 			fmt.Fprintf(stdout, "%s %s is up to date\n", r.ID, r.From)
 		default:

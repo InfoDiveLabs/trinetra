@@ -24,14 +24,16 @@ delivery outcomes in alert history.
   unaffected.
 - **Plugins built with an older SDK must be updated.** A plugin now has to
   carry its own identity; one that does not (such as the first `uptime` and
-  `prometheus` releases) is refused with "rebuild with pluginsdk". `trinetra plugin update`
-  fetches the new versions.
+  `prometheus` releases) is refused with "rebuild with pluginsdk" and shows
+  as failed. `trinetra plugin update` fetches the new versions; a plugin that
+  was not running when it is updated stays stopped, and the update says
+  "updated; enable to start". Run `trinetra plugin enable <id>` for each.
 - **Plugins can no longer open `/var/log` directly** on systemd hosts. Reading
   host logs is now the `logs.files` permission.
 - **beta.2 hosts cannot run the new plugin versions.** Plugins that need host
   API ^1.2 (`uptime` 0.4.0, `slo` 0.3.0) install only on this release or
-  newer; `trinetra plugin install` on a beta.2 host reports them as
-  incompatible, and pinning an older version still works.
+  newer; `trinetra plugin install` on a beta.2 host refuses them with a
+  manifest error ("unknown field"), and pinning an older version still works.
 
 ### Added
 

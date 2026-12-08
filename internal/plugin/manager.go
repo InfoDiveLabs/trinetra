@@ -50,7 +50,8 @@ type UpdateResult struct {
 	From         string       `json:"from"`
 	To           string       `json:"to"`
 	NeedsConsent []Permission `json:"needs_consent,omitempty"`
-	Pending      bool         `json:"pending,omitempty"` // an update is staged awaiting consent
+	Pending      bool         `json:"pending,omitempty"`      // an update is staged awaiting consent
+	NeedsEnable  bool         `json:"needs_enable,omitempty"` // updated, but the plugin was not enabled, so it is not running
 	Error        string       `json:"error,omitempty"`
 }
 

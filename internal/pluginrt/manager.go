@@ -607,6 +607,7 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	_ = m.d.Store.PruneVersions(cur.ID, cur.Version)
 	m.resolveBindingsLocked(req.Actor, req.Via)
 	m.audit(req.Actor, req.Via, "plugin.update", cur.ID, mf.Version, "from "+old)
+	res.Enabled = wasEnabled
 	return false, nil
 }
 
@@ -796,7 +797,9 @@ func (m *Manager) Update(req plugin.UpdateRequest) ([]plugin.UpdateResult, error
 		if err != nil {
 			ur.Error = err.Error()
 		} else if !ir.Updated {
-			ur.NeedsConsent = ir.NewPermissions
+			ur.NeedsConsent, ur.Pending = ir.NewPermissions, ir.Pending
+		} else {
+			ur.NeedsEnable = !ir.Enabled
 		}
 		out = append(out, ur)
 	}
