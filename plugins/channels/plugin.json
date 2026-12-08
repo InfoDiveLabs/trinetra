@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "id": "channels",
+  "name": "Channels",
+  "version": "0.1.0",
+  "publisher": "InfoDiveLabs",
+  "description": "Alert channels for Microsoft Teams, Matrix, PagerDuty, Opsgenie and Pushover.",
+  "host_api": "^1.1",
+  "permissions": ["alerts.deliver", "net.outbound"],
+  "binaries": [],
+  "contributes": {
+    "channels": [
+      {"kind": "teams", "title": "Microsoft Teams", "fields": [
+        {"key": "webhook_url", "title": "Workflows webhook URL", "secret": true, "required": true, "description": "From the Teams Workflows template \"Post to a channel when a webhook request is received\"."}
+      ]},
+      {"kind": "matrix", "title": "Matrix", "fields": [
+        {"key": "homeserver", "title": "Homeserver URL", "required": true, "description": "For example https://matrix.example.org"},
+        {"key": "access_token", "title": "Access token", "secret": true, "required": true},
+        {"key": "room_id", "title": "Room ID", "required": true, "description": "The internal room ID, for example !abc123:example.org"}
+      ]},
+      {"kind": "pagerduty", "title": "PagerDuty", "fields": [
+        {"key": "routing_key", "title": "Events API v2 integration key", "secret": true, "required": true}
+      ]},
+      {"kind": "opsgenie", "title": "Opsgenie", "fields": [
+        {"key": "api_key", "title": "API integration key", "secret": true, "required": true},
+        {"key": "region", "title": "Region", "description": "us (default) or eu"}
+      ]},
+      {"kind": "pushover", "title": "Pushover", "fields": [
+        {"key": "app_token", "title": "Application token", "secret": true, "required": true},
+        {"key": "user_key", "title": "User or group key", "secret": true, "required": true},
+        {"key": "priority_critical", "title": "Priority for critical alerts", "description": "-1, 0 or 1 (default 1). Emergency priority 2 is not supported."}
+      ]}
+    ]
+  }
+}

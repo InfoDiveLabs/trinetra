@@ -138,6 +138,8 @@ These plugins are built by the Trinetra team and published in the same registry,
 
 **proxmox** monitors Proxmox VE (and optionally Proxmox Backup Server) with read-only API tokens: a Proxmox page with node status, guests, storage and recent backups, a dashboard panel, CPU and memory graphs, and alerts for stopped guests, offline nodes, full storage, and failed or stale backups. Works with Proxmox's self-signed certificates (paste the CA or turn off verification). Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/proxmox) for the token roles, settings and alert list.
 
+**channels** adds alert channels for Microsoft Teams (Workflows webhook), Matrix, PagerDuty, Opsgenie and Pushover. Add one with a channel of type `plugin:channels/<kind>` (kinds `teams`, `matrix`, `pagerduty`, `opsgenie`, `pushover`); recoveries resolve the PagerDuty incident or close the Opsgenie alert that the fire opened. Permissions: `alerts.deliver`, `net.outbound`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/channels) for where to get each token and webhook.
+
 ## Pushing plugins to a fleet
 
 On a [fleet](13-fleet.md) master you can install and enable a plugin on several nodes at once. The master must already have the plugin installed.
