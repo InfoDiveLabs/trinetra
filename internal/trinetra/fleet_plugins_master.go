@@ -153,7 +153,8 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	offer := fleet.PluginOffer{
 		ID: req.ID, Version: st.Version, SHA256: pkg.SHA256, Size: pkg.Size, Trust: st.Trust,
 		Consent: plugin.ConsentRecord{Time: now.Unix(), Actor: req.Actor, Via: req.Via, Version: st.Version,
-			Permissions: st.Manifest.Permissions, Unverified: st.Trust == plugin.TrustUnverified, Nodes: names},
+			Permissions: st.Manifest.Permissions, Unverified: st.Trust == plugin.TrustUnverified, Nodes: names,
+			Digest: plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions)},
 	}
 	if st.Trust == plugin.TrustUnverified {
 		offer.Consent.Permissions = req.Accepted

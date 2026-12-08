@@ -12,14 +12,16 @@ import (
 )
 
 type permLine struct {
-	Name string
-	Desc string
+	Name    string
+	Desc    string
+	Details []string
 }
 
-func permLines(ps []plugin.Permission) []permLine {
-	out := make([]permLine, len(ps))
-	for i, p := range ps {
-		out[i] = permLine{Name: string(p), Desc: plugin.Describe(p)}
+func permLines(m plugin.Manifest, ps []plugin.Permission) []permLine {
+	ls := plugin.ConsentLines(m, ps)
+	out := make([]permLine, len(ls))
+	for i, l := range ls {
+		out[i] = permLine(l)
 	}
 	return out
 }
@@ -93,7 +95,7 @@ func renderIntegrationDetail(w http.ResponseWriter, r *http.Request, d Deps, id 
 	data := IntegrationPageData{
 		PageData: newPageData(r, d, st.Manifest.Name, "Integration details"),
 		Plugin:   newIntegrationRow(st),
-		Perms:    permLines(st.Manifest.Permissions),
+		Perms:    permLines(st.Manifest, st.Manifest.Permissions),
 		Consents: st.Consents,
 		Logs:     st.Health.RecentLogs,
 		Files:    st.Manifest.Contributes.Files,
@@ -139,6 +141,7 @@ type ConsentPageData struct {
 	Pending    bool
 	Version    string
 	Warning    []string
+	Digest     string
 }
 
 func isUnverifiedTrust(t plugin.Trust) bool {
@@ -187,9 +190,10 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 		data := ConsentPageData{
 			PageData: newPageData(r, d, "Enable "+orDash(mf.Name), "Review what this plugin may do"),
 			Plugin:   newIntegrationRow(st),
-			Perms:    permLines(perms),
+			Perms:    permLines(mf, perms),
 			Pending:  pending,
 			Version:  mf.Version,
+			Digest:   plugin.ConsentDigest(mf, mf.Permissions),
 		}
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true
@@ -268,7 +272,7 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 		if pending {
 			accepted = mf.Permissions
 		}
-		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending})
+		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending, ConsentDigest: r.PostForm.Get("consent_digest")})
 		if err != nil {
 			log.Printf("web: plugin enable %q: %v", id, err)
 			if errors.Is(err, plugin.ErrUnverifiedDisallowed) {

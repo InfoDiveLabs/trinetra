@@ -24,6 +24,8 @@ type Spec struct {
 	Limits                   pluginrt.Limits
 	Env                      []string
 	CgroupApplied            bool
+	// RequireCgroup makes a cgroup that is present but cannot be configured fail the start; it is set for raised limits.
+	RequireCgroup bool
 }
 
 func decodeSpec() (Spec, error) {

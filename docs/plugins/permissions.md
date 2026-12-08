@@ -18,10 +18,17 @@ A plugin can only do what its manifest requests and the operator approved. The c
 | `hw.gpu` | can read your graphics cards (GPU) for utilisation, memory and temperature | Read-write access to NVIDIA and DRM device nodes (`/dev/nvidia*`) |
 | `alerts.deliver` | can receive the alerts sent to its channels, including their full text | Channel kinds in `contributes.channels`; the core calls `p.HandleDeliver` for each alert |
 | `notify.send` | can send messages through your notification channels | `Plugin.Notify` (`p.Notify()`) |
+| `logs.files` | can read these log files on this host, which may contain secrets | The host log files matching `log_files` (host_api 1.2) |
+| `net.icmp` | can send ping (ICMP echo) requests to any address and look up host names | Ping through the host (host_api 1.2) |
+| `resources.raise` | can use more memory, CPU or tasks than the default plugin limits | The `resources` limits, up to the admin's ceilings `plugins.max_memory`, `plugins.max_cpu` and `plugins.max_tasks` (host_api 1.2) |
 
 `alerts.deliver` has no `Plugin.*` method: it lets the core call the plugin. The plugin receives the title and body of every alert routed to one of its channels, so grant it only to a plugin you trust with that text. It needs `net.outbound` as well to reach a chat service.
 
 `notify.send` lets a plugin push a report (a digest, a summary) to every channel whose routing allows it. It is not an alert: it is not tracked as firing, cannot be acknowledged and never resolves. At most 6 per hour per plugin.
+
+`logs.files` needs `log_files`, one to eight absolute patterns such as `/var/log/nginx/*.log`. The directory part is literal and the file name may use `*` only. The consent screen lists the exact patterns; a later version that adds a pattern needs consent again. A pattern must sit inside one of the admin's `plugins.log_roots` (default `/var/log`).
+
+`resources.raise` needs `resources`, for example `{"memory": "1G", "cpu": "200%", "tasks": 256}`. The defaults are 256M, 50% and 64 tasks; each stated value must be at least the default and one must exceed it. A request above a host ceiling refuses the install; it is never clamped.
 
 Calls that need no permission: `Plugin.Hello`, `Plugin.GetConfig`, `Plugin.WatchConfig`, `Plugin.ReportStatus`, `Plugin.Log`.
 

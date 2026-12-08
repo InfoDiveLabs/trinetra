@@ -139,6 +139,13 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 		},
 		OnExit: func(exitErr error, _ time.Duration) bool { return crashed(exitErr) },
 		OnStartFail: func(err error) bool {
+			if errors.Is(err, pluginrt.ErrHostPolicy) {
+				s.logf("plugin %s: %v", id, err)
+				if s.onFailed != nil {
+					go s.onFailed(id, pluginrt.PolicyReasonPrefix+err.Error())
+				}
+				return false
+			}
 			if errors.Is(err, pluginrt.ErrNoIsolation) {
 				reason := noIsolationReason(s.d)
 				s.logf("plugin %s: %s", id, reason)
@@ -278,6 +285,9 @@ func defaultPluginStartProc(rec plugin.Installed, binPath, token string) (superv
 	if d == nil {
 		return nil, fmt.Errorf("plugin runtime is not wired")
 	}
+	if err := pluginrt.CheckHostPolicy(rec.GrantedScope, pluginHostPolicy(d)); err != nil {
+		return nil, err
+	}
 	tokenPath := filepath.Join(d.stateDir, "plugins", rec.ID, plugin.TokenFileName)
 	hostSock := filepath.Join(d.hostDir, "host.sock")
 	switch currentIsolation(d).Tier {
@@ -295,6 +305,21 @@ func defaultPluginStartProc(rec plugin.Installed, binPath, token string) (superv
 		return nil, pluginrt.ErrNoIsolation
 	}
 	return startUnisolated(rec, binPath, hostSock, tokenPath)
+}
+
+// pluginHostPolicy is the admin's plugin limits from the config, or the defaults.
+func pluginHostPolicy(d *pluginDeps) pluginrt.HostPolicy {
+	if d == nil || d.getCfg == nil {
+		return pluginrt.DefaultHostPolicy
+	}
+	c := d.getCfg()
+	if c == nil {
+		return pluginrt.DefaultHostPolicy
+	}
+	return pluginrt.HostPolicy{
+		Ceiling:  pluginrt.Limits{MemoryMax: c.PluginsMaxMemory(), CPUQuota: c.PluginsMaxCPU(), TasksMax: c.PluginsMaxTasks()},
+		LogRoots: c.PluginsLogRoots(),
+	}
 }
 
 // currentPluginDeps is set by wireRuntime so the default process starter can find paths.
@@ -320,7 +345,7 @@ func writePluginUnit(x Exec, rec plugin.Installed, binPath, hostSock, tokenPath 
 		}
 		reload = true
 	}
-	body := pluginrt.RenderDropIn(rec.ID, binPath, hostSock, tokenPath, rec.Granted, pluginrt.DefaultLimits)
+	body := pluginrt.RenderDropIn(rec.ID, binPath, hostSock, tokenPath, rec.Granted, pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope))
 	if body == "" {
 		return fmt.Errorf("plugin id %q is invalid", rec.ID)
 	}
@@ -467,8 +492,8 @@ func unisolatedSpec(rec plugin.Installed, binPath, hostSock, tokenPath string) (
 		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"),
 		HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
 		UID: uid, GID: gid, SupGID: gid,
-		Limits: pluginrt.DefaultLimits,
-		Env:    pluginEnv(rec.ID, hostSock, filepath.Join(runDir, plugin.TokenFileName), dataDir),
+		Limits: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), RequireCgroup: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope) != pluginrt.DefaultLimits,
+		Env: pluginEnv(rec.ID, hostSock, filepath.Join(runDir, plugin.TokenFileName), dataDir),
 	}, nil
 }
 
@@ -633,8 +658,8 @@ func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string, user
 		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"), LibDir: libDir, HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
 		UID: uid, GID: gid, SupGID: supGID, UserNS: userNS,
 		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
-		Limits: pluginrt.DefaultLimits,
-		Env:    pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
+		Limits: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), RequireCgroup: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope) != pluginrt.DefaultLimits,
+		Env: pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
 	}
 	if err := pluginsandbox.PrepareDirs(s); err != nil {
 		return nil, zero, err

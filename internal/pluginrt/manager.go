@@ -67,6 +67,8 @@ type Deps struct {
 	Isolation func() string
 	// Unisolated reports whether plugins run with no isolation because the admin opted in.
 	Unisolated func() bool
+	// HostPolicy returns the admin's ceilings; nil means the defaults.
+	HostPolicy func() HostPolicy
 }
 
 // Manager implements plugin.Lifecycle; Inventory() is its read view.
@@ -149,6 +151,13 @@ func (m *Manager) setToken(id, tok string) {
 	m.rmu.Unlock()
 }
 
+func (m *Manager) hostPolicy() HostPolicy {
+	if m.d.HostPolicy == nil {
+		return DefaultHostPolicy
+	}
+	return m.d.HostPolicy()
+}
+
 func (m *Manager) token(id string) (string, bool) {
 	m.rmu.RLock()
 	defer m.rmu.RUnlock()
@@ -164,6 +173,9 @@ func (m *Manager) startLocked(rec *plugin.Installed) error {
 	}
 	if m.d.Supervisor == nil {
 		return plugin.ErrUnavailable
+	}
+	if err := CheckHostPolicy(rec.GrantedScope, m.hostPolicy()); err != nil {
+		return err
 	}
 	if err := m.ensureSandboxUID(rec); err != nil {
 		return err
@@ -244,7 +256,7 @@ func (m *Manager) StartEnabled() {
 	m.resolveBindingsLocked("system", "system")
 	var enabled []plugin.Installed
 	for _, rec := range recs {
-		if rec.State == plugin.StateFailed && strings.HasPrefix(rec.Reason, ErrNoIsolation.Error()) {
+		if rec.State == plugin.StateFailed && (strings.HasPrefix(rec.Reason, ErrNoIsolation.Error()) || strings.HasPrefix(rec.Reason, PolicyReasonPrefix)) {
 			rec.State, rec.Reason = plugin.StateEnabled, ""
 			m.setStateLocked(rec, plugin.StateEnabled, "", "plugin.retry")
 		}
@@ -265,7 +277,11 @@ func (m *Manager) StartEnabled() {
 		}
 		if err := m.startLocked(&rec); err != nil {
 			m.d.Logf("plugins: start %s: %v", rec.ID, err)
-			m.setStateLocked(rec, plugin.StateFailed, "start: "+err.Error(), "plugin.failed")
+			reason := "start: " + err.Error()
+			if errors.Is(err, ErrHostPolicy) {
+				reason = PolicyReasonPrefix + err.Error()
+			}
+			m.setStateLocked(rec, plugin.StateFailed, reason, "plugin.failed")
 		}
 	}
 }
@@ -313,7 +329,7 @@ func (m *Manager) ApplyRevocations(rv []plugin.Revocation) {
 			if h := m.host(); h != nil {
 				h.ResolveAll(rec.ID, "plugin revoked")
 			}
-			rec.Granted = nil
+			rec.Granted, rec.GrantedScope = nil, plugin.Scope{}
 			m.setStateLocked(rec, plugin.StateRevoked, r.Reason, "plugin.revoked")
 			break
 		}
@@ -475,6 +491,9 @@ func (m *Manager) fetchAndVerify(req plugin.InstallRequest) (v *verified, err er
 	if errs := lint.Errors(hostFs, lint.ModeHost); len(errs) > 0 {
 		return nil, fmt.Errorf("plugin install: %s", errs[0])
 	}
+	if err = CheckHostPolicy(pkg.Manifest.Scope(), m.hostPolicy()); err != nil {
+		return nil, fmt.Errorf("plugin install: %w", err)
+	}
 	if fromReg {
 		if id, _ := parseRef(req.Ref); pkg.Manifest.ID != id {
 			return nil, fmt.Errorf("plugin install: registry package contains %q, not %q", pkg.Manifest.ID, id)
@@ -533,7 +552,7 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 		return res, nil
 	}
 	er := plugin.EnableRequest{ID: mf.ID, Actor: req.Actor, Via: req.Via, Accepted: req.Consent.Permissions,
-		AcknowledgedRisk: req.Consent.Unverified, Pending: pending}
+		AcknowledgedRisk: req.Consent.Unverified, Pending: pending, ConsentDigest: req.Consent.Digest}
 	if req.Consent.Actor != "" {
 		er.Actor = req.Consent.Actor
 	}
@@ -569,8 +588,9 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	cur.Version, cur.Manifest, cur.Trust, cur.Source = mf.Version, mf, v.trust, v.source
 	cur.PackageSHA256, cur.UpdatedAt, cur.Pending = v.pkg.SHA256, m.now(), nil
 	cur.Granted = slices.DeleteFunc(slices.Clone(cur.Granted), func(p plugin.Permission) bool { return !slices.Contains(mf.Permissions, p) })
+	cur.GrantedScope = grantedScope(cur.Granted, mf)
 	if !wasEnabled {
-		cur.State, cur.Reason, cur.Granted = plugin.StateInstalled, "", nil
+		cur.State, cur.Reason, cur.Granted, cur.GrantedScope = plugin.StateInstalled, "", nil, plugin.Scope{}
 	}
 	if wasEnabled {
 		if err := m.startLocked(&cur); err != nil {
@@ -660,7 +680,7 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 	if err := m.checkRequires(next, recs, plan); err != nil {
 		return err
 	}
-	next.Granted = consent.Permissions
+	next.Granted, next.GrantedScope = consent.Permissions, consent.Scope
 	next.Consents = append(append([]plugin.ConsentRecord(nil), rec.Consents...), consent)
 	next.State, next.Reason, next.UpdatedAt = plugin.StateEnabled, "", m.now()
 	m.stopLocked(next.ID)
@@ -712,7 +732,7 @@ func (m *Manager) disableLocked(id, actor, via string) error {
 	if rec.State == plugin.StateEnabled || rec.State == plugin.StateFailed {
 		rec.State, rec.Reason = plugin.StateInstalled, ""
 	}
-	rec.Granted, rec.UpdatedAt = nil, m.now()
+	rec.Granted, rec.GrantedScope, rec.UpdatedAt = nil, plugin.Scope{}, m.now()
 	if err := m.d.Store.Save(rec); err != nil {
 		return err
 	}

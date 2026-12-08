@@ -22,7 +22,7 @@ type Limits struct {
 const SharedNprocCap = 512
 
 // DefaultLimits applies to every plugin.
-var DefaultLimits = Limits{MemoryMax: "256M", CPUQuota: "50%", TasksMax: 64}
+var DefaultLimits = Limits{MemoryMax: plugin.DefaultResources.Memory, CPUQuota: plugin.DefaultResources.CPU, TasksMax: plugin.DefaultResources.Tasks}
 
 const TemplateUnitPath = "/etc/systemd/system/trinetra-plugin@.service"
 

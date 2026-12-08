@@ -92,6 +92,9 @@ func source(dir string, m plugin.Manifest, contracts map[string]capability.Contr
 	if len(m.Contributes.Channels) > 0 {
 		s.use(plugin.PermAlertsDeliver, "contributes.channels")
 	}
+	if m.Resources != nil {
+		s.use(plugin.PermResourcesRaise, "resources")
+	}
 	for method, why := range s.calls {
 		for _, p := range plugin.MethodPermissions[method] {
 			s.use(p, why)

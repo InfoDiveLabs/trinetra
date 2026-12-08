@@ -47,6 +47,9 @@ func HostAPIString() string { return fmt.Sprintf("%d.%d", HostAPIMajor, HostAPIM
 // MethodMinHostAPI lists the host_api minimum of methods added after 1.0; a missing method means 1.0.
 var MethodMinHostAPI = map[string]string{MethodAlertHistory: "1.1", MethodNotify: "1.1", MethodCapSeries: "1.2", MethodCallCapability: "1.2"}
 
+// PermissionMinHostAPI lists the host_api minimum of permissions added after 1.0; a missing permission means 1.0.
+var PermissionMinHostAPI = map[Permission]string{PermLogsFiles: "1.2", PermNetICMP: "1.2", PermResourcesRaise: "1.2"}
+
 // HostAPIFloor returns the lower bound of a host_api range such as "^1.1".
 func HostAPIFloor(rng string) (major, minor int, err error) { return ParseHostAPI(rng) }
 
@@ -77,6 +80,22 @@ func ManifestMinAPIErrors(m Manifest) []error {
 	}
 	if err := CapsMinAPIError(m); err != nil {
 		errs = append(errs, err)
+	}
+	return append(errs, PermsMinAPIErrors(m)...)
+}
+
+// PermsMinAPIErrors reports declared permissions that need a newer host_api than the manifest declares.
+func PermsMinAPIErrors(m Manifest) []error {
+	var errs []error
+	for _, p := range m.Permissions {
+		min, ok := PermissionMinHostAPI[p]
+		if !ok {
+			continue
+		}
+		wantMaj, wantMin, _ := ParseHostAPI(min)
+		if maj, mn, err := HostAPIFloor(m.HostAPI); err != nil || maj < wantMaj || (maj == wantMaj && mn < wantMin) {
+			errs = append(errs, fmt.Errorf("%s needs host_api ^%s; plugin declares %s", p, min, m.HostAPI))
+		}
 	}
 	return errs
 }
