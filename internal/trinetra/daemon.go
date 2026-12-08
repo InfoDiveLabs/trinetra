@@ -756,6 +756,7 @@ func cmdDaemon(args []string) int {
 	baseline.LoadFrom(st.BaselinePath(), fs)
 	alerts := LoadAlertState(st.AlertStatePath(), fs)
 	alog := NewAlertLog(st.AlertLogPath())
+	attachDeliveryLog(q, alog)
 	var net NetTracker
 	// prevCPU belongs solely to the sampler goroutine (this function).
 	var prevCPU CPUStat
