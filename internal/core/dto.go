@@ -277,6 +277,10 @@ type DoctorReport struct {
 	// DockerAccess mirrors cmdDoctor's "docker: available=%v method=%s" line.
 	DockerAccess      string `json:"docker_access"`
 	SmartctlAvailable bool   `json:"smartctl_available"`
+	// ZpoolAvailable is true when zpool is on PATH; ZFSCollect is the collect.zfs setting
+	// ("auto", "true" or "false").
+	ZpoolAvailable    bool   `json:"zpool_available"`
+	ZFSCollect        string `json:"zfs_collect,omitempty"`
 	ThermalZones      int    `json:"thermal_zones"`
 	TargetsDiscovered int    `json:"targets_discovered"`
 
@@ -315,20 +319,36 @@ type LogLine struct {
 // HostInfoView is the static host hardware/OS inventory (#100): RAM, CPU model and
 // core/thread split, kernel and OS, per-disk hardware.
 type HostInfoView struct {
-	Hostname      string         `json:"hostname"`
-	Kernel        string         `json:"kernel"`
-	OS            string         `json:"os"`
-	CPUModel      string         `json:"cpu_model"`
-	CPUSockets    int            `json:"cpu_sockets,omitempty"` // physical packages
-	CPUCores      int            `json:"cpu_cores"`             // physical
-	CPUThreads    int            `json:"cpu_threads"`           // logical
-	CPUBaseMHz    float64        `json:"cpu_base_mhz,omitempty"`
-	MemTotalBytes uint64         `json:"mem_total_bytes"`
-	BootTime      int64          `json:"boot_time"`
-	UptimeSec     int64          `json:"uptime_sec"`
-	LocalIP       string         `json:"local_ip,omitempty"`
-	PublicIP      string         `json:"public_ip,omitempty"`
-	Disks         []HostDiskView `json:"disks,omitempty"`
+	Hostname      string          `json:"hostname"`
+	Kernel        string          `json:"kernel"`
+	OS            string          `json:"os"`
+	CPUModel      string          `json:"cpu_model"`
+	CPUSockets    int             `json:"cpu_sockets,omitempty"` // physical packages
+	CPUCores      int             `json:"cpu_cores"`             // physical
+	CPUThreads    int             `json:"cpu_threads"`           // logical
+	CPUBaseMHz    float64         `json:"cpu_base_mhz,omitempty"`
+	MemTotalBytes uint64          `json:"mem_total_bytes"`
+	BootTime      int64           `json:"boot_time"`
+	UptimeSec     int64           `json:"uptime_sec"`
+	LocalIP       string          `json:"local_ip,omitempty"`
+	PublicIP      string          `json:"public_ip,omitempty"`
+	Disks         []HostDiskView  `json:"disks,omitempty"`
+	ZFSPools      []HostZPoolView `json:"zfs_pools,omitempty"`
+}
+
+// HostZPoolView is one ZFS pool on the host page. LastScrubUnix is 0 when the pool has never
+// completed a scrub; Scrubbing is true while a scrub or resilver runs.
+type HostZPoolView struct {
+	Name          string `json:"name"`
+	Health        string `json:"health"`
+	SizeBytes     uint64 `json:"size_bytes"`
+	AllocBytes    uint64 `json:"alloc_bytes"`
+	FreeBytes     uint64 `json:"free_bytes"`
+	CapPct        int    `json:"cap_pct"`
+	FragPct       int    `json:"frag_pct"`
+	LastScrubUnix int64  `json:"last_scrub_unix,omitempty"`
+	Scrubbing     bool   `json:"scrubbing,omitempty"`
+	Errors        string `json:"errors,omitempty"`
 }
 
 // UpdateStatusView is core's projection of a host's self-update posture.

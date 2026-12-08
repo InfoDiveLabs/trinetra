@@ -107,6 +107,8 @@ func TestRenderDoctorReport(t *testing.T) {
 	rep := core.DoctorReport{
 		DockerAccess:      "available=true method=socket",
 		SmartctlAvailable: true,
+		ZpoolAvailable:    true,
+		ZFSCollect:        "auto",
 		ThermalZones:      2,
 		TargetsDiscovered: 5,
 		ContainerStatsOn:  true,
@@ -122,6 +124,7 @@ func TestRenderDoctorReport(t *testing.T) {
 
 	want := "docker: available=true method=socket\n" +
 		"smartctl: ok\n" +
+		"zpool: ok (collect.zfs=auto)\n" +
 		"thermal zones: 2\n" +
 		"targets discovered: 5\n" +
 		"collectors: container_stats=on net_throughput=off services=on processes=off smart_attrs=on\n" +
@@ -144,6 +147,7 @@ func TestRenderDoctorReportUnavailable(t *testing.T) {
 
 	want := "docker: available=false method=\n" +
 		"smartctl: unavailable\n" +
+		"zpool: unavailable\n" +
 		"thermal zones: 0\n" +
 		"targets discovered: 0\n" +
 		"collectors: container_stats=off net_throughput=off services=off processes=off smart_attrs=off\n" +
@@ -167,12 +171,13 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 	}
 	got := out.String()
 	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
-	if len(lines) != 6 {
-		t.Fatalf("doctor printed %d lines, want 6; got:\n%s", len(lines), got)
+	if len(lines) != 7 {
+		t.Fatalf("doctor printed %d lines, want 7; got:\n%s", len(lines), got)
 	}
 	wantPrefixes := []string{
 		"docker: available=",
 		"smartctl: ",
+		"zpool: ",
 		"thermal zones: ",
 		"targets discovered: ",
 		"collectors: container_stats=",

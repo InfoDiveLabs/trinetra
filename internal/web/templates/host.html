@@ -39,6 +39,30 @@
       <div class="note">No disks detected.</div>
       {{end}}
     </div>
+    {{if .ZFSPools}}
+    <div class="panel">
+      <div class="head"><span class="eyebrow">ZFS pools</span></div>
+      <div style="overflow-x:auto">
+        <table class="cards">
+          <thead><tr><th>Pool</th><th>Health</th><th>Size</th><th>Used</th><th>Free</th><th>Capacity</th><th>Fragmentation</th><th>Last scrub</th></tr></thead>
+          <tbody>
+            {{range .ZFSPools}}
+            <tr>
+              <td class="mono card-title" data-label="Pool">{{.Name}}</td>
+              <td data-label="Health"><span class="badge{{if .Bad}} crit{{end}}">{{.Health}}</span></td>
+              <td class="mono" data-label="Size">{{.Size}}</td>
+              <td class="mono" data-label="Used">{{.Used}}</td>
+              <td class="mono" data-label="Free">{{.Free}}</td>
+              <td class="mono" data-label="Capacity">{{.Cap}}</td>
+              <td class="mono" data-label="Fragmentation">{{.Frag}}</td>
+              <td class="mono" data-label="Last scrub">{{.Scrub}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {{end}}
   </div>
   {{else}}
   <div class="panel"><div class="note">Host information is unavailable (the daemon could not be reached).</div></div>

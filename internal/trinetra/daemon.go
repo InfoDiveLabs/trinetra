@@ -100,6 +100,7 @@ func buildSlowChecks(snap Snapshot, c *config.Config, active map[string]ActiveAl
 		recoverMsg := fmt.Sprintf("SMART health recovered on %s", dev)
 		checks = append(checks, binaryCheck(key, bad, fireMsg, recoverMsg, slowInterval))
 	}
+	checks = append(checks, buildZFSChecks(snap, c, slowInterval)...)
 	// systemd: only failed units appear in the list.
 	failed := map[string]bool{}
 	for _, u := range snap.FailedUnits {
@@ -126,6 +127,13 @@ func buildSlowChecks(snap Snapshot, c *config.Config, active map[string]ActiveAl
 			name := strings.TrimPrefix(key, "docker:")
 			if _, ok := snap.Containers[name]; !ok {
 				recoverMsg := fmt.Sprintf("container %s recovered", name)
+				checks = append(checks, binaryCheck(key, false, "", recoverMsg, slowInterval))
+			}
+		}
+		if strings.HasPrefix(key, "zfs:") {
+			pool := zfsPoolOfKey(key)
+			if !snapHasPool(snap, pool) {
+				recoverMsg := fmt.Sprintf("ZFS pool %s is ONLINE", pool)
 				checks = append(checks, binaryCheck(key, false, "", recoverMsg, slowInterval))
 			}
 		}
@@ -359,6 +367,14 @@ func collectSlow(x Exec, fs FileSource, da dockerAccess, c *config.Config, store
 			snap.Units = units
 		}
 	}
+	if on, auto := zfsGate(c); on || (auto && zpoolInstalled()) {
+		snap.collectorsAttempted["zfs"] = true
+		if pools, st, err := collectZFS(x); err == nil {
+			snap.ZFSPools, snap.ZFSStatus = pools, st
+		} else {
+			recordCollectorErr(&snap, "zfs", err)
+		}
+	}
 	// SMART health for every discovered device (all queried each cycle -> recovery works),
 	// throttled to smartIntervalSec.
 	doScan := sc == nil || sc.health == nil || nowUnix-sc.lastScan >= int64(smartIntervalSec)
@@ -420,6 +436,8 @@ func mergeSlowFields(merged *Snapshot, slow Snapshot) {
 	merged.FailedUnits = slow.FailedUnits
 	merged.SmartHealth = slow.SmartHealth
 	merged.SmartAttrs = slow.SmartAttrs
+	merged.ZFSPools = slow.ZFSPools
+	merged.ZFSStatus = slow.ZFSStatus
 	merged.ContainerStats = slow.ContainerStats
 	merged.Units = slow.Units
 	merged.CollectorHealth = slow.CollectorHealth
@@ -1069,6 +1087,9 @@ func cmdDaemon(args []string) int {
 				// parseable temperature attribute this cycle.
 				if sm := smartMetricSet(merged); len(sm) > 0 {
 					sets = append(sets, sm)
+				}
+				if zm := zfsMetricSet(merged); len(zm) > 0 {
+					sets = append(sets, zm)
 				}
 			}
 			// Run the fsync-heavy Downsample+Prune only every storeMaintenanceInterval, not every

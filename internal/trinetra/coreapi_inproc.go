@@ -443,7 +443,14 @@ func (a *inprocAPI) Doctor() (core.DoctorReport, error) {
 
 // HostInfo implements core.API (#100).
 func (a *inprocAPI) HostInfo() (core.HostInfoView, error) {
-	return buildHostInfoView(collectHostInfoFor(a.getCfg()), time.Now().Unix()), nil
+	return buildHostInfoView(withSnapshotZFS(collectHostInfoFor(a.getCfg()), a.getSnap()), time.Now().Unix()), nil
+}
+
+// withSnapshotZFS fills the ZFS fields from the latest slow-tier snapshot, so reading the host
+// inventory never shells out to zpool.
+func withSnapshotZFS(h HostInfo, s Snapshot) HostInfo {
+	h.ZFSPools, h.ZFSStatus = s.ZFSPools, s.ZFSStatus
+	return h
 }
 
 // Version implements core.API: the daemon's own build-stamped version (#107).
@@ -541,7 +548,17 @@ func buildHostInfoView(h HostInfo, nowUnix int64) core.HostInfoView {
 			Mount:      d.Mount,
 		})
 	}
+	var pools []core.HostZPoolView
+	for _, p := range h.ZFSPools {
+		st := h.ZFSStatus[p.Name]
+		pools = append(pools, core.HostZPoolView{
+			Name: p.Name, Health: p.Health, SizeBytes: p.Size, AllocBytes: p.Alloc, FreeBytes: p.Free,
+			CapPct: p.CapPct, FragPct: p.FragPct, LastScrubUnix: st.LastScrubUnix,
+			Scrubbing: st.Scrubbing(), Errors: st.Errors,
+		})
+	}
 	return core.HostInfoView{
+		ZFSPools:      pools,
 		Hostname:      h.Hostname,
 		Kernel:        h.Kernel,
 		OS:            h.OS,

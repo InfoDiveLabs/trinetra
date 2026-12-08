@@ -196,6 +196,9 @@ type Snapshot struct {
 	// SmartAttrs is the live per-device SMART attribute detail (temperature, wear%,
 	// reallocated sectors; see the SmartAttr type doc comment above), keyed by device path.
 	SmartAttrs map[string]SmartAttr `json:"smart_attrs,omitempty"`
+	// ZFSPools and ZFSStatus are the live ZFS pool list and per-pool scrub/error status.
+	ZFSPools  []ZPool            `json:"zfs_pools,omitempty"`
+	ZFSStatus map[string]ZStatus `json:"zfs_status,omitempty"`
 	// ContainerStats is the live per-container cpu%/mem/net snapshot from `docker stats
 	// --no-stream` (opt-in via collect.container_stats, slow-tier only).
 	ContainerStats map[string]ContainerStat `json:"container_stats,omitempty"`

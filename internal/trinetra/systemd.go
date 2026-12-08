@@ -831,12 +831,19 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 	if _, err := runMaybeSudo(x, "smartctl", "--scan"); err == nil {
 		smartOK = true
 	}
+	zfsOn, zfsAuto := zfsGate(c)
+	zfsMode := "auto"
+	if !zfsAuto {
+		zfsMode = strconv.FormatBool(zfsOn)
+	}
 	zones, _ := fs.Glob("/sys/class/thermal/thermal_zone*/temp")
 	targets := Discover(x, fs)
 
 	rep := core.DoctorReport{
 		DockerAccess:      fmt.Sprintf("available=%v method=%s", da.available, da.method),
 		SmartctlAvailable: smartOK,
+		ZpoolAvailable:    zpoolInstalled(),
+		ZFSCollect:        zfsMode,
 		ThermalZones:      len(zones),
 		TargetsDiscovered: len(targets),
 		ContainerStatsOn:  c.ContainerStatsEnabled(),
@@ -878,6 +885,14 @@ func renderDoctorReport(w io.Writer, rep core.DoctorReport) {
 	} else {
 		fmt.Fprintln(w, "smartctl: unavailable")
 	}
+	zline := "zpool: unavailable"
+	if rep.ZpoolAvailable {
+		zline = "zpool: ok"
+	}
+	if rep.ZFSCollect != "" {
+		zline += " (collect.zfs=" + rep.ZFSCollect + ")"
+	}
+	fmt.Fprintln(w, zline)
 	fmt.Fprintf(w, "thermal zones: %d\n", rep.ThermalZones)
 	fmt.Fprintf(w, "targets discovered: %d\n", rep.TargetsDiscovered)
 	fmt.Fprintf(w, "collectors: container_stats=%s net_throughput=%s services=%s processes=%s smart_attrs=%s\n",
