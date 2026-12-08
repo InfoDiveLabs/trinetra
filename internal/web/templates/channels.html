@@ -100,11 +100,8 @@
       <label class="field"><span class="lb">Name</span><input type="text" name="name" value="{{.Name}}" placeholder="e.g. Phone push" {{if .IsEdit}}readonly{{end}}></label>
       <label class="field"><span class="lb">Type</span>
         <select name="type" data-cond-src>
-          <option value="telegram" {{if eq .Type "telegram"}}selected{{end}}>Telegram</option>
-          <option value="email" {{if eq .Type "email"}}selected{{end}}>Email (SMTP)</option>
-          <option value="ntfy" {{if eq .Type "ntfy"}}selected{{end}}>ntfy / Gotify</option>
-          <option value="slack" {{if eq .Type "slack"}}selected{{end}}>Slack / Discord</option>
-          <option value="webhook" {{if eq .Type "webhook"}}selected{{end}}>Generic webhook</option>
+          {{range chanTypes}}<option value="{{.Value}}" {{if eq $.Type .Value}}selected{{end}}>{{.Label}}</option>
+          {{end}}
           {{range .PluginKinds}}<option value="{{.Type}}" {{if eq $.Type .Type}}selected{{end}}>{{.Label}}</option>
           {{end}}{{if .OrphanType}}<option value="{{.Type}}" selected>{{.Type}} (plugin not enabled)</option>{{end}}
         </select></label>
@@ -128,12 +125,21 @@
       <div data-cond="ntfy" class="cond{{if eq .Type "ntfy"}} on{{end}}">
         <label class="field"><span class="lb">Server</span><input type="text" name="settings.server" value="{{index .SettingsMasked "server"}}" placeholder="https://ntfy.sh"></label>
         <label class="field"><span class="lb">Topic</span><input type="text" name="settings.topic" value="{{index .SettingsMasked "topic"}}"></label>
-        <label class="field"><span class="lb">Access token (optional)</span><input type="text" name="settings.token" value="{{index .SettingsMasked "token"}}" autocomplete="off" placeholder="{{if index .SettingsSet "token"}}(set){{else}}(not set) for a protected topic, or a Gotify application token{{end}}"></label>
+        <label class="field"><span class="lb">Access token (optional)</span><input type="text" name="settings.token" value="{{index .SettingsMasked "token"}}" autocomplete="off" placeholder="{{if index .SettingsSet "token"}}(set){{else}}(not set) for a protected topic{{end}}"></label>
         {{template "chanSecretClear" (dict "Key" "token" "Set" (index .SettingsSet "token"))}}
       </div>
       <div data-cond="slack" class="cond{{if eq .Type "slack"}} on{{end}}">
         <label class="field"><span class="lb">Webhook URL</span><input type="text" name="settings.url" value="{{if eq .Type "slack"}}{{index .SettingsMasked "url"}}{{end}}" autocomplete="off" placeholder="{{if and (eq .Type "slack") (index .SettingsSet "url")}}(set){{else}}(not set) https://hooks.slack.com/services/…{{end}}"></label>
         {{template "chanSecretClear" (dict "Key" "url" "Set" (and (eq .Type "slack") (index .SettingsSet "url")))}}
+      </div>
+      <div data-cond="discord" class="cond{{if eq .Type "discord"}} on{{end}}">
+        <label class="field"><span class="lb">Webhook URL</span><input type="text" name="settings.url" value="{{if eq .Type "discord"}}{{index .SettingsMasked "url"}}{{end}}" autocomplete="off" placeholder="{{if and (eq .Type "discord") (index .SettingsSet "url")}}(set){{else}}(not set) https://discord.com/api/webhooks/…{{end}}"></label>
+        {{template "chanSecretClear" (dict "Key" "url" "Set" (and (eq .Type "discord") (index .SettingsSet "url")))}}
+      </div>
+      <div data-cond="gotify" class="cond{{if eq .Type "gotify"}} on{{end}}">
+        <label class="field"><span class="lb">Server</span><input type="text" name="settings.server" value="{{if eq .Type "gotify"}}{{index .SettingsMasked "server"}}{{end}}" placeholder="https://gotify.example.com"></label>
+        <label class="field"><span class="lb">Application token</span><input type="text" name="settings.token" value="{{if eq .Type "gotify"}}{{index .SettingsMasked "token"}}{{end}}" autocomplete="off" placeholder="{{if and (eq .Type "gotify") (index .SettingsSet "token")}}(set){{else}}(not set) Gotify application token{{end}}"></label>
+        {{template "chanSecretClear" (dict "Key" "token" "Set" (and (eq .Type "gotify") (index .SettingsSet "token")))}}
       </div>
       <div data-cond="webhook" class="cond{{if eq .Type "webhook"}} on{{end}}">
         <label class="field"><span class="lb">URL</span><input type="text" name="settings.url" value="{{if eq .Type "webhook"}}{{index .SettingsMasked "url"}}{{end}}" autocomplete="off" placeholder="{{if and (eq .Type "webhook") (index .SettingsSet "url")}}(set){{else}}(not set) https://…{{end}}"></label>

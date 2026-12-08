@@ -80,8 +80,10 @@ func deliveryRows(rows []channelRow) []deliveryRow {
 var channelTypes = []struct{ Value, Label string }{
 	{"telegram", "Telegram"},
 	{"email", "Email (SMTP)"},
-	{"ntfy", "ntfy / Gotify"},
-	{"slack", "Slack / Discord"},
+	{"ntfy", "ntfy"},
+	{"gotify", "Gotify"},
+	{"slack", "Slack"},
+	{"discord", "Discord"},
 	{"webhook", "Generic webhook"},
 }
 
@@ -310,10 +312,22 @@ func maskChannelSettings(typ string, settings map[string]string) (masked map[str
 }
 
 // channelSettingsFromForm reads settings.<k> fields for typ from r.
+// firstNonEmptyFormValue returns the first non-blank value posted for key: the form repeats a
+// setting name across the per-type blocks, and only the selected type's block is filled in.
+func firstNonEmptyFormValue(r *http.Request, key string) string {
+	_ = r.FormValue(key)
+	for _, v := range r.Form[key] {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func channelSettingsFromForm(r *http.Request, typ string) map[string]string {
 	out := map[string]string{}
 	for _, k := range channelSettingKeys[typ] {
-		if v := strings.TrimSpace(r.FormValue("settings." + k)); v != "" {
+		if v := firstNonEmptyFormValue(r, "settings."+k); v != "" {
 			out[k] = v
 			continue
 		}
