@@ -30,7 +30,7 @@ The daemon picks the strongest of four tiers when it starts and says which one i
 | Tier | When | Isolation |
 |---|---|---|
 | `systemd` | Root daemon, systemd works | A hardened service per plugin, with its own dynamic user |
-| `namespaces-root` | Root daemon, no usable systemd (containers, Alpine, Proxmox LXC without nesting) | Trinetra's own jail: separate mount, PID, IPC and UTS namespaces, a minimal filesystem, a system call filter and a per-plugin user |
+| `namespaces-root` | Root daemon, no usable systemd (containers, Alpine) | Trinetra's own jail: separate mount, PID, IPC and UTS namespaces, a minimal filesystem, a system call filter and a per-plugin user |
 | `namespaces-user` | Non-root daemon, the kernel allows user namespaces | The same jail entered through a user namespace |
 | `none` | Nothing above works | Plugins are installed but **not started**: "not started: this host cannot isolate plugins" |
 
