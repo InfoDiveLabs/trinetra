@@ -138,6 +138,8 @@ These plugins are built by the Trinetra team and published in the same registry,
 
 **proxmox** monitors Proxmox VE (and optionally Proxmox Backup Server) with read-only API tokens: a Proxmox page with node status, guests, storage and recent backups, a dashboard panel, CPU and memory graphs, and alerts for stopped guests, offline nodes, full storage, and failed or stale backups. Works with Proxmox's self-signed certificates (paste the CA or turn off verification). Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/proxmox) for the token roles, settings and alert list.
 
+**noise** finds the alerts that cry wolf. From the last 7 days of alert history it lists each alert with its fire count, whether it flaps (4 fire and recover cycles within an hour), its median time to recover and the share that recover within 2 minutes, and suggests a higher threshold (with the value, for built-in cpu, memory, swap, temperature and disk alerts), a for-duration, or a quiet window when most fires land in the same 3 hours of the day. It only suggests; it changes nothing. Needs host API 1.1. Permissions: `alerts.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/noise).
+
 ## Pushing plugins to a fleet
 
 On a [fleet](13-fleet.md) master you can install and enable a plugin on several nodes at once. The master must already have the plugin installed.
