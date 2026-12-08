@@ -23,6 +23,24 @@ type fakePluginMgr struct {
 	devSess  plugin.DevSession
 	devReqs  []plugin.DevRequest
 	detached []string
+	plan     plugin.InstallPlan
+	disabled []string
+	forced   []string
+}
+
+func (f *fakePluginMgr) Plan(ref string) (plugin.InstallPlan, error) {
+	if len(f.plan.Steps) > 0 {
+		return f.plan, nil
+	}
+	return plugin.InstallPlan{Steps: []plugin.PlanStep{{ID: "demo"}}}, nil
+}
+func (f *fakePluginMgr) Disable(id, _, _ string) error {
+	f.disabled = append(f.disabled, id)
+	return nil
+}
+func (f *fakePluginMgr) RemoveForce(id, _, _ string) ([]string, error) {
+	f.forced = append(f.forced, id)
+	return []string{"slo"}, nil
 }
 
 func (f *fakePluginMgr) Get(string) (plugin.Status, error) { return f.status, nil }
@@ -370,3 +388,39 @@ type bindFake struct {
 }
 
 func (b *bindFake) Bind(r plugin.BindRequest) error { b.reqs = append(b.reqs, r); return nil }
+
+func TestInstallPrintsPlan(t *testing.T) {
+	f := &fakePluginMgr{plan: plugin.InstallPlan{Steps: []plugin.PlanStep{
+		{ID: "up", Name: "Uptime", Version: "0.3.0", Trust: plugin.TrustVerified, Provides: []string{"checks@1"}, Permissions: []plugin.Permission{plugin.PermMetricsRead}, For: "demo"},
+		{ID: "demo", Name: "Demo", Version: "1.0.0"}}}}
+	code, out, errOut := runPluginCmd(t, f, "y\n", "install", "demo")
+	if code != 0 || !strings.Contains(out, "also installs: Uptime 0.3.0 (provides checks@1) — asks for: metrics.read") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if len(f.installs) != 2 || f.installs[0].Ref != "up@0.3.0" || !f.installs[0].RequireVerified || f.installs[1].Ref != "demo" {
+		t.Fatalf("%+v", f.installs)
+	}
+	f.installs = nil
+	if code, _, _ := runPluginCmd(t, f, "n\n", "install", "demo"); code == 0 || len(f.installs) != 0 {
+		t.Fatalf("declined plan installed %+v", f.installs)
+	}
+}
+
+func TestDisableWarnsAffectedConsumers(t *testing.T) {
+	f := &fakePluginMgr{status: plugin.Status{Provides: []plugin.ProvideStatus{{Capability: "checks@1", Consumers: []string{"slo", "digest"}}}}}
+	code, out, _ := runPluginCmd(t, f, "", "disable", "up")
+	if code != 0 || !strings.Contains(out, "warning: up provides checks@1 to slo, digest") || len(f.disabled) != 1 {
+		t.Fatalf("%d %q", code, out)
+	}
+}
+
+func TestRemoveForceFlag(t *testing.T) {
+	f := &fakePluginMgr{}
+	code, out, _ := runPluginCmd(t, f, "", "remove", "up", "--force")
+	if code != 0 || len(f.forced) != 1 || !strings.Contains(out, "disabled slo") {
+		t.Fatalf("%d %q %v", code, out, f.forced)
+	}
+	if code, _, _ := runPluginCmd(t, f, "", "disable", "up", "--force"); code != 2 {
+		t.Fatalf("disable --force: %d", code)
+	}
+}

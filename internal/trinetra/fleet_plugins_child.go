@@ -19,6 +19,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
 
@@ -210,6 +211,64 @@ func (c *pluginChild) handleOffer(o fleet.PluginOffer, fetch chunkFetcher) {
 }
 
 func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha string, fetch chunkFetcher) {
+	if err := c.installDeps(ctx, o.Deps, fetch, 1); err != nil {
+		c.report(fleet.PluginReport{ID: o.ID, Version: o.Version, Phase: phaseFailed, Size: o.Size, Error: err.Error()})
+		c.logf("plugins: push of %s from %s failed: %v", o.ID, c.via(), err)
+		return
+	}
+	_ = c.installOne(ctx, o, sha, fetch)
+}
+
+// installDeps installs the providers of an offer before the offer itself, skipping any this node already has; it fails on the first one that cannot be installed.
+func (c *pluginChild) installDeps(ctx context.Context, deps []fleet.PluginOffer, fetch chunkFetcher, depth int) error {
+	for _, d := range deps {
+		if depth > capability.MaxResolveDepth {
+			return fmt.Errorf("dependency %s: requirements nest deeper than %d levels", d.ID, capability.MaxResolveDepth)
+		}
+		sha := strings.ToLower(d.SHA256)
+		if d.Trust != plugin.TrustVerified || !plugin.IDPattern.MatchString(d.ID) || !sha256Pattern.MatchString(sha) {
+			return fmt.Errorf("dependency %s: not a verified package offer", d.ID)
+		}
+		if err := c.installDeps(ctx, d.Deps, fetch, depth+1); err != nil {
+			return err
+		}
+		if c.satisfied(d, sha) {
+			continue
+		}
+		if err := c.installOne(ctx, d, sha, fetch); err != nil {
+			return fmt.Errorf("dependency %s: %w", d.ID, err)
+		}
+	}
+	return nil
+}
+
+// satisfied reports whether this node already runs d's package, or another verified enabled plugin that provides what d is for.
+func (c *pluginChild) satisfied(d fleet.PluginOffer, sha string) bool {
+	lc := c.lifecycle()
+	if lc == nil {
+		return false
+	}
+	if st, err := lc.Get(d.ID); err == nil && st.PackageSHA256 == sha && st.State == plugin.StateEnabled {
+		return true
+	}
+	list, err := lc.List()
+	if err != nil || d.For == "" {
+		return false
+	}
+	for _, st := range list {
+		if st.ID == d.ID || st.State != plugin.StateEnabled || (st.Trust != plugin.TrustVerified && st.Trust != plugin.TrustFirstParty) {
+			continue
+		}
+		for _, ps := range st.Provides {
+			if ps.Capability == d.For {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *pluginChild) installOne(ctx context.Context, o fleet.PluginOffer, sha string, fetch chunkFetcher) error {
 	rep := fleet.PluginReport{ID: o.ID, Version: o.Version, Phase: phaseDownloading, Size: o.Size}
 	fail := func(err error) {
 		rep.Phase, rep.Error = phaseFailed, err.Error()
@@ -223,7 +282,7 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 	})
 	if err != nil {
 		fail(err)
-		return
+		return err
 	}
 	defer os.Remove(path)
 
@@ -231,12 +290,12 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 	defer c.opMu.Unlock()
 	if ctx.Err() != nil {
 		fail(ctx.Err())
-		return
+		return ctx.Err()
 	}
 	lc := c.lifecycle()
 	if lc == nil {
 		fail(plugin.ErrUnavailable)
-		return
+		return plugin.ErrUnavailable
 	}
 	consent := o.Consent
 	consent.Via = c.via()
@@ -246,7 +305,7 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 	})
 	if err != nil {
 		fail(err)
-		return
+		return err
 	}
 	rep.Version, rep.Phase, rep.State = res.Version, phaseInstalled, plugin.StateInstalled
 	if res.Enabled {
@@ -256,20 +315,21 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 	if len(o.Config) > 0 {
 		if err := lc.SetConfig(plugin.SetConfigRequest{ID: o.ID, Values: o.Config, Actor: "fleet", Via: c.via()}); err != nil {
 			fail(err)
-			return
+			return err
 		}
 	}
 	if !res.Enabled {
 		err := lc.Enable(plugin.EnableRequest{ID: o.ID, Actor: "fleet", Via: c.via(), Accepted: consent.Permissions, AcknowledgedRisk: consent.Unverified})
 		if err != nil {
 			fail(err)
-			return
+			return err
 		}
 		rep.State = plugin.StateEnabled
 	}
 	rep.Phase = phaseEnabled
 	rep.Received = rep.Size
 	c.report(rep)
+	return nil
 }
 
 func (c *pluginChild) handleRemove(r fleet.PluginRemove) {

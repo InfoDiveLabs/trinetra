@@ -17,6 +17,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
 const pluginOfferTTL = 24 * time.Hour
@@ -150,7 +151,12 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 		names[i] = n.Name
 	}
 	now := p.now()
-	offer := fleet.PluginOffer{
+	var depPkgs []depPackage
+	deps, err := p.providerDeps(lc, st, 0, []string{req.ID}, names, now.Unix(), req, &depPkgs)
+	if err != nil {
+		return plugin.PushResult{}, err
+	}
+	offer := fleet.PluginOffer{Deps: deps,
 		ID: req.ID, Version: st.Version, SHA256: pkg.SHA256, Size: pkg.Size, Trust: st.Trust,
 		Consent: plugin.ConsentRecord{Time: now.Unix(), Actor: req.Actor, Via: req.Via, Version: st.Version,
 			Permissions: st.Manifest.Permissions, Unverified: st.Trust == plugin.TrustUnverified, Nodes: names,
@@ -171,6 +177,14 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 			}
 		}
 		delete(p.removes[n.ID], req.ID)
+		for _, d := range depPkgs {
+			for sha, o := range p.offers[n.ID] {
+				if o.offer.ID == d.offer.ID {
+					delete(p.offers[n.ID], sha)
+				}
+			}
+			p.offers[n.ID][d.offer.SHA256] = &pluginOfferState{offer: d.offer, path: d.path, expires: now.Add(pluginOfferTTL)}
+		}
 		p.offers[n.ID][pkg.SHA256] = &pluginOfferState{offer: offer, path: pkg.Path, expires: now.Add(pluginOfferTTL)}
 		ns := plugin.NodeState{Node: n.ID, NodeName: n.Name, Version: st.Version, Phase: phaseOffered, Size: pkg.Size}
 		p.setStateLocked(req.ID, ns)
@@ -183,6 +197,63 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	}
 	_ = p.audit.Append(req.Actor, "fleet.plugin.push", req.ID, fmt.Sprintf("version %s to %s via %s", st.Version, strings.Join(names, ","), req.Via), now.Unix())
 	return res, nil
+}
+
+type depPackage struct {
+	offer fleet.PluginOffer
+	path  string
+}
+
+// providerDeps builds the offers for the verified providers st's mandatory requirements are bound to, nested to the resolve depth; it refuses a requirement that is unbound or bound to a community provider.
+func (p *pluginPusher) providerDeps(lc plugin.Lifecycle, st plugin.Status, depth int, chain, nodes []string, now int64, req plugin.PushRequest, out *[]depPackage) ([]fleet.PluginOffer, error) {
+	var deps []fleet.PluginOffer
+	for _, rs := range st.Requires {
+		if rs.Optional {
+			continue
+		}
+		ref, err := plugin.ParseCapRef(rs.Capability)
+		if err != nil {
+			return nil, err
+		}
+		key := ref.Key()
+		switch {
+		case rs.State != plugin.ReqBound || rs.Provider == "":
+			return nil, fmt.Errorf("%s needs %s but no provider is bound on this node; bind one before pushing", st.ID, key)
+		case rs.Unverified:
+			return nil, fmt.Errorf("%s uses %s from %s, a community provider; fleet push only carries verified providers", st.ID, key, rs.Provider)
+		case slices.Contains(chain, rs.Provider):
+			return nil, fmt.Errorf("requirement cycle through %s", rs.Provider)
+		case depth >= capability.MaxResolveDepth:
+			return nil, fmt.Errorf("requirements of %s nest deeper than %d levels", chain[0], capability.MaxResolveDepth)
+		}
+		if i := slices.IndexFunc(deps, func(d fleet.PluginOffer) bool { return d.ID == rs.Provider }); i >= 0 {
+			continue
+		}
+		ps, err := lc.Get(rs.Provider)
+		if err != nil {
+			return nil, fmt.Errorf("provider %s: %w", rs.Provider, err)
+		}
+		if ps.Trust != plugin.TrustVerified || ps.State != plugin.StateEnabled {
+			return nil, fmt.Errorf("provider %s of %s must be verified and enabled to be pushed", rs.Provider, key)
+		}
+		pkg, err := lc.PackageFile(rs.Provider)
+		if err != nil {
+			return nil, err
+		}
+		if pkg.Size <= 0 || pkg.Size > fleet.MaxPluginPackage {
+			return nil, fmt.Errorf("package size %d of %s is outside the pushable range", pkg.Size, rs.Provider)
+		}
+		sub, err := p.providerDeps(lc, ps, depth+1, append(slices.Clone(chain), rs.Provider), nodes, now, req, out)
+		if err != nil {
+			return nil, err
+		}
+		o := fleet.PluginOffer{ID: ps.ID, Version: ps.Version, SHA256: pkg.SHA256, Size: pkg.Size, Trust: ps.Trust, For: key, Deps: sub,
+			Consent: plugin.ConsentRecord{Time: now, Actor: req.Actor, Via: req.Via, Version: ps.Version, Permissions: ps.Manifest.Permissions, Nodes: nodes,
+				Digest: plugin.ConsentDigest(ps.Manifest, ps.Manifest.Permissions)}}
+		deps = append(deps, o)
+		*out = append(*out, depPackage{offer: o, path: pkg.Path})
+	}
+	return deps, nil
 }
 
 func (p *pluginPusher) pushRemove(req plugin.PushRequest, targets []fleet.Node) (plugin.PushResult, error) {
@@ -285,6 +356,9 @@ func (p *pluginPusher) OnConnect(nodeID string) {
 		if !now.Before(o.expires) {
 			delete(p.offers[nodeID], sha)
 			expired = true
+			continue
+		}
+		if o.offer.For != "" {
 			continue
 		}
 		if ph := p.states[o.offer.ID][nodeID].Phase; ph == "" || ph == phaseOffered || ph == phaseDownloading {

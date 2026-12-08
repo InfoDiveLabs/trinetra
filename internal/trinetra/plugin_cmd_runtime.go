@@ -149,6 +149,9 @@ func pluginInstall(args []string) error {
 	var res plugin.InstallResult
 	var shown plugin.Manifest
 	err := pluginWithClient(func(m plugin.Manager) error {
+		if err := installProviders(m, ref, flags); err != nil {
+			return err
+		}
 		var err error
 		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: flags["sha256"]})
 		if err == nil {
@@ -162,7 +165,7 @@ func pluginInstall(args []string) error {
 	verb := "installed"
 	if res.Updated {
 		verb = "updated"
-	} else if len(res.NewPermissions) > 0 {
+	} else if res.Pending || len(res.NewPermissions) > 0 {
 		verb = "downloaded (update pending consent)"
 	}
 	fmt.Fprintf(stdout, "%s %s %s (%s)\n", verb, res.ID, res.Version, res.Trust)
@@ -179,6 +182,39 @@ func pluginInstall(args []string) error {
 		fmt.Fprintln(stdout, "note: this plugin is UNVERIFIED; enabling it asks for explicit risk acknowledgement.")
 	}
 	fmt.Fprintf(stdout, "next: trinetra plugin enable %s\n", res.ID)
+	return nil
+}
+
+// installProviders installs the providers a plugin needs ahead of it, after showing the plan and asking once.
+func installProviders(m plugin.Manager, ref string, flags map[string]string) error {
+	plan, err := m.Plan(ref)
+	if err != nil {
+		return err
+	}
+	if len(plan.Steps) <= 1 {
+		return nil
+	}
+	providers := plan.Steps[:len(plan.Steps)-1]
+	for _, s := range providers {
+		perms := "nothing"
+		if len(s.Permissions) > 0 {
+			perms = permNames(s.Permissions)
+		}
+		fmt.Fprintf(stdout, "also installs: %s %s (provides %s) — asks for: %s\n", s.Name, s.Version, strings.Join(s.Provides, ", "), perms)
+	}
+	if _, ok := flags["yes"]; !ok {
+		in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
+		if !in.yes("Install these first? [y/N] ") {
+			return errors.New("aborted; nothing installed")
+		}
+	}
+	for _, s := range providers {
+		res, err := m.Install(plugin.InstallRequest{Ref: s.ID + "@" + s.Version, Actor: pluginActor(), Via: "cli", RequireVerified: true})
+		if err != nil {
+			return fmt.Errorf("installing %s: %w", s.ID, err)
+		}
+		fmt.Fprintf(stdout, "installed %s %s (%s)\nenable it first: trinetra plugin enable %s\n", res.ID, res.Version, res.Trust, res.ID)
+	}
 	return nil
 }
 
@@ -269,15 +305,30 @@ func checkAccept(acc string, perms []plugin.Permission) error {
 }
 
 func pluginDisableRemove(sub string, args []string) error {
-	pos, _ := splitFlags(args)
-	if len(pos) != 1 {
-		return usageError{"want a plugin id", "trinetra plugin " + sub + " <id>"}
+	pos, flags := splitFlags(args)
+	_, force := flags["force"]
+	if len(pos) != 1 || (force && sub != "remove") {
+		return usageError{"want a plugin id", "trinetra plugin " + sub + " <id>" + map[string]string{"remove": " [--force]"}[sub]}
 	}
 	return pluginWithClient(func(m plugin.Manager) error {
 		var err error
-		if sub == "disable" {
+		switch {
+		case sub == "disable":
+			if st, gerr := m.Get(pos[0]); gerr == nil {
+				for _, ps := range st.Provides {
+					if len(ps.Consumers) > 0 {
+						fmt.Fprintf(stdout, "warning: %s provides %s to %s; they will wait for it\n", pos[0], ps.Capability, strings.Join(ps.Consumers, ", "))
+					}
+				}
+			}
 			err = m.Disable(pos[0], pluginActor(), "cli")
-		} else {
+		case force:
+			var disabled []string
+			disabled, err = m.RemoveForce(pos[0], pluginActor(), "cli")
+			if len(disabled) > 0 {
+				fmt.Fprintf(stdout, "disabled %s (they depended on %s)\n", strings.Join(disabled, ", "), pos[0])
+			}
+		default:
 			err = m.Remove(pos[0], pluginActor(), "cli")
 		}
 		if err == nil {
