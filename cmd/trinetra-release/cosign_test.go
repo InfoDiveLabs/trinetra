@@ -292,3 +292,18 @@ func parseCosignArgs(args []string) (version, repo, keyFile string, testkeys boo
 	}
 	return o.target, o.repo, o.keyFile, o.testkeys, nil
 }
+
+func TestConfirmVersionPromptNamesThePluginForm(t *testing.T) {
+	var out bytes.Buffer
+	if err := confirmVersion(strings.NewReader("uptime@0.1.0\n"), &out, "uptime@0.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "<id>@<version>") {
+		t.Fatalf("plugin prompt does not say what to type: %q", out.String())
+	}
+	out.Reset()
+	_ = confirmVersion(strings.NewReader("v1.2.3\n"), &out, "v1.2.3")
+	if strings.Contains(out.String(), "@") {
+		t.Fatalf("release prompt mentions the plugin form: %q", out.String())
+	}
+}

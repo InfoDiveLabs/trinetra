@@ -295,7 +295,11 @@ var errDeclined = errors.New("version confirmation did not match; aborting")
 
 // confirmVersion requires the operator to retype version exactly before a co-sign proceeds.
 func confirmVersion(r io.Reader, w io.Writer, version string) error {
-	fmt.Fprint(w, "Type the version to co-sign: ")
+	prompt := "Type the version to co-sign: "
+	if strings.Contains(version, "@") {
+		prompt = "Type the plugin as <id>@<version> to co-sign: "
+	}
+	fmt.Fprint(w, prompt)
 	line, err := bufio.NewReader(r).ReadString('\n')
 	if err != nil && err != io.EOF {
 		return err
