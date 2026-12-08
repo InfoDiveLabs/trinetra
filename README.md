@@ -33,17 +33,10 @@ Want Prometheus or Grafana anyway? Add a plugin: see <a href="docs/plugins/READM
 </p>
 
 ```bash
-# 1. Download the latest release (arch: linux-amd64 / linux-arm64 / linux-arm)
-mkdir -p ~/trinetra-download && cd ~/trinetra-download && arch=linux-amd64
-base=https://github.com/InfoDiveLabs/trinetra/releases/latest/download
-for b in trinetra trinetra-ctl trinetra-web; do curl -fsSL -o "$b" "$base/$b-$arch"; done
-for f in manifest.json manifest.ci.sig manifest.maint.sig; do curl -fsSL -o "$f" "$base/$f"; done
-chmod +x trinetra trinetra-ctl trinetra-web
+# 1. Download the latest release, verify both signatures, install the systemd service
+curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh
 
-# 2. Verify the signatures and install: one systemd service
-sudo ./trinetra install --require-signed
-
-# 3. Guided setup: web UI, your admin account, where alerts go
+# 2. Guided setup: web UI, your admin account, where alerts go
 sudo trinetra cli
 ```
 
@@ -317,6 +310,22 @@ doesn't take it in time, the child delivers the alert itself.
 ## Quick start
 
 ```bash
+curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh
+sudo trinetra cli    # guided setup: web UI, first admin, where alerts go
+```
+
+The installer detects the architecture (x86-64, ARM64 or ARMv7), downloads
+the latest release with its signed manifest into a temporary directory, and
+runs `trinetra install --require-signed`, which installs the daemon and both
+plugins and enables the systemd service. To pin a release, run
+`curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo TRINETRA_VERSION=v0.6.0 sh`.
+Prefer to read a script before running it? Download it with `curl -fsSLO`,
+read it, then run `sudo sh install.sh`.
+
+<details>
+<summary>Install by hand instead</summary>
+
+```bash
 # On the server, pick your arch: linux-amd64 / linux-arm64 / linux-arm (older Pis)
 mkdir -p ~/trinetra-download && cd ~/trinetra-download && arch=linux-amd64
 for b in trinetra trinetra-ctl trinetra-web; do
@@ -333,6 +342,8 @@ done
 sudo ./trinetra install --require-signed   # installs the daemon AND both plugins, enables the systemd service
 sudo trinetra cli                          # guided setup: web UI, first admin, where alerts go
 ```
+
+</details>
 
 `trinetra install --require-signed` verifies both signatures on the manifest
 and every binary's hash (and refuses on any mismatch), copies the binaries to

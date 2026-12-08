@@ -421,11 +421,13 @@ the child holds a valid lease from the master (sent every 30s, valid 90s), a
 firing alert is not delivered locally -- it is recorded `routed_to_master`
 and shipped to the master on the priority lane. The master runs the alert
 through the rest of the pipeline, delivers it, and sends the child a
-`receipt{alert_key, fired_at}` once at least one channel accepted it.
+`receipt{alert_key, fired_at}` once at least one channel accepted it. A
+receipt therefore means delivered: a child cannot tell a master it could not
+reach from one that took the alert but failed to deliver it.
 
 If no receipt arrives within `fleet.fallback_after` (child config, default
 `2m`, minimum `5s`) or the lease has expired, the child delivers the alert
-itself, with the message prefixed `via local fallback: master unreachable`,
+itself, with the message prefixed `via local fallback: master did not confirm delivery`,
 and ships the record with `delivered_locally=true`. The master records this
 but never redelivers it: the dedup key is `(node, alert key, fired_at)`, so
 the alert reaches a channel exactly once by design, whichever side sends it
@@ -440,7 +442,7 @@ Silences and maintenance windows are pushed to every child they could apply
 to, so an alert that falls back locally during a master outage still honours
 whatever was silenced before the link dropped.
 
-A **revoked** child is a different case from an unreachable one, and its
+A **revoked** child is a different case from a missing receipt, and its
 messages say so. The moment a child sees its own link report as revoked, its
 lease is permanently invalidated and every alert still waiting on the master
 (including the child's own "this node was revoked" notice) is delivered
@@ -448,7 +450,7 @@ locally right away, without waiting out `fleet.fallback_after`. The revoked
 notice itself carries no fallback prefix at all -- it is delivered directly,
 since there is no ambiguity about why. Everything else drains with
 `node revoked, delivering locally — ` instead of the usual `via local
-fallback: master unreachable — `, because "unreachable" would be actively
+fallback: master did not confirm delivery — `, because that wording would be
 misleading for a node the master deliberately cut off.
 
 ### Silences and maintenance windows
@@ -689,6 +691,49 @@ currently under management; unset it from the master's managed fragments
 first if you need to change it locally. `fleet leave` keeps the last managed
 values as ordinary local config once the node is solo again -- they stop
 being read-only, but nothing about their value changes at that instant.
+
+### Telegram commands
+
+Only the enrolled owner chat is answered; messages from any other chat are
+ignored without a reply. Replies are dashboard-style: section headers,
+traffic-light dots (green, yellow, red), unicode meter bars, a CPU/memory
+sparkline of the last 30 minutes, and aligned monospace tables. Every command
+is read-only except `/mute` and `/unmute`. The command menu is registered with
+Telegram at startup (`setMyCommands`; a failure is logged and retried, never
+fatal), and `/help` lists every command with its usage.
+
+| Command | Aliases | What it shows |
+|---|---|---|
+| `/report` | | The full dashboard: system, active alerts, disks, containers, availability, network, mute state |
+| `/status` | `/stats` | Health summary, current readings, and only the failing items |
+| `/alerts` | | Active alerts, critical first, with age and acknowledgement |
+| `/top` | | Top processes by CPU and memory, and top containers |
+| `/uptime` | | Host uptime, load, and 24h/7d/30d availability |
+| `/disk` | | Filesystem usage with meters and free space |
+| `/net` | | Connectivity and per-interface throughput |
+| `/docker` | | Container states (with CPU and memory when container stats are on) |
+| `/services` | | Failed systemd units |
+| `/history [days]` | `/down` | Downtime events, 1 to 365 days (default 7) |
+| `/mute <duration>` | | Silence local alert delivery, for example `30m`, `2h`, `1d` (1 minute to 7 days; a bare number is minutes) |
+| `/unmute` | `/resume` | End a mute early |
+| `/version` | | Running version and any available update |
+| `/help` | `/start` | The command list |
+
+Arguments are validated: a bad duration, a non-numeric day count, or extra
+arguments get a one-line error with the correct usage instead of a guess.
+
+**Mute.** `/mute` adds a transient quiet window on top of the configured
+`quiet_hours`. It behaves exactly like quiet hours: non-critical alerts are
+held back, and critical alerts still go out on routes whose
+`critical_overrides_quiet` is true (the default), so turn that off on a
+channel if a mute must silence criticals too. Scheduled digests and the boot
+report are never muted. The mute is saved to `mute.json` in the state
+directory, so a daemon restart does not silently unmute; it expires on its
+own at the deadline. `/status` and `/report` always show the current state.
+In a fleet, a mute applies to the host it was sent to: a muted child stops its
+own local delivery (including its local fallback), but alerts the child
+routes to the master follow the master's state, so mute the master as well
+(or use a silence) to quiet fleet-wide notifications.
 
 ### Telegram buttons
 

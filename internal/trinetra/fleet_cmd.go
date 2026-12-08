@@ -42,6 +42,8 @@ const fleetUsage = `usage:
   trinetra fleet managed list | status
   trinetra fleet managed set [--tag T] [--replace] key=value [key=value ...]
   trinetra fleet managed delete <id>
+  trinetra fleet rollout status|check|start|pause|resume|abort|retry|pin|unpin|hold|release|settings|import
+                                                            staged fleet updates; run "fleet rollout" for details
   trinetra fleet leave [--purge]                            child -> solo
   trinetra fleet disable [--purge]                          master -> solo`
 
@@ -89,6 +91,8 @@ func cmdFleet(args []string) int {
 		return fleetRulesCmd(args[1:])
 	case "managed":
 		return fleetManagedCmd(args[1:])
+	case "rollout":
+		return fleetRolloutCmd(args[1:])
 	case "-h", "--help", "help":
 		fmt.Fprintln(stdout, fleetUsage)
 		return 0

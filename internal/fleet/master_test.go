@@ -103,6 +103,7 @@ type masterFixture struct {
 	seen  []string
 	seenM sync.Mutex
 	skews []int64 // server_time - sent_at per OnSkew call
+	leaf  tls.Certificate
 }
 
 func newMasterFixture(t *testing.T, opts ...func(*MasterConfig)) *masterFixture {
@@ -111,7 +112,7 @@ func newMasterFixture(t *testing.T, opts ...func(*MasterConfig)) *masterFixture 
 	dir := t.TempDir()
 	reg, _ := OpenRegistry(filepath.Join(dir, "registry.json"))
 	toks, _ := OpenTokens(filepath.Join(dir, "tokens.json"))
-	f := &masterFixture{ca: ca, reg: reg, toks: toks, sink: newFakeSink(), pin: SPKIPin(ca.Cert)}
+	f := &masterFixture{ca: ca, reg: reg, toks: toks, sink: newFakeSink(), pin: SPKIPin(ca.Cert), leaf: leaf}
 	mc := MasterConfig{
 		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: f.sink,
 		OnContact: func(id string, _ time.Time, _ *LiveUpdate) {

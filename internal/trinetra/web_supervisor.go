@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
@@ -37,6 +38,7 @@ var startWebProc = func(path string, env []string) (supervisedProc, error) {
 	cmd.Env = env
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	setParentDeathSignal(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -73,6 +75,7 @@ func shouldStartWeb(cfg *config.Config, socketUp bool) bool {
 
 // startWeb launches the web supervisor goroutine and returns a stop func that signals the
 // loop to exit, kills any running child, and blocks until the loop has actually exited.
+// stop is safe to call more than once.
 func startWeb(socketPath, token string) (stop func()) {
 	return startCompanion(companionSpec{
 		Name:    "web",
@@ -108,5 +111,14 @@ func sleepOrStop(d time.Duration, stopCh <-chan struct{}) bool {
 		return true
 	case <-stopCh:
 		return false
+	}
+}
+
+// runStops calls each stop func that has been stored, in order.
+func runStops(stops ...*atomic.Pointer[func()]) {
+	for _, s := range stops {
+		if stop := s.Load(); stop != nil {
+			(*stop)()
+		}
 	}
 }

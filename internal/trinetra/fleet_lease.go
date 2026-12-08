@@ -16,9 +16,9 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 )
 
-// fallbackPrefix is prepended, verbatim, to a fallback-delivered alert's title, so a human
-// can tell "the master delivered this" apart from "the master never got the chance to."
-const fallbackPrefix = "via local fallback: master unreachable — "
+// fallbackPrefix is prepended, verbatim, to a fallback-delivered alert's title. A receipt
+// means the master delivered, so the child can only say delivery went unconfirmed.
+const fallbackPrefix = "via local fallback: master did not confirm delivery — "
 
 // revokedFallbackPrefix is used instead of fallbackPrefix when draining handoff.pending
 // because the node was revoked (handleLinkRevocation).
@@ -210,9 +210,6 @@ func handoffReceiptsPath(stateDir string) string {
 
 // appendHandoffReceipt durably (fsync'd) appends one receipt line to path.
 func appendHandoffReceipt(path string, r handoffReceipt) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -387,16 +384,17 @@ func deliverFallback(silences *pushedSilences, alog *AlertLog, bus *eventBus, q 
 	firedAt := a.Time
 	reason, suppressed := silences.Suppressed(nowUnix, a.Key, a.Severity.String())
 	if suppressed {
-		a.Title = "silenced (" + reason + "): " + a.Title
+		a.Title = textFor(a, "silenced ("+reason+"): ") + a.Title
 	} else {
-		a.Title = prefix + a.Title
+		a.Title = textFor(a, prefix) + a.Title
 	}
 	a.Time = nowUnix
+	title := a.plain().Title
 	if alog != nil {
 		_ = alog.AppendAlertEvent(AlertEvent{
 			Time:             a.Time,
 			Key:              a.Key,
-			Title:            a.Title,
+			Title:            title,
 			Severity:         a.Severity.String(),
 			Kind:             a.Kind,
 			Source:           a.Source,
@@ -411,7 +409,7 @@ func deliverFallback(silences *pushedSilences, alog *AlertLog, bus *eventBus, q 
 		Kind:     alertEventKind(a),
 		Severity: a.Severity.String(),
 		Source:   a.Source,
-		Title:    a.Title,
+		Title:    title,
 		Time:     a.Time,
 	})
 	q.Enqueue(a, quiet)

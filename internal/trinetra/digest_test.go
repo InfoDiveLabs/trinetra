@@ -53,14 +53,14 @@ func TestMatchWeekly(t *testing.T) {
 }
 
 func TestBuildDailyDigest(t *testing.T) {
-	s := buildDailyDigest(80, 55, 3, []DownEvent{{Type: "net_down", DurationSec: 120}})
+	s := squash(buildDailyDigest(80, 55, 3, []DownEvent{{Type: "net_down", DurationSec: 120}}))
 	if s == "" {
 		t.Fatal("digest empty")
 	}
 	if !strings.Contains(s, "80%") || !strings.Contains(s, "55%") {
 		t.Fatalf("digest missing peak values, got %q", s)
 	}
-	if !strings.Contains(s, "samples: 3") {
+	if !strings.Contains(s, "Samples 3") {
 		t.Fatalf("digest missing sample count, got %q", s)
 	}
 }

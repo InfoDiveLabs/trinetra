@@ -265,6 +265,11 @@ func (a *fileAPI) ValidateChannel(cc config.ChannelConfig) error {
 	return err
 }
 
+// FollowContainerLogs implements core.API: the file-backed CLI reader has no stream owner.
+func (a *fileAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	return nil, errStreamRequiresDaemon
+}
+
 // Subscribe implements core.API: fileAPI has no live daemon behind it (this is the separate
 // CLI process' file-backed reader, coreapi_file.go's own doc).
 func (a *fileAPI) Subscribe(ctx context.Context) (<-chan core.Event, error) {

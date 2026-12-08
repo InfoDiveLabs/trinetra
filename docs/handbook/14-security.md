@@ -16,10 +16,12 @@ If you only want to check a download by hand, jump to
   - [Keys and roles](#keys-and-roles)
   - [The published release keys](#the-published-release-keys)
   - [How a release is made](#how-a-release-is-made)
+  - [Reproducible rebuild check](#reproducible-rebuild-check)
   - [Channel pointers and freeze detection](#channel-pointers-and-freeze-detection)
 - [How a host applies an update](#how-a-host-applies-an-update)
   - [Downgrade protection](#downgrade-protection)
   - [The guard, the watchdog and automatic rollback](#the-guard-the-watchdog-and-automatic-rollback)
+  - [Fleet rollouts](#fleet-rollouts)
 - [If a key is compromised](#if-a-key-is-compromised)
 - [Honest limits](#honest-limits)
 - [Verify a download yourself](#verify-a-download-yourself)
@@ -254,6 +256,52 @@ signed manifest, so a beta build cannot be passed off as stable.
 The maintainer procedure, with the GitHub environment setup, is in
 [Operations: Release keys and releasing](10-operations.md#release-keys-and-releasing-maintainers-only).
 
+### Reproducible rebuild check
+
+`trinetra-release cosign vX.Y.Z --rebuild` runs after the CI signature and the
+manifest review, and before the version retype and passphrase prompts:
+
+1. It clones the tag (`--source URL` overrides the default
+   `https://github.com/<repo>.git`) into a fresh temporary directory, never
+   your working tree.
+2. It reads the exact Go toolchain from that tree's `go.mod` (the `toolchain`
+   line, else the `go x.y.z` line) and builds with `GOTOOLCHAIN` pinned to it.
+   The first run downloads that toolchain.
+3. It builds the nine linux binaries with the shared definition: `go build
+   -trimpath -buildvcs=false -mod=readonly -ldflags "-s -w -X ...Version=vX.Y.Z"`,
+   `CGO_ENABLED=0`, `GOAMD64=v1`, `GOARM=7`, `GOARM64=v8.0`, and `GOFLAGS`,
+   `GOEXPERIMENT`, `GOWORK` and every `CGO_*` variable overridden or removed.
+4. It prints a per-file table and refuses (non-zero exit, nothing signed or
+   uploaded) if any file is missing, differs in size or sha256 from the
+   manifest entry, or if the manifest lists a file that is not one of the nine
+   targets.
+
+The build definition lives in the tool you run, not in the tagged source, so a
+malicious commit cannot loosen its own check. Run `trinetra-release` from a
+checkout you trust (the previous release or `main` you reviewed). The same
+code builds the release in CI (`make release-prod`), so the two cannot drift.
+
+This closes the gap where CI turns honest source into a backdoored binary: the
+CI signature and the hashes the maintainer co-signs are proven to be what the
+tagged source produces. Residual risks:
+
+- **The tagged source itself.** If a malicious commit is on the tag, both
+  builds agree. Review what is tagged.
+- **The clone and the Go toolchain and module downloads.** A compromised
+  GitHub, Go toolchain download or module proxy is mitigated, not eliminated:
+  the toolchain and modules are checked against the Go checksum database and
+  `go.sum`, which the machine trusts.
+- **The maintainer's machine.** A compromised local toolchain or `go` binary
+  can produce matching output. The rebuild makes CI no longer a single point
+  of failure; it does not make the maintainer's laptop one-of-many.
+- **Only the linux binaries are covered.** `manifest.json`, `checksums.txt`
+  and the signatures are not binaries; the manifest is what is being signed.
+- **It is opt-in.** A plain `cosign` still works; the release procedure
+  requires `--rebuild`.
+
+Required Go version: whatever `go.mod` declares (currently `go 1.24.2`); CI
+uses the same file through `setup-go`, so the toolchains are identical.
+
 ### Channel pointers and freeze detection
 
 A host learns "what is the newest release on my channel" from a small signed
@@ -408,6 +456,29 @@ Every apply/rollback start and every guard commit or rollback is written to
 log) with the actor: `cli:<user>`, `socket` or `guard`. The full operator
 walkthrough is in [Operations: Updating](10-operations.md#updating).
 
+### Fleet rollouts
+
+A fleet master can roll a release out to its children
+([Fleet mode: Rolling out updates](13-fleet.md#rolling-out-updates)). It does
+this as transport only. The master verifies a release before it caches it, but
+that is a convenience to avoid serving junk, never a trust step: each child
+downloads the files over the fleet's mutual-TLS link and then runs the same
+verification as an update from GitHub.
+
+| The master could try to... | Outcome |
+|---|---|
+| Serve a tampered binary or manifest | The child checks both signatures against its own compiled-in keys, and each file's size and SHA-256 while streaming. The offer fails with a `verify` error, the rollout pauses and an incident is raised. The child's installed binaries are untouched. |
+| Offer a downgrade or an equal version | The child's version floor refuses it (`policy`). |
+| Offer a beta build to a stable host | The child checks its own `update.channel` and refuses. |
+| Force a version that failed on that host before | An offer never carries `--force`, so the host's known-bad list always wins. |
+| Make a child update when it opted out | A child with `update.fleet_rollout=refuse` declines every offer. |
+| Offer repeatedly | An offer only asks the child to run the normal `update apply` for a version, which can only move it forward through a fully verified release. The child ignores a repeat of an offer it already handled. |
+| Withhold updates, or hold the fleet on an older genuine release | Possible; this is the same power as `fleet rollout pin`. A child on `update.source=fleet` reads a channel pointer that the pointer key signed and the master only relays. The master cannot forge or refresh it, so withholding lets the pointer expire and the child's freeze alert fires. A child with a route to GitHub keeps its own daily check. |
+
+The child also applies the same guard and rollback as any update, and the
+guard additionally requires the fleet link to the master to come back after the
+restart for an update that arrived from the master.
+
 ## If a key is compromised
 
 | Compromised | What an attacker gains | What still stops them |
@@ -417,7 +488,7 @@ walkthrough is in [Operations: Updating](10-operations.md#updating).
 | **`pointer` key** | Can sign pointers naming any existing version, each valid for at most 14 days. If they also control what hosts download, they can keep re-issuing fresh pointers to an **old** version, holding hosts back without tripping the freeze alert. | A pointer cannot install anything: every release it names is verified 2-of-2, a lower version is refused by the floor, and an operator can always `update apply --version X` a newer release directly. |
 | **`ci` and `maint` together** | Full release forgery: hosts would install a signed malicious build. | Nothing on the host. This is why the two keys live in different places, with different people and protections. Recovery is a normal release with rotated keys, which is a race until hosts update. |
 | **GitHub, the network, or a mirror** (no keys) | Can withhold, delay or corrupt downloads. | Corruption fails the signature or hash checks. Withholding raises the freeze alert once a pointer has verified. |
-| **A fleet master** (future fleet-wide rollout) | Would be transport only, like GitHub. | Every child verifies every release itself against its own compiled-in keys. |
+| **A fleet master** (staged rollouts) | Transport only, like GitHub: it can withhold or delay updates, and hold the fleet on an older genuine release (the same power as `fleet rollout pin`). It cannot make a child install anything the child would refuse from GitHub. | Every child verifies every release itself against its own compiled-in keys; see [Fleet rollouts](#fleet-rollouts). |
 
 There is no remote kill switch and no out-of-band revocation list, by design:
 either would be one more thing that could be forged. A compromised key is
@@ -426,13 +497,16 @@ binary compiles in a key set without it.
 
 ## Honest limits
 
-- **The co-signature cannot detect a malicious CI build.** The maintainer
-  confirms the version, channel, file hashes and key set they are shown; they
-  do not rebuild the binaries. A compromised CI runner could build a
-  backdoored binary from clean source, and the maintainer would co-sign its
-  hash. A **reproducible-rebuild check** inside `trinetra-release cosign`
-  (rebuild from the tag, compare hashes, refuse on mismatch) is planned before
-  the first public release. GitHub build provenance
+- **Without `--rebuild`, the co-signature cannot detect a malicious CI
+  build.** A plain `cosign` shows the version, channel, file hashes and key
+  set; a compromised CI runner could build a backdoored binary from clean
+  source and the maintainer would co-sign its hash. Use
+  `trinetra-release cosign vX.Y.Z --rebuild` for every release: it rebuilds
+  the nine linux binaries on the maintainer's machine from the tag, with the
+  build definition compiled into the maintainer's own `trinetra-release`
+  (`internal/releasebuild`), and refuses unless every size and sha256 equals
+  the manifest. See [Reproducible rebuild check](#reproducible-rebuild-check)
+  for what that does and does not cover. GitHub build provenance
   ([below](#optional-github-build-provenance)) records which workflow run
   built each binary, but it is issued by the same CI.
 - **No build provenance attestation yet, either.** GitHub artifact
@@ -456,11 +530,12 @@ binary compiles in a key set without it.
   table above. It cannot push anything onto them.
 - **Root is out of scope.** Anyone who is already root on a host can replace
   binaries, keys and state directly.
-- **Fleet-wide automatic rollout is not built yet.** Today each host applies
-  updates when an operator runs `update apply`; automatic rollout by channel
-  through the fleet master is planned (see
-  [Roadmap and status](12-roadmap-and-status.md)), with the same rule that
-  the master is transport only.
+- **A fleet master can withhold updates.** Staged rollouts
+  ([Fleet rollouts](#fleet-rollouts)) leave the master transport only, but a
+  master that never offers a release, or pins the fleet to an older genuine
+  one, holds its children back. Children on `update.source=github` keep their
+  own daily check and freeze alert; children on `update.source=fleet` get the
+  freeze alert when the relayed pointer expires.
 
 ## Verify a download yourself
 
@@ -595,6 +670,11 @@ approval.
 
 Everything above is what trinetra does for you on every install and update:
 
+- `curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh` downloads the release and its signed manifest, then runs the
+  `install --require-signed` below. The script itself is not signed: it is
+  fetched over HTTPS from infodivelabs.com, and you can read it first
+  (`curl -fsSLO` it, then `sudo sh install.sh`). What it installs is verified
+  either way.
 - `sudo ./trinetra install --require-signed`, run from a directory holding
   `manifest.json`, both `.sig` files and the binaries, verifies both
   signatures and every binary's hash, and refuses before copying anything
@@ -661,7 +741,7 @@ flowchart TD
   then on; `fleet node remove` also drops it from the registry and liveness
   tracking.
 - **Updates stay local.** A child never takes an update from the master on
-  trust; see the table above.
+  trust; see [Fleet rollouts](#fleet-rollouts).
 
 Details: [Fleet mode](13-fleet.md) and
 [Architecture: Enrollment](02-architecture.md#enrollment).

@@ -34,6 +34,7 @@ func newMux() http.Handler {
 	var sentMarkup []string
 	var sentChat []string
 	var answers []string
+	var commands []string
 	// pending is keyed by bot token; "" is the shared/legacy bucket that
 	// every getUpdates call also drains (see the package doc comment).
 	pending := map[string][]map[string]any{}
@@ -52,6 +53,12 @@ func newMux() http.Handler {
 			sentChat = append(sentChat, r.FormValue("chat_id"))
 			mu.Unlock()
 			w.Write([]byte(`{"ok":true}`))
+		case strings.Contains(r.URL.Path, "setMyCommands"):
+			_ = r.ParseForm()
+			mu.Lock()
+			commands = append(commands, r.FormValue("commands"))
+			mu.Unlock()
+			w.Write([]byte(`{"ok":true,"result":true}`))
 		case strings.Contains(r.URL.Path, "answerCallbackQuery"):
 			_ = r.ParseForm()
 			mu.Lock()
@@ -84,10 +91,19 @@ func newMux() http.Handler {
 	mux.HandleFunc("/_inject", func(w http.ResponseWriter, r *http.Request) {
 		text := r.URL.Query().Get("text")
 		token := r.URL.Query().Get("token")
+		chatID := int64(999)
+		if c := r.URL.Query().Get("chat"); c != "" {
+			n, err := strconv.ParseInt(c, 10, 64)
+			if err != nil {
+				http.Error(w, "bad chat", http.StatusBadRequest)
+				return
+			}
+			chatID = n
+		}
 		mu.Lock()
 		pending[token] = append(pending[token], map[string]any{
 			"update_id": nextID,
-			"message":   map[string]any{"text": text, "chat": map[string]any{"id": 999}},
+			"message":   map[string]any{"text": text, "chat": map[string]any{"id": chatID}},
 		})
 		nextID++
 		mu.Unlock()
@@ -138,6 +154,11 @@ func newMux() http.Handler {
 		mu.Lock()
 		defer mu.Unlock()
 		_ = json.NewEncoder(w).Encode(sentMarkup)
+	})
+	mux.HandleFunc("/_commands", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = json.NewEncoder(w).Encode(commands)
 	})
 	mux.HandleFunc("/_answers", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()

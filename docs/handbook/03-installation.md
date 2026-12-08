@@ -46,7 +46,42 @@ left unmonitored. A missing tool never stops the daemon from running.
 
 ## 2. Get the binaries
 
-The default, recommended path is to download the prebuilt release assets: the
+### Quick install (recommended)
+
+One command does steps 2 and 3 for you:
+
+```bash
+curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh
+```
+
+The installer checks that the host runs Linux with systemd, picks the build
+for its architecture (`linux-amd64`, `linux-arm64` or `linux-arm`), downloads
+`trinetra`, `trinetra-ctl`, `trinetra-web`, `manifest.json` and both
+signatures from the latest release into a temporary directory, and runs
+`trinetra install --require-signed` there. Install refuses before touching
+anything unless both signatures and every binary's hash verify, exactly as
+described in step 3. The temporary directory is removed afterwards.
+
+To install a specific release instead of the latest, set `TRINETRA_VERSION`:
+
+```bash
+curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo TRINETRA_VERSION=v0.6.0 sh
+```
+
+To read the script before running it:
+
+```bash
+curl -fsSLO https://www.infodivelabs.com/products/trinetra/install.sh
+less install.sh
+sudo sh install.sh
+```
+
+Then skip to [step 4](#4-verify-discovery-and-permissions). The rest of this
+step and step 3 describe the same thing done by hand.
+
+### Manual download
+
+The manual path is to download the prebuilt release assets: the
 releases page ships compiled `trinetra`, `trinetra-ctl`, and
 `trinetra-web` binaries, so you do not need a Go toolchain on the host.
 Download the three you want into one directory and `trinetra install` in

@@ -40,6 +40,9 @@ func newHandler(d Deps) http.Handler {
 	// /api/container/logs (#115): a docker-logs snapshot for the dashboard
 	// drawer's "View logs" action. Admin-gated -- logs can carry secrets.
 	mux.HandleFunc("GET /api/container/logs", requireRole(RoleAdmin, d, containerLogsHandler(d)))
+	// /api/container/logs/stream: the live-follow counterpart (admin-only, never public).
+	mux.HandleFunc("GET /api/container/logs/stream", requireRole(RoleAdmin, d, containerLogsStreamHandler(d)))
+	mux.HandleFunc("POST /api/container/monitoring", fleetAdminMutation(d, containerMonitoringHandler(d)))
 	// /fleet + /fleet/table + /api/fleet/nodes: the fleet overview -- health strip,
 	// filterable/sortable node table, and its htmx poll fragment/JSON API.
 	mux.HandleFunc("GET /fleet", requireRole(RoleViewer, d, fleetOverviewHandler(d)))
@@ -91,6 +94,19 @@ func newHandler(d Deps) http.Handler {
 	mux.HandleFunc("POST /fleet/nodes/{id}/tags", fleetAdminMutation(d, fleetNodeTagsHandler(d)))
 	mux.HandleFunc("POST /fleet/nodes/{id}/revoke", fleetAdminMutation(d, fleetNodeRevokeHandler(d)))
 	mux.HandleFunc("POST /fleet/nodes/{id}/remove", fleetAdminMutation(d, fleetNodeRemoveHandler(d)))
+	// /fleet/updates (+ /table poll fragment, + the admin rollout actions): staged fleet rollouts.
+	mux.HandleFunc("GET /fleet/updates", requireRole(RoleViewer, d, fleetUpdatesPageHandler(d)))
+	mux.HandleFunc("GET /fleet/updates/table", requireRole(RoleViewer, d, fleetUpdatesTableHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/check", fleetAdminMutation(d, fleetUpdatesCheckHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/start", fleetAdminMutation(d, fleetUpdatesStartHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/pause", fleetAdminMutation(d, fleetUpdatesPauseHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/resume", fleetAdminMutation(d, fleetUpdatesResumeHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/abort", fleetAdminMutation(d, fleetUpdatesAbortHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/retry", fleetAdminMutation(d, fleetUpdatesRetryHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/pin", fleetAdminMutation(d, fleetUpdatesPinHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/hold", fleetAdminMutation(d, fleetUpdatesHoldHandler(d, true)))
+	mux.HandleFunc("POST /fleet/updates/release", fleetAdminMutation(d, fleetUpdatesHoldHandler(d, false)))
+	mux.HandleFunc("POST /fleet/updates/settings", fleetAdminMutation(d, fleetUpdatesSettingsHandler(d)))
 	// /fleet/managed (+ /{id}/delete) + /fleet/audit: the managed-config fragment editor +
 	// per-node status, and the fleet audit log.
 	mux.HandleFunc("GET /fleet/managed", requireRole(RoleViewer, d, fleetManagedPageHandler(d)))

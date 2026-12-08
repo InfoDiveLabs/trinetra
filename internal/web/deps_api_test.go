@@ -36,6 +36,7 @@ type fakeAPI struct {
 	hostInfo      core.HostInfoView
 	containerLogs string
 	logErr        error
+	followLogs    func(ctx context.Context, name string, tail int) (<-chan core.LogLine, error)
 	version       string
 
 	// updateStatus/updateStatusErr back UpdateStatus; updateCheck/updateCheckErr do the same
@@ -145,6 +146,13 @@ func (f fakeAPI) TestChannel(name string) error {
 // boundary), which is distinct from Deps.ValidateChannel.
 func (f fakeAPI) ValidateChannel(cc config.ChannelConfig) error { return nil }
 
+func (f fakeAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	if f.followLogs != nil {
+		return f.followLogs(ctx, name, tail)
+	}
+	return nil, errors.New("not supported")
+}
+
 func (f fakeAPI) Subscribe(ctx context.Context) (<-chan core.Event, error) { return nil, nil }
 
 // Fleet and Node make fakeAPI satisfy core.FleetProvider, mirroring control.Client's own
@@ -170,6 +178,9 @@ var _ core.FleetProvider = fakeAPI{}
 
 // fakeFleet is a minimal core.FleetAPI test double: Status/Nodes return canned fixtures.
 type fakeFleet struct {
+	// rollout backs the core.RolloutAPI methods (fleet_updates_fake_test.go); nil reports unsupported.
+	rollout *fakeRollouts
+
 	status    core.FleetStatus
 	statusErr error
 	nodes     []core.NodeSummary
@@ -751,6 +762,10 @@ func (c *countingAPI) HostInfo() (core.HostInfoView, error) {
 func (c *countingAPI) Version() (string, error) {
 	*c.calls++
 	return c.api.Version()
+}
+
+func (c *countingAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	return c.api.FollowContainerLogs(ctx, name, tail)
 }
 
 func (c *countingAPI) ContainerLogs(name string, lines int) (string, error) {

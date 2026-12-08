@@ -680,3 +680,22 @@ func TestOutboxReadPriorityDropsStaleEntryOnCapEviction(t *testing.T) {
 		}
 	}
 }
+
+func TestOutboxWritesNeverRecreateRemovedDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "outbox")
+	o, err := OpenOutboxSegmented(dir, 64<<20, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendN(t, o, 1, 5)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	_ = o.Ack(3)
+	_, _ = o.Append(KindSamples, 9, []byte(`{}`))
+	_ = o.Ack(1 << 30)
+	_ = o.Close()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("outbox dir recreated after removal: %v", err)
+	}
+}

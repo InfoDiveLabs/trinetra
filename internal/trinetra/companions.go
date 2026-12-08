@@ -1,6 +1,10 @@
 package trinetra
 
-import "time"
+import (
+	"runtime"
+	"sync"
+	"time"
+)
 
 // companionSpec describes one supervised companion process.
 type companionSpec struct {
@@ -21,6 +25,9 @@ func firstPartyCompanionNames() []string { return []string{"ctl", "web"} }
 // capped backoff until stopCh closes or OnExit returns false, and resets backoff after webBackoffReset.
 func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
+	// Pdeathsig fires when the spawning thread exits; pinning this goroutine to its thread
+	// keeps the runtime from retiring that thread while the child runs.
+	runtime.LockOSThread()
 	logf := spec.Logf
 	if logf == nil {
 		logf = func(format string, args ...any) { supervisorLog(format, args...) }
@@ -86,13 +93,14 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 	}
 }
 
-// startCompanion runs superviseCompanion in a goroutine and returns a blocking stop func.
+// startCompanion runs superviseCompanion in a goroutine and returns a blocking stop func that is safe to call more than once.
 func startCompanion(spec companionSpec) (stop func()) {
 	stopCh := make(chan struct{})
 	done := make(chan struct{})
 	go superviseCompanion(spec, stopCh, done)
+	var once sync.Once
 	return func() {
-		close(stopCh)
+		once.Do(func() { close(stopCh) })
 		<-done
 	}
 }

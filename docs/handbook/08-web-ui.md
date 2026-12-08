@@ -187,6 +187,29 @@ Signed in, the UI is a handful of routes.
   filesystem and process:
 
   ![Monitoring](../assets/screenshots/monitoring.webp)
+
+  Clicking a container opens a drawer with its CPU and memory over the last
+  hour (the stored `docker:<name>:cpu` / `:mem` series; shown as "disabled"
+  when `collect.container_stats` is off, and "No history recorded yet" before
+  the first samples). Admins also get **View logs** and **Pause monitoring**.
+  Pausing disables the `docker:<name>` target, exactly like
+  `trinetra monitor disable docker:<name>`: the setting is saved in the config
+  file, the row shows a "paused" tag, and **Resume monitoring** reverses it.
+  Pausing stops new alerts for that container; an alert that is already firing
+  stays until the container is removed or monitoring is resumed. On a fleet
+  node's pages (`/n/<id>/...`) the pause button is disabled, because a node's
+  monitoring settings are changed on the node itself.
+
+  Admins can open a container's drawer and press **View logs**. The log view
+  follows the container live (like `docker logs --follow`, starting from the
+  last 200 lines) with toggles for **Follow**, **Pause**/**Resume**,
+  **Timestamps** and **Wrap**, plus **Copy** and **Download** of what is shown
+  (the in-browser buffer keeps the last 5000 lines). Closing the drawer or the
+  tab stops the stream and kills the `docker logs` process. At most four
+  streams run at once per host, an idle stream ends after 15 minutes without
+  output, and a viewer that cannot keep up skips lines (the view marks the
+  gap). For a remote fleet node the view shows a snapshot of the last 200
+  lines instead of a live stream.
 - **History graphs.** Time-series charts of the metrics the daemon keeps,
   rendered client-side with uPlot. Same series the CLI and Telegram read; the
   page is just another view onto them.
@@ -679,6 +702,43 @@ not the create/edit form at all.
 remove, token issuance, silence/maintenance create, alerting config saves,
 managed-config changes, incident acks) as a filterable (actor, action),
 paginated table of time, actor, action, target, and detail.
+
+### `/fleet/updates`: staged rollouts
+
+"Fleet updates" in the sidebar, master only, readable by any signed-in role. It
+is the web view of [Fleet mode: Rolling
+out updates](13-fleet.md#rolling-out-updates), and everything on it has a
+`trinetra fleet rollout` equivalent.
+
+- **Summary strip:** the rollout mode, the maintenance window (with when it next
+  opens, if it is closed), the pinned version, and the newest release known.
+- **Rollout:** the active rollout's version, channel, phase and a progress bar of
+  healthy nodes out of the total. A rollout paused for a failure shows the
+  reason and who paused it. With none active it says so, and an admin gets a
+  **Start rollout** form (version, blank for the newest, and an optional
+  channel). An admin also gets **Pause** (with an optional reason) or **Resume**,
+  and **Abort**, which asks for a second click to confirm. While a canary node or
+  the master stage has failed, Resume is replaced by the reason (retry the failed
+  node and resume once it passes, or abort).
+- **Nodes:** one row per node (the master is marked) with its running version,
+  channel and architecture, link, group (`master`, `canary`, `batch N`), state and
+  a note: the failure, or the reason it is skipped, in words. The table refreshes
+  itself every 5 seconds, and a failed node has a **Retry** button for admins.
+- **Release channels:** the version each channel's verified pointer names, whether
+  it is cached on the master, and when it was last checked, with a **Check now**
+  button (admins).
+- **Pin and holds:** set or clear the pin; hold a node or `tag:name`, or release a
+  hold.
+- **Rollout settings:** mode, batch size, max failures, soak, canary soak, node
+  timeout, canary tag and count, whether the master updates itself, and the
+  maintenance window (weekdays, from, to, time zone). An admin saves them with
+  one button. Leave the window blank for always open.
+- **History:** finished rollouts with their outcome and healthy, failed and
+  skipped counts.
+
+A viewer sees the same page with every value shown but no forms or buttons. All
+actions are admin-only, CSRF-protected and recorded in the [audit
+log](#audit-log). The host's own Updates page links here on a master.
 
 ### Remote-node actions and the stale banner
 

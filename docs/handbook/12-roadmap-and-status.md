@@ -164,20 +164,23 @@ rolls back automatically if the new build is not healthy (`trinetra update`,
 keys are in place. See [Security](14-security.md) and
 [Operations: Updating](10-operations.md#updating).
 
+The fleet half of the design is done too: the master caches signed releases for
+every architecture in the fleet and serves them to children over mutual TLS, and
+rolls them out in stages (master, canary, batches) inside a maintenance window,
+with health reporting, pause, pin and hold, automatic pause plus one incident on
+a failure, an `auto` mode and a web Updates page. The master stays transport
+only: every child still verifies every release itself. See [Fleet mode: Rolling
+out updates](13-fleet.md#rolling-out-updates). Not built: remote fleet-wide
+rollback (run `trinetra update rollback` on the node), updating children older
+than rollouts (they are skipped as "unsupported" and updated by hand once), more
+than one active rollout at a time, and Telegram or `trinetra-ctl` screens for
+rollouts.
+
 Follow-ups, before or at the first public release:
 
-- **Reproducible-rebuild check in `trinetra-release cosign`**, so the
-  maintainer's co-signature also proves the CI binaries match the tagged
-  source, not only that they are the ones the maintainer was shown.
 - **A required reviewer on the `release` environment** once the repository
   is public (GitHub does not offer it for the private repository today; the
   offline co-signature is the approval gate meanwhile).
-- **Automatic fleet-wide rollout** (the second half of the design): applying
-  updates by channel with maintenance windows, the master caching builds for
-  every architecture and serving them to children over mTLS, staged canary and
-  batch rollout with health reporting, pause and pin, and a web Updates page
-  for the fleet. The master stays transport only: every child still verifies
-  every release itself.
 
 ## In progress and not done yet
 

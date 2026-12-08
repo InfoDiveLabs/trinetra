@@ -44,7 +44,9 @@ type MasterConfig struct {
 	Sink     Sink
 	// Hub fans lease/receipt/silence/managed-config/rpc frames out over GET PathStream and
 	// receives RPC results posted to PathRPC.
-	Hub       *Hub
+	Hub *Hub
+	// Releases, when set, serves cached signed releases to children over PathRelease and PathChannel.
+	Releases  ReleaseStore
 	Now       func() time.Time
 	OnContact func(nodeID string, now time.Time, u *LiveUpdate)
 	// OnSkew receives the child's send time (unix seconds) for every request that carries one
@@ -62,6 +64,8 @@ type Master struct {
 	locksMu sync.Mutex
 	locks   map[string]*sync.Mutex
 	srv     *http.Server
+	// downloads is the semaphore bounding concurrent release downloads.
+	downloads chan struct{}
 }
 
 // NewMaster builds a Master; nil Now/OnContact/Logf get defaults.
@@ -81,7 +85,7 @@ func NewMaster(cfg MasterConfig) *Master {
 	if cfg.Hub == nil {
 		cfg.Hub = NewHub(cfg.Logf)
 	}
-	m := &Master{cfg: cfg, limiter: newIPLimiter(5, time.Minute, defaultIPLimiterCap), locks: map[string]*sync.Mutex{}}
+	m := &Master{cfg: cfg, limiter: newIPLimiter(5, time.Minute, defaultIPLimiterCap), locks: map[string]*sync.Mutex{}, downloads: make(chan struct{}, maxReleaseDownloads)}
 	m.srv = &http.Server{
 		Handler:           m.Handler(),
 		TLSConfig:         ServerTLS(cfg.Leaf, cfg.CA.Cert),
@@ -105,6 +109,8 @@ func (m *Master) Handler() http.Handler {
 	mux.HandleFunc("GET "+PathStream, m.requireNode(m.handleStream))
 	mux.HandleFunc("POST "+PathRPC+"{id}", m.requireNode(m.handleRPC))
 	mux.HandleFunc("GET "+PathPluginPackage+"{sha}", m.requireNode(m.handlePluginPackage))
+	mux.HandleFunc("GET "+PathRelease+"{version}/{name}", m.requireNode(m.handleRelease))
+	mux.HandleFunc("GET "+PathChannel+"{name}", m.requireNode(m.handleChannel))
 	return mux
 }
 

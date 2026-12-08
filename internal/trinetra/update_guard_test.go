@@ -15,7 +15,12 @@ type fakeHealth struct {
 	active  bool
 	version string
 	ts      int64
+	link    string
+	lastAck int64
+	linkErr error
 }
+
+func (f *fakeHealth) FleetLink() (string, int64, error) { return f.link, f.lastAck, f.linkErr }
 
 func (f *fakeHealth) Active() bool { return f.active }
 func (f *fakeHealth) Version() (string, error) {

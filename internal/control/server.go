@@ -130,6 +130,23 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 			return
 		}
 
+		if req.Method == "FollowContainerLogs" {
+			if req.Node != "" && req.Node != core.SelfNodeID {
+				_ = writeFrame(conn, response{ID: req.ID, Node: req.Node, OK: false, Error: "control: live log streams are not available for remote fleet nodes"})
+				return
+			}
+			var p struct {
+				Name string `json:"name"`
+				Tail int    `json:"tail"`
+			}
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				_ = writeFrame(conn, response{ID: req.ID, OK: false, Error: err.Error()})
+				return
+			}
+			streamFollowLogs(api, conn, r, req.ID, p.Name, p.Tail)
+			return
+		}
+
 		var result json.RawMessage
 		var callErr error
 		switch {
@@ -201,6 +218,53 @@ func streamSubscribe(api core.API, conn net.Conn, r *bufio.Reader, reqID int) {
 		}
 		if err := writeFrame(conn, response{ID: streamID, OK: true, Result: result}); err != nil {
 			return
+		}
+	}
+}
+
+// streamFollowLogs switches conn into log-follow streaming mode; the docker child is bound to
+// a context cancelled as soon as the peer closes the connection.
+func streamFollowLogs(api core.API, conn net.Conn, r *bufio.Reader, reqID int, name string, tail int) {
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for {
+			if _, err := r.ReadByte(); err != nil {
+				cancel()
+				return
+			}
+		}
+	}()
+
+	ch, err := api.FollowContainerLogs(ctx, name, tail)
+	if err != nil {
+		_ = writeFrame(conn, response{ID: reqID, OK: false, Error: err.Error()})
+		return
+	}
+	if err := writeFrame(conn, response{ID: reqID, OK: true}); err != nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case l, ok := <-ch:
+			if !ok {
+				return
+			}
+			result, err := json.Marshal(l)
+			if err != nil {
+				return
+			}
+			if err := conn.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil {
+				return
+			}
+			if err := writeFrame(conn, response{ID: streamID, OK: true, Result: result}); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -440,6 +504,35 @@ func resolveNode(api core.API, node string) (core.API, error) {
 	return fp.Node(node)
 }
 
+type fleetParams struct {
+	ID              string               `json:"id"`
+	Name            string               `json:"name"`
+	Tags            []string             `json:"tags"`
+	Deps            []string             `json:"deps"`
+	Filter          core.NodeFilter      `json:"filter"`
+	Spec            core.TokenSpec       `json:"spec"`
+	IncFilter       core.IncidentFilter  `json:"inc_filter"`
+	Actor           string               `json:"actor"`
+	Key             string               `json:"key"`
+	Limit           int                  `json:"limit"`
+	Silence         core.Silence         `json:"silence"`
+	Maintenance     core.Maintenance     `json:"maintenance"`
+	Alerting        core.AlertingConfig  `json:"alerting"`
+	TestAlert       core.TestAlert       `json:"test_alert"`
+	ManagedFragment core.ManagedFragment `json:"managed_fragment"`
+	Metric          string               `json:"metric"`
+	Agg             core.Agg             `json:"agg"`
+	From            int64                `json:"from"`
+	To              int64                `json:"to"`
+	Res             core.Resolution      `json:"res"`
+	Rollout         core.RolloutSpec     `json:"rollout"`
+	RolloutSettings core.RolloutSettings `json:"rollout_settings"`
+	Reason          string               `json:"reason"`
+	Hold            bool                 `json:"hold"`
+	Version         string               `json:"version"`
+	Dir             string               `json:"dir"`
+}
+
 // dispatchFleet serves the Fleet.* methods against api's core.FleetAPI; write
 // methods return emptyResult like dispatch's.
 func dispatchFleet(api core.API, method string, params json.RawMessage) (json.RawMessage, error) {
@@ -449,32 +542,18 @@ func dispatchFleet(api core.API, method string, params json.RawMessage) (json.Ra
 	}
 	f := fp.Fleet()
 
-	var p struct {
-		ID              string               `json:"id"`
-		Name            string               `json:"name"`
-		Tags            []string             `json:"tags"`
-		Deps            []string             `json:"deps"`
-		Filter          core.NodeFilter      `json:"filter"`
-		Spec            core.TokenSpec       `json:"spec"`
-		IncFilter       core.IncidentFilter  `json:"inc_filter"`
-		Actor           string               `json:"actor"`
-		Key             string               `json:"key"`
-		Limit           int                  `json:"limit"`
-		Silence         core.Silence         `json:"silence"`
-		Maintenance     core.Maintenance     `json:"maintenance"`
-		Alerting        core.AlertingConfig  `json:"alerting"`
-		TestAlert       core.TestAlert       `json:"test_alert"`
-		ManagedFragment core.ManagedFragment `json:"managed_fragment"`
-		Metric          string               `json:"metric"`
-		Agg             core.Agg             `json:"agg"`
-		From            int64                `json:"from"`
-		To              int64                `json:"to"`
-		Res             core.Resolution      `json:"res"`
-	}
+	var p fleetParams
 	if len(params) > 0 {
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
+	}
+	if strings.HasPrefix(method, "Fleet.") && rolloutMethods[method] {
+		ro, ok := f.(core.RolloutAPI)
+		if !ok {
+			return nil, core.ErrRolloutUnsupported
+		}
+		return dispatchRollout(ro, method, p)
 	}
 
 	switch method {
@@ -742,4 +821,52 @@ func dispatchStatusPage(api core.API, method string, params json.RawMessage) (js
 	}
 	b, err := json.Marshal(v)
 	return b, err
+}
+
+var rolloutMethods = map[string]bool{
+	"Fleet.Rollouts": true, "Fleet.CheckReleases": true, "Fleet.StartRollout": true, "Fleet.PauseRollout": true,
+	"Fleet.ResumeRollout": true, "Fleet.AbortRollout": true, "Fleet.RetryRolloutNode": true,
+	"Fleet.SetRolloutSettings": true, "Fleet.PinRelease": true, "Fleet.HoldNode": true, "Fleet.ImportRelease": true,
+}
+
+// rolloutCheckTimeout bounds a release check or bundle import started over the socket.
+const rolloutCheckTimeout = 15 * time.Minute
+
+func dispatchRollout(ro core.RolloutAPI, method string, p fleetParams) (json.RawMessage, error) {
+	actor := p.Actor
+	var v any
+	var err error
+	switch method {
+	case "Fleet.Rollouts":
+		v, err = ro.Rollouts()
+	case "Fleet.CheckReleases":
+		ctx, cancel := context.WithTimeout(context.Background(), rolloutCheckTimeout)
+		defer cancel()
+		v, err = ro.CheckReleases(ctx, actor)
+	case "Fleet.StartRollout":
+		v, err = ro.StartRollout(p.Rollout, actor)
+	case "Fleet.PauseRollout":
+		err = ro.PauseRollout(p.Reason, actor)
+	case "Fleet.ResumeRollout":
+		err = ro.ResumeRollout(actor)
+	case "Fleet.AbortRollout":
+		err = ro.AbortRollout(actor)
+	case "Fleet.RetryRolloutNode":
+		err = ro.RetryRolloutNode(p.ID, actor)
+	case "Fleet.SetRolloutSettings":
+		err = ro.SetRolloutSettings(p.RolloutSettings, actor)
+	case "Fleet.PinRelease":
+		err = ro.PinRelease(p.Version, actor)
+	case "Fleet.HoldNode":
+		err = ro.HoldNode(p.ID, p.Reason, actor, p.Hold)
+	case "Fleet.ImportRelease":
+		v, err = ro.ImportRelease(p.Dir, actor)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if v == nil {
+		return emptyResult, nil
+	}
+	return json.Marshal(v)
 }

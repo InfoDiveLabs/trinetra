@@ -39,7 +39,7 @@ var errTestKeysUnavailable = errors.New("--testkeys is only available in a trine
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: trinetra-release <keygen|manifest|sign|pointer|latest|verify|fingerprints|cosign|plugin-cosign> [args]")
+		fmt.Fprintln(os.Stderr, "usage: trinetra-release <keygen|manifest|sign|pointer|latest|verify|fingerprints|cosign|plugin-cosign|build> [args]")
 		return 2
 	}
 	cmd, rest := args[0], args[1:]
@@ -63,6 +63,8 @@ func run(args []string) int {
 		err = cmdCosign(rest)
 	case "plugin-cosign":
 		err = cmdPluginCosign(rest)
+	case "build":
+		err = cmdBuild(rest)
 	default:
 		err = fmt.Errorf("unknown command %q", cmd)
 	}

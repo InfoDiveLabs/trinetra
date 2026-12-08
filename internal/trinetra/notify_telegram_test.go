@@ -35,7 +35,7 @@ func TestTelegramNotifierSend(t *testing.T) {
 	if gotChat != "123" {
 		t.Errorf("chat_id = %q, want 123", gotChat)
 	}
-	want := formatAlert(a)
+	want := "🚨 <b>CRITICAL</b>\nDisk full\n<i>disk:/ at 95%</i>"
 	if gotText != want {
 		t.Errorf("text = %q, want %q", gotText, want)
 	}

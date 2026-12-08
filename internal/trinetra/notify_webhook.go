@@ -81,6 +81,7 @@ func (w *webhookNotifier) Send(ctx context.Context, a Alert) error {
 		return err
 	}
 
+	a = a.plain()
 	view := webhookView{
 		Title:    a.Title,
 		Body:     a.Body,

@@ -379,7 +379,7 @@ func TestDeliverFallbackPrefixesTitleAndRecordsSecondEvent(t *testing.T) {
 		t.Fatalf("events = %+v, want 1", events)
 	}
 	e := events[0]
-	wantTitle := "via local fallback: master unreachable — CPU high"
+	wantTitle := "via local fallback: master did not confirm delivery — CPU high"
 	if e.Title != wantTitle {
 		t.Fatalf("title = %q, want %q", e.Title, wantTitle)
 	}
@@ -1227,5 +1227,15 @@ func TestOnStreamFrameSilencesUpdatesPushedSetAndPersists(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("sidecar perm = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestAppendHandoffReceiptDoesNotRecreateRemovedDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "fleet-child")
+	if err := appendHandoffReceipt(filepath.Join(dir, "handoff-receipts.jsonl"), handoffReceipt{Key: "k"}); err == nil {
+		t.Fatal("append into a missing fleet-child dir must fail, not recreate it")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("fleet-child recreated: %v", err)
 	}
 }

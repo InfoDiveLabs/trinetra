@@ -281,9 +281,13 @@ type Shipper struct {
 	client *http.Client
 	// streamClient serves PathStream.
 	streamClient *http.Client
-	revoked      atomic.Bool
-	mu           sync.Mutex
-	st           LinkStatus // LastAck; State and LastError are derived in Status
+	// releaseClient serves release downloads, which outlast the normal request timeout.
+	releaseClient *http.Client
+	// sleep waits between release download retries; tests replace it.
+	sleep   func(ctx context.Context, d time.Duration) bool
+	revoked atomic.Bool
+	mu      sync.Mutex
+	st      LinkStatus // LastAck; State and LastError are derived in Status
 	// Per-lane outcome of the most recent attempt: "" before the first,
 	// laneOK after a success, otherwise the error text.
 	dataLane, liveLane string
@@ -319,8 +323,10 @@ func NewShipper(cfg ShipperConfig) *Shipper {
 			// No Timeout: see the field comment on Shipper.streamClient.
 			Transport: transport,
 		},
-		st:      LinkStatus{State: LinkConnecting},
-		backoff: defaultBackoff,
+		releaseClient: &http.Client{Timeout: releaseClientTimeout, Transport: transport},
+		sleep:         sleepCtx,
+		st:            LinkStatus{State: LinkConnecting},
+		backoff:       defaultBackoff,
 	}
 }
 

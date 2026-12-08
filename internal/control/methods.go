@@ -14,6 +14,9 @@ var fleetMethods = []string{
 	"Fleet.CreateSilence", "Fleet.ExpireSilence", "Fleet.Maintenances", "Fleet.SaveMaintenance",
 	"Fleet.DeleteMaintenance", "Fleet.Alerting", "Fleet.SetAlerting", "Fleet.RouteTest", "Fleet.RuleStates",
 	"Fleet.Managed", "Fleet.SaveManaged", "Fleet.DeleteManaged", "Fleet.ManagedStatus", "Fleet.FleetSeries",
+	"Fleet.Rollouts", "Fleet.CheckReleases", "Fleet.StartRollout", "Fleet.PauseRollout", "Fleet.ResumeRollout",
+	"Fleet.AbortRollout", "Fleet.RetryRolloutNode", "Fleet.SetRolloutSettings", "Fleet.PinRelease", "Fleet.HoldNode",
+	"Fleet.ImportRelease",
 }
 
 var statusPageMethods = []string{

@@ -333,6 +333,174 @@ master will keep showing up as `down` there and keep paging: the two ends
 are told about opposite things by design, so nothing is silently orphaned on
 either side.
 
+## Rolling out updates
+
+Each host can already update itself with `trinetra update` (see
+[Operations: Updating](10-operations.md#updating)). On a fleet, the master can
+also roll a new signed release out across all of its children in stages, so one
+bad build never reaches every host at once. This is the second half of the
+signed self-update design: the master fetches and caches the release, offers it
+to children one stage at a time, and waits for each stage to report healthy on
+the new version before starting the next.
+
+The master is transport only. A child downloads the release from the master
+over the fleet's mutual-TLS link and then runs the same verification a host
+runs when it updates from GitHub: both signatures are checked against the keys
+compiled into the child's own binary, sizes and SHA-256 are checked while
+downloading, and the version floor, the channel, `min_upgrade_from` and the
+known-bad list all still apply. A master that serves a tampered build, an
+older build or a beta build to a stable host is refused by the child. See
+[Security: Fleet rollouts](14-security.md#fleet-rollouts) for what the master
+can and cannot do.
+
+### What a rollout does
+
+A rollout targets one version and goes through these stages in order:
+
+1. **Master.** The master updates itself first, unless `include_master` is
+   `false`, its own channel is `off`, or it already runs the version. The
+   rollout waits until the master is healthy on the new version.
+2. **Canary.** The nodes tagged `canary` (`canary_tag`) update next. If no node
+   carries the tag, the first `canary_count` nodes by name do. Canaries soak for
+   `canary_soak`. Any canary failure pauses the rollout, whatever `max_failures`
+   says. A canary that is offline when the stage starts is **deferred** and the
+   rollout waits for it: batches never start without a canary having passed. It
+   is offered the release when it comes back; `hold` it to go on without it, or
+   `abort`. A canary (or any node) that was already offered the release and
+   then drops off, for instance while restarting for the update, stays offered
+   and is judged by the result it reports when it returns, or fails after
+   `node_timeout`.
+3. **Batches.** The remaining nodes follow in name order, `batch_size` at a time
+   (a count, or a percentage of the remaining nodes with a minimum of one). A
+   batch starts only when every node of the previous batch is healthy, failed
+   within the allowed budget, skipped or deferred.
+4. **Complete.** When the last batch is done the master sends one "complete"
+   message. The rollout then stays open as a catch-up: nodes that were offline,
+   joined later or were released from a hold are offered the same version one at a
+   time when they are online and the window is open. A newer rollout, or
+   `fleet rollout abort`, ends it.
+
+A node counts as **healthy** when it reports the new version with its update
+committed (the child's health guard confirmed it) and its link to the master
+stayed `online` or `lagging` for the whole `soak`. A node fails when its guard
+rolled the update back, the child reports a `verify`, `smoke` or `local` error,
+it goes `down` while soaking, or it does not report healthy within
+`node_timeout` of being offered.
+
+A failure rolls back on the node itself, through the same guard and watchdog as
+a manual update. The rollout then **pauses**, stops offering anything that has
+not started, and raises one fleet incident (a single critical message). The
+child's own "update rolled back" alert is folded into that incident, so one bad
+canary pages you once, not twice. While a node restarts for its update, the
+master does not page it as down.
+
+Some nodes are **skipped** rather than updated; skipping is never a failure:
+
+| Skip reason | Meaning |
+|---|---|
+| `unsupported` | The child runs a build older than rollouts and sends no update report. Update it by hand once with `trinetra update apply`. |
+| `refuses` | The child has `update.fleet_rollout=refuse`. |
+| `channel` | The child's `update.channel` is `off`, or does not take this release (a `stable` child skips a beta release). |
+| `held` | An operator held the node or one of its tags. |
+| `blocked` | The child runs a version below the release's `min_upgrade_from`. |
+| `current` | The child already runs the version or newer. |
+| `bad` | The child previously marked this version bad (for example after a rollback). |
+| `revoked` | The node is revoked. |
+
+A batch node that is offline when its batch starts is **deferred**, not failed,
+and is picked up by the catch-up. A canary that is offline at the start of its
+stage is deferred too, but the rollout waits for it (see above) instead of
+moving on. A node that goes offline after it was offered the release is never
+deferred: it counts as failed if it reports a rollback or `node_timeout` passes.
+
+### Modes, the window and pins
+
+`fleet rollout settings set mode=...` chooses how much the master does on its
+own:
+
+| Mode | Behaviour |
+|---|---|
+| `off` | The rollout engine is inert and nothing is fetched. |
+| `manual` (default) | The master checks its channels every `update.check_interval` and caches new releases, and the Updates page shows "available". Nothing installs until an operator runs `trinetra fleet rollout start`. |
+| `auto` | After a check verifies a release, the master starts a rollout by itself when the release is newer than the oldest eligible node, is not above the pin, and no rollout is active. A rollout stuck in catch-up on an older version is superseded. A paused rollout is never superseded, and a version you aborted is never restarted automatically. |
+
+Upgrading an existing fleet leaves it on `manual`, so nothing updates
+overnight until you turn `auto` on.
+
+The **window** (`window=` setting) limits when the master may start offers and
+update itself, for example `window="mon,tue 02:00-05:00 Europe/Berlin"`. Weekdays
+and the time zone are optional (`window=off` means always open); a window whose
+end is before its start crosses midnight. A node that is already applying finishes
+outside the window; only new offers wait. The status shows when the window next
+opens.
+
+`fleet rollout pin 0.5.6` caps rollouts at a version: with a pin, a rollout
+targets exactly the pinned version once it is available, even when a newer one
+exists. `unpin` removes it. `fleet rollout hold <node|tag:x>` keeps a node, or
+every node with a tag, out of rollouts until `release`.
+
+### Running a rollout
+
+On the master:
+
+```bash
+trinetra fleet rollout settings set mode=manual canary_tag=canary batch_size=25% soak=10m
+trinetra fleet rollout check        # fetch the channel pointers and cache the releases
+trinetra fleet rollout status       # nodes, their arch, channel and state
+trinetra fleet rollout start        # roll out the newest cached release
+```
+
+`start` takes `--version V` and `--channel stable|beta`; by default it rolls out
+the newest release the channels name. The rollout starts as soon as the release
+is cached for every architecture in the fleet and the window is open.
+
+To stop and recover:
+
+```bash
+trinetra fleet rollout pause --reason "freeze"   # no new offers, cancels unstarted ones
+trinetra fleet rollout resume
+trinetra fleet rollout abort                      # ends the rollout
+trinetra fleet rollout retry <node>               # put a failed node back in line after a local fix
+```
+
+`resume` clears the pause and the rollout carries on with its remaining stages.
+It is refused while a canary node or the master stage has failed, so a known-bad
+release is never offered on to the batches; the error names the node and what to
+do (`canary child1 failed: retry it (trinetra fleet rollout retry child1) and
+resume once it passes, or abort`), and `status` and the web page show the same
+reason. `retry` puts the failed node back in line and, even while the rollout is
+paused for a failure, offers the release to that node alone (inside the
+maintenance window), after its usual soak. When it passes, `resume` is allowed;
+when it fails again the rollout stays paused under the same incident. An
+operator pause and a failed node in a later batch do not block `resume`; `hold`
+nodes first to keep some out of what follows. `abort` always works and ends the
+rollout. A failed batch node stays `failed` until you fix it and `retry` it, and
+a new failure pauses the rollout again.
+There is no fleet-wide remote rollback: a node that already
+committed the new version is rolled back on that node with
+`trinetra update rollback`.
+
+For a master with no route to GitHub, `trinetra fleet rollout import <dir>`
+verifies a signed release bundle directory and caches it for rollouts.
+
+### Children and `update.source=fleet`
+
+Every child accepts offers by default. A child that should only be updated by
+hand sets `update.fleet_rollout=refuse`. A child can also set
+`update.source=fleet`: it then reads the channel pointer that the master relays,
+which is a signed pointer the master can neither forge nor refresh, instead of
+contacting GitHub. A child with no route to the internet still learns about new
+versions this way, and if the master withholds updates the pointer expires and
+the child's own freeze alert fires. `update.source=fleet` only works on a child.
+Keys are in [Configuration: Self-update
+settings](04-configuration.md#self-update-settings).
+
+Every rollout action is recorded in the fleet audit log (`fleet.rollout.*`:
+create, start, offer, node healthy or failed, pause, resume, abort, complete),
+and each child records the install in its own `update/audit.jsonl` with the actor
+`fleet:<rollout id>`. The **Updates** page in the web UI shows the same state;
+see [The web UI: Updates](08-web-ui.md#fleetupdates-staged-rollouts).
+
 ## Operations and troubleshooting
 
 **"Why didn't this alert page me?"** Start with `trinetra fleet explain
@@ -393,6 +561,24 @@ master must see the child's client certificate itself to authenticate it,
 and a proxy would both strip that and present its own certificate (which
 children would refuse against the CA pin). Forward the port at the TCP
 level only if anything needs to sit in between.
+
+**A rollout is stuck.** Run `trinetra fleet rollout status` first.
+
+- *"waiting"* with the window `closed` is normal: the rollout starts when the
+  window opens (the status prints when).
+- A node stuck in `offered` has not accepted the offer. Check the child's
+  `/var/log/trinetra.log` (or journal) for a `rollout` line; the offer states and
+  error class are also in the child's `fleet-child/rollout.json`. A `transport`
+  error means the child could not download from the master; the master retries
+  after 60s until `node_timeout`.
+- A node that fails with `verify` could not verify the release against its own
+  keys, or the cached copy on the master changed. `fleet rollout check`
+  re-fetches and re-verifies it; then `retry` the node.
+- A `skipped` node with `unsupported` runs a build older than rollouts; update it
+  once by hand.
+- *"Engine inert"* in the status means the master could not read its own rollout
+  state file (`fleet/rollout.json`); rollouts stay disabled until it is repaired
+  or removed, and the reason is in the master's log.
 
 **Aggregate rules and `storage.backend=memory`.** A master running the
 in-memory storage backend excludes its own node from `disk`-metric

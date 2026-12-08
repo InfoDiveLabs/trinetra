@@ -162,7 +162,7 @@ func (c *Client) Close() error {
 
 // wireErrSentinels lists the core sentinel errors a control-socket caller may need to
 // recover via errors.Is, checked by reconstructWireErr in order.
-var wireErrSentinels = append([]error{core.ErrNoSuchNode, core.ErrNotMaster, core.ErrConflict, core.ErrNotFound, core.ErrStatusPageOnChild}, plugin.Sentinels...)
+var wireErrSentinels = append([]error{core.ErrNoSuchNode, core.ErrNotMaster, core.ErrConflict, core.ErrNotFound, core.ErrStatusPageOnChild, core.ErrRolloutUnsupported}, plugin.Sentinels...)
 
 // wireErr preserves a method error's exact text while unwrapping to the core
 // sentinel it ended with.
@@ -191,6 +191,14 @@ func reconstructWireErr(msg string) error {
 // call sends one request frame and unmarshals the matching response into result (skipped if
 // nil), holding mu for the whole round trip.
 func (c *Client) call(method string, params any, result any) error {
+	return c.callWithin(callTimeout, method, params, result)
+}
+
+// rolloutCallTimeout bounds the slow rollout calls: a release check downloads binaries.
+var rolloutCallTimeout = 16 * time.Minute
+
+// callWithin is call with a custom response timeout.
+func (c *Client) callWithin(timeout time.Duration, method string, params any, result any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -217,7 +225,7 @@ func (c *Client) call(method string, params any, result any) error {
 		return err
 	}
 
-	if err := c.conn.SetReadDeadline(time.Now().Add(callTimeout)); err != nil {
+	if err := c.conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 		c.poison()
 		return err
 	}
@@ -491,6 +499,82 @@ func (c *Client) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 	return out, nil
 }
 
+// FollowContainerLogs implements core.API over its own dedicated connection, like Subscribe.
+func (c *Client) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	if c.node != "" && c.node != core.SelfNodeID {
+		return nil, errors.New("control: live log streams are not available for remote fleet nodes")
+	}
+	c.mu.Lock()
+	c.refreshToken()
+	tok := c.token
+	c.mu.Unlock()
+	dc, err := Dial(c.path, tok)
+	if err != nil {
+		return nil, err
+	}
+	params, err := json.Marshal(struct {
+		Name string `json:"name"`
+		Tail int    `json:"tail"`
+	}{name, tail})
+	if err != nil {
+		dc.Close()
+		return nil, err
+	}
+	dc.nextID++
+	id := dc.nextID
+	if err := writeFrame(dc.conn, request{ID: id, Method: "FollowContainerLogs", Params: params}); err != nil {
+		dc.Close()
+		return nil, err
+	}
+	var ack response
+	if err := readFrame(dc.r, &ack); err != nil {
+		dc.Close()
+		return nil, err
+	}
+	if ack.ID != id {
+		dc.Close()
+		return nil, fmt.Errorf("control: follow ack id %d does not match request id %d", ack.ID, id)
+	}
+	if !ack.OK {
+		dc.Close()
+		return nil, errors.New(ack.Error)
+	}
+
+	out := make(chan core.LogLine)
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			dc.Close()
+		case <-stopped:
+		}
+	}()
+	go func() {
+		defer close(out)
+		defer dc.Close()
+		defer close(stopped)
+		for {
+			var resp response
+			if err := readFrame(dc.r, &resp); err != nil {
+				return
+			}
+			if resp.ID != streamID || !resp.OK {
+				continue
+			}
+			var l core.LogLine
+			if err := json.Unmarshal(resp.Result, &l); err != nil {
+				return
+			}
+			select {
+			case out <- l:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
 // fleetClient implements core.FleetAPI by sending Fleet.* requests on c, which
 // always carries node "" since they run against the master.
 type fleetClient struct{ c *Client }
@@ -653,6 +737,56 @@ func (f fleetClient) FleetSeries(metric string, filter core.NodeFilter, agg core
 		"metric": metric, "filter": filter, "agg": agg, "from": from, "to": to, "res": res,
 	}, &v)
 	return v, err
+}
+
+var _ core.RolloutAPI = fleetClient{}
+
+func (f fleetClient) Rollouts() (v core.FleetUpdatesView, err error) {
+	err = f.c.call("Fleet.Rollouts", struct{}{}, &v)
+	return
+}
+
+func (f fleetClient) CheckReleases(_ context.Context, actor string) (v core.FleetUpdatesView, err error) {
+	err = f.c.callWithin(rolloutCallTimeout, "Fleet.CheckReleases", map[string]any{"actor": actor}, &v)
+	return
+}
+
+func (f fleetClient) StartRollout(spec core.RolloutSpec, actor string) (v core.RolloutView, err error) {
+	err = f.c.call("Fleet.StartRollout", map[string]any{"rollout": spec, "actor": actor}, &v)
+	return
+}
+
+func (f fleetClient) PauseRollout(reason, actor string) error {
+	return f.c.call("Fleet.PauseRollout", map[string]any{"reason": reason, "actor": actor}, nil)
+}
+
+func (f fleetClient) ResumeRollout(actor string) error {
+	return f.c.call("Fleet.ResumeRollout", map[string]any{"actor": actor}, nil)
+}
+
+func (f fleetClient) AbortRollout(actor string) error {
+	return f.c.call("Fleet.AbortRollout", map[string]any{"actor": actor}, nil)
+}
+
+func (f fleetClient) RetryRolloutNode(nodeID, actor string) error {
+	return f.c.call("Fleet.RetryRolloutNode", map[string]any{"id": nodeID, "actor": actor}, nil)
+}
+
+func (f fleetClient) SetRolloutSettings(s core.RolloutSettings, actor string) error {
+	return f.c.call("Fleet.SetRolloutSettings", map[string]any{"rollout_settings": s, "actor": actor}, nil)
+}
+
+func (f fleetClient) PinRelease(version, actor string) error {
+	return f.c.call("Fleet.PinRelease", map[string]any{"version": version, "actor": actor}, nil)
+}
+
+func (f fleetClient) HoldNode(target, reason, actor string, hold bool) error {
+	return f.c.call("Fleet.HoldNode", map[string]any{"id": target, "reason": reason, "hold": hold, "actor": actor}, nil)
+}
+
+func (f fleetClient) ImportRelease(dir, actor string) (v string, err error) {
+	err = f.c.callWithin(rolloutCallTimeout, "Fleet.ImportRelease", map[string]any{"dir": dir, "actor": actor}, &v)
+	return
 }
 
 // StatusPage returns the status-page API over the socket (issue #157).

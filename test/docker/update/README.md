@@ -95,7 +95,9 @@ before.
 | `v0.5.5-tampered` | good signatures over the original bytes, then one byte flipped in the binary afterwards | scenario 5 |
 | `v0.5.6` | good | scenario 8 |
 | `v0.5.7` | good | scenario 9 |
+| `v0.5.8` | good | the rollout e2e (`../rollout/run.sh`) only |
 | `channels/beta` | signed pointer naming `v0.5.1` | scenario 2 |
+| `pointers/beta-<v>.json(.sig)` | signed beta pointers for `0.5.1`, `0.5.2`, `0.5.8`, each issued later than the last | the rollout e2e, which copies one over `channels/beta.json` |
 
 Every "good" release's 9-file manifest (3 binaries x 3 linux architectures --
 `cmd/trinetra-release manifest`'s exact requirement) is built by compiling

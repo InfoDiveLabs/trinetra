@@ -93,6 +93,7 @@ func targetViewsFromTargets(targets []Target) []core.TargetView {
 
 func buildMonitoringView(snap Snapshot, cfg *config.Config) core.MonitoringView {
 	var v core.MonitoringView
+	v.ContainerStatsEnabled = cfg != nil && cfg.ContainerStatsEnabled()
 
 	if len(snap.Containers) > 0 {
 		names := make([]string, 0, len(snap.Containers))
@@ -110,6 +111,7 @@ func buildMonitoringView(snap Snapshot, cfg *config.Config) core.MonitoringView 
 				row.NetTxMB = cs.NetTxMB
 				row.HasStats = true
 			}
+			row.Paused = cfg != nil && !cfg.TargetEnabled("docker:"+name)
 			v.Containers = append(v.Containers, row)
 		}
 	}
@@ -291,11 +293,9 @@ type inprocAPI struct {
 	// enroll is the shared Telegram enrollment-pin holder cmdDaemon also hands to pollLoop
 	// (daemon.go, enroll.go) -- EnrollmentPIN below just reads through it.
 	enroll *enrollState
-	// updateMu/updateInProgress/updateLastErr track a background UpdateApply/UpdateRollback
-	// goroutine: UpdateApply and UpdateRollback below run their fast checks synchronously.
-	updateMu         sync.Mutex
-	updateInProgress bool
-	updateLastErr    string
+	// updates is the single in-flight apply/rollback slot, shared with the fleet rollout code.
+	updates  *updateSlot
+	slotOnce sync.Once
 	// newUpdaterFn is a test seam: it lets a test substitute a fully-controlled updater --
 	// e.g. one whose Source blocks until the test releases it.
 	newUpdaterFn func(*config.Config) updater
@@ -312,51 +312,34 @@ func (a *inprocAPI) newUpdaterFor(c *config.Config) updater {
 	return u
 }
 
-// errUpdateAlreadyRunning is returned by UpdateApply/UpdateRollback while a previous call's
-// background goroutine (beginUpdateWork) is unfinished.
-var errUpdateAlreadyRunning = errors.New("update: an update is already in progress")
-
-// beginUpdateWork claims the single in-flight apply/rollback slot, refusing with
-// errUpdateAlreadyRunning if one is already running.
-func (a *inprocAPI) beginUpdateWork() (done func(error), err error) {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	if a.updateInProgress {
-		return nil, errUpdateAlreadyRunning
-	}
-	a.updateInProgress = true
-	return func(opErr error) {
-		a.updateMu.Lock()
-		defer a.updateMu.Unlock()
-		a.updateInProgress = false
-		if opErr != nil {
-			a.updateLastErr = opErr.Error()
-		} else {
-			a.updateLastErr = ""
+// slot returns the shared update slot, creating a private one for a literal inprocAPI.
+func (a *inprocAPI) slot() *updateSlot {
+	a.slotOnce.Do(func() {
+		if a.updates == nil {
+			a.updates = &updateSlot{}
 		}
-	}, nil
+	})
+	return a.updates
 }
 
-// abortUpdateWork releases the slot beginUpdateWork claimed WITHOUT recording anything in
-// LastError: used when a synchronous preflight check.
-func (a *inprocAPI) abortUpdateWork() {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	a.updateInProgress = false
-}
+// beginUpdateWork claims the update slot, refusing with errUpdateAlreadyRunning if it is held.
+func (a *inprocAPI) beginUpdateWork() (done func(error), err error) { return a.slot().begin() }
 
-// updateProgress reads the current InProgress/LastError pair for
-// UpdateStatus, under the same mutex beginUpdateWork/its done func use.
-func (a *inprocAPI) updateProgress() (inProgress bool, lastErr string) {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	return a.updateInProgress, a.updateLastErr
-}
+// abortUpdateWork releases the slot without recording an error, for a failed preflight.
+func (a *inprocAPI) abortUpdateWork() { a.slot().abort() }
+
+// updateProgress reads the slot's InProgress/LastError pair for UpdateStatus.
+func (a *inprocAPI) updateProgress() (inProgress bool, lastErr string) { return a.slot().progress() }
 
 // newInprocAPI builds a core.API backed directly by the running daemon's state:
 // getSnap/getCfg are the same race-safe closures cmdDaemon.
 func newInprocAPI(getSnap func() Snapshot, getCfg func() *config.Config, store SampleStore, stateDir string, reload func(*config.Config) error, bus *eventBus, enroll *enrollState) core.API {
-	return &inprocAPI{getSnap: getSnap, getCfg: getCfg, store: store, stateDir: stateDir, reload: reload, bus: bus, enroll: enroll}
+	return newInprocAPIWithSlot(getSnap, getCfg, store, stateDir, reload, bus, enroll, &updateSlot{})
+}
+
+// newInprocAPIWithSlot is newInprocAPI with an update slot the caller shares with other users.
+func newInprocAPIWithSlot(getSnap func() Snapshot, getCfg func() *config.Config, store SampleStore, stateDir string, reload func(*config.Config) error, bus *eventBus, enroll *enrollState, updates *updateSlot) core.API {
+	return &inprocAPI{getSnap: getSnap, getCfg: getCfg, store: store, stateDir: stateDir, reload: reload, bus: bus, enroll: enroll, updates: updates}
 }
 
 // alertStatePath/alertLogPath mirror Store.AlertStatePath/Store.AlertLogPath (store.go)
@@ -535,6 +518,11 @@ func (a *inprocAPI) ContainerLogs(name string, lines int) (string, error) {
 	return collectContainerLogs(osExec{}, osFS{}, name, lines)
 }
 
+// FollowContainerLogs implements core.API: a bounded, cancellable `docker logs --follow`.
+func (a *inprocAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	return defaultLogFollower.follow(ctx, osExec{}, osFS{}, name, tail)
+}
+
 // buildHostInfoView adapts the trinetra HostInfo into the core DTO, deriving UptimeSec from
 // BootTime and nowUnix (a cached BootTime therefore yields a correct uptime on every read).
 func buildHostInfoView(h HostInfo, nowUnix int64) core.HostInfoView {
@@ -571,29 +559,34 @@ func buildHostInfoView(h HostInfo, nowUnix int64) core.HostInfoView {
 	}
 }
 
-// collectContainerLogs validates name and returns a `docker logs --tail lines` snapshot for
-// it.
-func collectContainerLogs(x Exec, fs FileSource, name string, lines int) (string, error) {
+// resolveContainer validates name and returns the docker access method, refusing containers
+// the daemon cannot see.
+func resolveContainer(x Exec, fs FileSource, name string) (dockerAccess, error) {
 	if !validContainerName(name) {
-		return "", fmt.Errorf("invalid container name %q", name)
+		return dockerAccess{}, fmt.Errorf("invalid container name %q", name)
 	}
 	da := probeDocker(x, fs)
 	if !da.available {
-		return "", errors.New("docker is not available on this host")
+		return dockerAccess{}, errors.New("docker is not available on this host")
 	}
 	list, err := da.list(x)
 	if err != nil {
-		return "", err
+		return dockerAccess{}, err
 	}
-	known := false
 	for _, c := range list {
 		if c.Name == name {
-			known = true
-			break
+			return da, nil
 		}
 	}
-	if !known {
-		return "", fmt.Errorf("no such container %q", name)
+	return dockerAccess{}, fmt.Errorf("no such container %q", name)
+}
+
+// collectContainerLogs validates name and returns a `docker logs --tail lines` snapshot for
+// it.
+func collectContainerLogs(x Exec, fs FileSource, name string, lines int) (string, error) {
+	da, err := resolveContainer(x, fs, name)
+	if err != nil {
+		return "", err
 	}
 	return da.logs(x, name, lines)
 }
