@@ -24,7 +24,7 @@ func TestHelloRefusesIdentityMismatch(t *testing.T) {
 	}{
 		{"wrong id", func(q *plugin.HelloRequest) { q.PluginID = "other" }, "plugin_id"},
 		{"wrong version", func(q *plugin.HelloRequest) { q.PluginVersion = "9.9.9" }, "plugin_version"},
-		{"wrong host_api", func(q *plugin.HelloRequest) { q.HostAPI = "^1.1" }, "host_api"},
+		{"wrong host_api", func(q *plugin.HelloRequest) { q.HostAPI = "^1.0" }, "host_api"},
 		{"old sdk", func(q *plugin.HelloRequest) { q.PluginID = "" }, "rebuild with pluginsdk"},
 		{"ok", func(*plugin.HelloRequest) {}, ""},
 	}
