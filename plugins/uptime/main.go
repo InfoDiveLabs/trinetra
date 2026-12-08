@@ -18,7 +18,7 @@ import (
 
 const (
 	version         = "0.1.0"
-	maxChecks       = 200
+	maxChecks       = 100
 	defaultInterval = 60 * time.Second
 	defaultTimeout  = 10 * time.Second
 	defaultDownRuns = 3
@@ -150,29 +150,32 @@ func (a *app) apply(cfg pluginsdk.Config) {
 	a.reportStatus()
 }
 
-func seriesName(c Check) string {
+func seriesNames(c Check) []string {
 	if c.Kind == KindTLS {
-		return "cert." + c.Name + ".days_left"
+		return []string{"check." + c.Name + ".up", "cert." + c.Name + ".days_left"}
 	}
-	return "check." + c.Name + ".latency_ms"
+	return []string{"check." + c.Name + ".up", "check." + c.Name + ".latency_ms"}
 }
 
-// seriesFor returns the single series a result publishes: latency for most checks, certificate days left for tls.
+// seriesFor returns what a result publishes: up always, plus latency (success) or certificate days left (tls).
 func seriesFor(c Check, r Result) map[string]float64 {
+	names := seriesNames(c)
+	m := map[string]float64{names[0]: 0}
+	if r.OK {
+		m[names[0]] = 1
+	}
 	switch {
 	case c.Kind == KindTLS && r.HasCert:
-		return map[string]float64{seriesName(c): r.CertDays}
+		m[names[1]] = r.CertDays
 	case c.Kind != KindTLS && r.OK:
-		return map[string]float64{seriesName(c): float64(r.Latency.Microseconds()) / 1000}
+		m[names[1]] = float64(r.Latency.Microseconds()) / 1000
 	}
-	return nil
+	return m
 }
 
 func (a *app) onResult(c Check, r Result) {
 	a.store.Record(c, r)
-	if m := seriesFor(c, r); len(m) > 0 {
-		a.publish(c, m)
-	}
+	a.publish(c, seriesFor(c, r))
 	a.mu.Lock()
 	down, cert := a.downAfter, a.certWarnDays
 	a.mu.Unlock()
@@ -187,7 +190,9 @@ func (a *app) publish(c Check, m map[string]float64) {
 	}
 	rejected := false
 	for _, n := range resp.Rejected {
-		rejected = rejected || n == seriesName(c)
+		for _, own := range seriesNames(c) {
+			rejected = rejected || n == own
+		}
 	}
 	a.mu.Lock()
 	changed := a.unrecorded[c.Name] != rejected

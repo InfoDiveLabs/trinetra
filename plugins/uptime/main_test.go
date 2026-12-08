@@ -183,7 +183,7 @@ func TestAgainstFakeHost(t *testing.T) {
 	waitFor(t, "series published", func() bool {
 		var lat, days bool
 		for _, p := range h.Published() {
-			if len(p.Metrics) != 1 {
+			if len(p.Metrics) > 2 {
 				t.Fatalf("publish carries %d series: %v", len(p.Metrics), p.Metrics)
 			}
 			_, l := p.Metrics["check.web.latency_ms"]

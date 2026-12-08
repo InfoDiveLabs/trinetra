@@ -118,7 +118,7 @@ func Overview(checks []Check, res map[string]Result) []pluginsdk.Widget {
 		if c.Kind == KindTLS {
 			continue
 		}
-		series = append(series, pluginsdk.Series(seriesName(c), c.Name))
+		series = append(series, pluginsdk.Series(seriesNames(c)[1], c.Name))
 	}
 	n := 0
 	for _, r := range res {

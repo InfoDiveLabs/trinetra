@@ -23,8 +23,8 @@ Quote values containing spaces: `keyword="all systems go"`. `interval` is at lea
 
 ## Series and alerts
 
-- One series per check, so the host's 200-series plugin limit fits 200 checks: `check.<name>.latency_ms` (http, tcp, dns; a gap means the check failed) or `cert.<name>.days_left` (tls). Up/down state is on the Uptime page and in the alerts.
-- Past the host's series limit (for example after many renames) a check keeps running and alerting but is not recorded; the plugin status and the Uptime page list those checks. Checks beyond the 200th are not run and are reported the same way.
+- Two series per check, so the host's 200-series plugin limit fits 100 checks: `check.<name>.up` (1 or 0 every run) and `check.<name>.latency_ms` (http, tcp, dns; only on success) or `cert.<name>.days_left` (tls). Certificate days for https http checks are in the Uptime table and the expiry alert, not a series.
+- Past the host's series limit (for example after many renames) a check keeps running and alerting but is not recorded; the plugin status and the Uptime page list those checks. Checks beyond the 100th are not run and are reported the same way.
 - `check.<name>.down` is raised critical after `down_after_runs` consecutive failures and resolved on the first success.
 - `cert.<name>.expiring` is raised warning when the certificate has fewer than `cert_warn_days` days left and resolved on renewal.
 
