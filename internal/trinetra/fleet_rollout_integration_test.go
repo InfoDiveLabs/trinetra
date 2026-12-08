@@ -256,7 +256,18 @@ func waitRollout(t *testing.T, what string, cond func() bool) {
 
 func (f *integFleet) waitRegistered(n int) {
 	f.t.Helper()
-	waitRollout(f.t, "children to join", func() bool { return len(f.m.reg.List()) >= n })
+	waitRollout(f.t, "children to join and come online", func() bool {
+		nodes := f.m.reg.List()
+		if len(nodes) < n {
+			return false
+		}
+		for _, nd := range nodes {
+			if f.tracker.State(nd.ID) != fleet.StateOnline {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 func (f *integFleet) idOf(name string) string {
