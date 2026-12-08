@@ -118,6 +118,8 @@ Only plugins installed from the registry are updated this way, and only to a ver
 
 Some plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
 
+Three plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
+
 **uptime** adds HTTP(S), TCP, TLS-certificate-expiry and DNS checks, each with a latency graph, and alerts when a check fails several runs in a row or a certificate is about to expire. Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. Checks are one per line in the `checks` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/uptime) for the syntax and series.
 
 **prometheus** serves your host's metrics at `GET /metrics` in Prometheus text format on its own listener (default `127.0.0.1:9469`, optional bearer token), and ships a Grafana dashboard. On a fleet master it can add per-node series. Permissions: `metrics.read`, `net.listen`, `fleet.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/prometheus) for settings and the metric list.
@@ -127,6 +129,8 @@ Some plugins are built by the Trinetra team and published in the same registry, 
 **correlate** answers "what else changed when this alert fired?". About 5 minutes after a new alert it compares this host's series (CPU, memory, load, disks, network, container CPU and memory) in the 30 minutes before and 5 minutes after the alert with the previous 24 hours, and lists the top 8 movers with charts, plus container state changes. It keeps the last 50 reports. Permissions: `alerts.read`, `metrics.read`, `docker.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/correlate).
 
 **heartbeat** lets cron jobs, scripts and backups check in over HTTP (`curl https://host:9470/ping/<token>`, with `/start`, `/fail` and `/<exit-code>` variants) and alerts when a check-in is late or reports a failure, with the last output. Checks are `<name> every=1h grace=10m` or `<name> cron="30 2 * * *" tz=Europe/Berlin` lines; the page shows ping URLs and copy-paste snippets for curl, restic, borgmatic and Proxmox backups. It runs its own listener (default `0.0.0.0:9470`) and needs a `token_secret`. Permissions: `net.listen`, `metrics.publish`, `alerts.raise`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/heartbeat).
+
+**mcp** lets an AI assistant (Claude Code, Claude Desktop, Cursor) read your host over the Model Context Protocol: status, active alerts, metric history, fleet nodes and containers. It is read-only, listens on `127.0.0.1:9471` by default and needs a bearer token before it starts. Permissions: `net.listen`, `metrics.read`, `alerts.read`, `fleet.read`, `docker.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/mcp) for client configuration.
 
 ## Pushing plugins to a fleet
 
