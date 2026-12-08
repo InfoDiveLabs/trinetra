@@ -5,8 +5,8 @@ HTTP(S), TCP, TLS certificate expiry, DNS, domain expiry, SMTP and IMAP checks f
 Permissions:
 
 - `net.outbound`: to connect to the hosts you check, and to rdap.org for domain checks.
-- `metrics.publish`: to record the latency and days-left series.
-- `metrics.read`: to read each check's `up` series back, for the by-location table.
+- `metrics.publish`: to record the latency, days-left and error-budget series.
+- `metrics.read`: to read each check's `up` series back, for the by-location table and for availability objectives.
 - `fleet.read`: to list the fleet's nodes and read their history, for the by-location table. Updating from 0.1.x to a version with this permission asks you to approve it again.
 - `alerts.raise`: to raise and resolve the down and expiry alerts.
 
@@ -15,7 +15,7 @@ Permissions:
 One per line in the `checks` setting:
 
 ```
-<kind> <target> [name=<n>] [interval=<d>] [timeout=<d>] [keyword=<text>] [expect=<code>] [record=<A|AAAA|CNAME|TXT>] [value=<expected>] [starttls=<require|auto|off>]
+<kind> <target> [name=<n>] [interval=<d>] [timeout=<d>] [keyword=<text>] [expect=<code>] [record=<A|AAAA|CNAME|TXT>] [value=<expected>] [starttls=<require|auto|off>] [slo=<percent>] [slo_window=<1d..90d>]
 ```
 
 | Kind | Target | Passes when |
@@ -42,6 +42,23 @@ Quote values containing spaces: `keyword="all systems go"`. `interval` is at lea
 - `check.<name>.down` is raised critical after `down_after_runs` consecutive failures and resolved on the first success.
 - `cert.<name>.expiring` is raised warning when the certificate has fewer than `cert_warn_days` days left and resolved on renewal.
 - `domain.<name>.expiring` is raised warning when the registration expires in `domain_warn_days` days or fewer (default 30) and resolved after renewal. A domain that has already expired also fails the check, so `check.<name>.down` follows after `down_after_runs` runs (12 hours apart).
+
+## Availability objectives
+
+Add `slo=<percent>` to a check to hold it to an availability target. `slo_window=<duration>` sets the period the error budget is counted over (default `30d`, from `1d` to `90d`). A check without `slo=` is unchanged.
+
+```
+http https://example.com name=web slo=99.9
+tcp db.internal:5432 name=db slo=99.5 slo_window=7d
+```
+
+A run that passes is good and a run that fails is bad; a period with no runs is neither, so downtime of the plugin itself neither spends nor refunds budget. The plugin reads the check's own `check.<name>.up` series back (raw for the last 6 hours, a coarser resolution for the long window, refreshed every 10 minutes) and evaluates every minute. Domain checks cannot have `slo=`: they run every 12 hours.
+
+- `check.<name>.slo_fast_burn` is raised critical when the budget burns faster than 14.4x over both 1h and 5m (2% of a 30-day budget in an hour). `check.<name>.slo_slow_burn` is raised warning above 6x over both 6h and 30m (5% in 6 hours). Both resolve when the burn rate drops, when `slo=` is removed and when the check is removed. A window without data raises or resolves nothing. The burn thresholds do not change with `slo_window`; only the budget does. A check that runs less often than every 5 minutes has no data in the 5m window and cannot raise the fast alert.
+- `check.<name>.budget_remaining_pct` is published only for checks with `slo=`: 100 means none spent, 0 exhausted, below 0 overspent. It counts toward the host's 200-series limit beside the two series of each check, so only `200 - 2 x checks` budget series fit (80 with 60 checks, none with 100); the rest still alert and show in the table, and the plugin status says how many have no budget series.
+- The Uptime page shows an **Objectives** table (check, target, window, good %, budget left, burn rate over 1h, state) when any check has `slo=`.
+
+To hold a non-uptime series to an objective use the `slo` plugin.
 
 ## By location (fleet master)
 

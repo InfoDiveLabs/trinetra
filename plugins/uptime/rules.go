@@ -21,6 +21,8 @@ type ruleState struct {
 	domain bool
 	// everywhere is set while check.<name>.down_everywhere is raised.
 	everywhere bool
+	sloFast    bool
+	sloSlow    bool
 }
 
 // Rules tracks per-check alert state and decides when to raise or resolve.
@@ -120,7 +122,7 @@ func (r *Rules) Forget(name string) []Op {
 	if s.everywhere {
 		ops = append(ops, Op{Resolve: true, Key: everywhereKey(name), Body: "check removed"})
 	}
-	return ops
+	return append(ops, s.dropSLO(name, "check removed")...)
 }
 
 // Everywhere folds the per-location counts of a check into the down_everywhere alert: raised when at least two locations report and none is up, resolved as soon as one is up.
@@ -184,6 +186,10 @@ func (r *Rules) Revert(op Op) {
 			s.domain = op.Resolve
 		case everywhereKey(name):
 			s.everywhere = op.Resolve
+		case sloFastKey(name):
+			s.sloFast = op.Resolve
+		case sloSlowKey(name):
+			s.sloSlow = op.Resolve
 		}
 	}
 }

@@ -36,6 +36,8 @@ type app struct {
 	now       func() time.Time
 	locMu     sync.Mutex
 	locations *Locations
+	sloMu     sync.Mutex
+	sloKick   chan struct{}
 
 	mu             sync.Mutex
 	downAfter      int
@@ -46,19 +48,20 @@ type app struct {
 	notRun         int
 	lineErrs       []string
 	unrecorded     map[string]bool
+	slo            sloPlan
 }
 
 func newApp(prober *Prober) *app {
 	a := &app{
 		p: pluginsdk.New(pluginsdk.Options{Version: version}), prober: prober,
-		store: NewStore(), rules: NewRules(), now: time.Now, locations: NewLocations(), downAfter: defaultDownRuns, certWarnDays: defaultCertDays, domainWarnDays: defaultDomainDays,
+		store: NewStore(), rules: NewRules(), now: time.Now, locations: NewLocations(), sloKick: make(chan struct{}, 1), slo: sloPlan{entries: map[string]*sloEntry{}}, downAfter: defaultDownRuns, certWarnDays: defaultCertDays, domainWarnDays: defaultDomainDays,
 	}
 	a.sched = NewScheduler(prober.Run, a.onResult)
 	a.p.OnConfig(a.apply)
 	a.p.HandleValidateConfig(validateConfig)
 	a.p.HandleSlot("checks", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
 		cs, res := a.store.Snapshot()
-		out := ChecksPage(cs, res, a.notes())
+		out := append(ChecksPage(cs, res, a.notes()), Objectives(cs, a.sloSnapshot())...)
 		nodes, cells := a.locations.snapshot(a.now())
 		return append(out, LocationTables(cs, nodes, cells)...), nil
 	})
@@ -132,6 +135,7 @@ func (a *app) apply(cfg pluginsdk.Config) {
 	}
 	a.mu.Lock()
 	a.running, a.notRun, a.lineErrs, a.unrecorded = len(p.checks), notRun, p.errs, map[string]bool{}
+	a.planSLO(p.checks)
 	a.downAfter = int(cfg.Int("down_after_runs"))
 	if a.downAfter < 1 {
 		a.downAfter = defaultDownRuns
@@ -151,15 +155,26 @@ func (a *app) apply(cfg pluginsdk.Config) {
 	for _, c := range p.checks {
 		live[c.Name] = true
 	}
+	a.sloMu.Lock()
 	for _, name := range a.rules.Names() {
 		if !live[name] {
 			a.send(a.rules.Forget(name))
 		}
 	}
+	for _, c := range p.checks {
+		if c.SLO == 0 {
+			a.send(a.rules.DropSLO(c.Name))
+		}
+	}
 	a.store.SetChecks(p.checks)
+	a.sloMu.Unlock()
 	a.sched.Apply(p.checks, orDefault(cfg.Duration("default_interval"), defaultInterval), orDefault(cfg.Duration("default_timeout"), defaultTimeout))
 
 	a.reportStatus()
+	select {
+	case a.sloKick <- struct{}{}:
+	default:
+	}
 }
 
 func seriesNames(c Check) []string {
@@ -254,9 +269,22 @@ func (a *app) summary() (state, msg string, notes []string, unrecorded map[strin
 		}
 		notes = append(notes, fmt.Sprintf("%d checks not recorded: the host's series limit for this plugin is reached, so their results are shown here but not stored or graphed (%s%s).", len(names), strings.Join(list, ", "), more))
 	}
-	if len(notes) > 0 || len(a.lineErrs) > 0 {
+	if a.slo.skipped > 0 {
+		notes = append(notes, fmt.Sprintf("%d objectives have no budget series: the checks' own series use the plugin's series limit (%d). Their alerts and the Objectives table still work.", a.slo.skipped, maxSeries))
+	}
+	var failed []string
+	for n, e := range a.slo.entries {
+		if e.Err != "" {
+			failed = append(failed, n)
+		}
+	}
+	sort.Strings(failed)
+	if len(notes) > 0 || len(a.lineErrs) > 0 || len(failed) > 0 {
 		state = "degraded"
 		parts := append([]string(nil), notes...)
+		if len(failed) > 0 {
+			parts = append(parts, "objective series read failed for "+strings.Join(failed, ", ")+".")
+		}
 		if len(a.lineErrs) > 0 {
 			parts = append(parts, joinErrs(a.lineErrs))
 		}
@@ -293,6 +321,7 @@ func (a *app) send(ops []Op) {
 func (a *app) run(ctx context.Context) error {
 	defer a.sched.Stop()
 	go a.locationLoop(ctx)
+	go a.sloLoop(ctx)
 	return a.p.Run(ctx)
 }
 

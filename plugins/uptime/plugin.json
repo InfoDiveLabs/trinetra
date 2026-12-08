@@ -15,7 +15,7 @@
       "checks": {
         "type": "array",
         "title": "Checks",
-        "description": "One check per line: <kind> <target> [name=] [interval=] [timeout=] [keyword=] [expect=] [record=] [value=] [starttls=]. Kinds: http, tcp, tls, dns, domain, smtp, imap.",
+        "description": "One check per line: <kind> <target> [name=] [interval=] [timeout=] [keyword=] [expect=] [record=] [value=] [starttls=] [slo=] [slo_window=]. Kinds: http, tcp, tls, dns, domain, smtp, imap.",
         "items": {"type": "string", "title": "Check"},
         "maxItems": 100,
         "default": []

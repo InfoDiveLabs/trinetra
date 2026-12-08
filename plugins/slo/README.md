@@ -22,7 +22,7 @@ mem  series=mem good="< 85"  target=99.5 window=30d
 ```
 
 - `name`: lowercase letters, digits, `-` and `_`, up to 32. It appears in series and alert names.
-- `series`: a core metric such as `cpu` or `mem`, or this plugin's own `plugin.slo.*` series. Reading another plugin's series (for example an uptime check) is not possible yet.
+- `series`: a core metric such as `cpu` or `mem`, or this plugin's own `plugin.slo.*` series. The host does not let a plugin read another plugin's series, so for uptime checks use `slo=` on the check in the `uptime` plugin instead.
 - `good`: an operator (`<`, `<=`, `>`, `>=`, `==`, `!=`) and a number. A sample is good when the comparison holds.
 - `target`: percent of good samples, above 0 and below 100.
 - `window`: 1h to 90d, written as `30d`, `12h`, `2w`.
