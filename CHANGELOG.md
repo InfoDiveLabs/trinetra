@@ -8,6 +8,51 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+## [0.7.0-beta.1] - 2026-12-08
+
+Beta of staged fleet rollouts. Install it on a beta-channel host
+(`sudo trinetra config set update.channel beta`) to try it before 0.7.0.
+
+### Added
+
+- **Staged fleet rollouts.** A fleet master now rolls signed releases out to
+  its children in stages: optionally itself first, then a canary group, then
+  batches, with a soak time between stages and an automatic pause on failure.
+  Children download through the master and still verify both signatures and
+  apply their own channel and downgrade policy before installing. A failed
+  rollout opens one incident (the child's own rollback alert is folded into
+  it), and nodes restarting for their update are not paged as down. Resume is
+  refused while a canary or the master stage has failed: retry it, or abort.
+  Manual or auto mode, maintenance windows, pins and holds. Managed with
+  `trinetra fleet rollout` and the master's new **Fleet updates** page;
+  children can also take `update.source=fleet`. See the
+  [handbook](docs/handbook/13-fleet.md). (#143)
+- **Telegram dashboards.** `/stats`, `/docker` and alert messages are
+  restyled as compact dashboard cards, with `/mute` and `/unmute`. (#104)
+- **Container drawer.** Per-container CPU and memory history, a pause
+  monitoring control (#115), and live follow mode for container logs (#111).
+- **One-line install.** `curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh`
+  downloads the release for the host and runs `trinetra install --require-signed`.
+- **Reproducible rebuild check.** `trinetra-release cosign --rebuild` rebuilds
+  the release from its tag and refuses to co-sign unless every hash matches.
+  Release binaries are now statically linked and reproducible; the 0.6.0
+  amd64 binaries were linked against glibc and did not run on musl distros.
+  (#137)
+
+### Fixed
+
+- **Alert text** is no longer escaped twice, so history and non-Telegram
+  channels stop showing `&#34;` and similar entities (#185).
+- **Fleet:** a child-routed alert is logged once on the master instead of a
+  new "fired" history event every few seconds (#184); the incident timeline
+  never shows the same fire twice (#192); no duplicate down page after a short
+  partition followed by a master restart (#144); local-fallback alerts say the
+  master did not confirm delivery instead of "master unreachable" (#191); the
+  outbox no longer reappears after `fleet leave --purge` (#197).
+- **Web:** `trinetra-web` stops with the daemon instead of holding the port
+  after a restart (#190); browsers without an authenticator no longer see a
+  passkey-creation error on the login page (#193).
+
 ## [0.6.0] - 2026-10-13
 
 The stable cut of the `0.6.0-beta.1`…`beta.3` line. Everything below is the
@@ -665,7 +710,8 @@ and management tooling move out of process.
 - Initial release: the stdlib-only `serverwatch` daemon with core metric
   collection, threshold and anomaly detection, and Telegram alerting.
 
-[Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.7.0-beta.1...HEAD
+[0.7.0-beta.1]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.1
 [0.6.0]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.6.0
 [0.6.0-beta.3]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.6.0-beta.3
 [0.6.0-beta.2]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.6.0-beta.2
