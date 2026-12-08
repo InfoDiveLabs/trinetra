@@ -501,6 +501,19 @@ func enqueueAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, qui
 	if route := alertRoute.Load(); route != nil {
 		deliverLocally = (*route)(a)
 	}
+	recordAlert(alog, bus, a, !deliverLocally)
+	if deliverLocally {
+		q.Enqueue(a, quiet)
+	}
+}
+
+// enqueueReport logs a one-off report and delivers it on this node's channels; it is never handed to a fleet master.
+func enqueueReport(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, quiet bool) {
+	recordAlert(alog, bus, a, false)
+	q.Enqueue(a, quiet)
+}
+
+func recordAlert(alog *AlertLog, bus *eventBus, a Alert, routedToMaster bool) {
 	title := a.plain().Title
 	if alog != nil {
 		_ = alog.AppendAlertEvent(AlertEvent{
@@ -510,7 +523,7 @@ func enqueueAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, qui
 			Severity:       a.Severity.String(),
 			Kind:           a.Kind,
 			Source:         a.Source,
-			RoutedToMaster: !deliverLocally,
+			RoutedToMaster: routedToMaster,
 			FiredAt:        a.Time,
 		})
 	}
@@ -521,9 +534,6 @@ func enqueueAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, qui
 		Title:    title,
 		Time:     a.Time,
 	})
-	if deliverLocally {
-		q.Enqueue(a, quiet)
-	}
 }
 
 // logFleetAlert records a fleet master alert-engine history entry to the AlertLog and the
@@ -814,6 +824,9 @@ func cmdDaemon(args []string) int {
 		},
 		deliverAlert: func(a Alert) {
 			enqueueAndLog(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()))
+		},
+		deliverReport: func(a Alert) {
+			enqueueReport(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()))
 		},
 		logf:        func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) },
 		now:         time.Now,

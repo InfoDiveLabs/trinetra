@@ -31,6 +31,7 @@ type ServiceDeps struct {
 	CoreVersion string
 	Submit      func(ts int64, ms map[string]float64) bool
 	Deliver     func(AlertOut)
+	Report      func(AlertOut)
 	Logf        func(format string, args ...any)
 	Now         func() time.Time
 }
@@ -68,8 +69,12 @@ func NewService(d ServiceDeps) (*Service, error) {
 	series := NewSeriesGate(d.StateDir, d.Submit, d.Now)
 	logs := NewLogSink(d.Logf, d.Now)
 	caller := NewCaller(d.Inventory)
+	var reports *Reports
+	if d.Report != nil {
+		reports = NewReports(d.Report, d.Now)
+	}
 	host := NewHost(HostDeps{
-		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Core: d.Core,
+		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core,
 		Fleet: d.Fleet, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
 	})
 	return &Service{Host: host, UI: NewUI(d.Inventory, caller, reg), Caller: caller, Registrar: reg, Alerts: book,

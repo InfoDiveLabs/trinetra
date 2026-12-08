@@ -56,6 +56,7 @@ const (
 	PermNetOutbound    = plugin.PermNetOutbound
 	PermNetListen      = plugin.PermNetListen
 	PermAlertsDeliver  = plugin.PermAlertsDeliver
+	PermNotifySend     = plugin.PermNotifySend
 
 	RoleViewer    = plugin.RoleViewer
 	RoleResponder = plugin.RoleResponder

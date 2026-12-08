@@ -292,6 +292,11 @@ func (p *Plugin) ResolveAlert(key, body string) error {
 	return p.hostCall(plugin.MethodResolveAlert, plugin.ResolveRequest{Key: key, Body: body}, nil)
 }
 
+// Notify sends a one-off message through the operator's notification channels; severity is info, warning or critical. It needs notify.send and is limited to 6 per hour.
+func (p *Plugin) Notify(title, body, severity string) error {
+	return p.hostCall(plugin.MethodNotify, plugin.NotifyRequest{Title: title, Body: body, Severity: severity}, nil)
+}
+
 // ReportStatus reports health: state is ok, degraded or error.
 func (p *Plugin) ReportStatus(state, message string) error {
 	return p.hostCall(plugin.MethodReportStatus, plugin.StatusReport{State: state, Message: message}, nil)

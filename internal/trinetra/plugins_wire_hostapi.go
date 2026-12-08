@@ -49,6 +49,11 @@ func wireHost(d *pluginDeps) {
 				d.deliverAlert(alertFromPlugin(a))
 			}
 		},
+		Report: func(a pluginhost.AlertOut) {
+			if d.deliverReport != nil {
+				d.deliverReport(alertFromPlugin(a))
+			}
+		},
 		Logf: logf,
 		Now:  d.now,
 	})

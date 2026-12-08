@@ -343,6 +343,8 @@ trinetra channel test ops-teams
 
 The settings a type asks for are listed by `channel types`; secret ones are masked on the web page. Routing, quiet hours and retries work exactly as for the built-in types. If the plugin is disabled or removed, the channel stays in the config and each delivery fails with `plugin <id> is not running` until the plugin is back. A slow plugin is cut off after 10 seconds, and other channels receive the same alert in parallel. `channel test` for a plugin channel needs the daemon running, because the daemon is what calls the plugin.
 
+A plugin with the `notify.send` permission can also send a one-off report, such as a daily digest, through your channels. It arrives like an alert of kind `report` from `plugin:<id>`, follows each channel's minimum severity, kinds and quiet hours, shows in the alert history, and is not an active alert you can acknowledge. Each plugin may send 6 per hour.
+
 Other useful `channel set` keys are `enabled true|false`, `include_kinds
 disk,docker`, `exclude_kinds smart`, and `critical_overrides_quiet
 true|false`.

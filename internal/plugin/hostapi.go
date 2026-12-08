@@ -24,6 +24,7 @@ const (
 	MethodContainers    = "Plugin.Containers"
 	MethodContainerLogs = "Plugin.ContainerLogs"
 	MethodFleetNodes    = "Plugin.FleetNodes"
+	MethodNotify        = "Plugin.Notify"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -38,6 +39,7 @@ var MethodPermissions = map[string][]Permission{
 	MethodContainers:    {PermDockerRead},
 	MethodContainerLogs: {PermDockerRead, PermLogsRead},
 	MethodFleetNodes:    {PermFleetRead},
+	MethodNotify:        {PermNotifySend},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -81,6 +83,9 @@ const (
 	FleetPluginSeriesBudget  = 1000
 	MaxPublishPerCall        = 1000
 	MaxActiveAlertsPerPlugin = 200
+	NotifyPerHour            = 6
+	MaxNotifyTitleRunes      = 200
+	MaxNotifyBody            = 16 << 10
 	LogRatePerSec            = 10
 	LogBurst                 = 50
 	RecentLogLines           = 50
@@ -146,6 +151,13 @@ type SeriesRequest struct {
 	Res    int    `json:"res"`
 }
 
+// NotifyRequest is a one-off report a plugin sends through the notification channels.
+type NotifyRequest struct {
+	Title    string `json:"title"`
+	Body     string `json:"body,omitempty"`
+	Severity string `json:"severity"` // info | warning | critical
+}
+
 type ContainerLogsRequest struct {
 	Name  string `json:"name"`
 	Lines int    `json:"lines"`
@@ -167,6 +179,7 @@ type Host interface {
 	Containers(id string) ([]core.ContainerView, error)
 	ContainerLogs(id string, r ContainerLogsRequest) (string, error)
 	FleetNodes(id string) ([]core.NodeSummary, error)
+	NotifyChannels(id string, r NotifyRequest) error
 }
 
 type ValidateConfigRequest struct {

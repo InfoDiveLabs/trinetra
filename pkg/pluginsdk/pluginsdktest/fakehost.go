@@ -40,6 +40,7 @@ type FakeHost struct {
 	known     map[string]bool
 	alerts    []plugin.AlertRequest
 	resolved  []plugin.ResolveRequest
+	notified  []plugin.NotifyRequest
 	status    plugin.StatusReport
 	logs      []plugin.LogEntry
 	hellos    int
@@ -255,6 +256,13 @@ func (h *FakeHost) Resolved() []plugin.ResolveRequest {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]plugin.ResolveRequest(nil), h.resolved...)
+}
+
+// Notified returns the Plugin.Notify requests received.
+func (h *FakeHost) Notified() []plugin.NotifyRequest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]plugin.NotifyRequest(nil), h.notified...)
 }
 
 // Status returns the last reported status.
@@ -491,6 +499,12 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			return nil, err
 		}
 		h.alerts = append(h.alerts, a)
+	case plugin.MethodNotify:
+		var n plugin.NotifyRequest
+		if err := decode(req, &n); err != nil {
+			return nil, err
+		}
+		h.notified = append(h.notified, n)
 	case plugin.MethodResolveAlert:
 		var a plugin.ResolveRequest
 		if err := decode(req, &a); err != nil {
