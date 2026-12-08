@@ -33,6 +33,12 @@ func runBPF(t *testing.T, prog []syscall.SockFilter, arch, nr, arg0 uint32) uint
 			} else {
 				pc += int(in.Jf)
 			}
+		case bpfJgeK:
+			if a >= in.K {
+				pc += int(in.Jt)
+			} else {
+				pc += int(in.Jf)
+			}
 		case bpfJsetK:
 			if a&in.K != 0 {
 				pc += int(in.Jt)
@@ -127,6 +133,25 @@ func TestDenyFilterCoversList(t *testing.T) {
 	}
 	if _, err := DenyFilter("riscv64"); err == nil {
 		t.Error("expected error for unsupported arch")
+	}
+}
+
+func TestDenyFilterX32Bypass(t *testing.T) {
+	amd, err := DenyFilter("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nr := range []uint32{0x40000000 | 101, 0x40000000} {
+		if got := runBPF(t, amd, auditArchX86_64, nr, 0); got != wantEPERM {
+			t.Errorf("amd64 nr %#x: got %#x, want EPERM", nr, got)
+		}
+	}
+	arm, err := DenyFilter("arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runBPF(t, arm, auditArchAARCH64, 0x40000000, 0); got != seccompRetAllow {
+		t.Errorf("arm64 high nr: got %#x, want allow", got)
 	}
 }
 

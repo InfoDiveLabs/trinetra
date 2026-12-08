@@ -13,12 +13,15 @@ const (
 
 	bpfLdWAbs = 0x20
 	bpfJeqK   = 0x15
+	bpfJgeK   = 0x35
 	bpfJsetK  = 0x45
 	bpfRetK   = 0x06
 
 	seccompRetKillProcess = 0x80000000
 	seccompRetAllow       = 0x7fff0000
 	seccompRetErrno       = 0x00050000
+
+	x32SyscallBit = 0x40000000
 
 	offNr   = 0
 	offArch = 4
@@ -64,6 +67,9 @@ func DenyFilter(arch string) ([]syscall.SockFilter, error) {
 		jump(bpfJeqK, auditArch, 1, 0),
 		stmt(bpfRetK, seccompRetKillProcess),
 		stmt(bpfLdWAbs, offNr),
+	}
+	if arch == "amd64" {
+		p = append(p, jump(bpfJgeK, x32SyscallBit, 0, 1), stmt(bpfRetK, eperm))
 	}
 	for _, nr := range deny {
 		p = append(p, jump(bpfJeqK, nr, 0, 1), stmt(bpfRetK, eperm))
