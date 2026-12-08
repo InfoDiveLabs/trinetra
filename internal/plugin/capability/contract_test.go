@@ -161,3 +161,21 @@ func TestSelect(t *testing.T) {
 		}
 	}
 }
+
+func TestContractHashGolden(t *testing.T) {
+	c := mustParse(t, `{"capability":"checks@1","minor":1,"title":"Checks & <more>",
+	  "series":[{"pattern":"check.<name>.up","unit":"bool"}],
+	  "services":[{"method":"list","request":{"type":"object","additionalProperties":false},
+	    "response":{"type":"object","required":["n"],"properties":{"n":{"type":"integer"}}}}]}`)
+	const want = "5f033d19ad157c2e45010f0fd68540df83e8d8222b58eb6cf50d9de81c428cb9"
+	if got := c.Hash(); got != want {
+		t.Fatalf("hash = %s, want %s", got, want)
+	}
+}
+
+func TestParseContractRefusesOverlappingSeries(t *testing.T) {
+	s := replace(t, `check.<name>.latency_ms`, `check.<name>.x.up`)
+	if _, err := ParseContract([]byte(s)); err == nil || !strings.Contains(err.Error(), "overlap") {
+		t.Fatalf("%v", err)
+	}
+}

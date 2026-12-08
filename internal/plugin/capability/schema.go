@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -103,6 +104,16 @@ func (s *Schema) check(depth int) error {
 	return nil
 }
 
+// clip shortens payload-derived text for error messages.
+func clip(s string) string {
+	if len(s) <= 64 {
+		return s
+	}
+	return strings.ToValidUTF8(s[:64], "") + "…"
+}
+
+func foldKey(k string) string { return strings.ToLower(strings.ToUpper(k)) }
+
 func runesIn(s string, lo, hi int) bool {
 	n := utf8.RuneCountInString(s)
 	return n >= lo && n <= hi
@@ -156,6 +167,7 @@ func readValue(dec *json.Decoder, depth int) (any, error) {
 		return arr, nil
 	}
 	obj := map[string]any{}
+	folded := map[string]bool{}
 	for dec.More() {
 		kt, err := dec.Token()
 		if err != nil {
@@ -163,8 +175,12 @@ func readValue(dec *json.Decoder, depth int) (any, error) {
 		}
 		key, _ := kt.(string)
 		if _, dup := obj[key]; dup {
-			return nil, fmt.Errorf("duplicate key %q", key)
+			return nil, fmt.Errorf("duplicate key %q", clip(key))
 		}
+		if folded[foldKey(key)] {
+			return nil, fmt.Errorf("key %q repeats another key in different letter case", clip(key))
+		}
+		folded[foldKey(key)] = true
 		v, err := readValue(dec, depth+1)
 		if err != nil {
 			return nil, err
@@ -178,6 +194,9 @@ func readValue(dec *json.Decoder, depth int) (any, error) {
 }
 
 func (s *Schema) validate(v any, path string) error {
+	if s == nil {
+		return fmt.Errorf("%s: no schema", path)
+	}
 	switch s.Type {
 	case "object":
 		obj, ok := v.(map[string]any)
@@ -192,8 +211,13 @@ func (s *Schema) validate(v any, path string) error {
 		for k, val := range obj {
 			sub, declared := s.Properties[k]
 			if !declared {
+				for d := range s.Properties {
+					if strings.EqualFold(d, k) {
+						return fmt.Errorf("%s: property %q differs from %q only in letter case", path, clip(k), d)
+					}
+				}
 				if !s.allowsExtra() {
-					return fmt.Errorf("%s: unexpected property %q", path, k)
+					return fmt.Errorf("%s: unexpected property %q", path, clip(k))
 				}
 				continue
 			}
@@ -205,6 +229,9 @@ func (s *Schema) validate(v any, path string) error {
 		arr, ok := v.([]any)
 		if !ok {
 			return fmt.Errorf("%s: want an array", path)
+		}
+		if s.Items == nil {
+			return fmt.Errorf("%s: array schema has no items", path)
 		}
 		if s.MaxItems != nil && len(arr) > *s.MaxItems {
 			return fmt.Errorf("%s: more than %d items", path, *s.MaxItems)
@@ -223,11 +250,15 @@ func (s *Schema) validate(v any, path string) error {
 			return fmt.Errorf("%s: longer than %d characters", path, *s.MaxLength)
 		}
 		if len(s.Enum) > 0 && !slices.Contains(s.Enum, str) {
-			return fmt.Errorf("%s: %q is not an allowed value", path, str)
+			return fmt.Errorf("%s: %q is not an allowed value", path, clip(str))
 		}
 	case "number":
-		if _, ok := v.(json.Number); !ok {
+		n, ok := v.(json.Number)
+		if !ok {
 			return fmt.Errorf("%s: want a number", path)
+		}
+		if _, err := strconv.ParseFloat(n.String(), 64); err != nil {
+			return fmt.Errorf("%s: number out of range", path)
 		}
 	case "integer":
 		n, ok := v.(json.Number)

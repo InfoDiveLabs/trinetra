@@ -119,6 +119,11 @@ func (c Contract) validate() error {
 		if patterns[s.Pattern] {
 			return fmt.Errorf("series %q is declared twice", s.Pattern)
 		}
+		for other := range patterns {
+			if patternsOverlap(other, s.Pattern) {
+				return fmt.Errorf("series %q and %q overlap", other, s.Pattern)
+			}
+		}
 		patterns[s.Pattern] = true
 		if !runesIn(s.Unit, 0, 16) || !runesIn(s.Description, 0, 200) {
 			return fmt.Errorf("series %q: unit or description is too long", s.Pattern)
@@ -158,10 +163,13 @@ func (c Contract) validate() error {
 	return nil
 }
 
-// Hash is the hex sha256 of the contract's canonical JSON; manifests pin it.
+// Hash is the hex sha256 of the contract's canonical JSON (struct field order, compact, no HTML escaping); manifests pin it, so the struct layout is the wire format.
 func (c Contract) Hash() string {
-	b, _ := json.Marshal(c)
-	sum := sha256.Sum256(b)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(c)
+	sum := sha256.Sum256(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
 	return hex.EncodeToString(sum[:])
 }
 

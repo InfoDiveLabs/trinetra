@@ -77,3 +77,13 @@ func (c Contract) Select(query string) (match func(key string) bool, err error) 
 		return false
 	}, nil
 }
+
+// patternsOverlap reports whether one key could match both patterns, trying each pattern's skeleton against the other.
+func patternsOverlap(a, b string) bool {
+	for _, p := range [][2]string{{a, b}, {b, a}} {
+		if _, ok := MatchSeries(p[1], strings.Replace(p[0], nameToken, "x", 1)); ok {
+			return true
+		}
+	}
+	return false
+}

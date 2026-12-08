@@ -45,6 +45,9 @@ func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 	if err != nil {
 		return plugin.DevSession{}, err
 	}
+	if err := plugin.CapsMinAPIError(mf); err != nil {
+		return plugin.DevSession{}, fmt.Errorf("%w: %v", plugin.ErrIncompatible, err)
+	}
 	contracts, _, err := capability.ReadDir(filepath.Join(req.Dir, "contracts"))
 	if err != nil {
 		return plugin.DevSession{}, err

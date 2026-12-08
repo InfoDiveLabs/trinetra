@@ -122,3 +122,55 @@ func TestSchemaParseRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaRefusesCaseFoldedKeys(t *testing.T) {
+	s := parseSchema(t, `{"type":"object","properties":{"state":{"type":"string","enum":["up","down"]}}}`)
+	for _, in := range []string{`{"state":"up","State":"x"}`, `{"State":"x"}`, `{"STATE":"up"}`} {
+		if err := s.Validate(json.RawMessage(in)); err == nil {
+			t.Errorf("accepted %s", in)
+		}
+	}
+	open := parseSchema(t, `{"type":"object"}`)
+	if err := open.Validate(json.RawMessage(`{"a":1,"A":2}`)); err == nil {
+		t.Error("fold-equal siblings accepted")
+	}
+	if err := open.Validate(json.RawMessage(`{"a":1,"b":2}`)); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestSchemaValidateNilGuards(t *testing.T) {
+	for _, s := range []*Schema{
+		{Type: "array"},
+		{Type: "object", Properties: map[string]*Schema{"a": nil}},
+	} {
+		in := json.RawMessage(`[1]`)
+		if s.Type == "object" {
+			in = json.RawMessage(`{"a":1}`)
+		}
+		if err := s.Validate(in); err == nil {
+			t.Errorf("%+v accepted", s)
+		}
+	}
+}
+
+func TestSchemaNumberRange(t *testing.T) {
+	s := parseSchema(t, `{"type":"number"}`)
+	if err := s.Validate(json.RawMessage(`1e999`)); err == nil {
+		t.Fatal("1e999 accepted")
+	}
+	if err := s.Validate(json.RawMessage(`1.5e3`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSchemaErrorsTruncatePayload(t *testing.T) {
+	long := strings.Repeat("k", 500)
+	s := parseSchema(t, `{"type":"object","additionalProperties":false,"properties":{"e":{"type":"string","enum":["a"]}}}`)
+	for _, in := range []string{`{"` + long + `":1}`, `{"e":"` + long + `"}`, `{"a":1,"a":2,"` + long + `":1}`, `{"` + long + `":1,"` + long + `":2}`} {
+		err := s.Validate(json.RawMessage(in))
+		if err == nil || len(err.Error()) > 200 {
+			t.Errorf("%.40s: %v", in, err)
+		}
+	}
+}

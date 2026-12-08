@@ -140,3 +140,12 @@ func TestDevAttachRefusesProvidesWithoutContract(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestDevAttachRefusesProvidesBelowHostAPI12(t *testing.T) {
+	e := newEnv(t)
+	e.allow = true
+	dir := devDir(t, map[string]string{"checks@1": checksContract}, func(m *plugin.Manifest) { m.HostAPI = "^1.1" })
+	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir}); err == nil || !strings.Contains(err.Error(), "^1.2") {
+		t.Fatalf("%v", err)
+	}
+}

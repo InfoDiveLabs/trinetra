@@ -8,7 +8,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
-// Compatible reports why newer cannot replace older: it must be the same capability at a higher minor, remove or retype nothing, add no required request field, and mark every addition with a since above older.Minor.
+// Compatible reports why newer cannot replace older (a response object with additionalProperties:false is frozen for the whole major version): it must be the same capability at a higher minor, remove or retype nothing, add no required request field, and mark every addition with a since above older.Minor.
 func Compatible(older, newer Contract) error {
 	if older.Capability != newer.Capability {
 		return fmt.Errorf("capability changed from %s to %s", older.Capability, newer.Capability)
