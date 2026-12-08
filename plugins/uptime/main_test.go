@@ -129,7 +129,7 @@ func TestViewsRender(t *testing.T) {
 		t.Fatalf("overview = %+v", ov.Widgets)
 	}
 	ts := ov.Widgets[0].Timeseries
-	if len(ts.Series) != 2 || ts.Series[0].Metric != "plugin.uptime.check.alpha.latency_ms" {
+	if len(ts.Series) != 1 || ts.Series[0].Metric != "plugin.uptime.check.alpha.latency_ms" {
 		t.Fatalf("series = %+v", ts.Series)
 	}
 	if st := ov.Widgets[1].Stat; st.Value != "1" || st.Tone != "warn" {
@@ -149,7 +149,7 @@ func TestOverviewCapsSeriesAndEmptyHint(t *testing.T) {
 	if ov[1].Stat.Value != "0" || ov[1].Stat.Tone != "ok" {
 		t.Fatalf("stat = %+v", ov[1].Stat)
 	}
-	if w := ChecksPage(nil, nil); len(w) != 1 || w[0].Kind != plugin.WidgetText {
+	if w := ChecksPage(nil, nil, nil); len(w) != 1 || w[0].Kind != plugin.WidgetText {
 		t.Fatalf("empty page = %+v", w)
 	}
 }
@@ -181,14 +181,16 @@ func TestAgainstFakeHost(t *testing.T) {
 	t.Cleanup(a.sched.Stop)
 
 	waitFor(t, "series published", func() bool {
-		var up, lat, days bool
+		var lat, days bool
 		for _, p := range h.Published() {
-			_, u := p.Metrics["check.web.up"]
+			if len(p.Metrics) > 2 {
+				t.Fatalf("publish carries %d series: %v", len(p.Metrics), p.Metrics)
+			}
 			_, l := p.Metrics["check.web.latency_ms"]
 			_, d := p.Metrics["cert.cert.days_left"]
-			up, lat, days = up || u, lat || l, days || d
+			lat, days = lat || l, days || d
 		}
-		return up && lat && days
+		return lat && days
 	})
 	waitFor(t, "cert alert", func() bool {
 		for _, al := range h.Alerts() {

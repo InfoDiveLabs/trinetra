@@ -1,6 +1,6 @@
 # Manifest reference
 
-Every plugin ships a `plugin.json`. It is decoded strictly: unknown fields, trailing bytes and files over 256 KiB are rejected. The registry tool fills in `binaries` at build time, so the checked-in manifest keeps `"binaries": []`.
+Every plugin ships a `plugin.json`. It is decoded strictly: unknown fields, trailing bytes and files over 256 KiB are rejected. The registry tool fills in `binaries` at build time, so the checked-in manifest keeps `"binaries": []` (`trinetra-registry check` accepts that; `plugin install` and `plugin dev` need the filled-in copy that `make plugins` writes to `dist/plugins/<id>/`).
 
 ## Top-level fields
 
@@ -19,7 +19,7 @@ Every plugin ships a `plugin.json`. It is decoded strictly: unknown fields, trai
 | `binaries` | yes | One entry per platform: `os` (`linux` or `darwin`), `arch` (`amd64`, `arm64`, `arm`), `sha256` (64 lowercase hex characters), `size` (positive). Filled in by `trinetra-registry hash`. |
 | `config_schema` | no | Settings, see below. |
 | `contributes` | no | Slots, actions and files, see below. |
-| `activation` | no | `always` (default), `on-slot` or `on-event`. |
+| `activation` | no | `always` (default), `on-slot` or `on-event`. Validated but not acted on yet: every enabled plugin is started and kept running. |
 
 ## `config_schema`
 
@@ -42,13 +42,13 @@ Property keys:
 | `default` | all | JSON value of the declared type. |
 | `format` | string | `secret` (write-only, never echoed back to the UI) or `duration` (for example `30s`). |
 | `enum` | string | Up to 64 allowed values. Cannot be combined with `format`. |
-| `pattern` | string | Regular expression the value must match. |
-| `minimum`, `maximum` | integer, number, duration | Inclusive bounds. |
+| `pattern` | string | Regular expression the whole value must match (it is anchored for you). |
+| `minimum`, `maximum` | integer, number, duration | Inclusive bounds. For a `duration` they are in seconds (`"minimum": 10` means at least `10s`). |
 | `maxItems` | array | At most 200. |
 | `items` | array | Must be `{"type": "string"}`. |
 | `x-section` | all | Where the field renders: `settings.form` (default) or `alert.rules`. |
 
-Strings are capped at 4096 characters.
+String values are capped at 4096 bytes.
 
 ## `contributes`
 
@@ -61,7 +61,7 @@ Each entry fills one place in the UI. See [Slots and widgets](slots-and-widgets.
 | `slot` | One of the v1 slots. |
 | `id` | `^[a-z][a-z0-9-]{0,31}$`, unique per slot. Passed to your handler as `slot_id`. |
 | `title` | 1-64 characters. |
-| `min_role` | `viewer`, `responder` or `admin`. Users below it do not see the slot. |
+| `min_role` | Optional: `viewer`, `responder` or `admin`. Users below it do not see the slot. Empty means everyone who can sign in. |
 
 `settings.form` and `alert.rules` are rendered by the host from `config_schema`, so the schema must contain at least one property in that section. `container.action` needs an action with the same `id`.
 
@@ -74,7 +74,7 @@ Buttons and forms invoke actions. Role and permission are enforced from this dec
 | `id` | Same pattern as a slot id. |
 | `label` | 1-40 characters. |
 | `confirm` | Optional confirmation text shown before a mutating action runs. |
-| `min_role` | `viewer`, `responder` or `admin`. |
+| `min_role` | Required: `viewer`, `responder` or `admin`. |
 | `permission` | Optional permission the plugin must hold. |
 | `mutating` | When true the call needs confirmation and is written to the web audit log. |
 

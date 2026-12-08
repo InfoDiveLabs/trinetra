@@ -75,6 +75,8 @@ Returning the plugin from a constructor instead of building it inside `main` is 
 | `Publish(ts, metrics)` | Add metrics to the store as `plugin.<id>.<name>`. | `metrics.publish` |
 | `RaiseAlert`, `ResolveAlert` | Alerts through the core's routing. | `alerts.raise` |
 
+`Publish` takes plugin-local names matching `^[a-z0-9][a-z0-9_.-]{0,95}$`, at most 1000 per call, and the host keeps at most 200 distinct names per plugin. Names it refuses come back in the response's `Rejected` list; report them (status line, UI) rather than dropping data silently. A name stays counted once published, so prefer one series per thing you track.
+
 Widget constructors (`Stat`, `Table`, `Timeseries`, ...) are covered in [Slots and widgets](slots-and-widgets.md). Every type a handler needs (`SlotRequest`, `Widget`, `ActionResult`, `DashboardView`, `Permission`, ...) is exported by `pkg/pluginsdk`, so a plugin in its own repository imports only `pkg/pluginsdk` and `pkg/pluginsdk/pluginsdktest`.
 
 ### Config changes
@@ -117,10 +119,11 @@ go vet ./plugins/prometheus/ && go test ./plugins/prometheus/
 ## 5. Run it locally
 
 ```
-trinetra plugin dev plugins/prometheus
+make plugins PLUGINS=prometheus
+trinetra plugin dev dist/plugins/prometheus
 ```
 
-Dev mode builds and runs the directory against your daemon without a signature, marked as a development plugin. Edit, save, repeat. Check state with `trinetra plugin status prometheus`, set values with `trinetra plugin set prometheus listen=0.0.0.0:9469`, and scrape it:
+Dev mode runs an already built plugin against your daemon without a signature or sandbox and prints a `DEV MODE` warning; it needs `plugin.json` with hashes filled in and the binary at `bin/<os>-<arch>/trinetra-plugin-<id>` (or pass `--bin PATH`), which `make plugins PLUGINS=prometheus` produces in `dist/plugins/prometheus`. Use `trinetra plugin dev dist/plugins/prometheus`, and rebuild and rerun after each edit. It is refused when the plugin is already installed or `plugins.allow_unverified` is off. Check state with `trinetra plugin status prometheus`, set values with `trinetra plugin set prometheus listen=0.0.0.0:9469`, and scrape it:
 
 ```
 curl -s localhost:9469/metrics | head
@@ -137,6 +140,18 @@ make plugins
 checks each manifest under `plugins/` and builds it for the host platform into `dist/plugins/<id>/` as `bin/<os>-<arch>/trinetra-plugin-<id>`, next to `plugin.json` (with its hashes filled in) and `files/`. Set `PLUGINS="uptime"` to build one plugin, or `PLUGIN_MATRIX=1` to build the Linux matrix (amd64, arm64, arm) instead. Verified packages carry two signatures over `plugin.json`, made with Trinetra's release keys: CI's (`plugin.json.ci.sig`) and a maintainer's (`plugin.json.maint.sig`). The registry's CI and maintainers add them when a plugin is merged; see the registry README.
 
 Install a package with `trinetra plugin install <file>` and enable it with `trinetra plugin enable <id>`, which shows the permission prompt.
+
+### Trying a verified install locally
+
+`make plugins` never signs. To install your plugin as *verified* on your own machine (to see the verified badge and the shorter consent flow), sign it with the deterministic test keys and run a daemon built to trust them:
+
+```
+make plugins SIGN=testkeys PLUGINS=uptime      # signs plugin.json, packages into dist/plugins/packages/
+go build -tags trinetra_testkeys -o /tmp/trinetra ./cmd/trinetra
+/tmp/trinetra plugin install dist/plugins/packages/uptime-0.1.0-linux-arm64.tgz   # "installed uptime 0.1.0 (verified)"
+```
+
+`SIGN=testkeys` builds `trinetra-registry` with `-tags trinetra_testkeys`, which adds `sign-testkeys -dir <build>` (writes `plugin.json.ci.sig` and `plugin.json.maint.sig` from the public test seeds) and then packages each platform. The command does not exist in a default `trinetra-registry`, and a default `trinetra` does not trust these keys, so the same package installs there as unverified. Test signatures cannot stand in for production ones. Never ship these packages.
 
 ### Sharing outside the registry
 

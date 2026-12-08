@@ -17,7 +17,7 @@
         "title": "Checks",
         "description": "One check per line: <kind> <target> [name=] [interval=] [timeout=] [keyword=] [expect=] [record=] [value=]. Kinds: http, tcp, tls, dns.",
         "items": {"type": "string", "title": "Check"},
-        "maxItems": 200,
+        "maxItems": 100,
         "default": []
       },
       "default_interval": {

@@ -33,7 +33,7 @@ A widget has a `kind`, an optional `title` and exactly one matching body. The SD
 | Kind | Constructor | Body |
 |---|---|---|
 | `stat` | `Stat(title, value, unit)`, `StatTone(w, tone)` | `value`, `unit`, `hint`, `tone` (`ok`, `warn`, `crit`). |
-| `timeseries` | `Timeseries(title, unit, series...)`, `Series(metric, label)` | `series` list of `{metric, label}`, `range` (`1h`, `6h`, `24h`, `7d`; default `6h`), `unit`. The host draws it from the metric store; your plugin sends no points. |
+| `timeseries` | `Timeseries(title, unit, series...)`, `Series(metric, label)` | `series` list of `{metric, label}`, `range` (`1h`, `6h`, `24h`, `7d`; default `6h`), `unit`. The host draws it from the metric store; your plugin sends no points. A metric must be one of your own (`plugin.<your-id>.*`) or, for host metrics, needs `metrics.read`; another plugin's metric is refused. |
 | `table` | `Table(title, columns, rows)` | `columns`, `rows` of strings. |
 | `kv` | `KV(title, items...)` | `items` of `{key, value}`. |
 | `log` | `Log(title, lines)` | `lines` of text. |
@@ -52,7 +52,7 @@ A widget has a `kind`, an optional `title` and exactly one matching body. The SD
 | Table rows / columns | 500 / 12 |
 | Log lines | 1000 |
 | Series per chart | 12 |
-| Any widget string | 4096 characters |
+| Any widget string | 4096 bytes |
 | Message size on the socket | 1 MiB |
 
 ## Actions

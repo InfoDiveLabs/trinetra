@@ -68,6 +68,9 @@ func TestUptimePluginEndToEnd(t *testing.T) {
 		return ok && v == 0
 	})
 	e2eWait(t, "down alert delivered", 30*time.Second, func() bool { return e.sink.count("plugin.uptime.check.dead.down", "fire") == 1 })
+	if _, ok := e.sink.metric("plugin.uptime.check.dead.latency_ms"); ok {
+		t.Fatal("dead check published a latency")
+	}
 	if n := e.sink.count("plugin.uptime.check.live.down", "fire"); n != 0 {
 		t.Fatalf("live check alerted %d times", n)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,8 +58,14 @@ const emptyHint = "No checks configured. Add lines in the plugin settings, for e
 
 func latencyText(d time.Duration) string { return strconv.FormatInt(d.Milliseconds(), 10) + " ms" }
 
-// ChecksPage renders the nav page: a status list and a detail table.
-func ChecksPage(checks []Check, res map[string]Result) []pluginsdk.Widget {
+// Notes carries the plugin's limit warnings into the checks page.
+type Notes struct {
+	Lines      []string
+	Unrecorded map[string]bool
+}
+
+// ChecksPage renders the nav page: limit notes, a status list and a detail table.
+func ChecksPage(checks []Check, res map[string]Result, n *Notes) []pluginsdk.Widget {
 	if len(checks) == 0 {
 		return []pluginsdk.Widget{pluginsdk.Text("Uptime", emptyHint)}
 	}
@@ -83,13 +90,19 @@ func ChecksPage(checks []Check, res map[string]Result) []pluginsdk.Widget {
 				row[5] = fmt.Sprintf("%.0f", r.CertDays)
 			}
 		}
+		if n != nil && n.Unrecorded[c.Name] {
+			item.Detail = strings.TrimSpace(item.Detail + " (not recorded: series limit)")
+		}
 		items = append(items, item)
 		rows = append(rows, row)
 	}
-	return []pluginsdk.Widget{
-		pluginsdk.Status("Checks", items...),
-		pluginsdk.Table("Details", []string{"Name", "Kind", "Target", "Last check", "Latency", "Cert days"}, rows),
+	var out []pluginsdk.Widget
+	if n != nil && len(n.Lines) > 0 {
+		out = append(out, pluginsdk.Text("Limits", strings.Join(n.Lines, "\n")))
 	}
+	return append(out,
+		pluginsdk.Status("Checks", items...),
+		pluginsdk.Table("Details", []string{"Name", "Kind", "Target", "Last check", "Latency", "Cert days"}, rows))
 }
 
 // Overview renders the dashboard panel: combined latency graph and the expiring-certs stat.
@@ -102,7 +115,10 @@ func Overview(checks []Check, res map[string]Result) []pluginsdk.Widget {
 		if len(series) == pluginsdk.MaxSeriesPerChart {
 			break
 		}
-		series = append(series, pluginsdk.Series("check."+c.Name+".latency_ms", c.Name))
+		if c.Kind == KindTLS {
+			continue
+		}
+		series = append(series, pluginsdk.Series(seriesNames(c)[1], c.Name))
 	}
 	n := 0
 	for _, r := range res {

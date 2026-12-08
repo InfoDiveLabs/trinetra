@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -35,6 +36,8 @@ type FakeHost struct {
 	mu        sync.Mutex
 	cfg       plugin.ConfigResponse
 	published []plugin.PublishRequest
+	seriesCap int
+	known     map[string]bool
 	alerts    []plugin.AlertRequest
 	resolved  []plugin.ResolveRequest
 	status    plugin.StatusReport
@@ -137,6 +140,33 @@ func (h *FakeHost) Start(p *pluginsdk.Plugin) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	h.t.Fatal("pluginsdktest: plugin did not connect to the fake host")
+}
+
+// SetSeriesCap makes the fake host reject new metric names once n distinct names were accepted, like the real per-plugin cap.
+func (h *FakeHost) SetSeriesCap(n int) {
+	h.mu.Lock()
+	h.seriesCap = n
+	h.mu.Unlock()
+}
+
+func (h *FakeHost) gate(p plugin.PublishRequest) plugin.PublishResponse {
+	if h.seriesCap <= 0 {
+		return plugin.PublishResponse{Accepted: len(p.Metrics)}
+	}
+	if h.known == nil {
+		h.known = map[string]bool{}
+	}
+	var resp plugin.PublishResponse
+	for name := range p.Metrics {
+		if !h.known[name] && len(h.known) >= h.seriesCap {
+			resp.Rejected = append(resp.Rejected, name)
+			continue
+		}
+		h.known[name] = true
+		resp.Accepted++
+	}
+	sort.Strings(resp.Rejected)
+	return resp
 }
 
 // SetConfig replaces the config values and pushes the change to the plugin.
@@ -448,7 +478,7 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			return nil, err
 		}
 		h.published = append(h.published, p)
-		return plugin.PublishResponse{Accepted: len(p.Metrics)}, nil
+		return h.gate(p), nil
 	case plugin.MethodRaiseAlert:
 		var a plugin.AlertRequest
 		if err := decode(req, &a); err != nil {
