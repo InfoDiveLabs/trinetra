@@ -49,6 +49,10 @@ these settings is also a scriptable `trinetra` CLI verb, documented in
 collected in [Daemon-only config
 management](11-command-reference.md#3-daemon-only-config-management).
 
+ZFS pool monitoring is set by `collect.zfs` (`auto`, `true` or `false`; `auto`
+collects only when `zpool` is installed) and `collect.zfs_scrub_max_days`
+(default 35); see [ZFS pools](05-monitoring.md#zfs-pools).
+
 ## Naming this host
 
 By default trinetra identifies the host by its system hostname: the name

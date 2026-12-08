@@ -99,6 +99,10 @@ type Config struct {
 		SmartAttrs *bool `json:"smart_attrs,omitempty"`
 		// SmartInterval is the minimum seconds between SMART scans.
 		SmartInterval int `json:"smart_interval,omitempty"`
+		// ZFS gates the slow-tier ZFS pool collector; nil means auto (on when zpool is on PATH).
+		ZFS *bool `json:"zfs,omitempty"`
+		// ZFSScrubMaxDays is the scrub age in days past which a pool raises a warning.
+		ZFSScrubMaxDays int `json:"zfs_scrub_max_days,omitempty"`
 		// PublicIP gates the host's public-IP lookup (#102), an outbound call to a third-party
 		// echo service.
 		PublicIP *bool `json:"public_ip,omitempty"`
@@ -239,6 +243,23 @@ func (c *Config) SmartIntervalSec() int {
 		return 1800
 	}
 	return c.Collect.SmartInterval
+}
+
+// ZFSSetting reports the ZFS collector gate: auto when collect.zfs is unset, otherwise on is
+// the explicit value.
+func (c *Config) ZFSSetting() (on, auto bool) {
+	if c.Collect.ZFS == nil {
+		return false, true
+	}
+	return *c.Collect.ZFS, false
+}
+
+// ZFSScrubMaxDaysN is the effective scrub-age warning limit in days; unset/<=0 means 35.
+func (c *Config) ZFSScrubMaxDaysN() int {
+	if c.Collect.ZFSScrubMaxDays <= 0 {
+		return 35
+	}
+	return c.Collect.ZFSScrubMaxDays
 }
 
 // EnrollMaxAttempts is the effective number of consecutive wrong "/start <pin>"
@@ -769,6 +790,14 @@ func (c *Config) Get(key string) (string, bool) {
 		return strconv.FormatBool(c.SmartAttrsEnabled()), true
 	case "collect.smart_interval":
 		return strconv.Itoa(c.SmartIntervalSec()), true
+	case "collect.zfs":
+		on, auto := c.ZFSSetting()
+		if auto {
+			return "auto", true
+		}
+		return strconv.FormatBool(on), true
+	case "collect.zfs_scrub_max_days":
+		return strconv.Itoa(c.ZFSScrubMaxDaysN()), true
 	case "setup.completed":
 		return strconv.FormatBool(c.Setup.Completed), true
 	case "web.enabled":
@@ -1037,6 +1066,22 @@ func (c *Config) Set(key, val string) error {
 			return fmt.Errorf("collect.smart_interval must be an integer >= 1")
 		}
 		c.Collect.SmartInterval = n
+	case "collect.zfs":
+		if strings.EqualFold(val, "auto") {
+			c.Collect.ZFS = nil
+			return nil
+		}
+		b, err := strconv.ParseBool(val)
+		if err != nil {
+			return fmt.Errorf("collect.zfs: want true, false or auto")
+		}
+		c.Collect.ZFS = &b
+	case "collect.zfs_scrub_max_days":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 {
+			return fmt.Errorf("collect.zfs_scrub_max_days must be an integer >= 1")
+		}
+		c.Collect.ZFSScrubMaxDays = n
 	case "setup.completed":
 		b, err := strconv.ParseBool(val)
 		if err != nil {
@@ -1243,6 +1288,8 @@ var keyCatalog = []KeyInfo{
 	{Name: "collect.processes", Group: "Collection", Kind: "bool", Help: "Collect the process-table overview."},
 	{Name: "collect.smart_attrs", Group: "Collection", Kind: "bool", Help: "Collect per-device SMART attribute reads."},
 	{Name: "collect.smart_interval", Group: "Collection", Kind: "int", Help: "Minimum seconds between SMART scans."},
+	{Name: "collect.zfs", Group: "Collection", Kind: "string", Help: "Collect ZFS pool health: auto (when zpool is installed), true or false."},
+	{Name: "collect.zfs_scrub_max_days", Group: "Collection", Kind: "int", Help: "Warn when a ZFS pool's last scrub is older than this many days."},
 
 	{Name: "setup.completed", Group: "Setup", Kind: "bool", Help: "Set once the guided first run in trinetra cli is finished or skipped."},
 

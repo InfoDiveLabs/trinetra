@@ -541,7 +541,17 @@ func buildHostInfoView(h HostInfo, nowUnix int64) core.HostInfoView {
 			Mount:      d.Mount,
 		})
 	}
+	var pools []core.HostZPoolView
+	for _, p := range h.ZFSPools {
+		st := h.ZFSStatus[p.Name]
+		pools = append(pools, core.HostZPoolView{
+			Name: p.Name, Health: p.Health, SizeBytes: p.Size, AllocBytes: p.Alloc, FreeBytes: p.Free,
+			CapPct: p.CapPct, FragPct: p.FragPct, LastScrubUnix: st.LastScrubUnix,
+			Scrubbing: st.Scrubbing(), Errors: st.Errors,
+		})
+	}
 	return core.HostInfoView{
+		ZFSPools:      pools,
 		Hostname:      h.Hostname,
 		Kernel:        h.Kernel,
 		OS:            h.OS,
@@ -597,6 +607,9 @@ func collectHostInfoFor(cfg *config.Config) HostInfo {
 	h := collectHostInfo(osExec{}, osFS{})
 	if cfg != nil && cfg.PublicIPEnabled() {
 		h.PublicIP = lookupPublicIP()
+	}
+	if on, auto := zfsGate(cfg); on || (auto && zpoolInstalled()) {
+		h.ZFSPools, h.ZFSStatus, _ = collectZFS(osExec{})
 	}
 	return h
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -23,11 +24,17 @@ type HostPageData struct {
 	LocalIP        string
 	PublicIP       string
 	Disks          []hostDiskRow
+	ZFSPools       []hostZPoolRow
 	PluginSections []pluginSlotRef
 }
 
 type hostDiskRow struct {
 	Device, Model, Kind, Size, FSType, Mount string
+}
+
+type hostZPoolRow struct {
+	Name, Health, Size, Used, Free, Cap, Frag, Scrub string
+	Bad                                              bool
 }
 
 // HostSummary is the compact host strip shown on the dashboard (#100 followup): a
@@ -109,7 +116,25 @@ func buildHostPageData(r *http.Request, d Deps) HostPageData {
 			Size: humanBytesIEC(disk.SizeBytes), FSType: disk.FSType, Mount: disk.Mount,
 		})
 	}
+	for _, p := range h.ZFSPools {
+		data.ZFSPools = append(data.ZFSPools, zpoolRow(p))
+	}
 	return data
+}
+
+func zpoolRow(p core.HostZPoolView) hostZPoolRow {
+	scrub := "never"
+	switch {
+	case p.Scrubbing:
+		scrub = "in progress"
+	case p.LastScrubUnix > 0:
+		scrub = time.Unix(p.LastScrubUnix, 0).UTC().Format("2006-01-02")
+	}
+	return hostZPoolRow{
+		Name: p.Name, Health: p.Health, Size: humanBytesIEC(p.SizeBytes), Used: humanBytesIEC(p.AllocBytes),
+		Free: humanBytesIEC(p.FreeBytes), Cap: fmt.Sprintf("%d%%", p.CapPct), Frag: fmt.Sprintf("%d%%", p.FragPct),
+		Scrub: scrub, Bad: p.Health != "ONLINE",
+	}
 }
 
 func formatCPU(h core.HostInfoView) string {
