@@ -361,18 +361,19 @@ func (a *inprocAPI) Monitoring() (core.MonitoringView, error) {
 }
 
 // Series implements core.API: core.ResAuto resolves to raw-vs-1m via the existing
-// PickResolution.
+// queryAuto.
 func (a *inprocAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
 	if a.store == nil {
 		return nil, nil
 	}
 
-	var swRes Resolution
+	var pts []Point
+	var err error
 	switch res {
 	case core.ResRaw:
-		swRes = ResRaw
+		pts, err = a.store.Query(metric, from, to, ResRaw)
 	case core.Res1m:
-		swRes = Res1m
+		pts, err = a.store.Query(metric, from, to, Res1m)
 	default: // core.ResAuto (or any future/unrecognized value): let the picker decide
 		rawRetention := defaultRawRetention
 		if a.getCfg != nil {
@@ -380,10 +381,9 @@ func (a *inprocAPI) Series(metric string, from, to int64, res core.Resolution) (
 				rawRetention = configuredRawRetention(cfg)
 			}
 		}
-		swRes = PickResolution(from, to, time.Now().Unix(), rawRetention)
+		pts, err = queryAuto(a.store, metric, from, to, time.Now().Unix(), rawRetention)
 	}
 
-	pts, err := a.store.Query(metric, from, to, swRes)
 	if err != nil {
 		return nil, err
 	}

@@ -78,21 +78,20 @@ func (a *fileAPI) Series(metric string, from, to int64, res core.Resolution) ([]
 	}
 	defer store.Close()
 
-	var swRes Resolution
+	var pts []Point
 	switch res {
 	case core.ResRaw:
-		swRes = ResRaw
+		pts, err = store.Query(metric, from, to, ResRaw)
 	case core.Res1m:
-		swRes = Res1m
+		pts, err = store.Query(metric, from, to, Res1m)
 	default: // core.ResAuto (or any future/unrecognized value): let the picker decide
 		rawRetention := defaultRawRetention
 		if a.cfg != nil {
 			rawRetention = configuredRawRetention(a.cfg)
 		}
-		swRes = PickResolution(from, to, time.Now().Unix(), rawRetention)
+		pts, err = queryAuto(store, metric, from, to, time.Now().Unix(), rawRetention)
 	}
 
-	pts, err := store.Query(metric, from, to, swRes)
 	if err != nil {
 		// Same "query <metric>: " wrap the pre-routing dumpSeries (dump.go) applied around this
 		// exact store.Query call, preserved here now that the call lives inside Series instead.
