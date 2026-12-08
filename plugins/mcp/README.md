@@ -6,7 +6,7 @@ Permissions, each with the reason it is needed:
 
 - `net.listen`: opens the HTTP listener the assistant connects to.
 - `metrics.read`: `get_status` and `query_series`.
-- `alerts.read`: `list_alerts`.
+- `alerts.read`: `list_alerts` and `alert_history`.
 - `fleet.read`: `list_nodes`.
 - `docker.read`: `list_containers`.
 
@@ -48,6 +48,7 @@ References: [transports (2025-11-25)](https://modelcontextprotocol.io/specificat
 |---|---|---|
 | `get_status` | none | Current snapshot: CPU, memory, load, disks, network, containers. |
 | `list_alerts` | none | Alerts active now. |
+| `alert_history` | `from`, `to` (Unix seconds or RFC 3339; default all time, up to now), `limit` (default 100, max 1000) | Past alerts, newest first. |
 | `query_series` | `metric` (required), `from`, `to` (Unix seconds or RFC 3339; default last hour), `res` (`auto`, `raw`, `1m`) | Min/avg/max points. |
 | `list_nodes` | none | Fleet roster, or this host alone. |
 | `list_containers` | none | Docker containers with state, CPU and memory. |
@@ -101,4 +102,4 @@ To reach a remote host, tunnel the port (`ssh -L 9471:127.0.0.1:9471 host`) rath
 
 ## Not included
 
-`alert_history` (needs a later host API), resources, prompts, SSE streaming and subscriptions.
+Resources, prompts, SSE streaming and subscriptions.

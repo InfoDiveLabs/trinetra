@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "publisher": "InfoDiveLabs",
   "description": "Lets AI assistants such as Claude and Cursor read this host's status, alerts, metric history, fleet nodes and containers over the Model Context Protocol. Read-only, bearer-token protected.",
-  "host_api": "^1.0",
+  "host_api": "^1.1",
   "permissions": ["net.listen", "metrics.read", "alerts.read", "fleet.read", "docker.read"],
   "binaries": [],
   "config_schema": {

@@ -29,7 +29,7 @@ func loadManifest(t *testing.T) plugin.Manifest {
 
 func TestManifestValid(t *testing.T) {
 	m := loadManifest(t)
-	if m.ID != "mcp" || m.HostAPI != "^1.0" {
+	if m.ID != "mcp" || m.HostAPI != "^1.1" {
 		t.Fatalf("id %q host_api %q", m.ID, m.HostAPI)
 	}
 	want := map[plugin.Permission]bool{
@@ -67,6 +67,7 @@ func TestAgainstFakeHost(t *testing.T) {
 	h.SetFleetNodes([]core.NodeSummary{{ID: "n1", Name: "web", State: "online"}})
 	h.SetContainers([]core.ContainerView{{Name: "db"}})
 	h.SetActiveAlerts([]core.AlertRecord{{Key: "cpu.high"}})
+	h.SetAlertHistory([]core.AlertRecord{{Key: "disk.full", Time: 50}})
 	h.SetSeries("cpu.usage", []core.SeriesPoint{{TS: 100, Min: 1, Avg: 2, Max: 3}})
 	p, srv := newPlugin()
 	t.Cleanup(srv.close)
@@ -86,6 +87,7 @@ func TestAgainstFakeHost(t *testing.T) {
 		{"list_alerts", `{}`, `cpu.high`},
 		{"list_nodes", `{}`, `web`},
 		{"list_containers", `{}`, `db`},
+		{"alert_history", `{"from":0,"to":100}`, `disk.full`},
 		{"query_series", `{"metric":"cpu.usage","from":0,"to":200}`, `\"avg\":2`},
 	} {
 		r := c.rpc(3, "tools/call", `{"name":"`+tc.tool+`","arguments":`+tc.args+`}`)
@@ -147,5 +149,18 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestAlertHistoryNeedsAlertsRead(t *testing.T) {
+	h := pluginsdktest.New(t, "mcp", []plugin.Permission{plugin.PermNetListen, plugin.PermMetricsRead}, map[string]any{"listen": "127.0.0.1:0", "token": "s3cret"})
+	p, srv := newPlugin()
+	t.Cleanup(srv.close)
+	h.Start(p)
+	waitFor(t, "status ok", func() bool { return h.Status().State == "ok" })
+	c := &client{t: t, url: "http://" + srv.addr() + "/mcp", token: "s3cret"}
+	r := c.rpc(1, "tools/call", `{"name":"alert_history","arguments":{}}`)
+	if r.Error != nil || !strings.Contains(string(r.Result), `"isError":true`) || !strings.Contains(string(r.Result), "not permitted") {
+		t.Fatalf("%+v", r)
 	}
 }

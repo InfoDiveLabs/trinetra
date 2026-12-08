@@ -7,8 +7,19 @@ Permissions:
 - `alerts.read`: polls the active alerts every 30 seconds to notice new ones.
 - `metrics.read`: reads this host's series history and the dashboard snapshot (to list which series exist).
 - `docker.read`: lists containers to follow their state changes and to include their CPU and memory series.
+- `notify.send`: only used when the `notify` setting is on, to send the summary below.
 
-No settings.
+## Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `notify` | off | When a report is ready, send a short summary through your notification channels. |
+
+## Notifications
+
+With `notify` on, each finished report is sent as "What changed: <alert title>" with the alert's severity. The body lists the top movers (up to 5), the container events (up to 5) and a pointer to the Correlate page for charts.
+
+The host allows 6 plugin messages per hour, so the plugin keeps below that itself: at most one message per minute, with reports that land together combined into one message ("What changed: 3 alerts (...)", highest severity), and at most 6 per hour, after which reports wait and go out combined once the hour allows. If the host still refuses (for example `notify rate limit: 6 per hour`), the report is kept on the page, the plugin status shows `notify: ...` as degraded until the next message goes through, and that message is not retried.
 
 ## How a report is made
 

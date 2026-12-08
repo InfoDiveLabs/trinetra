@@ -36,6 +36,7 @@ type source interface {
 	Snapshot() (pluginsdk.DashboardView, error)
 	FleetNodes() ([]pluginsdk.NodeSummary, error)
 	ActiveAlerts() ([]pluginsdk.AlertRecord, error)
+	AlertHistory(from, to int64, limit int) ([]pluginsdk.AlertRecord, error)
 	Containers() ([]pluginsdk.ContainerView, error)
 	Series(metric string, from, to int64, res int) ([]pluginsdk.SeriesPoint, error)
 }

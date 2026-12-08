@@ -5,12 +5,25 @@
   "version": "0.1.0",
   "publisher": "InfoDiveLabs",
   "description": "When an alert fires, shows which local metrics and containers changed around that time.",
-  "host_api": "^1.0",
-  "permissions": ["alerts.read", "metrics.read", "docker.read"],
+  "host_api": "^1.1",
+  "permissions": ["alerts.read", "metrics.read", "docker.read", "notify.send"],
   "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "notify": {
+        "type": "boolean",
+        "title": "Send a summary when a report is ready",
+        "description": "Sends the top movers and container events through your notification channels. At most 6 messages per hour; reports that land within a minute are combined.",
+        "default": false
+      }
+    },
+    "x-order": ["notify"]
+  },
   "contributes": {
     "slots": [
-      {"slot": "nav.page", "id": "reports", "title": "Correlate", "min_role": "viewer"}
+      {"slot": "nav.page", "id": "reports", "title": "Correlate", "min_role": "viewer"},
+      {"slot": "settings.form", "id": "settings", "title": "Correlate settings", "min_role": "admin"}
     ]
   }
 }
