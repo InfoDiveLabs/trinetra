@@ -44,7 +44,6 @@ Beta of the plugin system. Install it on a beta-channel host
   plugin drafts as well as releases (`<id>-vX.Y.Z`), and with `--key` alone
   shows a menu of every draft awaiting a signature.
 
-
 ## [0.7.0-beta.1] - 2026-12-08
 
 Beta of staged fleet rollouts. Install it on a beta-channel host
