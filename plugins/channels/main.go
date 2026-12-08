@@ -45,13 +45,30 @@ type handler func(ctx context.Context, s map[string]string, a pluginsdk.DeliverA
 
 func newPlugin() *pluginsdk.Plugin {
 	p := pluginsdk.New(pluginsdk.Options{Version: version})
-	for kind, h := range map[string]handler{
+	handlers := map[string]handler{
 		"teams": deliverTeams, "matrix": deliverMatrix, "pagerduty": deliverPagerDuty,
 		"opsgenie": deliverOpsgenie, "pushover": deliverPushover,
-	} {
-		p.HandleDeliver(kind, h)
+	}
+	okMsg := fmt.Sprintf("%d channel kinds", len(handlers))
+	p.OnConfig(func(pluginsdk.Config) {
+		_ = p.ReportStatus("ok", okMsg)
+	})
+	for kind, h := range handlers {
+		p.HandleDeliver(kind, reporting(p, kind, okMsg, h))
 	}
 	return p
+}
+
+func reporting(p *pluginsdk.Plugin, kind, okMsg string, h handler) handler {
+	return func(ctx context.Context, s map[string]string, a pluginsdk.DeliverAlert) error {
+		err := h(ctx, s, a)
+		if err != nil {
+			_ = p.ReportStatus("degraded", clip(kind+" delivery failed: "+err.Error(), 300))
+		} else {
+			_ = p.ReportStatus("ok", okMsg)
+		}
+		return err
+	}
 }
 
 func main() {

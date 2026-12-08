@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
@@ -515,6 +516,42 @@ func TestPushoverStatusZero(t *testing.T) {
 	if err := deliverPushover(context.Background(), map[string]string{"app_token": "APPTOKEN1234", "user_key": "USERKEY1234"}, fireCrit); err == nil {
 		t.Fatal("status 0 treated as success")
 	}
+}
+
+func TestStatusReported(t *testing.T) {
+	f := newFake(t)
+	old := pagerdutyURL
+	pagerdutyURL = f.URL + "/v2/enqueue"
+	t.Cleanup(func() { pagerdutyURL = old })
+	h := pluginsdktest.New(t, "channels", []plugin.Permission{plugin.PermAlertsDeliver, plugin.PermNetOutbound}, nil)
+	h.Start(newPlugin())
+	waitStatus := func(state, sub string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			s := h.Status()
+			if s.State == state && strings.Contains(s.Message, sub) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("status = %+v, want %s containing %q", s, state, sub)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitStatus("ok", "5 channel kinds")
+	key := map[string]string{"routing_key": "R0UTINGKEY1234"}
+	f.fail(500, "boom R0UTINGKEY1234")
+	_ = h.Deliver("pagerduty", key, fireCrit)
+	waitStatus("degraded", "HTTP 500")
+	if s := h.Status(); strings.Contains(s.Message, "R0UTINGKEY1234") {
+		t.Fatalf("secret in status: %q", s.Message)
+	}
+	f.fail(200, `{}`)
+	if err := h.Deliver("pagerduty", key, fireCrit); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus("ok", "5 channel kinds")
 }
 
 func TestAgainstFakeHost(t *testing.T) {
