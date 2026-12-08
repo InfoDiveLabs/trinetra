@@ -418,6 +418,37 @@ func TestStepUnacknowledgedNodeGoesDown(t *testing.T) {
 	}
 }
 
+func TestStepDeferredNodeWithANewRollbackResultFails(t *testing.T) {
+	f := newFx(t)
+	f.startToCanary()
+	f.n("c1").Link = LinkDown
+	f.step(5 * time.Second)
+	if f.state("c1") != NodeDeferred {
+		t.Fatal("setup")
+	}
+	f.n("c1").Link = LinkOnline
+	f.step(time.Second)
+	f.rollback("c1")
+	acts := f.step(time.Second)
+	if f.state("c1") != NodeFailed || !f.r.Paused || !hasKind(acts, ActAlert) {
+		t.Fatalf("a node that applied while the master lost sight of it is still judged by its result: %+v paused %v", f.r.Nodes["c1"], f.r.Paused)
+	}
+}
+
+func TestStepDeferredNodeNeverOfferedIgnoresOldResults(t *testing.T) {
+	f := newFx(t)
+	f.s.CanaryCount = 0
+	f.n("c1").Tags = nil
+	f.n("b").Link = LinkDown
+	f.startToCanary()
+	f.n("b").Link = LinkOnline
+	f.rollback("b")
+	f.step(time.Second)
+	if f.state("b") != NodeDeferred {
+		t.Fatalf("b %v", f.state("b"))
+	}
+}
+
 func TestStepOfflineAtBatchStartDefers(t *testing.T) {
 	f := newFx(t)
 	f.s.CanaryCount = 0

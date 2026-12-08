@@ -242,6 +242,27 @@ func TestRetriedCanaryFailsAgain(t *testing.T) {
 	}
 }
 
+func TestRetriedCanaryMarkedBadStaysFailedAndBlocksResume(t *testing.T) {
+	f := newFx(t)
+	f.failCanary()
+	f.n("c1").Report.Bad = []string{"0.7.0"}
+	r, _, _ := Retry(f.r, "c1", f.now)
+	f.r = r
+	acts := f.step(time.Second)
+	if hasKind(acts, ActOffer) || hasKind(acts, ActAlert) || f.state("c1") != NodeFailed || !strings.Contains(f.r.Nodes["c1"].Reason, "bad") {
+		t.Fatalf("c1 %+v %v", f.r.Nodes["c1"], kinds(acts))
+	}
+	if f.r.Failures != 1 || !f.r.Paused {
+		t.Fatalf("failures %d paused %v", f.r.Failures, f.r.Paused)
+	}
+	if _, _, err := Resume(f.r, "alice", f.now); err == nil {
+		t.Fatal("a canary that cannot be retried still blocks resume")
+	}
+	if acts := f.step(time.Minute); hasKind(acts, ActOffer) {
+		t.Fatalf("%v", kinds(acts))
+	}
+}
+
 func TestRetryMasterWhilePausedAppliesAgain(t *testing.T) {
 	f := newFx(t)
 	f.step(time.Second)

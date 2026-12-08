@@ -254,9 +254,21 @@ for c in child2 child3; do
 	[ "$(node_f $c .state)" = pending ] || fail "$c state after the refused resume: $(node_f $c .state)"
 done
 shot paused-blocked
+# child1 marked 0.5.2 bad when it rolled it back, so a retry cannot re-offer it: it
+# stays failed and keeps blocking resume.
 LAST1=$(last_at child1)
+canary_refailed() { [ "$(last_at child1)" -gt "$LAST1" ] && node_is child1 .state failed; }
 R retry child1 >/dev/null
-wait_until 240 "the retried canary to fail again" node_is child1 .state failed
+wait_until 60 "the retried canary to be refused" node_is child1 .state failed
+node_f child1 .reason | grep -q "marked this version bad" || fail "child1 reason: $(node_f child1 .reason)"
+[ "$(last_at child1)" = "$LAST1" ] || fail "child1 was offered the version it marked bad"
+if OUT=$(R resume 2>&1); then fail "resume succeeded after a refused retry: $OUT"; fi
+# With the node's bad mark cleared, the retry is offered to it alone, it crashes and
+# rolls back again, and the rollout stays paused and blocked.
+on child1 sh -c 'jq "del(.bad_versions)" /var/lib/trinetra/update/state.json > /tmp/st.json && cat /tmp/st.json > /var/lib/trinetra/update/state.json'
+sleep 10
+R retry child1 >/dev/null
+wait_until 240 "the retried canary to fail again" canary_refailed
 [ "$(last_at child1)" -gt "$LAST1" ] || fail "child1 was not re-offered: last result unchanged ($LAST1)"
 [ "$(on child1 trinetra update status --json | jq -r .last.outcome)" = rolled_back ] || fail "child1 last outcome: $(on child1 trinetra update status --json | jq -c .last)"
 wait_until 60 "child1 back on 0.5.1" running_on child1 0.5.1

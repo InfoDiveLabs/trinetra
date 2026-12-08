@@ -414,6 +414,9 @@ func (e *env) track(id string, rec *NodeRecord, n *NodeInput, soak time.Duration
 	if rec.State == NodePending && !self && e.pendingOurs(rep) {
 		e.toApplying(rec)
 	}
+	if rec.State == NodeDeferred && rec.OfferedAt > 0 && !self && e.newResult(rep, rec.BaseAt) != nil {
+		e.toApplying(rec)
+	}
 	if rec.State == NodeOffered {
 		e.trackOffered(id, rec, n, rep)
 	}
@@ -608,6 +611,12 @@ func (e *env) offerGroup(i int) {
 			continue
 		}
 		if reason := Eligibility(e.in.Release, *n, e.in.Holds); reason != SkipNone {
+			if reason == SkipBad && rec.Retried {
+				rec.State, rec.Reason, rec.DoneAt = NodeFailed, "the node marked this version bad when it rolled it back; it cannot be offered again", e.nowU
+				e.r.Failures++
+				e.audit(EventFailed, id, rec.Reason)
+				continue
+			}
 			rec.State, rec.Skip, rec.Reason = NodeSkipped, reason, string(reason)
 			e.audit(EventSkipped, id, rec.Reason)
 			continue
