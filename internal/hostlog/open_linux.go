@@ -12,6 +12,9 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
+// walkHook is called for every directory walk; tests count them.
+var walkHook func()
+
 const (
 	oPath    = 0x200000
 	maxNames = 4096
@@ -28,6 +31,9 @@ func openat(dirfd int, name string, flags int) (int, error) {
 
 // walkDir returns an O_PATH descriptor for dir, which must be clean and absolute, opened one component at a time without following symlinks.
 func walkDir(dir string) (int, error) {
+	if walkHook != nil {
+		walkHook()
+	}
 	fd, err := openat(-1, "/", oPath|syscall.O_DIRECTORY|syscall.O_CLOEXEC)
 	if err != nil {
 		return -1, err
@@ -91,12 +97,8 @@ func Open(p Policy, path string) (*os.File, os.FileInfo, error) {
 	return openFinal(dirfd, base, path)
 }
 
-func dirNames(dir string) (names []string, more bool, err error) {
-	pfd, err := walkDir(dir)
-	if err != nil {
-		return nil, false, err
-	}
-	defer syscall.Close(pfd)
+// readNames lists the entries of the directory behind the O_PATH descriptor pfd, up to maxNames.
+func readNames(pfd int) (names []string, more bool, err error) {
 	fd, err := openat(pfd, ".", syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC)
 	if err != nil {
 		return nil, false, err
@@ -119,30 +121,38 @@ func dirNames(dir string) (names []string, more bool, err error) {
 }
 
 // List returns up to max files matching p's patterns that Open would accept, sorted by path, and whether more exist.
+// Each pattern directory is walked once; its candidates are opened relative to that descriptor.
 func List(p Policy, max int) ([]plugin.LogFileInfo, bool, error) {
-	dirs := map[string]bool{}
-	for _, pat := range p.Patterns {
-		dirs[filepath.Dir(pat)] = true
-	}
-	cands := map[string]bool{}
+	dirfds := map[string]int{}
+	defer func() {
+		for _, fd := range dirfds {
+			syscall.Close(fd)
+		}
+	}()
+	cands := map[string]string{}
 	truncated := false
 	var firstErr error
-	for dir := range dirs {
-		names, more, err := dirNames(dir)
-		switch {
-		case err == nil || len(names) > 0:
-		case err == syscall.ENOENT || err == syscall.ENOTDIR || err == syscall.ELOOP:
+	for _, pat := range p.Patterns {
+		dir := filepath.Dir(pat)
+		if _, done := dirfds[dir]; done {
 			continue
-		default:
-			if firstErr == nil {
+		}
+		fd, err := walkDir(dir)
+		if err != nil {
+			if err != syscall.ENOENT && err != syscall.ENOTDIR && err != syscall.ELOOP && firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
+		dirfds[dir] = fd
+		names, more, err := readNames(fd)
+		if err != nil && len(names) == 0 && firstErr == nil {
+			firstErr = err
+		}
 		truncated = truncated || more
 		for _, n := range names {
 			if full := filepath.Join(dir, n); p.Allows(full) == nil {
-				cands[full] = true
+				cands[full] = dir
 			}
 		}
 	}
@@ -153,7 +163,7 @@ func List(p Policy, max int) ([]plugin.LogFileInfo, bool, error) {
 	sort.Strings(paths)
 	var out []plugin.LogFileInfo
 	for _, path := range paths {
-		f, fi, err := Open(p, path)
+		f, fi, err := openFinal(dirfds[cands[path]], filepath.Base(path), path)
 		if err != nil {
 			continue
 		}

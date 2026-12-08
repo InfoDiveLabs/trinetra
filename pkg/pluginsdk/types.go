@@ -52,6 +52,8 @@ var (
 	ErrProvider         = plugin.ErrProvider
 	ErrRateLimited      = plugin.ErrRateLimited
 	ErrDeadline         = plugin.ErrDeadline
+	ErrBusy             = plugin.ErrBusy
+	ErrNoLogFile        = plugin.ErrNoLogFile
 )
 
 const (

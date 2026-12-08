@@ -143,7 +143,7 @@ func logOpenError(path string, err error) error {
 	case errors.Is(err, hostlog.ErrUnsupported):
 		return err
 	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ENOTDIR):
-		return fmt.Errorf("log file %s does not exist", path)
+		return fmt.Errorf("%w: %s", plugin.ErrNoLogFile, path)
 	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
 		return fmt.Errorf("Trinetra runs as %s and cannot read %s; add that user to the file's group", runAsUser(), path)
 	case errors.Is(err, syscall.ELOOP):
@@ -158,11 +158,11 @@ func logOpenError(path string, err error) error {
 
 func (h *Host) logAdmit(id string) (release func(), err error) {
 	if !h.logRead.acquire(id) {
-		return nil, errors.New("too many log reads in flight")
+		return nil, fmt.Errorf("%w: too many log reads in flight", plugin.ErrBusy)
 	}
 	if !h.logRead.call(id, h.d.Now()) {
 		h.logRead.release(id)
-		return nil, fmt.Errorf("log reads rate limited to %d calls a minute", plugin.LogCallsPerMinute)
+		return nil, fmt.Errorf("%w: log reads rate limited to %d calls a minute", plugin.ErrRateLimited, plugin.LogCallsPerMinute)
 	}
 	return func() { h.logRead.release(id) }, nil
 }
@@ -221,7 +221,7 @@ func (h *Host) ReadLogFile(id string, r plugin.ReadLogFileRequest) (plugin.ReadL
 	defer release()
 	room := plugin.LogBytesPerMinute - h.logRead.used(id, h.d.Now())
 	if room <= 0 {
-		return plugin.ReadLogFileResponse{}, fmt.Errorf("log reads rate limited to %d MiB a minute", plugin.LogBytesPerMinute>>20)
+		return plugin.ReadLogFileResponse{}, fmt.Errorf("%w: log reads rate limited to %d MiB a minute", plugin.ErrRateLimited, plugin.LogBytesPerMinute>>20)
 	}
 	f, fi, err := h.logOpen(h.logPolicy(id), r.Path)
 	if err != nil {

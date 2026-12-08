@@ -212,3 +212,96 @@ func TestFollowLogFilePermissionErrorEnds(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestFollowLogFileSurvivesRateLimiting(t *testing.T) {
+	h, p := logPlugin(t)
+	big := strings.Repeat("y", plugin.MaxLogRead*3)
+	h.SetLogFile(logPath, big)
+	h.ThrottleLogFile(4)
+	c := &collector{}
+	stop := startFollow(t, p, logPath, fast, c)
+	c.waitFor(t, big)
+	if err := stop(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("follow ended: %v", err)
+	}
+}
+
+func TestFollowLogFileStartSurvivesRateLimiting(t *testing.T) {
+	h, p := logPlugin(t)
+	h.SetLogFile(logPath, "old\n")
+	h.ThrottleLogFile(3)
+	c := &collector{}
+	stop := startFollow(t, p, logPath, pluginsdk.LogFollowOptions{Poll: 5 * time.Millisecond}, c)
+	time.Sleep(150 * time.Millisecond)
+	h.SetLogFile(logPath, "old\nnew\n")
+	c.waitFor(t, "new\n")
+	stop()
+}
+
+func TestManyFollowersKeepRunningUnderThrottling(t *testing.T) {
+	h, p := logPlugin(t)
+	h.SetLogFile(logPath, "")
+	h.ThrottleLogFile(30)
+	var cs []*collector
+	var stops []func() error
+	for i := 0; i < 10; i++ {
+		c := &collector{}
+		cs = append(cs, c)
+		stops = append(stops, startFollow(t, p, logPath, fast, c))
+	}
+	time.Sleep(100 * time.Millisecond)
+	h.SetLogFile(logPath, "line\n")
+	for _, c := range cs {
+		c.waitFor(t, "line\n")
+	}
+	for _, stop := range stops {
+		if err := stop(); !errors.Is(err, context.Canceled) {
+			t.Fatalf("a follower ended: %v", err)
+		}
+	}
+}
+
+func TestFollowLogFileReportsLostRotatedFile(t *testing.T) {
+	h, p := logPlugin(t)
+	h.SetLogFile(logPath, "a\n")
+	var mu sync.Mutex
+	var gaps []string
+	opts := pluginsdk.LogFollowOptions{FromStart: true, Poll: 5 * time.Millisecond, OnGap: func(r string) { mu.Lock(); gaps = append(gaps, r); mu.Unlock() }}
+	c := &collector{}
+	stop := startFollow(t, p, logPath, opts, c)
+	c.waitFor(t, "a\n")
+	h.SetLogFile(logPath, "a\nb\n")
+	h.RotateLogFile(logPath)
+	h.RemoveLogFile(logPath + ".1")
+	h.SetLogFile(logPath, "c\n")
+	c.waitFor(t, "a\nc\n")
+	mu.Lock()
+	n := len(gaps)
+	mu.Unlock()
+	if n == 0 {
+		t.Fatal("the lost rotated file was not reported")
+	}
+	stop()
+}
+
+func TestFollowLogFileReportsTruncatedListing(t *testing.T) {
+	h, p := logPlugin(t)
+	h.SetLogFile(logPath, "a\n")
+	h.SetLogFilesTruncated(true)
+	var mu sync.Mutex
+	var gaps []string
+	opts := pluginsdk.LogFollowOptions{FromStart: true, Poll: 5 * time.Millisecond, OnGap: func(r string) { mu.Lock(); gaps = append(gaps, r); mu.Unlock() }}
+	c := &collector{}
+	stop := startFollow(t, p, logPath, opts, c)
+	c.waitFor(t, "a\n")
+	h.RotateLogFile(logPath)
+	h.RemoveLogFile(logPath + ".1")
+	h.SetLogFile(logPath, "c\n")
+	c.waitFor(t, "a\nc\n")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gaps) == 0 || !strings.Contains(gaps[0], "truncated") {
+		t.Fatalf("%v", gaps)
+	}
+	stop()
+}

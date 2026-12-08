@@ -862,6 +862,7 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 	}
 	rep.Isolation, rep.IsolationNotes = doctorIsolationFn(x, c)
 	rep.PluginPing = doctorPingFn()
+	rep.PluginLogRoots = doctorLogRoots(c, rep.Isolation)
 
 	if store == nil {
 		rep.StoreStats = "unavailable"
@@ -916,6 +917,9 @@ func renderDoctorReport(w io.Writer, rep core.DoctorReport) {
 	}
 	if rep.PluginPing != "" {
 		fmt.Fprintf(w, "plugin ping: %s\n", rep.PluginPing)
+	}
+	if rep.PluginLogRoots != "" {
+		fmt.Fprintf(w, "plugin log roots: %s\n", rep.PluginLogRoots)
 	}
 	fmt.Fprintf(w, "time-series: %s\n", rep.StoreStats)
 	if rep.StoreWarning != "" {

@@ -60,6 +60,8 @@ type FakeHost struct {
 	logFiles  map[string]*fakeLog
 	logSeq    int
 	logErr    string
+	logThrot  int
+	logTrunc  bool
 	active    []core.AlertRecord
 	nodeSer   map[string][]core.SeriesPoint
 	history   []core.AlertRecord
@@ -301,6 +303,35 @@ func (h *FakeHost) RotateLogFile(path string) {
 		h.logFiles[path+".1"] = f
 	}
 	h.logFiles[path] = &fakeLog{id: h.newLogID()}
+}
+
+// ThrottleLogFile makes the next n Plugin.LogFiles and Plugin.ReadLogFile calls fail with a rate-limit error.
+func (h *FakeHost) ThrottleLogFile(n int) {
+	h.mu.Lock()
+	h.logThrot = n
+	h.mu.Unlock()
+}
+
+// RemoveLogFile deletes the fake log file at path.
+func (h *FakeHost) RemoveLogFile(path string) {
+	h.mu.Lock()
+	delete(h.logFiles, path)
+	h.mu.Unlock()
+}
+
+// SetLogFilesTruncated makes Plugin.LogFiles report that it dropped entries.
+func (h *FakeHost) SetLogFilesTruncated(v bool) {
+	h.mu.Lock()
+	h.logTrunc = v
+	h.mu.Unlock()
+}
+
+func (h *FakeHost) throttled() error {
+	if h.logThrot > 0 {
+		h.logThrot--
+		return fmt.Errorf("%w: log reads rate limited", plugin.ErrRateLimited)
+	}
+	return nil
 }
 
 // SetLogFileError makes Plugin.LogFiles and Plugin.ReadLogFile fail with msg; an empty msg restores them.
@@ -650,7 +681,10 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		if h.logErr != "" {
 			return nil, errors.New(h.logErr)
 		}
-		out := plugin.LogFilesResponse{Files: []plugin.LogFileInfo{}}
+		if err := h.throttled(); err != nil {
+			return nil, err
+		}
+		out := plugin.LogFilesResponse{Files: []plugin.LogFileInfo{}, Truncated: h.logTrunc}
 		for path, f := range h.logFiles {
 			out.Files = append(out.Files, plugin.LogFileInfo{Path: path, Size: int64(len(f.data)), ModTime: 1, ID: f.id})
 		}
@@ -664,9 +698,12 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		if h.logErr != "" {
 			return nil, errors.New(h.logErr)
 		}
+		if err := h.throttled(); err != nil {
+			return nil, err
+		}
 		f, ok := h.logFiles[r.Path]
 		if !ok {
-			return nil, fmt.Errorf("log file %s does not exist", r.Path)
+			return nil, fmt.Errorf("%w: %s", plugin.ErrNoLogFile, r.Path)
 		}
 		size := int64(len(f.data))
 		off := r.Offset

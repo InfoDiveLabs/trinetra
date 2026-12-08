@@ -195,7 +195,7 @@ func TestReadLogFileBudget(t *testing.T) {
 			t.Fatalf("read %d: %v", i, err)
 		}
 	}
-	if _, err := r.h.ReadLogFile("probe", req); err == nil || !strings.Contains(err.Error(), "rate limited") {
+	if _, err := r.h.ReadLogFile("probe", req); !errors.Is(err, plugin.ErrRateLimited) || !strings.Contains(err.Error(), "rate limited") || plugin.WireError(err.Error()) == nil || !errors.Is(plugin.WireError(err.Error()), plugin.ErrRateLimited) {
 		t.Fatalf("over budget: %v", err)
 	}
 	if _, err := r.h.ReadLogFile("other", req); err != nil {
@@ -233,7 +233,7 @@ func TestReadLogFileCallBudget(t *testing.T) {
 			t.Fatalf("call %d: %v", i, err)
 		}
 	}
-	if _, err := r.h.ReadLogFile("probe", plugin.ReadLogFileRequest{Path: p}); err == nil || !strings.Contains(err.Error(), "rate limited") {
+	if _, err := r.h.ReadLogFile("probe", plugin.ReadLogFileRequest{Path: p}); !errors.Is(err, plugin.ErrRateLimited) || !strings.Contains(err.Error(), "rate limited") {
 		t.Fatalf("%v", err)
 	}
 }
@@ -255,7 +255,7 @@ func TestReadLogFileInflight(t *testing.T) {
 		}()
 		<-enter
 	}
-	if _, err := r.h.ReadLogFile("probe", plugin.ReadLogFileRequest{Path: p}); err == nil || !strings.Contains(err.Error(), "too many log reads in flight") {
+	if _, err := r.h.ReadLogFile("probe", plugin.ReadLogFileRequest{Path: p}); !errors.Is(err, plugin.ErrBusy) || !strings.Contains(err.Error(), "too many log reads in flight") || !errors.Is(plugin.WireError(err.Error()), plugin.ErrBusy) {
 		t.Fatalf("%v", err)
 	}
 	close(gate)
@@ -309,7 +309,7 @@ func TestReadLogFileMissingGrantedFileIsNotFound(t *testing.T) {
 	r := newLogRig(t)
 	r.enable(t, "probe", "^1.2", []string{r.root + "/*.log"}, logsFiles)
 	_, err := r.h.ReadLogFile("probe", plugin.ReadLogFileRequest{Path: r.root + "/gone.log"})
-	if err == nil || !strings.Contains(err.Error(), "does not exist") || errors.Is(err, plugin.ErrPermissionDenied) {
+	if !errors.Is(err, plugin.ErrNoLogFile) || !strings.Contains(err.Error(), "does not exist") || errors.Is(err, plugin.ErrPermissionDenied) || !errors.Is(plugin.WireError(err.Error()), plugin.ErrNoLogFile) {
 		t.Fatalf("%v", err)
 	}
 }

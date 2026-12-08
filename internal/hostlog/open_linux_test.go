@@ -276,3 +276,34 @@ func TestOpenFileUsesNoPathHelpers(t *testing.T) {
 		return true
 	})
 }
+
+func TestListWalksEachDirectoryOnce(t *testing.T) {
+	root := tmpRoot(t)
+	os.Mkdir(filepath.Join(root, "app"), 0o755)
+	for i := 0; i < 40; i++ {
+		write(t, filepath.Join(root, fmt.Sprintf("f%02d.log", i)), "x")
+	}
+	write(t, filepath.Join(root, "app", "a.log"), "x")
+	walks := 0
+	walkHook = func() { walks++ }
+	defer func() { walkHook = nil }()
+	got, _, err := List(pol(root, root+"/*.log", root+"/app/*.log"), 256)
+	if err != nil || len(got) != 41 {
+		t.Fatalf("%d %v", len(got), err)
+	}
+	if walks != 2 {
+		t.Fatalf("%d walks for 41 files in 2 directories", walks)
+	}
+}
+
+func TestListTruncatedWhenDirectoryHasTooManyNames(t *testing.T) {
+	root := tmpRoot(t)
+	for i := 0; i < maxNames+50; i++ {
+		write(t, filepath.Join(root, fmt.Sprintf("n%05d.txt", i)), "")
+	}
+	write(t, filepath.Join(root, "a.log"), "x")
+	got, trunc, err := List(pol(root, root+"/*.log"), 256)
+	if err != nil || !trunc || len(got) > 1 {
+		t.Fatalf("%d %v %v", len(got), trunc, err)
+	}
+}

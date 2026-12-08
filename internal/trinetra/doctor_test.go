@@ -11,6 +11,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
 
 // TestBuildDoctorReport: buildDoctorReport must report the discovered-target count and
@@ -286,5 +287,33 @@ func TestDoctorPingReportsNotPermittedHint(t *testing.T) {
 	}
 	if got := doctorPing(); got == "" {
 		t.Fatal("empty on linux")
+	}
+}
+
+func TestDoctorPrintsPluginLogRoots(t *testing.T) {
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", PluginLogRoots: "/var/log (hidden from plugins)"})
+	if !strings.Contains(buf.String(), "plugin log roots: /var/log (hidden from plugins)\n") {
+		t.Fatalf("%s", buf.String())
+	}
+	buf.Reset()
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable"})
+	if strings.Contains(buf.String(), "plugin log roots") {
+		t.Fatalf("%s", buf.String())
+	}
+}
+
+func TestDoctorLogRootsLine(t *testing.T) {
+	var c config.Config
+	_ = c.Set("plugins.log_roots", "/var/log,/srv/app/logs")
+	got := doctorLogRoots(&c, string(pluginrt.TierSystemd))
+	if !strings.HasPrefix(got, "/var/log, /srv/app/logs") || !strings.Contains(got, "hidden") {
+		t.Fatalf("%q", got)
+	}
+	if got := doctorLogRoots(&c, string(pluginrt.TierNSRoot)); !strings.Contains(got, "not mounted") || strings.Contains(got, "hidden by") {
+		t.Fatalf("%q", got)
+	}
+	if doctorLogRoots(&c, "") != "" {
+		t.Fatal("unknown isolation prints nothing")
 	}
 }

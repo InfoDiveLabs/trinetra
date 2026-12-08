@@ -304,6 +304,8 @@ type DoctorReport struct {
 	IsolationNotes []string `json:"isolation_notes,omitempty"`
 	// PluginPing is how the daemon sends plugin pings: "datagram", "raw (root)" or why it cannot.
 	PluginPing string `json:"plugin_ping,omitempty"`
+	// PluginLogRoots lists the directories logs.files may read and whether the tier-1 unit hides them from plugins.
+	PluginLogRoots string `json:"plugin_log_roots,omitempty"`
 }
 
 // Event is one live daemon event pushed to a core.API.Subscribe stream.

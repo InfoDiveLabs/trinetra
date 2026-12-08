@@ -2,41 +2,98 @@ package pluginsdk
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
+const maxFollowBackoff = 30 * time.Second
+
 // LogFollowOptions tunes FollowLogFileWith; FromStart reads the file from offset 0 instead of its current end, and Poll (default one second) is the wait at end of file.
+// OnGap, when set, is told why data may have been missed (a rotated file that could not be drained); the follow goes on.
 type LogFollowOptions struct {
 	FromStart bool
 	Poll      time.Duration
+	OnGap     func(reason string)
 }
 
 // FollowLogFile calls fn with each new chunk appended to the granted host log file at path, starting at its current end, until ctx ends or fn fails.
-// It follows rotation by rename (draining the old file first) and copytruncate; it needs logs.files.
+// It follows rotation by rename (draining the old file first) and copytruncate, but a copytruncated file that regrows past the old offset between two polls is not noticed; it needs logs.files.
 func (p *Plugin) FollowLogFile(ctx context.Context, path string, fn func(chunk []byte) error) error {
 	return p.FollowLogFileWith(ctx, path, LogFollowOptions{}, fn)
 }
 
-func logMissing(err error) bool { return err != nil && strings.Contains(err.Error(), "does not exist") }
+type follower struct {
+	p    *Plugin
+	ctx  context.Context
+	poll time.Duration
+	cur  time.Duration
+}
+
+func (f *follower) sleep(d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-f.ctx.Done():
+		return f.ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (f *follower) backoff() error {
+	if f.cur == 0 {
+		f.cur = f.poll
+	} else {
+		f.cur = min(f.cur*2, max(maxFollowBackoff, f.poll))
+	}
+	return f.sleep(f.cur)
+}
+
+func throttled(err error) bool {
+	return errors.Is(err, plugin.ErrRateLimited) || errors.Is(err, plugin.ErrBusy)
+}
+
+// read is ReadLogFile that waits out host rate limits instead of failing.
+func (f *follower) read(req plugin.ReadLogFileRequest) (plugin.ReadLogFileResponse, error) {
+	for {
+		if err := f.ctx.Err(); err != nil {
+			return plugin.ReadLogFileResponse{}, err
+		}
+		r, err := f.p.ReadLogFile(req)
+		if throttled(err) {
+			if err := f.backoff(); err != nil {
+				return plugin.ReadLogFileResponse{}, err
+			}
+			continue
+		}
+		if err == nil {
+			f.cur = 0
+		}
+		return r, err
+	}
+}
+
+func (f *follower) list() (plugin.LogFilesResponse, error) {
+	for {
+		l, err := f.p.LogFiles()
+		if throttled(err) {
+			if err := f.backoff(); err != nil {
+				return l, err
+			}
+			continue
+		}
+		return l, err
+	}
+}
 
 // FollowLogFileWith is FollowLogFile with options; it returns ctx.Err() when ctx ends.
+// Host rate limits are waited out with an exponential backoff, never ended on.
 func (p *Plugin) FollowLogFileWith(ctx context.Context, path string, o LogFollowOptions, fn func(chunk []byte) error) error {
-	poll := o.Poll
-	if poll <= 0 {
-		poll = time.Second
-	}
-	wait := func() error {
-		t := time.NewTimer(poll)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-t.C:
-			return nil
-		}
+	f := &follower{p: p, ctx: ctx, poll: o.Poll}
+	if f.poll <= 0 {
+		f.poll = time.Second
 	}
 	var (
 		id      string
@@ -48,18 +105,18 @@ func (p *Plugin) FollowLogFileWith(ctx context.Context, path string, o LogFollow
 			return err
 		}
 		if !started {
-			started = true
-			r, err := p.ReadLogFile(plugin.ReadLogFileRequest{Path: path, Offset: -1, Max: 1})
-			if err != nil && !logMissing(err) {
+			r, err := f.read(plugin.ReadLogFileRequest{Path: path, Offset: -1, Max: 1})
+			if err != nil && !errors.Is(err, plugin.ErrNoLogFile) {
 				return err
 			}
 			if err == nil {
 				id, off = r.ID, r.Size
 			}
+			started = true
 		}
-		r, err := p.ReadLogFile(plugin.ReadLogFileRequest{Path: path, Offset: off, Max: plugin.MaxLogRead})
-		if logMissing(err) {
-			if err := wait(); err != nil {
+		r, err := f.read(plugin.ReadLogFileRequest{Path: path, Offset: off, Max: plugin.MaxLogRead})
+		if errors.Is(err, plugin.ErrNoLogFile) {
+			if err := f.sleep(f.poll); err != nil {
 				return err
 			}
 			continue
@@ -71,7 +128,7 @@ func (p *Plugin) FollowLogFileWith(ctx context.Context, path string, o LogFollow
 		case id == "":
 			id = r.ID
 		case r.ID != id:
-			if err := p.drainLog(ctx, id, off, fn); err != nil {
+			if err := f.drain(id, off, fn, o.OnGap); err != nil {
 				return err
 			}
 			id, off = r.ID, 0
@@ -89,28 +146,42 @@ func (p *Plugin) FollowLogFileWith(ctx context.Context, path string, o LogFollow
 				continue
 			}
 		}
-		if err := wait(); err != nil {
+		if err := f.sleep(f.poll); err != nil {
 			return err
 		}
 	}
 }
 
-// drainLog delivers what is left of the file that had id when it was last read up to off, now found under its rotated name.
-func (p *Plugin) drainLog(ctx context.Context, id string, off int64, fn func([]byte) error) error {
-	list, err := p.LogFiles()
+// drain delivers what is left of the file that had id when it was last read up to off, now found under its rotated name; what it cannot recover goes to onGap.
+func (f *follower) drain(id string, off int64, fn func([]byte) error, onGap func(string)) error {
+	gap := func(reason string) {
+		if onGap != nil {
+			onGap(reason)
+		}
+	}
+	list, err := f.list()
+	if ctxErr := f.ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
 	if err != nil {
+		gap("rotated log file could not be located: " + err.Error())
 		return nil
 	}
-	for _, f := range list.Files {
-		if f.ID != id {
+	for _, e := range list.Files {
+		if e.ID != id {
 			continue
 		}
-		for off < f.Size {
-			if err := ctx.Err(); err != nil {
+		for off < e.Size {
+			r, err := f.read(plugin.ReadLogFileRequest{Path: e.Path, Offset: off, Max: plugin.MaxLogRead})
+			if err := f.ctx.Err(); err != nil {
 				return err
 			}
-			r, err := p.ReadLogFile(plugin.ReadLogFileRequest{Path: f.Path, Offset: off, Max: plugin.MaxLogRead})
-			if err != nil || r.ID != id || len(r.Data) == 0 {
+			if err != nil {
+				gap("rotated log file could not be read: " + err.Error())
+				return nil
+			}
+			if r.ID != id || len(r.Data) == 0 {
+				gap("rotated log file changed while it was read")
 				return nil
 			}
 			off += int64(len(r.Data))
@@ -119,6 +190,11 @@ func (p *Plugin) drainLog(ctx context.Context, id string, off int64, fn func([]b
 			}
 		}
 		return nil
+	}
+	if list.Truncated {
+		gap("rotated log file not found; the host's log listing was truncated")
+	} else if off > 0 {
+		gap("rotated log file is gone")
 	}
 	return nil
 }

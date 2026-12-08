@@ -170,11 +170,14 @@ func TestDropInHidesLogRoots(t *testing.T) {
 }
 
 func TestDropInLogRootsCannotInjectDirectives(t *testing.T) {
-	got := RenderDropIn("demo", "/x", "/h", "/t", nil, DefaultLimits, []string{"/var/log\nExecStartPre=/bin/sh", "/srv/a b", "relative", "/srv/x%y", "/ok"})
+	got := RenderDropIn("demo", "/x", "/h", "/t", nil, DefaultLimits, []string{"/var/log\nExecStartPre=/bin/sh", "/srv/a b", "/srv/q\"x", "/srv/b\\x", "relative", "/srv/x%y", "/ok"})
 	if strings.Contains(got, "ExecStartPre") || strings.Contains(got, "relative") {
 		t.Fatalf("injected:\n%s", got)
 	}
-	for _, want := range []string{"InaccessiblePaths=-/srv/a\\x20b\n", "InaccessiblePaths=-/srv/x%%y\n", "InaccessiblePaths=-/ok\n"} {
+	if strings.Contains(got, "a b") || strings.Contains(got, "q\"x") || strings.Contains(got, "b\\x") {
+		t.Fatalf("unsafe root rendered:\n%s", got)
+	}
+	for _, want := range []string{"InaccessiblePaths=-/srv/x%%y\n", "InaccessiblePaths=-/ok\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q:\n%s", want, got)
 		}

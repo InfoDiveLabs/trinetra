@@ -96,19 +96,17 @@ func DynamicUserName(id string) string {
 
 func unitEscape(s string) string { return strings.ReplaceAll(s, "%", "%%") }
 
-var unitPathEscaper = strings.NewReplacer("%", "%%", " ", `\x20`, `\`, `\x5c`)
-
-// unitPath escapes an absolute path for a unit file; it reports false for a path with control characters or no leading slash.
+// unitPath escapes an absolute path for a unit file; it reports false for a path with whitespace, quotes, backslashes or control characters.
 func unitPath(p string) (string, bool) {
-	if !strings.HasPrefix(p, "/") {
+	if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, " \t\"'\\\x7f") {
 		return "", false
 	}
 	for i := 0; i < len(p); i++ {
-		if p[i] < 0x20 || p[i] == 0x7f {
+		if p[i] < 0x20 {
 			return "", false
 		}
 	}
-	return unitPathEscaper.Replace(p), true
+	return unitEscape(p), true
 }
 
 // gpuDeviceLines undoes the template's PrivateDevices=yes and allows only NVIDIA and DRM device nodes.
