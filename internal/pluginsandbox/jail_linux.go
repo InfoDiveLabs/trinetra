@@ -202,6 +202,11 @@ func buildRoot(s Spec, tok []byte) error {
 	if err := syscall.Mount("proc", at("/proc"), "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, ""); err != nil {
 		return fmt.Errorf("mount /proc: %w", err)
 	}
+	for _, p := range []string{"/proc/sys", "/proc/sysrq-trigger"} {
+		if err := bindMount(at(p), at(p), syscall.MS_RDONLY); err != nil {
+			return fmt.Errorf("make %s read-only: %w", p, err)
+		}
+	}
 	if err := syscall.Mount("tmpfs", at("/tmp"), "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, "mode=1777,size=64m"); err != nil {
 		return fmt.Errorf("mount /tmp: %w", err)
 	}

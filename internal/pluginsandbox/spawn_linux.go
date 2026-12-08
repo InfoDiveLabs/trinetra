@@ -16,9 +16,13 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
+
+// probeTimeout bounds the namespace dry run.
+var probeTimeout = 30 * time.Second
 
 var (
 	cgroupRoot  = "/sys/fs/cgroup"
@@ -35,15 +39,32 @@ var (
 )
 
 // Command builds the launcher command for s; call Started after cmd.Start and Cleanup once the process has exited.
-func Command(self string, s Spec) (*exec.Cmd, error) { return command(self, s, false) }
+func Command(self string, s Spec) (*exec.Cmd, error) { return command(self, s, launchJail) }
 
-func command(self string, s Spec, probe bool) (*exec.Cmd, error) {
+// CommandUnisolated builds the launcher command for a plugin that runs without namespaces: it only drops to s.UID/s.GID with rlimits and no_new_privs. The daemon must be root.
+func CommandUnisolated(self string, s Spec) (*exec.Cmd, error) {
+	return command(self, s, launchUnisolated)
+}
+
+type launchMode int
+
+const (
+	launchJail launchMode = iota
+	launchProbe
+	launchUnisolated
+)
+
+func command(self string, s Spec, mode launchMode) (*exec.Cmd, error) {
+	probe := mode == launchProbe
 	flags := uintptr(syscall.CLONE_NEWNS | syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS | syscall.CLONE_NEWCGROUP)
 	if !s.Net && !s.Listen {
 		flags |= syscall.CLONE_NEWNET
 	}
+	if mode == launchUnisolated {
+		flags = 0
+	}
 	attr := &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setsid: true}
-	if s.UserNS {
+	if s.UserNS && mode != launchUnisolated {
 		flags |= syscall.CLONE_NEWUSER
 		attr.UidMappings = []syscall.SysProcIDMap{{ContainerID: 1000, HostID: os.Getuid(), Size: 1}}
 		attr.GidMappings = []syscall.SysProcIDMap{{ContainerID: 1000, HostID: os.Getgid(), Size: 1}}
@@ -76,8 +97,11 @@ func command(self string, s Spec, probe bool) (*exec.Cmd, error) {
 		old.(*os.File).Close()
 	}
 	args := []string{"plugin-exec"}
-	if probe {
+	switch mode {
+	case launchProbe:
 		args = append(args, "--probe")
+	case launchUnisolated:
+		args = append(args, "--weak")
 	}
 	cmd := exec.Command(self, args...)
 	cmd.Env = []string{SpecEnv + "=" + string(raw)}
@@ -255,7 +279,7 @@ func Probe(userNS bool) error {
 	if err := PrepareDirs(s); err != nil {
 		return err
 	}
-	cmd, err := command(self, s, true)
+	cmd, err := command(self, s, launchProbe)
 	if err != nil {
 		return err
 	}
@@ -264,7 +288,17 @@ func Probe(userNS bool) error {
 	err = cmd.Start()
 	Started(cmd)
 	if err == nil {
-		err = cmd.Wait()
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		timer := time.NewTimer(probeTimeout)
+		defer timer.Stop()
+		select {
+		case err = <-done:
+		case <-timer.C:
+			_ = cmd.Process.Kill()
+			<-done
+			return fmt.Errorf("namespace probe timed out after %s", probeTimeout)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("namespace probe: %v: %s", err, strings.TrimSpace(out.String()))
