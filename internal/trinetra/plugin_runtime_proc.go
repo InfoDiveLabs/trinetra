@@ -402,7 +402,7 @@ const (
 	procJailUser
 )
 
-func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode procMode) (supervisedProc, error) {
+func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode procMode) (proc supervisedProc, startErr error) {
 	if err := pluginPrepareRuntimeDir(rec.ID, false); err != nil {
 		return nil, err
 	}
@@ -422,7 +422,13 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 			return nil, err
 		}
 		cmd, jail = c, &sp
-		defer pluginsandbox.Started(cmd)
+		defer func() {
+			if serr := pluginsandbox.Started(cmd); serr != nil && startErr == nil {
+				_ = cmd.Wait()
+				pluginsandbox.Cleanup(sp)
+				proc, startErr = nil, serr
+			}
+		}()
 		logf := func(string, ...any) {}
 		if d := currentPluginDeps; d != nil && d.logf != nil {
 			logf = d.logf

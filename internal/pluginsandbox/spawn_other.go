@@ -16,7 +16,7 @@ func Command(string, Spec) (*exec.Cmd, error) { return nil, errUnsupported }
 func CommandUnisolated(string, Spec) (*exec.Cmd, error) { return nil, errUnsupported }
 
 // Started is a no-op off linux.
-func Started(*exec.Cmd) {}
+func Started(*exec.Cmd) error { return nil }
 
 // PrepareDirs is unsupported off linux.
 func PrepareDirs(Spec) error { return errUnsupported }

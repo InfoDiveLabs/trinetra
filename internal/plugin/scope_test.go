@@ -220,3 +220,23 @@ func TestConsentDigest(t *testing.T) {
 		t.Fatal("HasConsentDetails wrong")
 	}
 }
+
+func TestConsentDigestIgnoresDescriptions(t *testing.T) {
+	a := []ConsentLine{{Name: "logs.files", Desc: "old wording", Details: []string{"/var/log/a.log"}}, {Name: "net.icmp", Desc: "x"}}
+	b := []ConsentLine{{Name: "net.icmp", Desc: "reworded"}, {Name: "logs.files", Desc: "new wording", Details: []string{"/var/log/a.log"}}}
+	if digestLines("p", "1.0.0", a) != digestLines("p", "1.0.0", b) {
+		t.Fatal("digest depends on the description text")
+	}
+	b[1].Details = []string{"/var/log/b.log"}
+	if digestLines("p", "1.0.0", a) == digestLines("p", "1.0.0", b) {
+		t.Fatal("digest ignores details")
+	}
+}
+
+func TestConsentDigestGolden(t *testing.T) {
+	m := scoped([]Permission{PermNetICMP, PermLogsFiles}, []string{"/var/log/nginx/*.log"}, nil)
+	m.ID, m.Version = "probe", "1.2.3"
+	if got := ConsentDigest(m, m.Permissions); got != "f8f306037a148d40f3286bc677939d8c8e3dd3748f505d4de65aeab3b8a822f4" {
+		t.Fatalf("digest = %s", got)
+	}
+}

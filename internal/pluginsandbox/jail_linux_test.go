@@ -5,6 +5,7 @@ package pluginsandbox
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -1030,5 +1031,72 @@ func TestCgroupWritesBytesAndRefusesFailedRaise(t *testing.T) {
 	s.RequireCgroup = false
 	if cmd, err := Command("/bin/true", s); err != nil || CgroupApplied(cmd) {
 		t.Fatalf("default limits keep the rlimit fallback: %v", err)
+	}
+}
+
+func fakeCgroupRoot(t *testing.T) (root, parent string) {
+	t.Helper()
+	root = t.TempDir()
+	parent = filepath.Join(root, "trinetra-plugins")
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{filepath.Join(root, "cgroup.controllers"), filepath.Join(parent, "cgroup.controllers")} {
+		if err := os.WriteFile(f, []byte("cpu memory pids"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prevRoot, prevK := cgroupRoot, kernelHasCgroupFD
+	cgroupRoot = root
+	t.Cleanup(func() { cgroupRoot, kernelHasCgroupFD = prevRoot, prevK })
+	return root, parent
+}
+
+func TestCgroupRealWriteFailureRefusedWhenRequired(t *testing.T) {
+	_, parent := fakeCgroupRoot(t)
+	if err := os.MkdirAll(filepath.Join(parent, "big", "memory.max"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RequireCgroup: true}
+	h, err := applyCgroup(s)
+	if err == nil || h != nil || !strings.Contains(err.Error(), "memory.max") {
+		t.Fatalf("applyCgroup: h=%v err=%v", h, err)
+	}
+	if _, err := Command("/bin/true", s); err == nil {
+		t.Fatal("a cgroup that cannot be configured must fail the start")
+	}
+}
+
+func TestStartedFailsWhenProcsWriteFailsAndCgroupRequired(t *testing.T) {
+	for _, require := range []bool{true, false} {
+		fakeCgroupRoot(t)
+		kernelHasCgroupFD = func() bool { return false }
+		prev := writeCgroupProcs
+		writeCgroupProcs = func(string, int) error { return errors.New("injected") }
+		t.Cleanup(func() { writeCgroupProcs = prev })
+		s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RequireCgroup: require}
+		cmd, err := Command("/bin/true", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Path, cmd.Args, cmd.SysProcAttr = "/bin/sleep", []string{"sleep", "30"}, nil
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		err = Started(cmd)
+		if require {
+			if err == nil || !strings.Contains(err.Error(), "resource limits could not be applied") {
+				t.Fatalf("required: err = %v", err)
+			}
+			if werr := cmd.Wait(); werr == nil {
+				t.Fatal("process was left running")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("not required: %v", err)
+		}
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 	}
 }

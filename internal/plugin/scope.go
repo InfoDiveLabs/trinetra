@@ -327,14 +327,18 @@ func HasConsentDetails(m Manifest) bool {
 	return false
 }
 
-// ConsentDigest is the sha256 hex of the consent lines of m for perms, with their details; consent is bound to it.
+// ConsentDigest is the sha256 hex of the plugin id and version, and the permission names and scope details of m for perms; it excludes description text, and consent is bound to it.
 func ConsentDigest(m Manifest, perms []Permission) string {
-	lines := ConsentLines(m, perms)
+	return digestLines(m.ID, m.Version, ConsentLines(m, perms))
+}
+
+func digestLines(id, version string, lines []ConsentLine) string {
+	lines = slices.Clone(lines)
 	sort.Slice(lines, func(i, j int) bool { return lines[i].Name < lines[j].Name })
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00", m.ID, m.Version)
+	fmt.Fprintf(h, "%s\x00%s\x00", id, version)
 	for _, l := range lines {
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00", l.Name, l.Desc, strings.Join(l.Details, "\x01"))
+		fmt.Fprintf(h, "%s\x00%s\x00", l.Name, strings.Join(l.Details, "\x01"))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
