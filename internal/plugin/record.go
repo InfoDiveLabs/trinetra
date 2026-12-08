@@ -65,6 +65,7 @@ type Installed struct {
 	InstalledAt   int64           `json:"installed_at"`
 	UpdatedAt     int64           `json:"updated_at"`
 	Pending       *PendingUpdate  `json:"pending,omitempty"`
+	SandboxUID    int             `json:"sandbox_uid,omitempty"`
 }
 
 type Health struct {

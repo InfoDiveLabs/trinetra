@@ -73,33 +73,3 @@ func TestStartExecProc_PluginDiesWhenDaemonIsKilled(t *testing.T) {
 	_ = cmd.Run()
 	waitProcGone(t, readPid(t, pidFile), "plugin")
 }
-
-const armHelperEnv = "TRINETRA_TEST_ARM_HELPER"
-
-func TestArmPluginParentDeathHelperProcess(t *testing.T) {
-	if os.Getenv(armHelperEnv) != "1" {
-		t.Skip("helper process only")
-	}
-	runtime.LockOSThread()
-	if err := armPluginParentDeath(os.Getppid()); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
-	}
-	_ = os.WriteFile(os.Getenv(armHelperEnv+"_PID"), []byte(strconv.Itoa(os.Getpid())), 0o644)
-	_ = syscall.Exec("/bin/sleep", []string{"sleep", "60"}, os.Environ())
-	os.Exit(3)
-}
-
-func TestArmPluginParentDeath_SurvivesExecAndFiresOnParentDeath(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "pid")
-	mid := exec.Command("/bin/sh", "-c", os.Args[0]+" -test.run=^TestArmPluginParentDeathHelperProcess$ & sleep 2; kill -9 $$")
-	mid.Env = append(os.Environ(), armHelperEnv+"=1", armHelperEnv+"_PID="+pidFile)
-	_ = mid.Run()
-	waitProcGone(t, readPid(t, pidFile), "armed process")
-}
-
-func TestArmPluginParentDeath_RejectsReparentedProcess(t *testing.T) {
-	if err := armPluginParentDeath(os.Getppid() + 1); err == nil {
-		t.Fatal("expected an error when the parent is not the expected pid")
-	}
-}

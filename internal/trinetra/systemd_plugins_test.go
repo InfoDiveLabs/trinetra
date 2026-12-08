@@ -126,7 +126,7 @@ func TestPluginExecArgs(t *testing.T) {
 	var sb strings.Builder
 	stderr = &sb
 	t.Cleanup(func() { stderr = prev })
-	for _, args := range [][]string{nil, {"a"}, {"demo", "/bin"}, {"demo", "/bin", "/tok", "extra"}, {"Bad_ID", "/bin", "/tok"}, {"../x", "/bin", "/tok"}} {
+	for _, args := range [][]string{{"a"}, {"demo", "/bin"}, {"--probe", "extra"}, {"--other"}} {
 		if code := cmdPluginExec(args); code != 2 {
 			t.Errorf("%v exit %d, want 2", args, code)
 		}
@@ -141,7 +141,7 @@ func TestPluginExecOtherPlatformsRefuse(t *testing.T) {
 	var sb strings.Builder
 	stderr = &sb
 	t.Cleanup(func() { stderr = prev })
-	if code := cmdPluginExec([]string{"demo", "/bin/true", "/tmp/tok"}); code != 1 || !strings.Contains(sb.String(), "only available on linux") {
+	if code := cmdPluginExec(nil); code != 1 || !strings.Contains(sb.String(), "only available on linux") {
 		t.Fatalf("code %d msg %q", code, sb.String())
 	}
 }

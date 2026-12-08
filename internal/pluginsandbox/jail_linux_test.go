@@ -1,0 +1,760 @@
+//go:build linux
+
+package pluginsandbox
+
+import (
+	"bytes"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+)
+
+const helperEnv = "TRINETRA_JAIL_HELPER"
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "plugin-exec" {
+		var err error
+		if len(os.Args) > 2 && os.Args[2] == "--probe" {
+			err = EnterProbe()
+		} else {
+			err = Enter()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "plugin-exec:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if os.Getenv(helperEnv) != "" {
+		jailHelper()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func jailHelper() {
+	var fds []string
+	fdEnts, _ := os.ReadDir("/proc/self/fd")
+	for _, e := range fdEnts {
+		if tgt, err := os.Readlink("/proc/self/fd/" + e.Name()); err == nil && !strings.HasSuffix(tgt, "/fd") {
+			fds = append(fds, e.Name())
+		}
+	}
+	sort.Strings(fds)
+	fmt.Printf("fds=%s\n", strings.Join(fds, ","))
+	if sib := os.Getenv("JAIL_SIBLING"); sib != "" {
+		_, err := os.Stat(sib)
+		fmt.Printf("sibling=%v\n", err == nil)
+	}
+	c, err := net.DialTimeout("tcp", "1.1.1.1:53", 2*time.Second)
+	if err == nil {
+		c.Close()
+	}
+	fmt.Printf("dial=%v\n", err)
+	ents, _ := os.ReadDir("/proc")
+	n := 0
+	for _, e := range ents {
+		if e.Name() != "" && e.Name()[0] >= '0' && e.Name()[0] <= '9' {
+			n++
+		}
+	}
+	fmt.Printf("pids=%d\n", n)
+	fmt.Printf("pid=%d\n", os.Getpid())
+	fmt.Printf("usrwrite=%v\n", os.WriteFile("/usr/x", []byte("x"), 0o644))
+	fmt.Printf("true=%v\n", exec.Command("/bin/true").Run())
+	fmt.Printf("uid=%d\n", os.Getuid())
+	fmt.Printf("env=%d\n", len(os.Environ()))
+	fmt.Printf("mount=%v\n", syscall.Mount("tmpfs", "/tmp", "tmpfs", 0, ""))
+	_, err = os.ReadFile("/proc/1/environ")
+	fmt.Printf("selfenv=%v\n", err)
+	tok, err := os.ReadFile(JailTokenPath)
+	fmt.Printf("token=%s %v\n", tok, err)
+	if fi, err := os.Stat(JailTokenPath); err == nil {
+		fmt.Printf("tokenuid=%d\n", fi.Sys().(*syscall.Stat_t).Uid)
+	}
+	out, err := exec.Command("/usr/bin/env", "echo", "dyn-ok").Output()
+	fmt.Printf("dyn=%s %v\n", strings.TrimSpace(string(out)), err)
+	out, err = exec.Command("/usr/bin/ls", "/").Output()
+	fmt.Printf("ls=%v %v\n", len(out) > 0, err)
+	ents, err = os.ReadDir("/sys")
+	fmt.Printf("sys=%v\n", len(ents) > 0)
+	_, err = os.Stat("/sys/x")
+	st, _ := os.ReadFile("/proc/self/stat")
+	f := strings.Fields(string(st[strings.LastIndexByte(string(st), ')')+2:]))
+	fmt.Printf("sid=%s\ntty=%s\n", f[3], f[4])
+	mi, _ := os.ReadFile("/proc/self/mountinfo")
+	for _, l := range strings.Split(string(mi), "\n") {
+		p := strings.Fields(l)
+		if len(p) > 5 && (p[4] == "/usr" || p[4] == "/sys" || p[4] == "/dev/null" || p[4] == os.Getenv("JAIL_HOSTDIR")) {
+			fmt.Printf("mnt%s=%s\n", strings.ReplaceAll(p[4], "/", "_"), p[5])
+		}
+	}
+	_, err = os.Stat(os.Getenv("JAIL_SIBLING_BIN"))
+	fmt.Printf("sibbin=%v\n", err == nil)
+	status, _ := os.ReadFile("/proc/self/status")
+	for _, l := range strings.Split(string(status), "\n") {
+		if k, v, ok := strings.Cut(l, ":"); ok && strings.HasPrefix(k, "Cap") {
+			fmt.Printf("%s=%s\n", k, strings.TrimSpace(v))
+		}
+	}
+	c2, err := net.Dial("unix", os.Getenv("JAIL_HOSTSOCK"))
+	if err == nil {
+		c2.Close()
+	}
+	fmt.Printf("hostdial=%v\n", err)
+	fmt.Printf("hostwrite=%v\n", os.WriteFile(os.Getenv("JAIL_HOSTDIR")+"/x", []byte("x"), 0o644))
+}
+
+func needRoot(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+}
+
+func jailSpec(t *testing.T) (Spec, string) {
+	t.Helper()
+	base := t.TempDir()
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	libDir := filepath.Join("/usr/local/lib", "trinetra-t6-"+filepath.Base(base), "plugins")
+	t.Cleanup(func() { os.RemoveAll(filepath.Dir(libDir)) })
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bins [2]string
+	for i, id := range []string{"jt", "other"} {
+		dir := filepath.Join(libDir, id, "1.0")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bins[i] = filepath.Join(dir, "bin")
+		if err := os.WriteFile(bins[i], self, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := Spec{
+		ID: "jt", BinPath: bins[0], LibDir: libDir, UID: 64901, GID: 64901, SupGID: 65534,
+		DataDir: filepath.Join(base, "data"), RunDir: filepath.Join(base, "run"), HostDir: filepath.Join(base, "host"), RootDir: filepath.Join(base, "root"),
+		TokenPath: filepath.Join(base, "token"),
+		Limits:    pluginrt.DefaultLimits,
+		Env: []string{"PATH=/usr/bin:/bin", helperEnv + "=1", "JAIL_SIBLING=" + filepath.Join(base, "sibling"),
+			"JAIL_SIBLING_BIN=" + bins[1], "JAIL_HOSTDIR=" + filepath.Join(base, "host"), "JAIL_HOSTSOCK=" + filepath.Join(base, "host", "host.sock")},
+	}
+	for _, d := range []string{s.HostDir, filepath.Join(base, "sibling")} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ln, err := net.Listen("unix", filepath.Join(s.HostDir, "host.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	if err := os.Chmod(filepath.Join(s.HostDir, "host.sock"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.TokenPath, []byte("tok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return s, base
+}
+
+func runJail(t *testing.T, s Spec, extra ...*os.File) map[string]string {
+	t.Helper()
+	if err := PrepareDirs(s); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := Command(os.Args[0], s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.ExtraFiles = append(cmd.ExtraFiles, extra...)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err = cmd.Start()
+	Started(cmd)
+	t.Cleanup(func() { Cleanup(s) })
+	if err == nil {
+		err = cmd.Wait()
+	}
+	if err != nil {
+		t.Fatalf("jail run: %v\nstdout: %s\nstderr: %s", err, out.String(), errb.String())
+	}
+	got := map[string]string{}
+	for _, l := range strings.Split(out.String(), "\n") {
+		if k, v, ok := strings.Cut(l, "="); ok {
+			got[k] = v
+		}
+	}
+	return got
+}
+
+func TestJailCannotSeeOtherPluginDir(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	if got := runJail(t, s); got["sibling"] != "false" || got["sibbin"] != "false" {
+		t.Fatalf("sibling visible: %v", got)
+	}
+}
+
+func TestJailNoNetworkWithoutGrant(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	if got := runJail(t, s); !strings.Contains(got["dial"], "network is unreachable") {
+		t.Fatalf("dial: %v", got)
+	}
+}
+
+func TestJailCanExecSystemTool(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	if got := runJail(t, s); got["true"] != "<nil>" {
+		t.Fatalf("/bin/true: %v", got)
+	}
+}
+
+func TestJailPID1AndNoHostPIDs(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	got := runJail(t, s)
+	if got["pid"] != "1" || got["pids"] != "1" && got["pids"] != "2" {
+		t.Fatalf("pids: %v", got)
+	}
+}
+
+func TestJailUsrReadOnly(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	if got := runJail(t, s); !strings.Contains(got["usrwrite"], "read-only file system") {
+		t.Fatalf("/usr write: %v", got)
+	}
+}
+
+func TestJailDropsPrivilegesAndEnv(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	got := runJail(t, s)
+	if got["uid"] != "64901" || got["env"] != "6" || got["mount"] == "<nil>" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestJailMigratesLegacyOwnership(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	prev := legacyUID
+	legacyUID = func() (int, bool) { return 64000, true }
+	t.Cleanup(func() { legacyUID = prev })
+	if err := os.MkdirAll(filepath.Join(s.DataDir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{s.DataDir, filepath.Join(s.DataDir, "sub")} {
+		if err := os.Chown(p, 64000, 64000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := PrepareDirs(s); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{s.DataDir, filepath.Join(s.DataDir, "sub"), s.RunDir} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uid := int(fi.Sys().(*syscall.Stat_t).Uid); uid != s.UID {
+			t.Fatalf("%s owner %d, want %d", p, uid, s.UID)
+		}
+	}
+}
+
+func TestJailProbe(t *testing.T) {
+	needRoot(t)
+	if err := Probe(false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJailTokenSymlinkNotFollowed(t *testing.T) {
+	needRoot(t)
+	s, base := jailSpec(t)
+	sentinel := filepath.Join(base, "sentinel")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.RunDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sentinel, filepath.Join(s.RunDir, "token")); err != nil {
+		t.Fatal(err)
+	}
+	got := runJail(t, s)
+	b, _ := os.ReadFile(sentinel)
+	fi, _ := os.Stat(sentinel)
+	if string(b) != "keep" || fi.Sys().(*syscall.Stat_t).Uid != 0 {
+		t.Fatalf("sentinel modified: %q uid %d", b, fi.Sys().(*syscall.Stat_t).Uid)
+	}
+	if got["token"] != "tok <nil>" || got["tokenuid"] != "64901" {
+		t.Fatalf("token inside jail: %v", got)
+	}
+}
+
+func TestJailDynamicToolsAndSysReadOnly(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	got := runJail(t, s)
+	if got["dyn"] != "dyn-ok <nil>" || got["ls"] != "true <nil>" || got["sys"] != "true" {
+		t.Fatalf("got %v", got)
+	}
+	for _, k := range []string{"mnt_usr", "mnt_sys"} {
+		opts := strings.Split(got[k], ",")
+		if !contains(opts, "ro") || !contains(opts, "nosuid") || !contains(opts, "nodev") {
+			t.Fatalf("%s options %q", k, got[k])
+		}
+	}
+}
+
+func contains(l []string, v string) bool {
+	for _, x := range l {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func TestJailSessionLeaderWithoutTTYAndCleanup(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	cmd, err := Command(os.Args[0], s)
+	if err != nil || !cmd.SysProcAttr.Setsid {
+		t.Fatalf("Setsid not set: %v", err)
+	}
+	Started(cmd)
+	got := runJail(t, s)
+	if got["sid"] != "1" || got["tty"] != "0" {
+		t.Fatalf("session: %v", got)
+	}
+	Cleanup(s)
+	if ents, err := os.ReadDir(s.RootDir); err != nil || len(ents) != 0 {
+		t.Fatalf("jail root dir must stay empty on the host: %v %v", ents, err)
+	}
+}
+
+func legacyTree(t *testing.T) (Spec, string) {
+	t.Helper()
+	s, base := jailSpec(t)
+	prev := legacyUID
+	legacyUID = func() (int, bool) { return 64000, true }
+	t.Cleanup(func() { legacyUID = prev })
+	if err := os.MkdirAll(s.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return s, base
+}
+
+func owner(t *testing.T, p string) int {
+	t.Helper()
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int(fi.Sys().(*syscall.Stat_t).Uid)
+}
+
+func TestJailMigrationNeverFollowsSymlinks(t *testing.T) {
+	needRoot(t)
+	s, base := legacyTree(t)
+	outside := filepath.Join(base, "outside")
+	if err := os.Mkdir(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(outside, "secret")
+	if err := os.WriteFile(secret, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(s.DataDir, "dirlink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(s.DataDir, "filelink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(s.DataDir, 64000, 64000); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareDirs(s); err != nil {
+		t.Fatal(err)
+	}
+	if owner(t, outside) != 0 || owner(t, secret) != 0 {
+		t.Fatal("migration followed a symlink out of the data dir")
+	}
+	if owner(t, filepath.Join(s.DataDir, "dirlink")) != s.UID || owner(t, s.DataDir) != s.UID {
+		t.Fatal("links and top dir should be migrated")
+	}
+}
+
+func TestJailMigrationSkipsHardlinksAndRunsOnce(t *testing.T) {
+	needRoot(t)
+	s, base := legacyTree(t)
+	outside := filepath.Join(base, "outside-file")
+	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(outside, filepath.Join(s.DataDir, "hard")); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(s.DataDir, "own")
+	if err := os.WriteFile(own, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{own, s.DataDir} {
+		if err := os.Chown(p, 64000, 64000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := PrepareDirs(s); err != nil {
+		t.Fatal(err)
+	}
+	if owner(t, outside) != 0 {
+		t.Fatal("hard-linked file was chowned")
+	}
+	if owner(t, own) != s.UID {
+		t.Fatal("own file not migrated")
+	}
+	if err := os.Chown(own, 64000, 64000); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareDirs(s); err != nil {
+		t.Fatal(err)
+	}
+	if owner(t, own) != 64000 {
+		t.Fatal("second launch re-chowned the tree")
+	}
+}
+
+func TestCgroupSetupFiles(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("memory cpu pids"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prevRoot, prevK := cgroupRoot, kernelHasCgroupFD
+	if err := os.MkdirAll(filepath.Join(root, "trinetra-plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "trinetra-plugins", "cgroup.controllers"), []byte("cpu memory pids"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cgroupRoot = root
+	t.Cleanup(func() { cgroupRoot, kernelHasCgroupFD = prevRoot, prevK })
+	s := Spec{ID: "cg", Limits: pluginrt.DefaultLimits, Env: []string{}}
+	kernelHasCgroupFD = func() bool { return true }
+	cmd, err := Command("/bin/true", s)
+	if err != nil || !CgroupApplied(cmd) || !cmd.SysProcAttr.UseCgroupFD {
+		t.Fatalf("cgroup not applied: %v", err)
+	}
+	Started(cmd)
+	for f, want := range map[string]string{"memory.max": "256M", "memory.swap.max": "0", "memory.oom.group": "1", "cpu.max": "50000 100000", "pids.max": "64"} {
+		if b, _ := os.ReadFile(filepath.Join(root, "trinetra-plugins", "cg", f)); string(b) != want {
+			t.Fatalf("%s = %q, want %q", f, b, want)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "trinetra-plugins", "cgroup.subtree_control")); string(b) != "+memory +cpu +pids" {
+		t.Fatalf("parent subtree_control = %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(root, "cgroup.subtree_control")); err == nil {
+		t.Fatal("the root cgroup must not be modified")
+	}
+	if err := os.WriteFile(filepath.Join(root, "trinetra-plugins", "cgroup.controllers"), []byte("cpu"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cmd, _ = Command("/bin/true", Spec{ID: "nocg", Limits: pluginrt.DefaultLimits}); CgroupApplied(cmd) {
+		t.Fatal("undelegated controllers must report the rlimit fallback")
+	}
+	if err := os.WriteFile(filepath.Join(root, "trinetra-plugins", "cgroup.controllers"), []byte("cpu memory pids"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kernelHasCgroupFD = func() bool { return false }
+	os.RemoveAll(filepath.Join(root, "trinetra-plugins", "cg"))
+	cmd, err = Command("/bin/true", s)
+	if err != nil || CgroupApplied(cmd) || cmd.SysProcAttr.UseCgroupFD {
+		t.Fatalf("old kernel must fall back to rlimits plus cgroup.procs: %v", err)
+	}
+	Started(cmd)
+	cgroupRoot = filepath.Join(root, "missing")
+	if cmd, _ = Command("/bin/true", s); CgroupApplied(cmd) {
+		t.Fatal("no cgroup2 must report rlimit fallback")
+	}
+}
+
+func TestCPUMax(t *testing.T) {
+	for in, want := range map[string]string{"50%": "50000 100000", "200%": "200000 100000"} {
+		if got, err := cpuMax(in); err != nil || got != want {
+			t.Fatalf("%s: %q %v", in, got, err)
+		}
+	}
+	if _, err := cpuMax("fast"); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestJailProbeUserNS(t *testing.T) {
+	needRoot(t)
+	if err := Probe(true); err != nil {
+		t.Skipf("user namespaces unavailable: %v", err)
+	}
+}
+
+func TestJailCapabilitiesAllZero(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	got := runJail(t, s)
+	for _, k := range []string{"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"} {
+		if strings.Trim(got[k], "0") != "" || got[k] == "" {
+			t.Fatalf("%s = %q: %v", k, got[k], got)
+		}
+	}
+}
+
+func TestJailUserNSCapabilitiesAllZero(t *testing.T) {
+	needRoot(t)
+	if err := Probe(true); err != nil {
+		t.Skipf("user namespaces unavailable: %v", err)
+	}
+	s, _ := jailSpec(t)
+	s.UserNS = true
+	got := runJail(t, s)
+	for _, k := range []string{"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"} {
+		if strings.Trim(got[k], "0") != "" || got[k] == "" {
+			t.Fatalf("%s = %q: %v", k, got[k], got)
+		}
+	}
+}
+
+func TestJailInheritedFDsAreClosed(t *testing.T) {
+	needRoot(t)
+	s, base := jailSpec(t)
+	f, err := os.Open(filepath.Join(base, "token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if got := runJail(t, s, f); got["fds"] != "0,1,2" {
+		t.Fatalf("fds %q", got["fds"])
+	}
+}
+
+func TestJailHostDirReadOnlyButConnectable(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	got := runJail(t, s)
+	if got["hostdial"] != "<nil>" || !strings.Contains(got["hostwrite"], "read-only file system") {
+		t.Fatalf("host dir: %v", got)
+	}
+	opts := strings.Split(got["mnt"+strings.ReplaceAll(s.HostDir, "/", "_")], ",")
+	if !contains(opts, "ro") || !contains(opts, "nosuid") || !contains(opts, "nodev") {
+		t.Fatalf("host dir options %v", opts)
+	}
+}
+
+func TestJailDeviceBindsAreNosuidNoexec(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	opts := strings.Split(runJail(t, s)["mnt_dev_null"], ",")
+	if !contains(opts, "nosuid") || !contains(opts, "noexec") || contains(opts, "nodev") {
+		t.Fatalf("/dev/null options %v", opts)
+	}
+}
+
+func TestStatfsMountFlags(t *testing.T) {
+	got := statfsMountFlags(stRdonly | stNosuid | stNodev | stNoexec | stNoatime | stNodiratime | stRelatime)
+	want := uintptr(syscall.MS_RDONLY | syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC | syscall.MS_NOATIME | syscall.MS_NODIRATIME | syscall.MS_RELATIME)
+	if got != want {
+		t.Fatalf("got %#x want %#x", got, want)
+	}
+}
+
+func TestMigrationHardlinkSwappedInBetweenIsNotChowned(t *testing.T) {
+	needRoot(t)
+	s, base := legacyTree(t)
+	victim := filepath.Join(base, "victim")
+	if err := os.WriteFile(victim, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(s.DataDir, "f")
+	if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{f, s.DataDir} {
+		if err := os.Chown(p, 64000, 64000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migrateHook = func(dirfd int, name string) {
+		_ = syscall.Unlinkat(dirfd, name)
+		_ = os.Link(victim, fmt.Sprintf("/proc/self/fd/%d/%s", dirfd, name))
+	}
+	t.Cleanup(func() { migrateHook = nil })
+	if err := PrepareDirs(s); err != nil {
+		t.Fatal(err)
+	}
+	if owner(t, victim) != 0 {
+		t.Fatal("hardlink swapped in after the check was chowned")
+	}
+}
+
+func fakeProc(t *testing.T, pid int, uid int, exe string) string {
+	t.Helper()
+	root := t.TempDir()
+	addFakeProc(t, root, pid, uid, uid, exe)
+	return root
+}
+
+func addFakeProc(t *testing.T, root string, pid, uid, gid int, exe string) {
+	t.Helper()
+	d := filepath.Join(root, fmt.Sprint(pid))
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "status"), []byte(fmt.Sprintf("Name:\tx\nUid:\t%d\t0\t0\t0\nGid:\t%d\t0\t0\t0\n", uid, gid)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(exe, filepath.Join(d, "exe")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func stubKill(t *testing.T, fn func(root string, pid int)) {
+	t.Helper()
+	prevAttempts, prevInterval, prevKill := killAttempts, killInterval, killProcess
+	killAttempts, killInterval = 3, time.Millisecond
+	t.Cleanup(func() { killAttempts, killInterval, killProcess = prevAttempts, prevInterval, prevKill })
+}
+
+func TestKillLegacyOnlyMatchesUIDAndExeRoot(t *testing.T) {
+	root := fakeProc(t, 100, 64000, "/lib/plugins/demo/1.0/bin")
+	addFakeProc(t, root, 101, 64000, 64000, "/usr/bin/postgres")
+	addFakeProc(t, root, 102, 999, 999, "/lib/plugins/demo/1.0/bin")
+	addFakeProc(t, root, 103, 64000, 64000, "/lib/plugins/demo/0.9/bin (deleted)")
+	stubKill(t, nil)
+	var killed []int
+	killProcess = func(pid int, verify func() bool) error {
+		if verify() {
+			killed = append(killed, pid)
+			os.RemoveAll(filepath.Join(root, fmt.Sprint(pid)))
+		}
+		return nil
+	}
+	if err := killLegacyProcesses(root, 64000, "/lib/plugins/demo"); err != nil {
+		t.Fatal(err)
+	}
+	sort.Ints(killed)
+	if fmt.Sprint(killed) != "[100 103]" {
+		t.Fatalf("killed %v", killed)
+	}
+	if err := killLegacyProcesses(root, 0, "/lib/plugins/demo"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKillLegacyFailsWhenProcessSurvives(t *testing.T) {
+	root := fakeProc(t, 100, 64000, "/lib/plugins/demo/1.0/bin")
+	stubKill(t, nil)
+	killProcess = func(int, func() bool) error { return nil }
+	if err := killLegacyProcesses(root, 64000, "/lib/plugins/demo"); err == nil {
+		t.Fatal("expected failure when the process persists")
+	}
+}
+
+func TestProcRealIDReadsStatusNotDirOwner(t *testing.T) {
+	root := fakeProc(t, 7, 1234, "/x")
+	if u, ok := procRealID(root, 7, "Uid"); !ok || u != 1234 {
+		t.Fatalf("uid %d %v", u, ok)
+	}
+	if !procHasID(root, 1234) || procHasID(root, 1) {
+		t.Fatal("procHasID mismatch")
+	}
+}
+
+func TestKillCgroupFileAndPidFallback(t *testing.T) {
+	stubKill(t, nil)
+	dir := t.TempDir()
+	if err := killCgroup(dir); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "cgroup.kill")); string(b) != "1" {
+		t.Fatalf("cgroup.kill = %q", b)
+	}
+	child := exec.Command("sleep", "60")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	dir2 := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir2, "cgroup.kill"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir2, "cgroup.procs"), []byte(fmt.Sprintln(child.Process.Pid)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prev := killProcess
+	killProcess = func(pid int, verify func() bool) error {
+		err := prev(pid, verify)
+		_ = os.WriteFile(filepath.Join(dir2, "cgroup.procs"), nil, 0o644)
+		return err
+	}
+	if err := killCgroup(dir2); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Wait(); err == nil {
+		t.Fatal("child survived")
+	}
+}
+
+func TestKillStalePidOnlyWhenExeMatches(t *testing.T) {
+	stubKill(t, nil)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "plugin-bin")
+	sleep, err := os.ReadFile("/bin/sleep")
+	if err != nil {
+		t.Skip("no /bin/sleep")
+	}
+	if err := os.WriteFile(bin, sleep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := Spec{ID: "pf", BinPath: bin, RootDir: filepath.Join(dir, "root")}
+	child := exec.Command(bin, "60")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	writePidFile(s, child.Process.Pid)
+	waited := make(chan error, 1)
+	go func() { waited <- child.Wait() }()
+	if err := killStalePid(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-waited; err == nil {
+		t.Fatal("stale instance survived")
+	}
+	other := exec.Command("sleep", "60")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer other.Process.Kill()
+	writePidFile(s, other.Process.Pid)
+	if err := killStalePid(s); err != nil {
+		t.Fatal(err)
+	}
+	if other.Process.Signal(syscall.Signal(0)) != nil {
+		t.Fatal("a process with a different exe was killed")
+	}
+}

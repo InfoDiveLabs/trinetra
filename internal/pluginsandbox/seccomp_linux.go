@@ -32,6 +32,8 @@ const (
 	afInet  = 2
 	afInet6 = 10
 
+	prSetPdeathsigOpt = 1
+
 	tiocsti   = 0x5412
 	tioclinux = 0x541C
 
@@ -109,6 +111,11 @@ func DenyFilter(arch string) ([]syscall.SockFilter, error) {
 		stmt(bpfLdWAbs, offArg1),
 		jump(bpfJeqK, tiocsti, 2, 0),
 		jump(bpfJeqK, tioclinux, 1, 0),
+		allow, deny1,
+		// prctl: PR_SET_PDEATHSIG
+		jump(bpfJeqK, cond.prctl, 0, 4),
+		stmt(bpfLdWAbs, offArg0),
+		jump(bpfJeqK, prSetPdeathsigOpt, 1, 0),
 		allow, deny1,
 	)
 	p = append(p,

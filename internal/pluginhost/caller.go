@@ -84,20 +84,29 @@ func (c *Caller) Call(ctx context.Context, id, method string, params, result any
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	err := c.roundTrip(ctx, sock, tok, method, params, result)
+	wantUID := 0
+	if rec, ok := inv.Get(id); ok {
+		wantUID = rec.SandboxUID
+	}
+	err := c.roundTrip(ctx, sock, tok, wantUID, method, params, result)
 	if err != nil && (errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded)) && !errors.Is(err, plugin.ErrTooLarge) {
 		return fmt.Errorf("%w: %s.%s after %v", plugin.ErrDeadline, id, method, timeout)
 	}
 	return err
 }
 
-func (c *Caller) roundTrip(ctx context.Context, sock, tok, method string, params, result any) error {
+func (c *Caller) roundTrip(ctx context.Context, sock, tok string, wantUID int, method string, params, result any) error {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", sock)
 	if err != nil {
 		return fmt.Errorf("%w: %v", plugin.ErrNotRunning, err)
 	}
 	defer conn.Close()
+	if wantUID > 0 {
+		if err := verifyPeerUID(conn, wantUID); err != nil {
+			return fmt.Errorf("%w: %v", plugin.ErrNotRunning, err)
+		}
+	}
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}

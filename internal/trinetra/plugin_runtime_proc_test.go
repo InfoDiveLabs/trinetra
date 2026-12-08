@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -372,5 +373,55 @@ func TestPrepareRuntimeDirLetsPluginUsersTraverseTheRoot(t *testing.T) {
 	st, err = os.Stat(filepath.Join(pluginrt.SocketRoot, "demo"))
 	if err != nil || st.Mode().Perm() != 0o700 {
 		t.Fatalf("plugin dir mode %v, %v; want 0700", st.Mode().Perm(), err)
+	}
+}
+
+func TestStartExecProcRootRequiresSandboxUID(t *testing.T) {
+	prevRoot, prevPrep := pluginIsRoot, pluginPrepareRuntimeDir
+	t.Cleanup(func() { pluginIsRoot, pluginPrepareRuntimeDir = prevRoot, prevPrep })
+	pluginIsRoot = func() bool { return true }
+	pluginPrepareRuntimeDir = func(string, bool) error { return nil }
+	if _, err := startExecProc(plugin.Installed{ID: "demo"}, "/bin/true", "/run/h/host.sock", "/tok"); err == nil || !strings.Contains(err.Error(), "sandbox uid") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLineLoggerSplitsLines(t *testing.T) {
+	var got []string
+	l := &lineLogger{prefix: "p: ", logf: func(f string, a ...any) { got = append(got, fmt.Sprintf(f, a...)) }}
+	_, _ = l.Write([]byte("one\ntw"))
+	_, _ = l.Write([]byte("o\r\nthree"))
+	if strings.Join(got, "|") != "p: one|p: two" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestLineLoggerSanitizesCutsAndRateLimits(t *testing.T) {
+	var got []string
+	logf := func(f string, a ...any) { got = append(got, fmt.Sprintf(f, a...)) }
+	now := time.Unix(1000, 0)
+	lim := &logLimiter{now: func() time.Time { return now }}
+	l := &lineLogger{prefix: "p: ", logf: logf, lim: lim}
+	_, _ = l.Write([]byte("a\x1b[31mb\tc\x00\n"))
+	if got[0] != "p: a[31mb\tc" {
+		t.Fatalf("sanitize: %q", got[0])
+	}
+	got = nil
+	_, _ = l.Write([]byte(strings.Repeat("x", 5000) + "\n"))
+	if len(got[0]) != len("p: ")+pluginLogMaxLine {
+		t.Fatalf("line not cut: %d", len(got[0]))
+	}
+	got = nil
+	for i := 0; i < 80; i++ {
+		_, _ = l.Write([]byte("line\n"))
+	}
+	if len(got) != pluginLogLinesPerS-2 {
+		t.Fatalf("logged %d lines in the window", len(got))
+	}
+	now = now.Add(2 * time.Second)
+	got = nil
+	_, _ = l.Write([]byte("next\n"))
+	if len(got) != 2 || !strings.Contains(got[0], "32 lines dropped") {
+		t.Fatalf("summary missing: %q", got)
 	}
 }

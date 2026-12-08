@@ -113,7 +113,7 @@ func TestDenyFilterCoversList(t *testing.T) {
 				}
 			}
 			for nr := uint32(0); nr < 600; nr++ {
-				if _, ok := set[nr]; ok || nr == c.clone || nr == 435 || nr == c.cond.socket || nr == c.cond.socketpair || nr == c.cond.personality || nr == c.cond.ioctl {
+				if _, ok := set[nr]; ok || nr == c.clone || nr == 435 || nr == c.cond.socket || nr == c.cond.socketpair || nr == c.cond.personality || nr == c.cond.ioctl || nr == c.cond.prctl {
 					continue
 				}
 				if got := runBPF(t, prog, c.audit, nr, 0); got != seccompRetAllow {
@@ -143,6 +143,9 @@ func TestDenyFilterCoversList(t *testing.T) {
 			chk("personality query", c.cond.personality, 0xffffffff, 0, seccompRetAllow)
 			chk("personality other", c.cond.personality, 0x0008, 0, wantEPERM)
 			chk("personality addr_no_randomize", c.cond.personality, 0x0040000, 0, wantEPERM)
+			chk("prctl PR_SET_PDEATHSIG", c.cond.prctl, 1, 0, wantEPERM)
+			chk("prctl PR_SET_NAME", c.cond.prctl, 15, 0, seccompRetAllow)
+			chk("prctl PR_GET_PDEATHSIG", c.cond.prctl, 2, 0, seccompRetAllow)
 			chk("ioctl TIOCSTI", c.cond.ioctl, 0, 0x5412, wantEPERM)
 			chk("ioctl TIOCLINUX", c.cond.ioctl, 0, 0x541C, wantEPERM)
 			chk("ioctl TCGETS", c.cond.ioctl, 0, 0x5401, seccompRetAllow)

@@ -1,6 +1,7 @@
 package trinetra
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -350,18 +352,32 @@ func prepareRuntimeDir(id string, chownToPluginUser bool) error {
 }
 
 func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (supervisedProc, error) {
-	root := pluginIsRoot()
-	if err := pluginPrepareRuntimeDir(rec.ID, root); err != nil {
+	if err := pluginPrepareRuntimeDir(rec.ID, false); err != nil {
 		return nil, err
 	}
 	var cmd *exec.Cmd
-	if root {
-		self, err := os.Executable()
+	var jail *pluginsandbox.Spec
+	var lim *logLimiter
+	limFlush := func() {}
+	if pluginIsRoot() {
+		c, sp, err := jailCommand(rec, binPath, hostSock, tokenPath)
 		if err != nil {
 			return nil, err
 		}
-		cmd = exec.Command(self, "plugin-exec", rec.ID, binPath, tokenPath)
-		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", plugin.EnvHostSocket + "=" + hostSock}
+		cmd, jail = c, &sp
+		defer pluginsandbox.Started(cmd)
+		logf := func(string, ...any) {}
+		if d := currentPluginDeps; d != nil && d.logf != nil {
+			logf = d.logf
+		}
+		if !pluginsandbox.CgroupApplied(cmd) {
+			logf("plugin %s: running in namespaces without cgroup limits (rlimits only)", rec.ID)
+		}
+		prefix := "plugin " + rec.ID + ": "
+		lim = &logLimiter{now: time.Now}
+		limFlush = func() { lim.flush(logf, prefix) }
+		cmd.Stdout = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+		cmd.Stderr = &lineLogger{logf: logf, prefix: prefix, lim: lim}
 	} else {
 		dataDir, err := unprivilegedPluginDataDir(tokenPath)
 		if err != nil {
@@ -369,13 +385,167 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		}
 		cmd = exec.Command(binPath)
 		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
+		setParentDeathSignal(cmd)
 	}
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	setParentDeathSignal(cmd)
+	if jail == nil {
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	}
 	if err := cmd.Start(); err != nil {
+		if jail != nil {
+			pluginsandbox.Cleanup(*jail)
+		}
 		return nil, err
 	}
+	if jail != nil {
+		return &jailProc{execProc: execProc{cmd: cmd}, spec: *jail, flush: limFlush}, nil
+	}
 	return &execProc{cmd: cmd}, nil
+}
+
+// jailProc is a jailed plugin process; it removes the jail's host leftovers once the process has exited.
+type jailProc struct {
+	execProc
+	spec  pluginsandbox.Spec
+	flush func()
+}
+
+func (p *jailProc) Wait() error {
+	err := p.execProc.Wait()
+	p.flush()
+	pluginsandbox.Cleanup(p.spec)
+	return err
+}
+
+const (
+	pluginLogMaxLine   = 2048
+	pluginLogLinesPerS = 50
+)
+
+// logLimiter caps how many plugin output lines reach the daemon log per second and summarises the rest.
+type logLimiter struct {
+	mu      sync.Mutex
+	now     func() time.Time
+	start   time.Time
+	n       int
+	dropped int
+}
+
+// allow reports whether another line may be logged, emitting a one-line summary through logf when a window that dropped lines ends.
+func (l *logLimiter) allow(logf func(string, ...any), prefix string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	if now.Sub(l.start) >= time.Second {
+		if l.dropped > 0 {
+			logf("%s%d lines dropped", prefix, l.dropped)
+		}
+		l.start, l.n, l.dropped = now, 0, 0
+	}
+	if l.n >= pluginLogLinesPerS {
+		l.dropped++
+		return false
+	}
+	l.n++
+	return true
+}
+
+func (l *logLimiter) flush(logf func(string, ...any), prefix string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.dropped > 0 {
+		logf("%s%d lines dropped", prefix, l.dropped)
+		l.dropped = 0
+	}
+}
+
+// lineLogger writes each complete line it receives through logf, with control characters removed, long lines cut and the rate limited.
+type lineLogger struct {
+	logf   func(string, ...any)
+	prefix string
+	lim    *logLimiter
+	mu     sync.Mutex
+	buf    []byte
+}
+
+func sanitizeLogLine(b []byte) string {
+	out := make([]rune, 0, len(b))
+	for _, r := range string(b) {
+		if (r < 0x20 && r != '\t') || r == 0x7f {
+			continue
+		}
+		out = append(out, r)
+		if len(out) >= pluginLogMaxLine {
+			break
+		}
+	}
+	return string(out)
+}
+
+func (l *lineLogger) emit(line []byte) {
+	if l.lim == nil || l.lim.allow(l.logf, l.prefix) {
+		l.logf("%s%s", l.prefix, sanitizeLogLine(line))
+	}
+}
+
+func (l *lineLogger) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf = append(l.buf, b...)
+	for {
+		i := bytes.IndexByte(l.buf, '\n')
+		if i < 0 {
+			break
+		}
+		l.emit(l.buf[:i])
+		l.buf = l.buf[i+1:]
+	}
+	if len(l.buf) > 64<<10 {
+		l.emit(l.buf)
+		l.buf = nil
+	}
+	return len(b), nil
+}
+
+// jailCommand prepares the plugin's directories and returns the namespace launcher command.
+func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string) (*exec.Cmd, pluginsandbox.Spec, error) {
+	var zero pluginsandbox.Spec
+	if rec.SandboxUID == 0 {
+		return nil, zero, fmt.Errorf("plugin %s has no sandbox uid", rec.ID)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, zero, err
+	}
+	g, err := user.LookupGroup(pluginSystemUser)
+	if err != nil {
+		return nil, zero, err
+	}
+	supGID, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		return nil, zero, err
+	}
+	has := map[plugin.Permission]bool{}
+	for _, p := range rec.Granted {
+		has[p] = true
+	}
+	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
+	dataDir := filepath.Join(pluginDataRoot, rec.ID)
+	libDir := ""
+	if currentPluginDeps != nil {
+		libDir = currentPluginDeps.libDir
+	}
+	s := pluginsandbox.Spec{
+		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"), LibDir: libDir, HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
+		UID: rec.SandboxUID, GID: rec.SandboxUID, SupGID: supGID,
+		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
+		Limits: pluginrt.DefaultLimits,
+		Env:    pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
+	}
+	if err := pluginsandbox.PrepareDirs(s); err != nil {
+		return nil, zero, err
+	}
+	cmd, err := pluginsandbox.Command(self, s)
+	return cmd, s, err
 }
 
 // unprivilegedPluginDataDir creates the data dir next to the plugin's token, private to the daemon user.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 )
 
 // wireRuntime builds the plugin lifecycle manager and its process supervisor.
@@ -47,6 +48,7 @@ func wireRuntime(d *pluginDeps) {
 		WithDefaults:    plugin.WithDefaults,
 		Redact:          plugin.Redact,
 		Logf:            logf,
+		AllocateUID:     allocateSandboxUID,
 	})
 	d.lifecycle = mgr
 	d.inventory = mgr.Inventory()
@@ -83,4 +85,12 @@ func pluginFetch(ctx context.Context, url string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("download %s: %s", url, resp.Status)
 	}
 	return resp.Body, nil
+}
+
+// allocateSandboxUID hands out a per-plugin uid only where plugins run under the namespace jail (root without systemd).
+func allocateSandboxUID(used func(uid int) bool) (int, error) {
+	if !pluginIsRoot() || hasSystemd() {
+		return 0, nil
+	}
+	return pluginsandbox.AllocateUID(func(uid int) bool { return used(uid) || pluginsandbox.SystemUIDInUse(uid) })
 }
