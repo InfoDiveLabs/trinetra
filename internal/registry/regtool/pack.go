@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -83,6 +84,16 @@ func pack(buildDir, goos, goarch, out string, signed bool) (string, int64, error
 			return "", 0, err
 		}
 		entries = append(entries, packEntry{"files/" + filepath.Base(f), 0o644, b})
+	}
+	contracts, rawContracts, err := capability.ReadDir(filepath.Join(buildDir, "contracts"))
+	if err != nil {
+		return "", 0, err
+	}
+	if err := capability.CheckPins(m, contracts); err != nil {
+		return "", 0, fmt.Errorf("regtool: %w; run hash again", err)
+	}
+	for k, b := range rawContracts {
+		entries = append(entries, packEntry{"contracts/" + k + ".json", 0o644, b})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
 

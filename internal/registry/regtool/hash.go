@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
 func decodeLoose(b []byte) (plugin.Manifest, error) {
@@ -58,7 +59,7 @@ func hashFile(p string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
-// FillHashes rewrites manifestPath's binaries[] from <buildDir>/bin/<os>-<arch>/trinetra-plugin-<id> and validates it.
+// FillHashes rewrites manifestPath's binaries[] from <buildDir>/bin/<os>-<arch>/trinetra-plugin-<id> and contracts{} from <buildDir>/contracts, then validates it.
 func FillHashes(buildDir, manifestPath string) (plugin.Manifest, error) {
 	manifestPath = resolveManifest(buildDir, manifestPath)
 	raw, err := os.ReadFile(manifestPath)
@@ -93,6 +94,20 @@ func FillHashes(buildDir, manifestPath string) (plugin.Manifest, error) {
 		a, b := m.Binaries[i], m.Binaries[j]
 		return a.OS+"/"+a.Arch < b.OS+"/"+b.Arch
 	})
+	contracts, _, err := capability.ReadDir(filepath.Join(buildDir, "contracts"))
+	if err != nil {
+		return plugin.Manifest{}, err
+	}
+	m.Contracts = nil
+	for k, c := range contracts {
+		if m.Contracts == nil {
+			m.Contracts = map[string]string{}
+		}
+		m.Contracts[k] = c.Hash()
+	}
+	if err := capability.CheckPins(m, contracts); err != nil {
+		return plugin.Manifest{}, err
+	}
 	if err := m.Validate(); err != nil {
 		return plugin.Manifest{}, err
 	}
