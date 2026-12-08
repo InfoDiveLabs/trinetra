@@ -28,6 +28,7 @@ func wireRuntime(d *pluginDeps) {
 	}
 	currentPluginDeps = d
 	pluginAudit = store.AppendAudit
+	pluginsandbox.RemoveStaleProbeCgroups()
 	info := detectIsolation(pluginExecutor, pluginsAllowUnisolated(d), true)
 	pluginIsolation.put(info)
 	plugin.HostBindGap = daemonBindGap

@@ -24,6 +24,9 @@ func PrepareDirs(Spec) error { return errUnsupported }
 // Probe is unsupported off linux.
 func Probe(bool) error { return errUnsupported }
 
+// KillCgroup is a no-op off linux.
+func KillCgroup(Spec) {}
+
 // Cleanup is a no-op off linux.
 func Cleanup(Spec) {}
 
@@ -32,6 +35,9 @@ func CgroupApplied(*exec.Cmd) bool { return false }
 
 // CgroupLimitsAvailable is always false off linux.
 func CgroupLimitsAvailable() bool { return false }
+
+// RemoveStaleProbeCgroups is a no-op off linux.
+func RemoveStaleProbeCgroups() {}
 
 // DelegateCgroup is a no-op off linux.
 func DelegateCgroup() error { return nil }

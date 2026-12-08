@@ -64,13 +64,18 @@ var sockFilterInsns = [6]bpfInsn{
 	{0x95, 0x00, 0, 0},
 }
 
-// sockoptFilterInsns denies setsockopt(SOL_IP, IP_LOCAL_PORT_RANGE), which would let a socket pick the port a bind to 0 or a listen gets.
-var sockoptFilterInsns = [7]bpfInsn{
+// sockoptFilterInsns denies setsockopt(SOL_IP, IP_LOCAL_PORT_RANGE), which would let a socket pick the port a bind to 0 or a listen gets; for an optlen over 4096 it sets ctx->optlen to 0 so the kernel uses the caller's buffer instead of failing.
+var sockoptFilterInsns = [12]bpfInsn{
 	{0xb7, 0x00, 0, 1},
 	{0x61, 0x12, 24, 0},
-	{0x55, 0x02, 3, 0},
+	{0x55, 0x02, 2, 0},
 	{0x61, 0x12, 28, 0},
-	{0x55, 0x02, 1, 51},
+	{0x15, 0x02, 5, 51},
+	{0x61, 0x12, 32, 0},
+	{0xb5, 0x02, 2, 4096},
+	{0xb7, 0x03, 0, 0},
+	{0x63, 0x31, 32, 0},
+	{0x95, 0x00, 0, 0},
 	{0xb7, 0x00, 0, 0},
 	{0x95, 0x00, 0, 0},
 }

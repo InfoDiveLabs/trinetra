@@ -37,7 +37,7 @@ func TestBindFilterInsnsGolden(t *testing.T) {
 	if got, want := insnBytes(sockFilterInsns[:]), "b700000001000000"+"61120c0000000000"+"1502020006000000"+"1502010011000000"+"b700000000000000"+"9500000000000000"; got != want {
 		t.Fatalf("sock insns %s, want %s", got, want)
 	}
-	if got, want := insnBytes(sockoptFilterInsns[:]), "b700000001000000"+"6112180000000000"+"5502030000000000"+"61121c0000000000"+"5502010033000000"+"b700000000000000"+"9500000000000000"; got != want {
+	if got, want := insnBytes(sockoptFilterInsns[:]), "b700000001000000"+"6112180000000000"+"5502020000000000"+"61121c0000000000"+"1502050033000000"+"6112200000000000"+"b502020000100000"+"b703000000000000"+"6331200000000000"+"9500000000000000"+"b700000000000000"+"9500000000000000"; got != want {
 		t.Fatalf("sockopt insns %s, want %s", got, want)
 	}
 	if unsafe.Sizeof(bpfInsn{}) != 8 {
@@ -308,6 +308,23 @@ func bfPortRange() map[string]string {
 	return out
 }
 
+// bfBigOpt sets SO_RCVBUF through an 8 KiB buffer: the kernel reads the first int and accepts the longer optlen.
+func bfBigOpt() map[string]string {
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		return map[string]string{"socket": bfErrName(err)}
+	}
+	defer syscall.Close(fd)
+	buf := make([]byte, 8192)
+	buf[1] = 0x40
+	_, _, e := syscall.Syscall6(syscall.SYS_SETSOCKOPT, uintptr(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0)
+	var serr error
+	if e != 0 {
+		serr = e
+	}
+	return map[string]string{"big": bfErrName(serr)}
+}
+
 func bfChild(mode string) {
 	var m map[string]string
 	switch mode {
@@ -319,6 +336,8 @@ func bfChild(mode string) {
 		m = bfPort0()
 	case "portrange":
 		m = bfPortRange()
+	case "bigopt":
+		m = bfBigOpt()
 	case "detach":
 		m = bfDetach()
 		for k, v := range bfFixed() {
@@ -485,6 +504,17 @@ func TestBindFilterDeniesPortRangeOption(t *testing.T) {
 		if got[f+"_ttl"] != "ok" || got[f+"_reuse"] != "ok" || got[f+"_bind0"] != "ok" {
 			t.Errorf("%s inside, other options must keep working: %v", f, got)
 		}
+	}
+}
+
+func TestSockoptFilterKeepsLargeOptionsWorking(t *testing.T) {
+	dir := bfCgroup(t)
+	bfAttach(t, dir)
+	if got := bfBigOpt()["big"]; got != "ok" {
+		t.Skipf("an 8 KiB SO_RCVBUF fails outside the cgroup: %s", got)
+	}
+	if got := bfRun(t, dir, "bigopt", nil); got["big"] != "ok" {
+		t.Fatalf("an 8 KiB setsockopt under the filter: %v", got)
 	}
 }
 
@@ -723,7 +753,7 @@ func TestDelegateCgroupMovesTheDaemonOutOfABusyCgroup(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = os.WriteFile(filepath.Join(origin, "cgroup.procs"), []byte(fmt.Sprint(os.Getpid())), 0o644)
-		_ = removeCgroup(filepath.Join(top, "daemon"))
+		_ = removeCgroup(filepath.Join(top, "trinetra-daemon"))
 		_ = removeCgroup(filepath.Join(top, "trinetra-plugins"))
 	})
 	if have, _ := os.ReadFile(filepath.Join(top, "cgroup.controllers")); !strings.Contains(string(have), "memory") {
@@ -738,8 +768,8 @@ func TestDelegateCgroupMovesTheDaemonOutOfABusyCgroup(t *testing.T) {
 	if err := DelegateCgroup(); err != nil {
 		t.Fatalf("DelegateCgroup: %v", err)
 	}
-	if got := bfOwnCgroupDir(); got != filepath.Join(top, "daemon") {
-		t.Fatalf("the daemon is in %s, want %s", got, filepath.Join(top, "daemon"))
+	if got := bfOwnCgroupDir(); got != filepath.Join(top, "trinetra-daemon") {
+		t.Fatalf("the daemon is in %s, want %s", got, filepath.Join(top, "trinetra-daemon"))
 	}
 	b, _ := os.ReadFile(filepath.Join(top, "cgroup.subtree_control"))
 	for _, c := range []string{"memory", "cpu", "pids"} {

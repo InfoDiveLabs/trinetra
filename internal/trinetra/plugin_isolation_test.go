@@ -777,3 +777,21 @@ func TestSystemdBPFProbeFailsClosed(t *testing.T) {
 		t.Error("an erroring systemctl must not be assumed to enforce")
 	}
 }
+
+func TestCgroupHintOnSystemdHost(t *testing.T) {
+	prev := systemdIsPID1
+	t.Cleanup(func() { systemdIsPID1 = prev })
+	info := isolationInfo{Tier: pluginrt.TierNSRoot, NoCgroup: true}
+	systemdIsPID1 = func() bool { return true }
+	if h := cgroupHint(info); h == hintDelegateCgroup || !strings.Contains(h, "systemd tier") {
+		t.Fatalf("%q", h)
+	}
+	systemdIsPID1 = func() bool { return false }
+	if h := cgroupHint(info); h != hintDelegateCgroup {
+		t.Fatalf("%q", h)
+	}
+	systemdIsPID1 = func() bool { return true }
+	if h := cgroupHint(isolationInfo{Tier: pluginrt.TierNSUser, NoCgroup: true}); h != hintDelegateCgroup {
+		t.Fatalf("%q", h)
+	}
+}

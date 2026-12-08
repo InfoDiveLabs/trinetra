@@ -114,7 +114,7 @@ done
 
 install_grants() {
 	local manifest=
-	if [ "$cgroup" != true ]; then
+	if [ "$cgroup" != true ] && [ "$mode" != ns-user ]; then
 		manifest="$work/grants-lite.json"
 		python3 - "$root/test/sandboxprobe-grants/plugin.json" "$manifest" <<'PY'
 import json, sys

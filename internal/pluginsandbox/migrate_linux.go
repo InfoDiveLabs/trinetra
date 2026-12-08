@@ -15,6 +15,13 @@ func PrepareDirs(s Spec) error {
 		return err
 	}
 	for _, d := range []string{s.DataDir, s.RunDir} {
+		reclaimed := false
+		if d == s.DataDir && !s.UserNS {
+			var err error
+			if reclaimed, err = reclaimPrivateStateDir(d); err != nil {
+				return err
+			}
+		}
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
@@ -32,6 +39,12 @@ func PrepareDirs(s Spec) error {
 			return fmt.Errorf("%s is not a directory", d)
 		}
 		st := fi.Sys().(*syscall.Stat_t)
+		if reclaimed {
+			if err := migrateTree(d, s.UID, s.GID); err != nil {
+				return fmt.Errorf("migrate %s: %w", d, err)
+			}
+			continue
+		}
 		if int(st.Uid) == s.UID && int(st.Gid) == s.GID {
 			continue
 		}
@@ -55,6 +68,47 @@ func PrepareDirs(s Spec) error {
 		}
 	}
 	return nil
+}
+
+// reclaimPrivateStateDir moves a state dir that systemd DynamicUser left in <parent of parent>/private back over its symlink, so a plugin keeps its data across a fall back from the systemd tier; any other symlink is left for the caller to refuse.
+func reclaimPrivateStateDir(d string) (bool, error) {
+	fi, err := os.Lstat(d)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return false, nil
+	}
+	target, err := os.Readlink(d)
+	if err != nil {
+		return false, err
+	}
+	parent := filepath.Dir(d)
+	private := filepath.Join(filepath.Dir(parent), "private")
+	real := filepath.Join(private, filepath.Base(parent), filepath.Base(d))
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(parent, target)
+	}
+	if filepath.Clean(target) != real {
+		return false, nil
+	}
+	for i, p := range []string{private, filepath.Dir(real), real} {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return false, err
+		}
+		if !fi.IsDir() {
+			return false, fmt.Errorf("%s is not a directory", p)
+		}
+		if i == 0 && fi.Sys().(*syscall.Stat_t).Uid != 0 {
+			return false, fmt.Errorf("%s is not owned by root", p)
+		}
+	}
+	if err := os.Remove(d); err != nil {
+		return false, err
+	}
+	if err := os.Rename(real, d); err != nil {
+		_ = os.Symlink(target, d)
+		return false, fmt.Errorf("move %s back from %s: %w", d, private, err)
+	}
+	return true, nil
 }
 
 // prepareRootDir makes sure the jail root mountpoint exists as an empty directory owned by the caller and closed to others; the launcher mounts its tmpfs on it inside a private mount namespace, so nothing persists on the host.

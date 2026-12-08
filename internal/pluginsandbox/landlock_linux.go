@@ -19,6 +19,7 @@ const (
 
 	landlockCreateRulesetVersion = 1 << 0
 	landlockRulePathBeneath      = 1
+	landlockRuleNetPort          = 2
 
 	llExecute    = 1 << 0
 	llWriteFile  = 1 << 1
@@ -119,6 +120,13 @@ func applyLandlock(rules []landlockRule, denyBind bool) error {
 			return err
 		}
 	}
+	if abi >= 4 && denyBind {
+		var rule [16]byte
+		binary.NativeEndian.PutUint64(rule[0:], llNetBindTCP)
+		if _, _, e := syscall.RawSyscall6(sysLandlockAddRule, fd, landlockRuleNetPort, uintptr(unsafe.Pointer(&rule[0])), 0, 0, 0); e != 0 {
+			return fmt.Errorf("landlock_add_rule tcp port 0: %w", e)
+		}
+	}
 	if _, _, e := syscall.RawSyscall(sysLandlockRestrictSelf, fd, 0, 0); e != 0 {
 		return fmt.Errorf("landlock_restrict_self: %w", e)
 	}
@@ -192,7 +200,7 @@ func LandlockBindEnforced() bool {
 			return
 		}
 		defer syscall.Close(fd)
-		res <- syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}) == syscall.EACCES
+		res <- syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}, Port: 18092}) == syscall.EACCES
 	}()
 	return <-res
 }

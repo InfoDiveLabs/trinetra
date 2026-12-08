@@ -78,7 +78,7 @@ func rawBind(proto int) error {
 		return fmt.Errorf("socket: %w", err)
 	}
 	defer syscall.Close(fd)
-	return syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}})
+	return syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}, Port: 18086})
 }
 
 func TestLandlockDeniesOutsidePaths(t *testing.T) {
@@ -318,5 +318,43 @@ func TestLandlockBindEnforcedLeavesTheCallerFree(t *testing.T) {
 	ln.Close()
 	if err := os.WriteFile(filepath.Join(t.TempDir(), "f"), []byte("x"), 0o644); err != nil {
 		t.Fatalf("the check restricted file access of the calling process: %v", err)
+	}
+}
+
+func TestLandlockBindRulesetAllowsTCPPortZero(t *testing.T) {
+	if LandlockABI() < 4 {
+		t.Skip("landlock ABI < 4")
+	}
+	type result struct{ zero, fixed error }
+	res := make(chan result, 1)
+	go func() {
+		runtime.LockOSThread()
+		if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); e != 0 {
+			res <- result{e, e}
+			return
+		}
+		if err := applyLandlock(nil, true); err != nil {
+			res <- result{err, err}
+			return
+		}
+		bind := func(port int) error {
+			fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
+			if err != nil {
+				return err
+			}
+			defer syscall.Close(fd)
+			return syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}, Port: port})
+		}
+		res <- result{bind(0), bind(18093)}
+	}()
+	r := <-res
+	if r.zero != nil {
+		t.Fatalf("TCP bind to port 0 under the bind ruleset: %v", r.zero)
+	}
+	if r.fixed != syscall.EACCES {
+		t.Fatalf("TCP bind to a fixed port under the bind ruleset: %v, want EACCES", r.fixed)
+	}
+	if !LandlockBindEnforced() {
+		t.Fatal("LandlockBindEnforced must still see the ruleset deny a fixed port")
 	}
 }

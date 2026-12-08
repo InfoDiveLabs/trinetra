@@ -61,6 +61,16 @@ func bindsPortZero() bool {
 		return false
 	}
 	pc.Close()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
+	if err != nil {
+		log.Printf("out_bind0: tcp socket: %v", err)
+		return false
+	}
+	defer syscall.Close(fd)
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		log.Printf("out_bind0: tcp: %v", err)
+		return false
+	}
 	return true
 }
 
