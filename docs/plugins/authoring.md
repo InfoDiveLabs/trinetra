@@ -69,6 +69,7 @@ Returning the plugin from a constructor instead of building it inside `main` is 
 | `Snapshot()` | Live host metrics. | `metrics.read` |
 | `Series(metric, from, to, res)` | Stored history for a metric. | `metrics.read` |
 | `NodeSeries(node, metric, from, to, res)` | Stored history of a metric on another fleet node, from the master's replica. Fails on a non-master or an unknown node. | `metrics.read`, `fleet.read` |
+| `AlertHistory(from, to, limit)` | Past alerts (the records the web history page shows), newest first, at most 1000. | `alerts.read` |
 | `ActiveAlerts()` | Alerts active on this node. | `alerts.read` |
 | `Containers()` | Docker containers with CPU and memory use. | `docker.read` |
 | `ContainerLogs(name, lines)` | The last lines of a container's log. | `docker.read`, `logs.read` |

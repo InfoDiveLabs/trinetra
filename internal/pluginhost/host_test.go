@@ -190,6 +190,7 @@ func TestHostRechecksGrant(t *testing.T) {
 		"contain":  func() error { _, e := r.h.Containers("bare"); return e },
 		"clogs":    func() error { _, e := r.h.ContainerLogs("bare", plugin.ContainerLogsRequest{Name: "a"}); return e },
 		"fleet":    func() error { _, e := r.h.FleetNodes("bare"); return e },
+		"history":  func() error { _, e := r.h.AlertHistory("bare", plugin.AlertHistoryRequest{}); return e },
 	}
 	for name, f := range calls {
 		if err := f(); !errors.Is(err, plugin.ErrPermissionDenied) {
@@ -310,5 +311,39 @@ func TestNodeSeriesRefusesOtherPluginNamespace(t *testing.T) {
 	r.enable(t, "probe", plugin.PermMetricsRead, plugin.PermFleetRead)
 	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "plugin.other.x", Node: "n2"}); !errors.Is(err, plugin.ErrPermissionDenied) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestAlertHistoryNeedsAlertsRead(t *testing.T) {
+	r := newHostRig(t)
+	r.core.history = []core.AlertRecord{{Key: "cpu", Time: 50}}
+	r.enable(t, "bare", plugin.PermMetricsRead)
+	if _, err := r.h.AlertHistory("bare", plugin.AlertHistoryRequest{}); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("%v", err)
+	}
+	r.enable(t, "digest", plugin.PermAlertsRead)
+	got, err := r.h.AlertHistory("digest", plugin.AlertHistoryRequest{From: 10})
+	if err != nil || len(got) != 1 || got[0].Key != "cpu" || r.core.histSince != 10 {
+		t.Fatalf("%+v %v since=%d", got, err, r.core.histSince)
+	}
+}
+
+func TestAlertHistoryLimitCapped(t *testing.T) {
+	r := newHostRig(t)
+	r.enable(t, "digest", plugin.PermAlertsRead)
+	for _, tc := range []struct{ in, want int }{{0, 500}, {-3, 500}, {40, 40}, {99999, 1000}} {
+		if _, err := r.h.AlertHistory("digest", plugin.AlertHistoryRequest{Limit: tc.in}); err != nil || r.core.histLimit != tc.want {
+			t.Fatalf("limit %d: got %d want %d (%v)", tc.in, r.core.histLimit, tc.want, err)
+		}
+	}
+}
+
+func TestAlertHistoryHonoursTo(t *testing.T) {
+	r := newHostRig(t)
+	r.core.history = []core.AlertRecord{{Key: "a", Time: 90}, {Key: "b", Time: 50}, {Key: "c", Time: 20}}
+	r.enable(t, "digest", plugin.PermAlertsRead)
+	got, err := r.h.AlertHistory("digest", plugin.AlertHistoryRequest{From: 10, To: 60, Limit: 1})
+	if err != nil || len(got) != 1 || got[0].Key != "b" {
+		t.Fatalf("%+v %v", got, err)
 	}
 }

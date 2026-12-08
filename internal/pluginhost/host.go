@@ -281,6 +281,37 @@ func (h *Host) ActiveAlerts(id string) ([]core.AlertRecord, error) {
 	return h.d.Core.ActiveAlerts()
 }
 
+// AlertHistory lists past alerts, newest first, from r.From to r.To (zero means open-ended).
+func (h *Host) AlertHistory(id string, r plugin.AlertHistoryRequest) ([]core.AlertRecord, error) {
+	if err := h.need(id, plugin.PermAlertsRead); err != nil {
+		return nil, err
+	}
+	limit := r.Limit
+	if limit <= 0 {
+		limit = plugin.DefaultAlertHistory
+	}
+	if limit > plugin.MaxAlertHistory {
+		limit = plugin.MaxAlertHistory
+	}
+	if r.To <= 0 {
+		return h.d.Core.AlertHistory(r.From, limit)
+	}
+	all, err := h.d.Core.AlertHistory(r.From, 0)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.AlertRecord, 0, min(len(all), limit))
+	for _, a := range all {
+		if a.Time <= r.To {
+			out = append(out, a)
+			if len(out) == limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 // Containers lists containers with their live stats.
 func (h *Host) Containers(id string) ([]core.ContainerView, error) {
 	if err := h.need(id, plugin.PermDockerRead); err != nil {

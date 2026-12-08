@@ -245,6 +245,13 @@ func (p *Plugin) FleetNodes() ([]core.NodeSummary, error) {
 	return out, err
 }
 
+// AlertHistory returns past alerts, newest first, between from and to (Unix seconds; to 0 means now) and at most limit (default 500, cap 1000); it needs alerts.read.
+func (p *Plugin) AlertHistory(from, to int64, limit int) ([]core.AlertRecord, error) {
+	var out []core.AlertRecord
+	err := p.hostCall(plugin.MethodAlertHistory, plugin.AlertHistoryRequest{From: from, To: to, Limit: limit}, &out)
+	return out, err
+}
+
 // Series returns history points for a stored metric between from and to (Unix seconds); it needs metrics.read.
 func (p *Plugin) Series(metric string, from, to int64, res int) ([]core.SeriesPoint, error) {
 	var out []core.SeriesPoint

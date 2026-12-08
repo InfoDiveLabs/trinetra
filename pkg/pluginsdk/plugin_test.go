@@ -349,6 +349,26 @@ func TestSDKNodeSeries(t *testing.T) {
 	}
 }
 
+func TestSDKAlertHistory(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermAlertsRead}, nil)
+	h.SetAlertHistory([]core.AlertRecord{{Key: "old", Time: 5}, {Key: "a", Time: 50}, {Key: "b", Time: 60}})
+	p := pluginsdk.New(pluginsdk.Options{})
+	h.Start(p)
+	got, err := p.AlertHistory(10, 55, 0)
+	if err != nil || len(got) != 1 || got[0].Key != "a" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestSDKAlertHistoryNeedsAlertsRead(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsRead}, nil)
+	p := pluginsdk.New(pluginsdk.Options{})
+	h.Start(p)
+	if _, err := p.AlertHistory(0, 0, 10); err == nil || !strings.Contains(err.Error(), "not permitted") {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestSDKNodeSeriesNeedsFleetRead(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsRead}, nil)
 	h.SetNodeSeries("n2", "cpu", []core.SeriesPoint{{TS: 2}})

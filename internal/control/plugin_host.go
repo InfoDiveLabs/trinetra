@@ -89,6 +89,13 @@ func dispatchPluginHost(host plugin.Host, grant Grant, method string, params jso
 		}
 		v, err := host.ContainerLogs(id, p)
 		return marshalResult(v, err)
+	case plugin.MethodAlertHistory:
+		var p plugin.AlertHistoryRequest
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		v, err := host.AlertHistory(id, p)
+		return marshalResult(v, err)
 	case plugin.MethodFleetNodes:
 		v, err := host.FleetNodes(id)
 		return marshalResult(v, err)
