@@ -16,7 +16,7 @@ plugins/prometheus/
   *_test.go
 ```
 
-The directory name is the manifest `id`. To start from nothing, copy `registry/plugins/_template`.
+The directory name is the manifest `id`. To start from nothing, copy [`plugins/_template`](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/_template) from the registry repository.
 
 ## 2. The manifest
 
