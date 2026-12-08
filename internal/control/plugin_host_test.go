@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -13,6 +14,7 @@ import (
 
 type fakeHost struct {
 	capPoints int
+	capWait   chan error
 	mu        sync.Mutex
 	logs      []plugin.LogEntry
 	ids       []string
@@ -65,6 +67,15 @@ func (h *fakeHost) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSe
 }
 
 func (h *fakeHost) CallCapability(ctx context.Context, id string, r plugin.CapCallRequest) (plugin.CapCallResponse, error) {
+	if h.capWait != nil {
+		select {
+		case <-ctx.Done():
+			h.capWait <- ctx.Err()
+		case <-time.After(5 * time.Second):
+			h.capWait <- nil
+		}
+		return plugin.CapCallResponse{}, ctx.Err()
+	}
 	return plugin.CapCallResponse{Response: r.Request}, nil
 }
 
@@ -183,5 +194,21 @@ func TestLogFilesDispatchIsGatedByLogsFiles(t *testing.T) {
 	r = env.call(t, 2, plugin.MethodReadLogFile, plugin.ReadLogFileRequest{Path: "/var/log/a.log", Offset: 7}, "")
 	if !r.OK || json.Unmarshal(r.Result, &read) != nil || string(read.Data) != "/var/log/a.log" || read.Offset != 7 || read.ID != "beta" {
 		t.Fatalf("%+v", r)
+	}
+}
+
+func TestCallCapabilityEndsWhenTheConsumerHangsUp(t *testing.T) {
+	h := &fakeHost{capWait: make(chan error, 1)}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: plugin.AllowedMethods([]plugin.Permission{plugin.PermMetricsRead})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	raw, _ := json.Marshal(plugin.CapCallRequest{Capability: "checks@1", Method: "list"})
+	if err := writeFrame(env.conn, request{ID: 1, Method: plugin.MethodCallCapability, Params: raw}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	env.conn.Close()
+	if err := <-h.capWait; err == nil {
+		t.Fatal("the provider call outlived the consumer's connection")
 	}
 }

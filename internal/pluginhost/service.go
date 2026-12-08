@@ -162,6 +162,7 @@ func (s *Service) HelloRefusal(id string) error { return s.Host.HelloRefusal(id)
 func (s *Service) Unregister(id string) {
 	s.Registrar.Unregister(id)
 	s.Host.Disconnect(id)
+	s.Host.clearRefusal(id)
 	s.Caller.Stop(id)
 }
 
@@ -188,10 +189,13 @@ func (s *Service) Health(id string) plugin.Health {
 	}
 }
 
-// Forget drops id's series cap state; the runtime calls it when a plugin is removed.
+// Forget drops the state held for id; the runtime calls it when a plugin is removed.
 func (s *Service) Forget(id string) {
 	s.Series.Forget(id)
-	s.Host.ForgetCalls(id)
+	if s.Logs != nil {
+		s.Logs.Forget(id)
+	}
+	s.Host.Forget(id)
 }
 
 // ResolveAll resolves every active alert of id.

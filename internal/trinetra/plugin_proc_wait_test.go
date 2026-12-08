@@ -52,3 +52,19 @@ func TestJailProcKillReachesTheGrandchildren(t *testing.T) {
 	}
 	waitWithin(t, p.execProc.Wait, 10*time.Second)
 }
+
+func TestStaleRunFailureIsIgnored(t *testing.T) {
+	got := make(chan func() bool, 1)
+	s := newPluginSupervisor(&pluginDeps{}, func(_, _ string, current func() bool) { got <- current })
+	old, cur := &pluginRun{}, &pluginRun{}
+	s.runs["demo"] = old
+	s.failRun("demo", old, "crash loop")
+	current := <-got
+	if !current() {
+		t.Fatal("the failing run is the current one")
+	}
+	s.runs["demo"] = cur
+	if current() {
+		t.Fatal("a failure from a replaced run must not count")
+	}
+}

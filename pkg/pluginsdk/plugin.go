@@ -331,10 +331,14 @@ func serveKey(capRef, method string) string {
 	return capRef + "\x00" + method
 }
 
-// Ping asks the daemon to ping r.Host and returns one round-trip time per echo in microseconds, -1 for a lost one; it needs net.icmp and host_api ^1.2.
+// Ping asks the daemon, on a connection of its own, to ping r.Host and returns one round-trip time per echo in microseconds, -1 for a lost one; it needs net.icmp and host_api ^1.2.
 func (p *Plugin) Ping(r plugin.PingRequest) (plugin.PingResponse, error) {
 	var out plugin.PingResponse
-	err := p.hostCall(plugin.MethodPing, r, &out)
+	h, err := p.hostConn()
+	if err != nil {
+		return out, err
+	}
+	err = h.oneShot(context.Background(), plugin.MethodPing, r, &out)
 	return out, err
 }
 

@@ -292,7 +292,7 @@ func TestNoIsolationIsNotACrash(t *testing.T) {
 	sink := &alertSink{}
 	failed := make(chan string, 4)
 	d := &pluginDeps{deliverAlert: sink.add, getCfg: currentPluginDeps.getCfg}
-	sup := newPluginSupervisor(d, func(id, reason string) { failed <- id + ": " + reason })
+	sup := newPluginSupervisor(d, func(id, reason string, _ func() bool) { failed <- id + ": " + reason })
 	if err := sup.Start(rec, bin, "tok"); err != nil {
 		t.Fatal(err)
 	}

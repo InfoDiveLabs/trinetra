@@ -180,3 +180,64 @@ func TestCallerRefusesUntilHello(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestHelloRefusalClearedOnResetAndUnregister(t *testing.T) {
+	r := newHostRig(t)
+	r.inv.add(enabledPlugin("probe"))
+	s := &Service{Host: r.h, Registrar: r.reg, Series: r.h.d.Series, Logs: r.h.d.Logs, Caller: NewCaller(nil)}
+	refuse := func() {
+		t.Helper()
+		_, _ = r.reg.Register("probe", nil, false)
+		if _, err := r.h.Hello("probe", plugin.HelloRequest{HostAPI: "1.0"}); !errors.Is(err, plugin.ErrOldSDK) {
+			t.Fatal(err)
+		}
+	}
+	refuse()
+	s.ResetHello("probe")
+	if err := r.h.HelloRefusal("probe"); err != nil {
+		t.Fatalf("a new run starts without the last run's refusal: %v", err)
+	}
+	refuse()
+	s.Unregister("probe")
+	if err := r.h.HelloRefusal("probe"); err != nil {
+		t.Fatalf("unregister keeps the refusal: %v", err)
+	}
+}
+
+func TestForgetDropsPerPluginState(t *testing.T) {
+	r := newHostRig(t)
+	reports := NewReports(func(AlertOut) {}, time.Now)
+	r.h.d.Reports = reports
+	s := &Service{Host: r.h, Registrar: r.reg, Series: r.h.d.Series, Logs: r.h.d.Logs, Caller: NewCaller(nil)}
+	now := time.Now()
+	r.h.ping.reserve("probe", 1, 10, now)
+	r.h.logRead.call("probe", now)
+	r.h.logRead.charge("probe", 10, now)
+	r.h.mu.Lock()
+	r.h.refusals["probe"] = plugin.ErrOldSDK
+	r.h.mu.Unlock()
+	reports.sent["probe"] = []time.Time{now}
+	_ = r.h.d.Logs.SetStatus("probe", plugin.StatusReport{State: "ok"}, now.Unix())
+	s.Forget("probe")
+	if len(r.h.ping.bursts["probe"]) != 0 || len(r.h.logRead.calls["probe"]) != 0 || len(r.h.logRead.bytes["probe"]) != 0 ||
+		r.h.HelloRefusal("probe") != nil || len(reports.sent["probe"]) != 0 {
+		t.Fatal("Forget kept per-plugin state")
+	}
+	if _, at := r.h.d.Logs.Status("probe"); at != 0 {
+		t.Fatal("Forget kept per-plugin state")
+	}
+}
+
+func TestAlertHistoryWithToIsRateLimited(t *testing.T) {
+	r := newHostRig(t)
+	r.enable(t, "probe", plugin.PermAlertsRead)
+	req := plugin.AlertHistoryRequest{To: time.Now().Unix()}
+	for i := 0; i < plugin.LogCallsPerMinute; i++ {
+		if _, err := r.h.AlertHistory("probe", req); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	if _, err := r.h.AlertHistory("probe", req); !errors.Is(err, plugin.ErrRateLimited) {
+		t.Fatalf("a bounded history read past the read budget: %v", err)
+	}
+}

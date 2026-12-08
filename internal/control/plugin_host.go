@@ -18,8 +18,8 @@ func decodeParams(params json.RawMessage, v any) error {
 	return json.Unmarshal(params, v)
 }
 
-// dispatchPluginHost serves one Plugin.* call for the plugin named by grant.
-func dispatchPluginHost(host plugin.Host, grant Grant, method string, params json.RawMessage) (json.RawMessage, error) {
+// dispatchPluginHost serves one Plugin.* call for the plugin named by grant; ctx ends a capability call early.
+func dispatchPluginHost(ctx context.Context, host plugin.Host, grant Grant, method string, params json.RawMessage) (json.RawMessage, error) {
 	if host == nil {
 		return nil, plugin.ErrUnavailable
 	}
@@ -115,7 +115,7 @@ func dispatchPluginHost(host plugin.Host, grant Grant, method string, params jso
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
-		v, err := host.CallCapability(context.Background(), id, p)
+		v, err := host.CallCapability(ctx, id, p)
 		return marshalResult(v, err)
 	case plugin.MethodPing:
 		var p plugin.PingRequest
@@ -153,6 +153,21 @@ func emptyOrErr(err error) (json.RawMessage, error) {
 		return nil, err
 	}
 	return emptyResult, nil
+}
+
+// hangupContext returns a context that ends when the peer closes conn; it consumes the connection's further input, so the caller must not read from r again.
+func hangupContext(conn net.Conn, r *bufio.Reader) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	_ = conn.SetReadDeadline(time.Time{})
+	go func() {
+		for {
+			if _, err := r.ReadByte(); err != nil {
+				cancel()
+				return
+			}
+		}
+	}()
+	return ctx, cancel
 }
 
 // streamWatchConfig switches conn into config streaming for Plugin.WatchConfig.

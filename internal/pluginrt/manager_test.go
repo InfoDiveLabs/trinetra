@@ -970,3 +970,16 @@ func TestUpdateOfStoppedPluginSaysEnableToStart(t *testing.T) {
 		t.Fatalf("an enabled plugin keeps running: %+v %v", res, err)
 	}
 }
+
+func TestMarkFailedIfIgnoresStaleRuns(t *testing.T) {
+	e := newEnv(t)
+	e.installEnabled("demo")
+	e.m.MarkFailedIf("demo", "crash loop", func() bool { return false })
+	if rec, _ := e.store.Load("demo"); rec.State != plugin.StateEnabled {
+		t.Fatalf("a stale run failed the plugin: %s", rec.State)
+	}
+	e.m.MarkFailedIf("demo", "crash loop", func() bool { return true })
+	if rec, _ := e.store.Load("demo"); rec.State != plugin.StateFailed {
+		t.Fatalf("state %s", rec.State)
+	}
+}

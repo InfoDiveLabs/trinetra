@@ -337,9 +337,15 @@ func (m *Manager) ApplyRevocations(rv []plugin.Revocation) {
 }
 
 // MarkFailed sets state failed with reason (breaker trip).
-func (m *Manager) MarkFailed(id, reason string) {
+func (m *Manager) MarkFailed(id, reason string) { m.MarkFailedIf(id, reason, nil) }
+
+// MarkFailedIf is MarkFailed for the run current reports on; a nil current, or one still true under the lock, marks the plugin failed.
+func (m *Manager) MarkFailedIf(id, reason string, current func() bool) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
+	if current != nil && !current() {
+		return
+	}
 	rec, err := m.d.Store.Load(id)
 	if err != nil || rec.State != plugin.StateEnabled {
 		return

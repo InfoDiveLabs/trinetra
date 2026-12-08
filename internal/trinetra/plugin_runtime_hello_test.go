@@ -64,7 +64,7 @@ func TestSupervisorResetsHelloBeforeEverySpawn(t *testing.T) {
 		clock = clock.Add(10 * time.Second)
 		return clock
 	}}
-	sup := newPluginSupervisor(d, func(id, reason string) { failed <- reason })
+	sup := newPluginSupervisor(d, func(id, reason string, _ func() bool) { failed <- reason })
 	if err := sup.Start(rec, bin, "tok"); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestCrashLoopReasonNamesOldSDK(t *testing.T) {
 		clock = clock.Add(10 * time.Second)
 		return clock
 	}}
-	sup := newPluginSupervisor(d, func(id, reason string) { failed <- reason })
+	sup := newPluginSupervisor(d, func(id, reason string, _ func() bool) { failed <- reason })
 	if err := sup.Start(rec, bin, "tok"); err != nil {
 		t.Fatal(err)
 	}

@@ -31,7 +31,7 @@ const (
 // pluginSupervisor implements pluginrt.Supervisor with one companion per plugin.
 type pluginSupervisor struct {
 	d        *pluginDeps
-	onFailed func(id, reason string)
+	onFailed func(id, reason string, current func() bool)
 	mu       sync.Mutex
 	runs     map[string]*pluginRun
 }
@@ -67,7 +67,7 @@ func (r *pluginRun) alive() bool {
 
 var _ pluginrt.Supervisor = (*pluginSupervisor)(nil)
 
-func newPluginSupervisor(d *pluginDeps, onFailed func(id, reason string)) *pluginSupervisor {
+func newPluginSupervisor(d *pluginDeps, onFailed func(id, reason string, current func() bool)) *pluginSupervisor {
 	return &pluginSupervisor{d: d, onFailed: onFailed, runs: map[string]*pluginRun{}}
 }
 
@@ -122,9 +122,7 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 				Body:  reason,
 				Time:  s.clock()().Unix()})
 		}
-		if s.onFailed != nil {
-			go s.onFailed(id, reason)
-		}
+		s.failRun(id, run, reason)
 		return false
 	}
 	spec := companionSpec{
@@ -148,17 +146,13 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 			}
 			if errors.Is(err, pluginrt.ErrHostPolicy) {
 				s.logf("plugin %s: %v", id, err)
-				if s.onFailed != nil {
-					go s.onFailed(id, pluginrt.PolicyReasonPrefix+err.Error())
-				}
+				s.failRun(id, run, pluginrt.PolicyReasonPrefix+err.Error())
 				return false
 			}
 			if errors.Is(err, pluginrt.ErrNoIsolation) {
 				reason := noIsolationReason(s.d)
 				s.logf("plugin %s: %s", id, reason)
-				if s.onFailed != nil {
-					go s.onFailed(id, reason)
-				}
+				s.failRun(id, run, reason)
 				return false
 			}
 			return crashed(err)
@@ -170,6 +164,18 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 	s.mu.Unlock()
 	go superviseCompanion(spec, run.stopCh, run.done)
 	return nil
+}
+
+// failRun reports run's failure; the callback can ask whether run is still the plugin's current run.
+func (s *pluginSupervisor) failRun(id string, run *pluginRun, reason string) {
+	if s.onFailed == nil {
+		return
+	}
+	go s.onFailed(id, reason, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.runs[id] == run
+	})
 }
 
 // Stop stops the plugin and waits for its supervisor to exit.

@@ -93,13 +93,19 @@ func (p *planner) satisfiedBy(consumer, key string, floor int) (string, bool) {
 		return "", true
 	}
 	if b, ok := findBinding(p.bindings, consumer, key); ok && b.Manual {
-		if prov, ok := p.recs.byID[b.Provider]; ok && p.provides(prov, key, floor) {
+		if prov, ok := p.recs.byID[b.Provider]; ok && prov.State == plugin.StateEnabled && p.provides(prov, key, floor) {
 			return prov.ID, true
+		}
+	}
+	for _, rec := range p.recs.list {
+		if rec.ID != consumer && isVerified(rec.Trust) && rec.State == plugin.StateEnabled && p.provides(rec, key, floor) {
+			return rec.ID, true
 		}
 	}
 	for _, rec := range p.recs.list {
 		if rec.ID != consumer && isVerified(rec.Trust) && rec.State != plugin.StateRevoked && rec.State != plugin.StateIncompatible &&
 			p.provides(rec, key, floor) {
+			p.notes = append(p.notes, fmt.Sprintf("%s is provided by %s, which is not enabled: trinetra plugin enable %s", key, rec.ID, rec.ID))
 			return rec.ID, true
 		}
 	}

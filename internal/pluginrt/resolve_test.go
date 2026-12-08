@@ -74,6 +74,30 @@ func TestPlanUsesInstalledProvider(t *testing.T) {
 	}
 }
 
+func TestPlanNotesADisabledInstalledProvider(t *testing.T) {
+	for _, state := range []plugin.State{plugin.StateInstalled, plugin.StateFailed} {
+		e := newEnv(t)
+		e.installCap("up", verifiedProvider("up"))
+		rec, _ := e.store.Load("up")
+		rec.State = state
+		if err := e.store.Save(rec); err != nil {
+			t.Fatal(err)
+		}
+		e.addCap("slo", capSpec{requires: reqChecks(""), signed: true})
+		p, err := e.m.Plan("slo")
+		if err != nil || !slices.Equal(stepIDs(p), []string{"slo"}) || !slices.Contains(p.Notes, "checks@1 is provided by up, which is not enabled: trinetra plugin enable up") {
+			t.Fatalf("%s: %+v %v", state, p, err)
+		}
+	}
+	e := newEnv(t)
+	e.installCap("up", verifiedProvider("up"))
+	e.mustEnable("up")
+	e.addCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	if p, err := e.m.Plan("slo"); err != nil || len(p.Notes) != 0 {
+		t.Fatalf("an enabled provider needs no note: %+v %v", p, err)
+	}
+}
+
 func TestPlanOptionalNotInstalled(t *testing.T) {
 	e := newEnv(t)
 	e.addCap("up", verifiedProvider("up"))

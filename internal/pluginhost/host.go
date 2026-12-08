@@ -157,6 +157,29 @@ func (h *Host) admit(id string, req plugin.HelloRequest, dev bool) error {
 func (h *Host) ResetHello(id string) {
 	h.d.Registrar.ResetHello(id)
 	h.Disconnect(id)
+	h.clearRefusal(id)
+}
+
+func (h *Host) clearRefusal(id string) {
+	h.mu.Lock()
+	delete(h.refusals, id)
+	h.mu.Unlock()
+}
+
+// Forget drops every rate-limit and refusal record held for id.
+func (h *Host) Forget(id string) {
+	h.ForgetCalls(id)
+	h.clearRefusal(id)
+	h.ping.mu.Lock()
+	delete(h.ping.bursts, id)
+	h.ping.mu.Unlock()
+	h.logRead.mu.Lock()
+	delete(h.logRead.calls, id)
+	delete(h.logRead.bytes, id)
+	h.logRead.mu.Unlock()
+	if h.d.Reports != nil {
+		h.d.Reports.forget(id)
+	}
 }
 
 // HelloRefusal returns the last refusal of id's hello, or nil after a successful one.
@@ -374,6 +397,9 @@ func (h *Host) AlertHistory(id string, r plugin.AlertHistoryRequest) ([]core.Ale
 	}
 	if r.To <= 0 {
 		return h.d.Core.AlertHistory(r.From, limit)
+	}
+	if !h.logRead.call(id, time.Now()) {
+		return nil, fmt.Errorf("%w: bounded alert history reads share the %d calls a minute of log reads", plugin.ErrRateLimited, plugin.LogCallsPerMinute)
 	}
 	all, err := h.d.Core.AlertHistory(r.From, 0)
 	if err != nil {

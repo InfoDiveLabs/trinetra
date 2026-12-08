@@ -76,7 +76,7 @@ func TestPluginCompanionCrashLoopRaisesOneInfoAlert(t *testing.T) {
 		clock = clock.Add(10 * time.Second)
 		return clock
 	}}
-	sup := newPluginSupervisor(d, func(id, reason string) { failed <- id + ":" + reason })
+	sup := newPluginSupervisor(d, func(id, reason string, _ func() bool) { failed <- id + ":" + reason })
 	if err := sup.Start(rec, bin, "tok"); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestPluginCompanionRestartsAfterCrash(t *testing.T) {
 		procs = append(procs, p)
 		return p, nil
 	})
-	sup := newPluginSupervisor(&pluginDeps{logf: func(string, ...any) {}}, func(string, string) { t.Error("unexpected failure") })
+	sup := newPluginSupervisor(&pluginDeps{logf: func(string, ...any) {}}, func(string, string, func() bool) { t.Error("unexpected failure") })
 	_ = sup.Start(rec, bin, "tok")
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -318,7 +318,7 @@ func TestPluginCompanionSpawnFailuresTripBreakerWithReason(t *testing.T) {
 		clock = clock.Add(10 * time.Second)
 		return clock
 	}}
-	sup := newPluginSupervisor(d, func(id, reason string) { failed <- reason })
+	sup := newPluginSupervisor(d, func(id, reason string, _ func() bool) { failed <- reason })
 	_ = sup.Start(rec, bin, "tok")
 	if running, _ := sup.Running("demo"); running {
 		t.Fatal("running before any process started")
@@ -353,7 +353,7 @@ func TestPluginCompanionTamperedBinaryTripsBreaker(t *testing.T) {
 		clock = clock.Add(10 * time.Second)
 		return clock
 	}}
-	sup := newPluginSupervisor(d, func(id, reason string) { failed <- reason })
+	sup := newPluginSupervisor(d, func(id, reason string, _ func() bool) { failed <- reason })
 	_ = sup.Start(rec, bin, "tok")
 	select {
 	case got := <-failed:
@@ -499,7 +499,7 @@ func TestStartRefusedWhileDaemonStoppingIsNotACrash(t *testing.T) {
 	sink := &alertSink{}
 	failed := make(chan string, 4)
 	d := &pluginDeps{deliverAlert: sink.add, logf: func(string, ...any) {}}
-	sup := newPluginSupervisor(d, func(id, reason string) { failed <- id + ":" + reason })
+	sup := newPluginSupervisor(d, func(id, reason string, _ func() bool) { failed <- id + ":" + reason })
 	if err := sup.Start(rec, bin, "tok"); err != nil {
 		t.Fatal(err)
 	}

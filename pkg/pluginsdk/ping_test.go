@@ -3,6 +3,7 @@ package pluginsdk_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
@@ -28,5 +29,30 @@ func TestSDKPingDeniedWithoutGrant(t *testing.T) {
 	h.Start(p)
 	if _, err := p.Ping(plugin.PingRequest{Host: "10.0.0.1"}); err == nil || !strings.Contains(err.Error(), "not permitted") {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestSDKSlowPingDoesNotStallOtherCalls(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermNetICMP, plugin.PermMetricsPublish}, nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	h.SetPing(func(r plugin.PingRequest) (plugin.PingResponse, error) {
+		close(entered)
+		<-release
+		return plugin.PingResponse{Addr: r.Host}, nil
+	})
+	defer close(release)
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
+	h.Start(p)
+	go func() { _, _ = p.Ping(plugin.PingRequest{Host: "10.0.0.1", Count: 1}) }()
+	<-entered
+	done := make(chan error, 1)
+	go func() { _, err := p.Publish(time.Now().Unix(), map[string]float64{"x": 1}); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Publish waited behind a slow Ping")
 	}
 }
