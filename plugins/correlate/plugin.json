@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "correlate",
+  "name": "Correlate",
+  "version": "0.1.0",
+  "publisher": "InfoDiveLabs",
+  "description": "When an alert fires, shows which local metrics and containers changed around that time.",
+  "host_api": "^1.0",
+  "permissions": ["alerts.read", "metrics.read", "docker.read"],
+  "binaries": [],
+  "contributes": {
+    "slots": [
+      {"slot": "nav.page", "id": "reports", "title": "Correlate", "min_role": "viewer"}
+    ]
+  }
+}

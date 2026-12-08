@@ -116,11 +116,13 @@ Only plugins installed from the registry are updated this way, and only to a ver
 
 ## First-party plugins
 
-Two plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
+Some plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
 
 **uptime** adds HTTP(S), TCP, TLS-certificate-expiry and DNS checks, each with a latency graph, and alerts when a check fails several runs in a row or a certificate is about to expire. Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. Checks are one per line in the `checks` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/uptime) for the syntax and series.
 
 **prometheus** serves your host's metrics at `GET /metrics` in Prometheus text format on its own listener (default `127.0.0.1:9469`, optional bearer token), and ships a Grafana dashboard. On a fleet master it can add per-node series. Permissions: `metrics.read`, `net.listen`, `fleet.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/prometheus) for settings and the metric list.
+
+**correlate** answers "what else changed when this alert fired?". About 5 minutes after a new alert it compares this host's series (CPU, memory, load, disks, network, container CPU and memory) in the 30 minutes before and 5 minutes after the alert with the previous 24 hours, and lists the top 8 movers with charts, plus container state changes. It keeps the last 50 reports. Permissions: `alerts.read`, `metrics.read`, `docker.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/correlate).
 
 ## Pushing plugins to a fleet
 
