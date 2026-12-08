@@ -208,3 +208,80 @@ func TestSourceClientCallsAreOutbound(t *testing.T) {
 	}
 	eq(t, srcFindings(t, m, "package main\n\nimport \"net\"\n\nfunc f() { net.LookupHost(\"x\") }\n"), "perm-undeclared")
 }
+
+func scopedManifest(perms []plugin.Permission, logs []string, res *plugin.Resources) plugin.Manifest {
+	m := goodManifest()
+	m.HostAPI = "^1.2"
+	m.Permissions = perms
+	m.LogFiles = logs
+	m.Resources = res
+	m.PermissionReasons = map[plugin.Permission]string{}
+	for _, p := range perms {
+		m.PermissionReasons[p] = "needed"
+	}
+	return m
+}
+
+func TestPermAPIRule(t *testing.T) {
+	m := scopedManifest([]plugin.Permission{plugin.PermNetICMP}, nil, nil)
+	m.HostAPI = "^1.1"
+	fs := Manifest(m, ModeHost)
+	eq(t, fs, "perm-api")
+	if fs[0].Warn || fs[0].Msg != "net.icmp needs host_api ^1.2; plugin declares ^1.1" {
+		t.Fatalf("%+v", fs[0])
+	}
+}
+
+func TestResourcesRaiseCountsAsUsed(t *testing.T) {
+	m := scopedManifest([]plugin.Permission{plugin.PermResourcesRaise}, nil, &plugin.Resources{Memory: "512M"})
+	eq(t, srcFindings(t, m, "package main\n"))
+	m.Resources = nil
+	eq(t, srcFindings(t, m, "package main\n"), "perm-unused")
+}
+
+func TestResourcesCeilingRule(t *testing.T) {
+	m := scopedManifest([]plugin.Permission{plugin.PermResourcesRaise}, nil, &plugin.Resources{Memory: "2G"})
+	fs := Manifest(m, ModeAuthor)
+	eq(t, fs, "resources-ceiling")
+	if !fs[0].Warn || len(Errors(fs, ModeAuthor)) != 0 || len(Errors(fs, ModeRegistry)) != 1 {
+		t.Fatalf("%+v", fs)
+	}
+	eq(t, Manifest(m, ModeHost))
+	m.Resources = &plugin.Resources{Memory: "1G", CPU: "200%", Tasks: 512}
+	eq(t, Manifest(m, ModeRegistry))
+	m.Resources = &plugin.Resources{CPU: "300%", Tasks: 600}
+	eq(t, Manifest(m, ModeRegistry), "resources-ceiling", "resources-ceiling")
+}
+
+func TestLogfilesRootRule(t *testing.T) {
+	m := scopedManifest([]plugin.Permission{plugin.PermLogsFiles}, []string{"/srv/app/logs/*.log"}, nil)
+	fs := Manifest(m, ModeAuthor)
+	eq(t, fs, "logfiles-root")
+	if !fs[0].Warn || len(Errors(fs, ModeAuthor)) != 0 || len(Errors(fs, ModeRegistry)) != 1 {
+		t.Fatalf("%+v", fs)
+	}
+	eq(t, Manifest(m, ModeHost))
+	m.LogFiles = []string{"/var/log/nginx/*.log", "/var/log/syslog"}
+	eq(t, Manifest(m, ModeRegistry))
+}
+
+func TestReadmeBlockListsScope(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "plugin.json", `{"schema":1,"id":"demo","name":"Demo","version":"1.0.0","publisher":"Me","description":"d","host_api":"^1.2","permissions":["logs.files","resources.raise"],"permission_reasons":{"logs.files":"tails nginx","resources.raise":"parses big logs"},"log_files":["/var/log/nginx/*.log"],"resources":{"memory":"1G"},"binaries":[],"contributes":{}}`)
+	m := scopedManifest([]plugin.Permission{plugin.PermLogsFiles, plugin.PermResourcesRaise}, []string{"/var/log/nginx/*.log"}, &plugin.Resources{Memory: "1G"})
+	m.PermissionReasons = map[plugin.Permission]string{plugin.PermLogsFiles: "tails nginx", plugin.PermResourcesRaise: "parses big logs"}
+	block := PermissionsBlock(m)
+	want := "- `logs.files`: tails nginx\n  - `/var/log/nginx/*.log`\n- `resources.raise`: parses big logs\n  - `memory 1G (default 256M)`\n"
+	if !strings.Contains(block, want) {
+		t.Fatalf("%s", block)
+	}
+	if err := Fix(dir); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "README.md"))
+	if !strings.Contains(string(b), want) {
+		t.Fatalf("%s", b)
+	}
+	fs, _ := readmeFindings(dir, m)
+	eq(t, fs)
+}

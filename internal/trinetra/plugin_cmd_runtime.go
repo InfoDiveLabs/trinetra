@@ -147,9 +147,13 @@ func pluginInstall(args []string) error {
 		}
 	}
 	var res plugin.InstallResult
+	var shown plugin.Manifest
 	err := pluginWithClient(func(m plugin.Manager) error {
 		var err error
 		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: flags["sha256"]})
+		if err == nil {
+			shown = installedManifest(m, res)
+		}
 		return err
 	})
 	if err != nil {
@@ -166,9 +170,7 @@ func pluginInstall(args []string) error {
 		fmt.Fprintln(stdout, "permissions: none")
 	} else {
 		fmt.Fprintln(stdout, "permissions:")
-		for _, p := range res.Permissions {
-			fmt.Fprintf(stdout, "  - %s: %s\n", p, plugin.Describe(p))
-		}
+		printConsentLines(shown, res.Permissions)
 	}
 	if res.Trust != plugin.TrustVerified {
 		fmt.Fprintln(stdout, "note: this plugin is UNVERIFIED; enabling it asks for explicit risk acknowledgement.")
@@ -189,9 +191,11 @@ func pluginEnable(args []string) error {
 		if err != nil {
 			return err
 		}
+		mf := st.Manifest
 		perms, ver, trust, pending := st.Manifest.Permissions, st.Version, st.Trust, false
 		name, publisher := st.Manifest.Name, st.Manifest.Publisher
 		if st.Pending != nil {
+			mf = st.Pending.Manifest
 			perms, ver, trust, pending = st.Pending.Manifest.Permissions, st.Pending.Version, st.Pending.Trust, true
 			name, publisher = st.Pending.Manifest.Name, st.Pending.Manifest.Publisher
 		}
@@ -214,17 +218,16 @@ func pluginEnable(args []string) error {
 				return errors.New("aborted; nothing granted")
 			}
 			req.AcknowledgedRisk = true
-			for _, p := range perms {
-				if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", p, plugin.Describe(p))) {
+			for _, l := range plugin.ConsentLines(mf, perms) {
+				printConsentDetails(l)
+				if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", l.Name, l.Desc)) {
 					return errors.New("aborted; nothing granted")
 				}
-				req.Accepted = append(req.Accepted, p)
+				req.Accepted = append(req.Accepted, plugin.Permission(l.Name))
 			}
 		} else {
 			fmt.Fprintf(stdout, "%s %s requests:\n", name, ver)
-			for _, p := range perms {
-				fmt.Fprintf(stdout, "  - %s: %s\n", p, plugin.Describe(p))
-			}
+			printConsentLines(mf, perms)
 			if !in.yes("Grant these permissions? [y/N] ") {
 				return errors.New("aborted; nothing granted")
 			}
@@ -515,11 +518,12 @@ func pluginDev(args []string) error {
 	}
 	in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
 	var accepted []plugin.Permission
-	for _, p := range mf.Permissions {
-		if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", p, plugin.Describe(p))) {
+	for _, l := range plugin.ConsentLines(mf, mf.Permissions) {
+		printConsentDetails(l)
+		if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", l.Name, l.Desc)) {
 			return errors.New("aborted; nothing granted")
 		}
-		accepted = append(accepted, p)
+		accepted = append(accepted, plugin.Permission(l.Name))
 	}
 	return pluginWithClient(func(m plugin.Manager) error {
 		sess, err := m.DevAttach(plugin.DevRequest{Dir: dir, Actor: pluginActor(), Accepted: accepted})
@@ -614,4 +618,31 @@ func pluginLint(args []string) error {
 	}
 	fmt.Fprintln(stdout, "ok")
 	return nil
+}
+
+// installedManifest is the manifest an install result describes: the pending one for an update awaiting consent.
+func installedManifest(m plugin.Manager, res plugin.InstallResult) plugin.Manifest {
+	st, err := m.Get(res.ID)
+	if err != nil {
+		return plugin.Manifest{}
+	}
+	if st.Pending != nil && st.Pending.Version == res.Version {
+		return st.Pending.Manifest
+	}
+	return st.Manifest
+}
+
+func printConsentLines(mf plugin.Manifest, perms []plugin.Permission) {
+	for _, l := range plugin.ConsentLines(mf, perms) {
+		fmt.Fprintf(stdout, "  - %s: %s\n", l.Name, l.Desc)
+		for _, d := range l.Details {
+			fmt.Fprintf(stdout, "      %s\n", d)
+		}
+	}
+}
+
+func printConsentDetails(l plugin.ConsentLine) {
+	for _, d := range l.Details {
+		fmt.Fprintf(stdout, "      %s: %s\n", l.Name, d)
+	}
 }

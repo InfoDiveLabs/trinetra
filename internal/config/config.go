@@ -174,6 +174,11 @@ type Config struct {
 		RegistryURL     string `json:"registry_url,omitempty"`
 		// AllowUnisolated lets plugins run without any isolation on hosts that cannot provide it.
 		AllowUnisolated bool `json:"allow_unisolated,omitempty"`
+		// MaxMemory, MaxCPU and MaxTasks bound what resources.raise may grant; LogRoots bound where logs.files may read.
+		MaxMemory string   `json:"max_memory,omitempty"`
+		MaxCPU    string   `json:"max_cpu,omitempty"`
+		MaxTasks  int      `json:"max_tasks,omitempty"`
+		LogRoots  []string `json:"log_roots,omitempty"`
 	} `json:"plugins"`
 }
 
@@ -183,6 +188,88 @@ const DefaultPluginRegistryURL = "https://github.com/InfoDiveLabs/trinetra-plugi
 // PluginsAllowUnverified defaults to true when unset.
 func (c *Config) PluginsAllowUnverified() bool {
 	return c.Plugins.AllowUnverified == nil || *c.Plugins.AllowUnverified
+}
+
+// Defaults of the plugin limit ceilings and log roots.
+const (
+	DefaultPluginMaxMemory = "1G"
+	DefaultPluginMaxCPU    = "200%"
+	DefaultPluginMaxTasks  = 512
+	DefaultPluginLogRoot   = "/var/log"
+
+	pluginMinMemoryMiB = 256
+	pluginMinCPU       = 50
+	pluginMinTasks     = 64
+)
+
+// PluginsMaxMemory is the largest memory a plugin may be granted; default 1G.
+func (c *Config) PluginsMaxMemory() string {
+	if c.Plugins.MaxMemory == "" {
+		return DefaultPluginMaxMemory
+	}
+	return c.Plugins.MaxMemory
+}
+
+// PluginsMaxCPU is the largest CPU quota a plugin may be granted; default 200%.
+func (c *Config) PluginsMaxCPU() string {
+	if c.Plugins.MaxCPU == "" {
+		return DefaultPluginMaxCPU
+	}
+	return c.Plugins.MaxCPU
+}
+
+// PluginsMaxTasks is the most tasks a plugin may be granted; default 512.
+func (c *Config) PluginsMaxTasks() int {
+	if c.Plugins.MaxTasks == 0 {
+		return DefaultPluginMaxTasks
+	}
+	return c.Plugins.MaxTasks
+}
+
+// PluginsLogRoots are the directories logs.files patterns must sit in; default /var/log.
+func (c *Config) PluginsLogRoots() []string {
+	if len(c.Plugins.LogRoots) == 0 {
+		return []string{DefaultPluginLogRoot}
+	}
+	return append([]string(nil), c.Plugins.LogRoots...)
+}
+
+var pluginDeniedRoots = []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/proc", "/sys", "/dev", "/root"}
+
+func parsePluginMemory(key, val string) (int, error) {
+	n, err := strconv.ParseUint(strings.TrimRight(val, "MG"), 10, 32)
+	if err != nil || len(val) < 2 || (val[len(val)-1] != 'M' && val[len(val)-1] != 'G') || n == 0 || strings.Count(val, "M")+strings.Count(val, "G") != 1 {
+		return 0, fmt.Errorf("%s %q invalid: want an integer with M or G, such as 1G", key, val)
+	}
+	if val[len(val)-1] == 'G' {
+		n *= 1024
+	}
+	if n > 1<<20 {
+		return 0, fmt.Errorf("%s %q invalid: too large", key, val)
+	}
+	return int(n), nil
+}
+
+func parsePluginLogRoots(val string) ([]string, error) {
+	var out []string
+	for _, r := range strings.Split(val, ",") {
+		r = strings.TrimSpace(r)
+		switch {
+		case r == "":
+			return nil, fmt.Errorf("plugins.log_roots %q invalid: empty entry", val)
+		case !strings.HasPrefix(r, "/") || filepath.Clean(r) != r || strings.ContainsAny(r, "\x00*?[\\"):
+			return nil, fmt.Errorf("plugins.log_roots %q invalid: want clean absolute directories without wildcards", r)
+		case strings.Count(r, "/") < 2:
+			return nil, fmt.Errorf("plugins.log_roots %q invalid: want at least two path segments, such as /var/log", r)
+		}
+		for _, d := range pluginDeniedRoots {
+			if r == d || strings.HasPrefix(r, d+"/") {
+				return nil, fmt.Errorf("plugins.log_roots %q invalid: %s is not a log directory", r, d)
+			}
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 // PluginsRegistryURL defaults to DefaultPluginRegistryURL.
@@ -872,6 +959,14 @@ func (c *Config) Get(key string) (string, bool) {
 		return c.PluginsRegistryURL(), true
 	case "plugins.allow_unisolated":
 		return strconv.FormatBool(c.Plugins.AllowUnisolated), true
+	case "plugins.max_memory":
+		return c.PluginsMaxMemory(), true
+	case "plugins.max_cpu":
+		return c.PluginsMaxCPU(), true
+	case "plugins.max_tasks":
+		return strconv.Itoa(c.PluginsMaxTasks()), true
+	case "plugins.log_roots":
+		return strings.Join(c.PluginsLogRoots(), ","), true
 	case "update.fleet_rollout":
 		return c.UpdateFleetRollout(), true
 	}
@@ -1210,6 +1305,55 @@ func (c *Config) Set(key, val string) error {
 			return fmt.Errorf("plugins.allow_unisolated: %w", err)
 		}
 		c.Plugins.AllowUnisolated = b
+	case "plugins.max_memory":
+		if val == "" {
+			c.Plugins.MaxMemory = ""
+			break
+		}
+		n, err := parsePluginMemory(key, val)
+		if err != nil {
+			return err
+		}
+		if n < pluginMinMemoryMiB {
+			return fmt.Errorf("plugins.max_memory %q invalid: below the default plugin limit 256M", val)
+		}
+		c.Plugins.MaxMemory = val
+	case "plugins.max_cpu":
+		if val == "" {
+			c.Plugins.MaxCPU = ""
+			break
+		}
+		n, err := strconv.ParseUint(strings.TrimSuffix(val, "%"), 10, 32)
+		if err != nil || !strings.HasSuffix(val, "%") || n == 0 || n > 1<<16 {
+			return fmt.Errorf("plugins.max_cpu %q invalid: want an integer percentage such as 200%%", val)
+		}
+		if n < pluginMinCPU {
+			return fmt.Errorf("plugins.max_cpu %q invalid: below the default plugin limit 50%%", val)
+		}
+		c.Plugins.MaxCPU = val
+	case "plugins.max_tasks":
+		if val == "" {
+			c.Plugins.MaxTasks = 0
+			break
+		}
+		n, err := strconv.Atoi(val)
+		if err != nil || n <= 0 || n > 1<<20 {
+			return fmt.Errorf("plugins.max_tasks %q invalid: want a positive integer", val)
+		}
+		if n < pluginMinTasks {
+			return fmt.Errorf("plugins.max_tasks %q invalid: below the default plugin limit 64", val)
+		}
+		c.Plugins.MaxTasks = n
+	case "plugins.log_roots":
+		if val == "" {
+			c.Plugins.LogRoots = nil
+			break
+		}
+		roots, err := parsePluginLogRoots(val)
+		if err != nil {
+			return err
+		}
+		c.Plugins.LogRoots = roots
 	case "plugins.registry_url":
 		if !strings.HasPrefix(val, "https://") {
 			return fmt.Errorf("plugins.registry_url %q invalid: want an https:// URL", val)
@@ -1334,6 +1478,10 @@ var keyCatalog = []KeyInfo{
 
 	{Name: "plugins.allow_unverified", Group: "Plugins", Kind: "bool", Help: "Allow installing plugins that are not signed by the Trinetra registry. Default true."},
 	{Name: "plugins.allow_unisolated", Group: "Plugins", Kind: "bool", Help: "Run plugins with no isolation on hosts that cannot isolate them (no systemd, namespaces unavailable). Default false: plugins are refused instead."},
+	{Name: "plugins.max_memory", Group: "Plugins", Kind: "string", Help: "Largest memory a plugin may be granted with resources.raise, such as 1G (default 1G). Plugins asking for more are refused."},
+	{Name: "plugins.max_cpu", Group: "Plugins", Kind: "string", Help: "Largest CPU quota a plugin may be granted with resources.raise; 100% is one core (default 200%)."},
+	{Name: "plugins.max_tasks", Group: "Plugins", Kind: "int", Help: "Most tasks (processes and threads) a plugin may be granted with resources.raise (default 512)."},
+	{Name: "plugins.log_roots", Group: "Plugins", Kind: "csv", Help: "Comma-separated directories plugins with logs.files may read log files from (default /var/log)."},
 	{Name: "plugins.registry_url", Group: "Plugins", Kind: "string", Help: "https URL of the signed plugin registry index."},
 	{Name: "update.fleet_rollout", Group: "Updates", Kind: "enum", Help: "Whether a fleet child takes rollout offers from its master: accept or refuse."},
 }

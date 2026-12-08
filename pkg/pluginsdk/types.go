@@ -58,6 +58,9 @@ const (
 	PermHWGPU          = plugin.PermHWGPU
 	PermAlertsDeliver  = plugin.PermAlertsDeliver
 	PermNotifySend     = plugin.PermNotifySend
+	PermLogsFiles      = plugin.PermLogsFiles
+	PermNetICMP        = plugin.PermNetICMP
+	PermResourcesRaise = plugin.PermResourcesRaise
 
 	RoleViewer    = plugin.RoleViewer
 	RoleResponder = plugin.RoleResponder

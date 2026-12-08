@@ -1,6 +1,9 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -26,7 +29,7 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	if !isMaster {
 		return nil
 	}
-	pv := &pushView{Perms: permLines(st.Manifest.Permissions), ShownPerms: shownPermsFor(st.Manifest.Permissions)}
+	pv := &pushView{Perms: permLines(st.Manifest, st.Manifest.Permissions), ShownPerms: shownPermsFor(st.Manifest)}
 	tags := map[string]bool{}
 	for _, n := range nodes {
 		if n.Self {
@@ -78,7 +81,7 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 			http.Error(w, "choose at least one node or a tag", http.StatusBadRequest)
 			return
 		}
-		if !remove && r.PostForm.Get("shown_perms") != shownPermsFor(st.Manifest.Permissions) {
+		if !remove && r.PostForm.Get("shown_perms") != shownPermsFor(st.Manifest) {
 			renderIntegrationDetail(w, r, d, id, integrationPageOpts{
 				Flash:    "This plugin's permissions changed since this page was loaded. Review the permissions below and push again.",
 				FlashErr: true,
@@ -115,11 +118,13 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 	}
 }
 
-func shownPermsFor(perms []plugin.Permission) string {
-	names := make([]string, len(perms))
-	for i, p := range perms {
-		names[i] = string(p)
+// shownPermsFor is a token over the permission names and their detail lines, so a changed scope is stale too.
+func shownPermsFor(m plugin.Manifest) string {
+	lines := permLines(m, m.Permissions)
+	sort.Slice(lines, func(i, j int) bool { return lines[i].Name < lines[j].Name })
+	h := sha256.New()
+	for _, l := range lines {
+		fmt.Fprintf(h, "%s\x00%s\x00", l.Name, strings.Join(l.Details, "\x01"))
 	}
-	sort.Strings(names)
-	return strings.Join(names, ",")
+	return hex.EncodeToString(h.Sum(nil))
 }

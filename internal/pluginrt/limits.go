@@ -1,0 +1,106 @@
+package pluginrt
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+)
+
+// HostPolicy is the admin's bounds on what a plugin may be granted.
+type HostPolicy struct {
+	Ceiling  Limits
+	LogRoots []string
+}
+
+// DefaultHostPolicy applies when the admin configured nothing.
+var DefaultHostPolicy = HostPolicy{
+	Ceiling:  Limits{MemoryMax: plugin.DefaultCeiling.Memory, CPUQuota: plugin.DefaultCeiling.CPU, TasksMax: plugin.DefaultCeiling.Tasks},
+	LogRoots: []string{plugin.DefaultLogRoot},
+}
+
+// ErrHostPolicy matches errors that say this host's policy refuses a plugin's scope.
+var ErrHostPolicy = errors.New("refused by host policy")
+
+// PolicyError is a refusal by host policy; its text names the config key to change.
+type PolicyError struct{ Msg string }
+
+func (e *PolicyError) Error() string { return e.Msg }
+
+// Is reports whether target is ErrHostPolicy.
+func (e *PolicyError) Is(target error) bool { return target == ErrHostPolicy }
+
+// CheckHostPolicy refuses a scope that exceeds the ceilings of p; a ceiling left empty is the default.
+func CheckHostPolicy(s plugin.Scope, p HostPolicy) error {
+	r := s.Resources
+	if r == nil {
+		return nil
+	}
+	c := p.Ceiling
+	if c.MemoryMax == "" {
+		c.MemoryMax = DefaultHostPolicy.Ceiling.MemoryMax
+	}
+	if c.CPUQuota == "" {
+		c.CPUQuota = DefaultHostPolicy.Ceiling.CPUQuota
+	}
+	if c.TasksMax == 0 {
+		c.TasksMax = DefaultHostPolicy.Ceiling.TasksMax
+	}
+	mem, cpu, tasks, err := r.Numbers()
+	if err != nil {
+		return &PolicyError{Msg: fmt.Sprintf("plugin resources are invalid: %v", err)}
+	}
+	cm, err1 := plugin.ParseMemoryMiB(c.MemoryMax)
+	cc, err2 := plugin.ParseCPUPercent(c.CPUQuota)
+	if err1 != nil || err2 != nil {
+		return &PolicyError{Msg: "this host's plugin limit ceilings are invalid"}
+	}
+	switch {
+	case mem > cm:
+		return &PolicyError{Msg: fmt.Sprintf("plugin wants memory %s; this host allows at most %s (plugins.max_memory)", r.Memory, c.MemoryMax)}
+	case cpu > cc:
+		return &PolicyError{Msg: fmt.Sprintf("plugin wants cpu %s; this host allows at most %s (plugins.max_cpu)", r.CPU, c.CPUQuota)}
+	case tasks > c.TasksMax:
+		return &PolicyError{Msg: fmt.Sprintf("plugin wants tasks %d; this host allows at most %d (plugins.max_tasks)", r.Tasks, c.TasksMax)}
+	}
+	return nil
+}
+
+// EffectiveLimits is DefaultLimits overlaid with the granted resources when resources.raise is granted.
+func EffectiveLimits(granted []plugin.Permission, s plugin.Scope) Limits {
+	lim := DefaultLimits
+	if s.Resources == nil || !containsPermission(granted, plugin.PermResourcesRaise) {
+		return lim
+	}
+	if s.Resources.Memory != "" {
+		lim.MemoryMax = s.Resources.Memory
+	}
+	if s.Resources.CPU != "" {
+		lim.CPUQuota = s.Resources.CPU
+	}
+	if s.Resources.Tasks != 0 {
+		lim.TasksMax = s.Resources.Tasks
+	}
+	return lim
+}
+
+func containsPermission(list []plugin.Permission, p plugin.Permission) bool {
+	for _, q := range list {
+		if q == p {
+			return true
+		}
+	}
+	return false
+}
+
+// grantedScope is the scope of mf that perms cover.
+func grantedScope(perms []plugin.Permission, mf plugin.Manifest) plugin.Scope {
+	m := mf
+	m.Permissions = nil
+	for _, p := range mf.Permissions {
+		if containsPermission(perms, p) {
+			m.Permissions = append(m.Permissions, p)
+		}
+	}
+	return m.Scope()
+}

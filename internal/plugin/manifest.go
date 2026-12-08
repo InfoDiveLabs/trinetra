@@ -80,6 +80,9 @@ type Manifest struct {
 	Provides  []string          `json:"provides,omitempty"`
 	Requires  []Requirement     `json:"requires,omitempty"`
 	Contracts map[string]string `json:"contracts,omitempty"`
+	// LogFiles are the host log patterns logs.files covers; Resources is the request resources.raise covers.
+	LogFiles  []string   `json:"log_files,omitempty"`
+	Resources *Resources `json:"resources,omitempty"`
 }
 
 // Binary is one per-platform executable in the package.
@@ -265,6 +268,9 @@ func (m Manifest) Validate() error {
 		return err
 	}
 	if err := m.validateCaps(); err != nil {
+		return err
+	}
+	if err := m.validateScope(); err != nil {
 		return err
 	}
 	return m.validateContributes()

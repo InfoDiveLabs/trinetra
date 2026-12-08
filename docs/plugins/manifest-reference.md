@@ -19,6 +19,8 @@ Every plugin ships a `plugin.json`. It is decoded strictly: unknown fields, trai
 | `binaries` | yes | One entry per platform: `os` (`linux` or `darwin`), `arch` (`amd64`, `arm64`, `arm`), `sha256` (64 lowercase hex characters), `size` (positive). Filled in by `trinetra-registry hash`. |
 | `config_schema` | no | Settings, see below. |
 | `contributes` | no | Slots, actions and files, see below. |
+| `log_files` | with `logs.files` | 1 to 8 absolute log file patterns, see [permissions](permissions.md). |
+| `resources` | with `resources.raise` | `{"memory": "1G", "cpu": "200%", "tasks": 256}`; each field optional, see [permissions](permissions.md). |
 | `activation` | no | `always` (default), `on-slot` or `on-event`. Validated but not acted on yet: every enabled plugin is started and kept running. |
 
 ## `config_schema`
