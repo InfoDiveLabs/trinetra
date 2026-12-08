@@ -1,10 +1,13 @@
 package plugin
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -52,6 +55,19 @@ func (m Manifest) Scope() Scope {
 	return s
 }
 
+// parseCanonical parses plain decimal digits with no leading zero, sign or space.
+func parseCanonical(s string) (uint64, error) {
+	if s == "" || len(s) > 10 || s[0] == '0' {
+		return 0, errors.New("not a canonical number")
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, errors.New("not a canonical number")
+		}
+	}
+	return strconv.ParseUint(s, 10, 32)
+}
+
 // ParseMemoryMiB parses "<n>M" or "<n>G" into mebibytes.
 func ParseMemoryMiB(s string) (int, error) {
 	if len(s) < 2 {
@@ -66,7 +82,7 @@ func ParseMemoryMiB(s string) (int, error) {
 	default:
 		return 0, fmt.Errorf("memory %q: want an integer with M or G, such as 512M", s)
 	}
-	n, err := strconv.ParseUint(s[:len(s)-1], 10, 32)
+	n, err := parseCanonical(s[:len(s)-1])
 	if err != nil || n == 0 || n*uint64(mult) > maxMemoryMiB {
 		return 0, fmt.Errorf("memory %q: want an integer with M or G, such as 512M", s)
 	}
@@ -75,7 +91,7 @@ func ParseMemoryMiB(s string) (int, error) {
 
 // ParseCPUPercent parses "<n>%" where 100% is one core.
 func ParseCPUPercent(s string) (int, error) {
-	n, err := strconv.ParseUint(strings.TrimSuffix(s, "%"), 10, 32)
+	n, err := parseCanonical(strings.TrimSuffix(s, "%"))
 	if !strings.HasSuffix(s, "%") || err != nil || n == 0 || n > maxCPUPercent {
 		return 0, fmt.Errorf("cpu %q: want an integer percentage such as 200%%", s)
 	}
@@ -151,6 +167,11 @@ func ValidLogPattern(p string) error {
 	}
 	if strings.IndexByte(p, 0) >= 0 {
 		return errors.New("log pattern contains a NUL byte")
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x21 || p[i] > 0x7e {
+			return fmt.Errorf("log pattern %q: only printable ASCII without spaces is allowed", sanitizePrintable(p))
+		}
 	}
 	if !strings.HasPrefix(p, "/") {
 		return fmt.Errorf("log pattern %q must be an absolute path", p)
@@ -281,4 +302,39 @@ func ConsentLines(m Manifest, perms []Permission) []ConsentLine {
 		out = append(out, l)
 	}
 	return out
+}
+
+// SanitizePrintable replaces every byte outside printable ASCII with '?'.
+func SanitizePrintable(s string) string { return sanitizePrintable(s) }
+
+func sanitizePrintable(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c < 0x20 || c > 0x7e {
+			b[i] = '?'
+		}
+	}
+	return string(b)
+}
+
+// HasConsentDetails reports whether consent for m shows any scope detail lines.
+func HasConsentDetails(m Manifest) bool {
+	for _, l := range ConsentLines(m, m.Permissions) {
+		if len(l.Details) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ConsentDigest is the sha256 hex of the consent lines of m for perms, with their details; consent is bound to it.
+func ConsentDigest(m Manifest, perms []Permission) string {
+	lines := ConsentLines(m, perms)
+	sort.Slice(lines, func(i, j int) bool { return lines[i].Name < lines[j].Name })
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00", m.ID, m.Version)
+	for _, l := range lines {
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00", l.Name, l.Desc, strings.Join(l.Details, "\x01"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }

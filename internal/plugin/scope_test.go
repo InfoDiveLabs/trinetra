@@ -171,3 +171,52 @@ func TestConsentLinesDetails(t *testing.T) {
 		t.Fatalf("partial = %v", d)
 	}
 }
+
+func TestParsersRefuseNonCanonicalNumbers(t *testing.T) {
+	for _, s := range []string{"0999M", "0400M", "+5M", "-5M", " 5M", "5 M", "05G", "0M", "1.5G", "0x10M", "٣M", "5m", "5"} {
+		if n, err := ParseMemoryMiB(s); err == nil {
+			t.Errorf("memory %q accepted as %d", s, n)
+		}
+	}
+	for _, s := range []string{"0400%", "+50%", " 50%", "50 %", "-50%", "0%", "5e1%", "50", "00%"} {
+		if n, err := ParseCPUPercent(s); err == nil {
+			t.Errorf("cpu %q accepted as %d", s, n)
+		}
+	}
+	if n, err := ParseMemoryMiB("512M"); err != nil || n != 512 {
+		t.Fatal(n, err)
+	}
+	if n, err := ParseCPUPercent("200%"); err != nil || n != 200 {
+		t.Fatal(n, err)
+	}
+	if err := (Resources{Memory: "0400M"}).Validate(); err == nil {
+		t.Fatal("0400M validated")
+	}
+}
+
+func TestLogPatternPrintableASCIIOnly(t *testing.T) {
+	for _, p := range []string{"/var/log/a\x1b[31mb.log", "/var/log/a\nb.log", "/var/log/a‮b.log", "/var/log/a b.log", "/var/log/a\tb.log", "/var/log/café.log", "/var/log/a\x7fb.log"} {
+		if err := ValidLogPattern(p); err == nil {
+			t.Errorf("%q accepted", p)
+		}
+	}
+}
+
+func TestConsentDigest(t *testing.T) {
+	a := scoped([]Permission{PermLogsFiles, PermMetricsRead}, []string{"/var/log/nginx/*.log"}, nil)
+	b := scoped([]Permission{PermMetricsRead, PermLogsFiles}, []string{"/var/log/nginx/*.log"}, nil)
+	d := ConsentDigest(a, a.Permissions)
+	if len(d) != 64 || d != ConsentDigest(b, b.Permissions) {
+		t.Fatalf("digest %q not stable across permission order", d)
+	}
+	c := a
+	c.LogFiles = []string{"/var/log/nginx/*.log", "/var/log/mysql/*.log"}
+	r := scoped([]Permission{PermResourcesRaise}, nil, &Resources{Memory: "1G"})
+	r2 := scoped([]Permission{PermResourcesRaise}, nil, &Resources{Memory: "1G", Tasks: 100})
+	if ConsentDigest(c, c.Permissions) == d || ConsentDigest(r, r.Permissions) == ConsentDigest(r2, r2.Permissions) {
+		t.Fatal("digest ignores scope")
+	}
+	if !HasConsentDetails(a) || HasConsentDetails(validManifest()) {
+		t.Fatal("HasConsentDetails wrong")
+	}
+}

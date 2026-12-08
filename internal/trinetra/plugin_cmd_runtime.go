@@ -172,6 +172,9 @@ func pluginInstall(args []string) error {
 		fmt.Fprintln(stdout, "permissions:")
 		printConsentLines(shown, res.Permissions)
 	}
+	if plugin.HasConsentDetails(shown) {
+		fmt.Fprintf(stdout, "consent digest: %s\n", plugin.ConsentDigest(shown, shown.Permissions))
+	}
 	if res.Trust != plugin.TrustVerified {
 		fmt.Fprintln(stdout, "note: this plugin is UNVERIFIED; enabling it asks for explicit risk acknowledgement.")
 	}
@@ -212,6 +215,12 @@ func pluginEnable(args []string) error {
 				req.AcknowledgedRisk = true
 			}
 			req.Accepted = perms
+			req.ConsentDigest = flags["consent"]
+			if plugin.HasConsentDetails(mf) && req.ConsentDigest == "" {
+				fmt.Fprintf(stdout, "%s %s requests:\n", name, ver)
+				printConsentLines(mf, perms)
+				return fmt.Errorf("this plugin's permissions have a scope; review it above and pass --consent %s with --accept", plugin.ConsentDigest(mf, mf.Permissions))
+			}
 		} else if unverified {
 			fmt.Fprintln(stdout, plugin.RiskWarning(name, ver, publisher))
 			if s, err := in.line(`Type "yes" to continue: `); err != nil || s != "yes" {
@@ -220,7 +229,7 @@ func pluginEnable(args []string) error {
 			req.AcknowledgedRisk = true
 			for _, l := range plugin.ConsentLines(mf, perms) {
 				printConsentDetails(l)
-				if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", l.Name, l.Desc)) {
+				if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))) {
 					return errors.New("aborted; nothing granted")
 				}
 				req.Accepted = append(req.Accepted, plugin.Permission(l.Name))
@@ -232,6 +241,9 @@ func pluginEnable(args []string) error {
 				return errors.New("aborted; nothing granted")
 			}
 			req.Accepted = perms
+		}
+		if _, ok := flags["accept"]; !ok {
+			req.ConsentDigest = plugin.ConsentDigest(mf, mf.Permissions)
 		}
 		if err := m.Enable(req); err != nil {
 			return err
@@ -520,7 +532,7 @@ func pluginDev(args []string) error {
 	var accepted []plugin.Permission
 	for _, l := range plugin.ConsentLines(mf, mf.Permissions) {
 		printConsentDetails(l)
-		if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", l.Name, l.Desc)) {
+		if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))) {
 			return errors.New("aborted; nothing granted")
 		}
 		accepted = append(accepted, plugin.Permission(l.Name))
@@ -634,15 +646,15 @@ func installedManifest(m plugin.Manager, res plugin.InstallResult) plugin.Manife
 
 func printConsentLines(mf plugin.Manifest, perms []plugin.Permission) {
 	for _, l := range plugin.ConsentLines(mf, perms) {
-		fmt.Fprintf(stdout, "  - %s: %s\n", l.Name, l.Desc)
+		fmt.Fprintf(stdout, "  - %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))
 		for _, d := range l.Details {
-			fmt.Fprintf(stdout, "      %s\n", d)
+			fmt.Fprintf(stdout, "      %s\n", plugin.SanitizePrintable(d))
 		}
 	}
 }
 
 func printConsentDetails(l plugin.ConsentLine) {
 	for _, d := range l.Details {
-		fmt.Fprintf(stdout, "      %s: %s\n", l.Name, d)
+		fmt.Fprintf(stdout, "      %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(d))
 	}
 }

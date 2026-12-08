@@ -142,7 +142,7 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 			if errors.Is(err, pluginrt.ErrHostPolicy) {
 				s.logf("plugin %s: %v", id, err)
 				if s.onFailed != nil {
-					go s.onFailed(id, "start: "+err.Error())
+					go s.onFailed(id, pluginrt.PolicyReasonPrefix+err.Error())
 				}
 				return false
 			}
@@ -489,8 +489,8 @@ func unisolatedSpec(rec plugin.Installed, binPath, hostSock, tokenPath string) (
 		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"),
 		HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
 		UID: uid, GID: gid, SupGID: gid,
-		Limits: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope),
-		Env:    pluginEnv(rec.ID, hostSock, filepath.Join(runDir, plugin.TokenFileName), dataDir),
+		Limits: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), RequireCgroup: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope) != pluginrt.DefaultLimits,
+		Env: pluginEnv(rec.ID, hostSock, filepath.Join(runDir, plugin.TokenFileName), dataDir),
 	}, nil
 }
 
@@ -655,8 +655,8 @@ func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string, user
 		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"), LibDir: libDir, HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
 		UID: uid, GID: gid, SupGID: supGID, UserNS: userNS,
 		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
-		Limits: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope),
-		Env:    pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
+		Limits: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), RequireCgroup: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope) != pluginrt.DefaultLimits,
+		Env: pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
 	}
 	if err := pluginsandbox.PrepareDirs(s); err != nil {
 		return nil, zero, err

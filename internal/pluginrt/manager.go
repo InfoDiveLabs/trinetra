@@ -256,7 +256,7 @@ func (m *Manager) StartEnabled() {
 	m.resolveBindingsLocked("system", "system")
 	var enabled []plugin.Installed
 	for _, rec := range recs {
-		if rec.State == plugin.StateFailed && strings.HasPrefix(rec.Reason, ErrNoIsolation.Error()) {
+		if rec.State == plugin.StateFailed && (strings.HasPrefix(rec.Reason, ErrNoIsolation.Error()) || strings.HasPrefix(rec.Reason, PolicyReasonPrefix)) {
 			rec.State, rec.Reason = plugin.StateEnabled, ""
 			m.setStateLocked(rec, plugin.StateEnabled, "", "plugin.retry")
 		}
@@ -277,7 +277,11 @@ func (m *Manager) StartEnabled() {
 		}
 		if err := m.startLocked(&rec); err != nil {
 			m.d.Logf("plugins: start %s: %v", rec.ID, err)
-			m.setStateLocked(rec, plugin.StateFailed, "start: "+err.Error(), "plugin.failed")
+			reason := "start: " + err.Error()
+			if errors.Is(err, ErrHostPolicy) {
+				reason = PolicyReasonPrefix + err.Error()
+			}
+			m.setStateLocked(rec, plugin.StateFailed, reason, "plugin.failed")
 		}
 	}
 }
@@ -548,7 +552,7 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 		return res, nil
 	}
 	er := plugin.EnableRequest{ID: mf.ID, Actor: req.Actor, Via: req.Via, Accepted: req.Consent.Permissions,
-		AcknowledgedRisk: req.Consent.Unverified, Pending: pending}
+		AcknowledgedRisk: req.Consent.Unverified, Pending: pending, ConsentDigest: req.Consent.Digest}
 	if req.Consent.Actor != "" {
 		er.Actor = req.Consent.Actor
 	}

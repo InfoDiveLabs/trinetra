@@ -20,8 +20,8 @@ func CgroupLimitsAvailable() bool {
 		return false
 	}
 	s := Spec{ID: "probe-" + hex.EncodeToString(rnd[:]), Limits: pluginrt.DefaultLimits}
-	h := applyCgroup(s)
-	if h == nil {
+	h, err := applyCgroup(s)
+	if err != nil || h == nil {
 		return false
 	}
 	h.release()

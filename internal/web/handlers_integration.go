@@ -141,6 +141,7 @@ type ConsentPageData struct {
 	Pending    bool
 	Version    string
 	Warning    []string
+	Digest     string
 }
 
 func isUnverifiedTrust(t plugin.Trust) bool {
@@ -192,6 +193,7 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 			Perms:    permLines(mf, perms),
 			Pending:  pending,
 			Version:  mf.Version,
+			Digest:   plugin.ConsentDigest(mf, mf.Permissions),
 		}
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true
@@ -270,7 +272,7 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 		if pending {
 			accepted = mf.Permissions
 		}
-		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending})
+		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending, ConsentDigest: r.PostForm.Get("consent_digest")})
 		if err != nil {
 			log.Printf("web: plugin enable %q: %v", id, err)
 			if errors.Is(err, plugin.ErrUnverifiedDisallowed) {

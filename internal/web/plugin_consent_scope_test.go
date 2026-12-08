@@ -74,3 +74,20 @@ func TestPushRejectsStaleScope(t *testing.T) {
 		t.Fatalf("push with a current token = %d", rr.Code)
 	}
 }
+
+func TestConsentFormCarriesDigestToEnable(t *testing.T) {
+	st := scopedStatus(plugin.TrustVerified)
+	m := newFakeManager(st)
+	e := newPluginEnv(t, m)
+	want := plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions)
+	body := e.get(RoleAdmin, "/integrations/demo/enable").Body.String()
+	if !strings.Contains(body, `name="consent_digest" value="`+want+`"`) {
+		t.Fatalf("consent form lacks the digest:\n%s", body)
+	}
+	if rr := e.post(RoleAdmin, "/integrations/demo/enable", map[string][]string{"consent_digest": {want}}); rr.Code != http.StatusSeeOther {
+		t.Fatalf("status %d", rr.Code)
+	}
+	if len(m.enabled) != 1 || m.enabled[0].ConsentDigest != want {
+		t.Fatalf("enable request: %+v", m.enabled)
+	}
+}

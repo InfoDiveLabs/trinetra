@@ -33,6 +33,9 @@ func CheckEnable(rec plugin.Installed, req plugin.EnableRequest, allowUnverified
 		}
 		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s requires %s", plugin.ErrConsentRequired, rec.ID, strings.Join(names, ", "))
 	}
+	if want := plugin.ConsentDigest(mf, mf.Permissions); req.ConsentDigest != want && (req.ConsentDigest != "" || plugin.HasConsentDetails(mf)) {
+		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s changed or was not shown with its scope; review the permissions again (consent digest %s)", plugin.ErrConsentRequired, rec.ID, want)
+	}
 	granted := append([]plugin.Permission(nil), perms...)
 	sort.Slice(granted, func(i, j int) bool { return granted[i] < granted[j] })
 	return plugin.ConsentRecord{Time: now, Actor: req.Actor, Via: req.Via, Version: version,

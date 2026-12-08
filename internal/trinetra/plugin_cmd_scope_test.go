@@ -28,3 +28,47 @@ func TestConfirmPushPrintsScopeDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIConsentPrintsAreSanitised(t *testing.T) {
+	prev := stdout
+	t.Cleanup(func() { stdout = prev })
+	var out bytes.Buffer
+	stdout = &out
+	mf := plugin.Manifest{Permissions: []plugin.Permission{plugin.PermLogsFiles}, LogFiles: []string{"/var/log/a\x1b[2Jb\n‮.log"}}
+	printConsentLines(mf, mf.Permissions)
+	printConsentDetails(plugin.ConsentLine{Name: "logs.files", Details: []string{"x\x1by"}})
+	if strings.ContainsAny(out.String(), "\x1b‮") || strings.Count(out.String(), "\n") != 3 {
+		t.Fatalf("unsanitised output %q", out.String())
+	}
+}
+
+func scopedCLIStatus() plugin.Status {
+	st := statusWith(plugin.TrustVerified, plugin.PermLogsFiles)
+	st.Manifest.LogFiles = []string{"/var/log/nginx/*.log"}
+	return st
+}
+
+func TestCLIAcceptNeedsConsentDigestWhenScoped(t *testing.T) {
+	f := &fakePluginMgr{status: scopedCLIStatus()}
+	digest := plugin.ConsentDigest(f.status.Manifest, f.status.Manifest.Permissions)
+	code, out, errOut := runPluginCmd(t, f, "", "enable", "demo", "--accept=logs.files")
+	if code != 1 || !strings.Contains(errOut, "--consent") || !strings.Contains(out+errOut, digest) || len(f.enabled) != 0 {
+		t.Fatalf("accept by name only: %d out=%q err=%q", code, out, errOut)
+	}
+	if code, _, errOut := runPluginCmd(t, f, "", "enable", "demo", "--accept=logs.files", "--consent="+digest); code != 0 || len(f.enabled) != 1 || f.enabled[0].ConsentDigest != digest {
+		t.Fatalf("with digest: %d %q %+v", code, errOut, f.enabled)
+	}
+	f.enabled = nil
+	if code, _, _ := runPluginCmd(t, f, "y\n", "enable", "demo"); code != 0 || len(f.enabled) != 1 || f.enabled[0].ConsentDigest != digest {
+		t.Fatalf("interactive: %+v", f.enabled)
+	}
+}
+
+func TestCLIInstallPrintsConsentDigestWhenScoped(t *testing.T) {
+	f := &fakePluginMgr{status: scopedCLIStatus()}
+	code, out, _ := runPluginCmd(t, f, "", "install", "demo")
+	want := plugin.ConsentDigest(f.status.Manifest, f.status.Manifest.Permissions)
+	if code != 0 || !strings.Contains(out, "consent digest: "+want) {
+		t.Fatalf("%d %q", code, out)
+	}
+}

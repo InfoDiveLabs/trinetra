@@ -132,7 +132,7 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 			continue
 		}
 		printConsentDetails(l)
-		if !in.yes(fmt.Sprintf("Allow %s (%s) on every target node?", l.Name, l.Desc)) {
+		if !in.yes(fmt.Sprintf("Allow %s (%s) on every target node?", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))) {
 			return errPushDeclined
 		}
 		req.Accepted = append(req.Accepted, p)

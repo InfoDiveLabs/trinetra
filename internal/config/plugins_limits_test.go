@@ -62,3 +62,31 @@ func TestConfigPluginLimitsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigPluginLimitsRefuseNonCanonical(t *testing.T) {
+	for key, vals := range map[string][]string{
+		"plugins.max_memory": {"0999M", "+2G", " 2G", "2 G"},
+		"plugins.max_cpu":    {"0400%", "+300%"},
+		"plugins.max_tasks":  {"0512", "+600", "-5"},
+	} {
+		for _, v := range vals {
+			var c Config
+			if err := c.Set(key, v); err == nil {
+				t.Errorf("%s=%q accepted", key, v)
+			}
+		}
+	}
+}
+
+func TestConfigValidateRejectsBadPluginCeilings(t *testing.T) {
+	for _, c := range []Config{
+		func() Config { var c Config; c.Plugins.MaxTasks = -1; return c }(),
+		func() Config { var c Config; c.Plugins.MaxMemory = "0999M"; return c }(),
+		func() Config { var c Config; c.Plugins.MaxCPU = "x"; return c }(),
+		func() Config { var c Config; c.Plugins.LogRoots = []string{"/"}; return c }(),
+	} {
+		if err := c.ValidatePlugins(); err == nil || !strings.Contains(err.Error(), "plugins.") {
+			t.Errorf("%+v: err = %v", c.Plugins, err)
+		}
+	}
+}

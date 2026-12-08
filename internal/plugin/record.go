@@ -42,6 +42,8 @@ type ConsentRecord struct {
 	Unverified  bool         `json:"unverified,omitempty"`
 	Nodes       []string     `json:"nodes,omitempty"`
 	Scope       Scope        `json:"scope,omitzero"`
+	// Digest carries the consent digest from a fleet master with the offer; it is not stored.
+	Digest string `json:"digest,omitempty"`
 }
 
 type PendingUpdate struct {

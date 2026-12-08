@@ -236,9 +236,51 @@ func (c *Config) PluginsLogRoots() []string {
 
 var pluginDeniedRoots = []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/proc", "/sys", "/dev", "/root"}
 
+func parseCanonicalUint(s string) (uint64, error) {
+	if s == "" || len(s) > 10 || s[0] == '0' {
+		return 0, fmt.Errorf("not a canonical number")
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, fmt.Errorf("not a canonical number")
+		}
+	}
+	return strconv.ParseUint(s, 10, 32)
+}
+
+// ValidatePlugins checks the plugin ceilings and log roots as stored; unset values are the defaults.
+func (c *Config) ValidatePlugins() error {
+	var t Config
+	if c.Plugins.MaxMemory != "" {
+		if err := t.Set("plugins.max_memory", c.Plugins.MaxMemory); err != nil {
+			return err
+		}
+	}
+	if c.Plugins.MaxCPU != "" {
+		if err := t.Set("plugins.max_cpu", c.Plugins.MaxCPU); err != nil {
+			return err
+		}
+	}
+	if c.Plugins.MaxTasks != 0 {
+		if err := t.Set("plugins.max_tasks", strconv.Itoa(c.Plugins.MaxTasks)); err != nil {
+			return err
+		}
+	}
+	if len(c.Plugins.LogRoots) > 0 {
+		if err := t.Set("plugins.log_roots", strings.Join(c.Plugins.LogRoots, ",")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func parsePluginMemory(key, val string) (int, error) {
-	n, err := strconv.ParseUint(strings.TrimRight(val, "MG"), 10, 32)
-	if err != nil || len(val) < 2 || (val[len(val)-1] != 'M' && val[len(val)-1] != 'G') || n == 0 || strings.Count(val, "M")+strings.Count(val, "G") != 1 {
+	var n uint64
+	var err error
+	if len(val) >= 2 && (val[len(val)-1] == 'M' || val[len(val)-1] == 'G') {
+		n, err = parseCanonicalUint(val[:len(val)-1])
+	}
+	if err != nil || n == 0 {
 		return 0, fmt.Errorf("%s %q invalid: want an integer with M or G, such as 1G", key, val)
 	}
 	if val[len(val)-1] == 'G' {
@@ -746,6 +788,9 @@ func Load(path string) (*Config, error) {
 	// Unmarshal over defaults so present keys win, absent keys keep defaults.
 	if err := json.Unmarshal(b, c); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if err := c.ValidatePlugins(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if c.SampleInterval == 0 {
 		c.SampleInterval = 60
@@ -1323,7 +1368,7 @@ func (c *Config) Set(key, val string) error {
 			c.Plugins.MaxCPU = ""
 			break
 		}
-		n, err := strconv.ParseUint(strings.TrimSuffix(val, "%"), 10, 32)
+		n, err := parseCanonicalUint(strings.TrimSuffix(val, "%"))
 		if err != nil || !strings.HasSuffix(val, "%") || n == 0 || n > 1<<16 {
 			return fmt.Errorf("plugins.max_cpu %q invalid: want an integer percentage such as 200%%", val)
 		}
@@ -1336,7 +1381,8 @@ func (c *Config) Set(key, val string) error {
 			c.Plugins.MaxTasks = 0
 			break
 		}
-		n, err := strconv.Atoi(val)
+		u, err := parseCanonicalUint(val)
+		n := int(u)
 		if err != nil || n <= 0 || n > 1<<20 {
 			return fmt.Errorf("plugins.max_tasks %q invalid: want a positive integer", val)
 		}

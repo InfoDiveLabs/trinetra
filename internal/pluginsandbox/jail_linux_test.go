@@ -514,7 +514,7 @@ func TestCgroupSetupFiles(t *testing.T) {
 		t.Fatalf("cgroup not applied: %v", err)
 	}
 	Started(cmd)
-	for f, want := range map[string]string{"memory.max": "256M", "memory.swap.max": "0", "memory.oom.group": "1", "cpu.max": "50000 100000", "pids.max": "64"} {
+	for f, want := range map[string]string{"memory.max": "268435456", "memory.swap.max": "0", "memory.oom.group": "1", "cpu.max": "50000 100000", "pids.max": "64"} {
 		if b, _ := os.ReadFile(filepath.Join(root, "trinetra-plugins", "cg", f)); string(b) != want {
 			t.Fatalf("%s = %q, want %q", f, b, want)
 		}
@@ -930,5 +930,41 @@ func TestProbeTimesOutAndReturnsAnError(t *testing.T) {
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Fatal("probe did not return promptly")
+	}
+}
+
+func TestCgroupWritesBytesAndRefusesFailedRaise(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "trinetra-plugins")
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu memory pids"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "cgroup.controllers"), []byte("cpu memory pids"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prevRoot, prevK := cgroupRoot, kernelHasCgroupFD
+	cgroupRoot, kernelHasCgroupFD = root, func() bool { return false }
+	t.Cleanup(func() { cgroupRoot, kernelHasCgroupFD = prevRoot, prevK })
+	s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}}
+	cmd, err := Command("/bin/true", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { Started(cmd) })
+	for f, want := range map[string]string{"memory.max": "1073741824", "cpu.max": "200000 100000", "pids.max": "256"} {
+		if b, _ := os.ReadFile(filepath.Join(parent, "big", f)); string(b) != want {
+			t.Fatalf("%s = %q, want %q", f, b, want)
+		}
+	}
+	s = Spec{ID: "bad", Limits: pluginrt.Limits{MemoryMax: "lots", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RequireCgroup: true}
+	if _, err := Command("/bin/true", s); err == nil || !strings.Contains(err.Error(), "resource limits could not be applied") {
+		t.Fatalf("failed write with raised limits: err = %v", err)
+	}
+	s.RequireCgroup = false
+	if cmd, err := Command("/bin/true", s); err != nil || CgroupApplied(cmd) {
+		t.Fatalf("default limits keep the rlimit fallback: %v", err)
 	}
 }

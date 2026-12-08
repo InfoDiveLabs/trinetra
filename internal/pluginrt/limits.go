@@ -30,6 +30,9 @@ func (e *PolicyError) Error() string { return e.Msg }
 // Is reports whether target is ErrHostPolicy.
 func (e *PolicyError) Is(target error) bool { return target == ErrHostPolicy }
 
+// PolicyReasonPrefix starts the Reason of a plugin that did not start because of host policy; StartEnabled retries such plugins.
+const PolicyReasonPrefix = "not started by host policy: "
+
 // CheckHostPolicy refuses a scope that exceeds the ceilings of p; a ceiling left empty is the default.
 func CheckHostPolicy(s plugin.Scope, p HostPolicy) error {
 	r := s.Resources

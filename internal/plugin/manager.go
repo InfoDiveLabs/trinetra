@@ -28,6 +28,8 @@ type EnableRequest struct {
 	Accepted         []Permission `json:"accepted"`
 	AcknowledgedRisk bool         `json:"acknowledged_risk"`
 	Pending          bool         `json:"pending,omitempty"` // consent applies to the staged update
+	// ConsentDigest is plugin.ConsentDigest of the manifest the user was shown; it is required when that manifest has scope details.
+	ConsentDigest string `json:"consent_digest,omitempty"`
 }
 
 type UpdateRequest struct {
