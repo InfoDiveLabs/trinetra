@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -51,6 +52,13 @@ func TestRenderDropInOutbound(t *testing.T) {
 
 func TestRenderDropInListen(t *testing.T) {
 	golden(t, "dropin_listen.golden", dropIn(plugin.PermNetListen))
+}
+
+func TestRenderDropInCPUQuotaIsLiteral(t *testing.T) {
+	got := dropIn(plugin.PermMetricsRead)
+	if !strings.Contains(got, "\nCPUQuota=50%\n") {
+		t.Fatalf("CPUQuota must carry a single %% (systemd does not expand specifiers there):\n%s", got)
+	}
 }
 
 func TestRenderDropInRejectsBadID(t *testing.T) {

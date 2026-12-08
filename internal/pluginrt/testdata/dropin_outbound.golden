@@ -8,7 +8,7 @@ Environment=TRINETRA_PLUGIN_SOCKET=/run/trinetra-plugin/demo/plugin.sock
 Environment=TRINETRA_PLUGIN_TOKEN_FILE=%d/token
 Environment=TRINETRA_PLUGIN_DATA_DIR=%S/trinetra-plugins/demo
 MemoryMax=256M
-CPUQuota=50%%
+CPUQuota=50%
 TasksMax=64
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SocketBindDeny=any
