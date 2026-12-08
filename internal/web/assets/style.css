@@ -868,4 +868,5 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .pw-form label.field{width:100%; max-width:420px; margin-bottom:6px}
 .pw-form input[type=text],.pw-form input[type=number],.pw-form input[type=password],.pw-form select,#integration-page input[type=text],#integration-page input[type=number],#integration-page input[type=password],#integration-page select,#integration-page textarea{width:100%; max-width:420px}
 .plugin-panels>.plugin-panel{min-width:0}
+.plugin-section{margin-top:14px}
 @media (max-width:640px){.plugin-actions .btn{flex:1 1 auto; justify-content:center}}
