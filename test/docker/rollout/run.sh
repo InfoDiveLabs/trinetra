@@ -17,10 +17,12 @@
 #                     complete message, no node-down page, old child4 skipped
 #   4 canary fails    0.5.2 crashes on start; the guard rolls child1 back; the
 #                     rollout pauses with ONE page; child2/3 are never offered
-#   5 resume, abort   resume clears the pause (held nodes are not offered the bad
-#                     build); abort ends the rollout
+#   5 resume, retry  resume is refused while the canary is failed; retry re-offers
+#                     it alone (it fails again, no second page, child2/3 never
+#                     offered); abort ends the rollout
 #   6 auto mode       auto does not restart the aborted 0.5.2; a newer pointer
-#                     starts a rollout that completes (update.source=fleet child)
+#                     starts a rollout that completes (update.source=fleet child);
+#                     an operator pause resumes
 #   7 audit           create/offer/healthy/pause/resume/abort/complete entries
 #
 # Cadences are shortened in this harness only (rollout soak minimum 5s, node
@@ -239,21 +241,41 @@ sleep 100
 pass "child1 rolled back to 0.5.1, rollout paused, exactly one incident page, child2/child3 untouched"
 
 # ---------------------------------------------------------------------------
-step "5 resume clears the pause (held nodes are not offered); abort ends the rollout"
-R hold tag:lab --reason "e2e" >/dev/null
-R resume >/dev/null
-wait_until 30 "the pause cleared" rs_is '.active.paused // false' false
-sleep 15
+step "5 resume is refused while the canary is failed; retry re-offers it alone; abort ends the rollout"
+WANT_MSG="canary child1 failed: retry it (trinetra fleet rollout retry child1) and resume once it passes, or abort"
+if OUT=$(R resume 2>&1); then fail "resume succeeded with a failed canary: $OUT"; fi
+grep -qF "$WANT_MSG" <<<"$OUT" || fail "resume refusal text: $OUT"
+rs_is .active.paused true || fail "the refused resume cleared the pause"
+[ "$(rs .active.resume_blocked)" = "$WANT_MSG" ] || fail "status resume_blocked: $(rs .active.resume_blocked)"
+OUT=$(R status 2>&1)
+grep -qF "Resume blocked: $WANT_MSG" <<<"$OUT" || fail "text status lacks the reason"
+sleep 10
 for c in child2 child3; do
-	running_on "$c" 0.5.1 || fail "$c was updated while held"
-	[ "$(node_f $c .skip)" = held ] || fail "$c skip: $(node_f $c .skip) (state $(node_f $c .state))"
+	[ "$(node_f $c .state)" = pending ] || fail "$c state after the refused resume: $(node_f $c .state)"
 done
-node_is child1 .state failed || fail "resume cleared the canary's failure: $(node_f child1 .state)"
-R release tag:lab >/dev/null
+shot paused-blocked
+LAST1=$(last_at child1)
+R retry child1 >/dev/null
+wait_until 240 "the retried canary to fail again" node_is child1 .state failed
+[ "$(last_at child1)" -gt "$LAST1" ] || fail "child1 was not re-offered: last result unchanged ($LAST1)"
+[ "$(on child1 trinetra update status --json | jq -r .last.outcome)" = rolled_back ] || fail "child1 last outcome: $(on child1 trinetra update status --json | jq -c .last)"
+wait_until 60 "child1 back on 0.5.1" running_on child1 0.5.1
+rs_is .active.paused true || fail "the rollout left its pause"
+for c in child2 child3; do
+	running_on "$c" 0.5.1 || fail "$c left 0.5.1 after the canary retry"
+	[ "$(node_f $c .state)" = pending ] || fail "$c state after the canary retry: $(node_f $c .state)"
+	if on "$c" test -s /var/lib/trinetra/fleet-child/rollout.json && on "$c" grep -q 0.5.2 /var/lib/trinetra/fleet-child/rollout.json; then fail "$c was offered 0.5.2 by the retry"; fi
+done
+if OUT=$(R resume 2>&1); then fail "resume succeeded after the retried canary failed again: $OUT"; fi
+grep -qF "$WANT_MSG" <<<"$OUT" || fail "second resume refusal text: $OUT"
+[ "$(msg_count '🚨')" = 1 ] || fail "the retry paged again, critical messages: $(msg_count '🚨'): $(msgs)"
+[ "$(msg_count 'is down')" = 0 ] || fail "a node-down page was sent: $(msgs)"
+shot paused-after-retry
 R abort >/dev/null
 wait_until 30 "no active rollout" rs_is .active null
 rs_is '.history[0].outcome' aborted || fail "history: $(rs '.history[0]')"
-pass "hold kept child2/child3 out, resume cleared the pause without clearing the failure, abort closed the rollout as aborted"
+[ "$(msg_count '🚨')" = 1 ] || fail "critical messages after abort: $(msg_count '🚨'): $(msgs)"
+pass "resume refused with the canary failed (CLI, status), retry re-offered child1 alone and it rolled back again, child2/child3 untouched, no second page, abort closed the rollout"
 
 # ---------------------------------------------------------------------------
 step "6 auto mode ignores the aborted 0.5.2, then rolls out 0.5.8"
@@ -265,6 +287,10 @@ swap_pointer 0.5.8
 R check >/dev/null
 wait_until 60 "auto rollout of 0.5.8 created" rs_is .active.version 0.5.8
 [ "$(rs .active.auto)" = true ] || fail "rollout not auto: $(rs .active)"
+R pause --reason e2e >/dev/null
+rs_is .active.paused true || fail "operator pause did not take"
+R resume >/dev/null
+rs_is '.active.paused // false' false || fail "an operator pause could not be resumed"
 wait_until 420 "auto rollout complete" rs_is .active.phase catchup
 for h in child1 child2 child3; do running_on "$h" 0.5.8 || fail "$h not on 0.5.8"; done
 running_on master 0.5.1 || fail "master moved with include_master=false"

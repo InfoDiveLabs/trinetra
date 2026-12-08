@@ -96,6 +96,8 @@ type RolloutView struct {
 	Healthy     int    `json:"healthy"`
 	Total       int    `json:"total"`
 	Cached      bool   `json:"cached"`
+	// ResumeBlocked is why Resume would be refused; empty when it is allowed.
+	ResumeBlocked string `json:"resume_blocked,omitempty"`
 }
 
 // RolloutHistoryView is a finished rollout.

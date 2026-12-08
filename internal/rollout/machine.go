@@ -116,7 +116,12 @@ func (e *env) name(id string) string {
 
 func (e *env) windowOpen() bool { return e.s.Window.Open(e.now) }
 
-func (e *env) canStart() bool { return !e.r.Paused && e.windowOpen() }
+func (e *env) mayOffer(retried bool) bool {
+	if !e.windowOpen() {
+		return false
+	}
+	return !e.r.Paused || retried && e.r.PauseReason == PauseFailure
+}
 
 func (e *env) run() {
 	if e.r.Phase == PhaseWaiting && !e.begin() {
@@ -139,7 +144,7 @@ func (e *env) run() {
 			e.complete()
 		}
 	}
-	if !e.canStart() {
+	if !e.windowOpen() {
 		return
 	}
 	switch phase {
@@ -148,9 +153,13 @@ func (e *env) run() {
 	case PhaseCanary:
 		e.offerGroup(0)
 	case PhaseBatches:
-		e.offerGroup(e.currentGroup())
+		if !e.r.Paused {
+			e.offerGroup(e.currentGroup())
+		}
 	case PhaseCatchup:
-		e.catchup()
+		if !e.r.Paused {
+			e.catchup()
+		}
 	}
 }
 
@@ -463,7 +472,7 @@ func (e *env) trackOffered(id string, rec *NodeRecord, n *NodeInput, rep *NodeRe
 		rec.Reason = "offline when offered"
 		e.audit(EventDeferred, id, rec.Reason)
 		e.emit(Action{Kind: ActCancel, NodeID: id})
-	case rec.RetryAt > 0 && e.nowU >= rec.RetryAt && e.canStart():
+	case rec.RetryAt > 0 && e.nowU >= rec.RetryAt && e.mayOffer(rec.Retried):
 		e.sendOffer(id, rec, rep)
 	}
 }
@@ -535,7 +544,7 @@ func (e *env) trackSoak(id string, rec *NodeRecord, n *NodeInput, rep *NodeRepor
 
 func (e *env) startSelf() {
 	s := e.r.Self
-	if s == nil || s.State != NodePending {
+	if s == nil || s.State != NodePending || !e.mayOffer(s.Retried) {
 		return
 	}
 	if !e.in.Cached {
@@ -589,7 +598,7 @@ func (e *env) offerGroup(i int) {
 	started := false
 	for _, id := range g {
 		rec := e.r.Nodes[id]
-		if rec == nil || rec.State != NodePending {
+		if rec == nil || rec.State != NodePending || !e.mayOffer(rec.Retried) {
 			continue
 		}
 		n := e.byID[id]

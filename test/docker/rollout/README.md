@@ -54,11 +54,14 @@ The project, network and image names derive from `ROLLOUT_PROJECT` (default
    rollout pauses; exactly one critical message is sent (the child's own
    rolled-back alert is folded into the rollout incident) after the child's local
    fallback timer has run out; child2 and child3 are never offered.
-5. **Resume and abort**: with child2 and child3 held, `resume` clears the pause
-   without clearing the canary's failure and nothing is offered; `abort` closes
-   the rollout.
+5. **Resume, retry and abort**: `resume` is refused while the canary is failed
+   (the error names `child1` and the options, and `status` shows it); `retry
+   child1` re-offers the release to it alone while the rollout stays paused, it
+   crashes and rolls back again, child2 and child3 are never offered it and no
+   second page is sent; `abort` closes the rollout.
 6. **Auto mode**: the aborted `0.5.2` is not restarted; a newer pointer
-   (`0.5.8`) starts an automatic rollout that completes.
+   (`0.5.8`) starts an automatic rollout that completes; an operator pause on it
+   can be resumed.
 7. **Audit**: the master's audit log holds the create, start, offer, healthy,
    failed, pause, resume, abort and complete entries; a child's update audit names
    the `fleet:<rollout id>` actor.
@@ -72,5 +75,5 @@ messages.
 
 Set `ROLLOUT_SHOT_CMD` to a command; it is run as `$ROLLOUT_SHOT_CMD <label>`
 (with `ROLLOUT_WEB_URL` pointing at the master's published web port) during the
-rollout (`in-progress`), once it is paused for the failure (`paused`) and when it
+rollout (`in-progress`), once it is paused for the failure (`paused`, then `paused-blocked` after the refused resume and `paused-after-retry`) and when it
 is complete (`complete`), so a browser script can screenshot `/fleet/updates`.

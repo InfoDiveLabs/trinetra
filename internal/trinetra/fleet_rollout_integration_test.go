@@ -347,3 +347,83 @@ func TestRolloutIntegrationEngineRestartMidBatchCompletes(t *testing.T) {
 		t.Fatalf("active = %+v", a)
 	}
 }
+
+func (f *integFleet) pausedForCanaryFailure() {
+	f.t.Helper()
+	waitRollout(f.t, "rollout to pause", func() bool {
+		a := f.active()
+		return a != nil && a.Paused && a.PauseReason == rollout.PauseFailure
+	})
+}
+
+func TestRolloutIntegrationRetriedCanaryPassesThenResumeContinues(t *testing.T) {
+	f := newIntegFleet(t, nil)
+	c1 := f.addChild("c1", false, "canary")
+	c2 := f.addChild("c2", false)
+	c1.outcome = "rolled_back"
+	f.waitRegistered(2)
+	f.startTicking()
+	if _, err := f.eng.Load().Create("0.5.1", "stable", "op", false); err != nil {
+		t.Fatal(err)
+	}
+	f.pausedForCanaryFailure()
+	if err := f.eng.Load().Resume("op"); err == nil || !strings.Contains(err.Error(), "canary c1 failed") {
+		t.Fatalf("resume must be refused while the canary is failed: %v", err)
+	}
+	c1.mu.Lock()
+	c1.outcome = "committed"
+	c1.mu.Unlock()
+	if err := f.eng.Load().Retry(f.idOf("c1"), "op"); err != nil {
+		t.Fatal(err)
+	}
+	waitRollout(t, "the canary to pass its retry", func() bool {
+		a := f.active()
+		return a != nil && a.Nodes[f.idOf("c1")].State == rollout.NodeHealthy
+	})
+	if c1.runningVersion() != "0.5.1" || c1.appliedCount() != 2 || c2.appliedCount() != 0 || !f.active().Paused {
+		t.Fatalf("c1 %s/%d c2 applies %d paused %v", c1.runningVersion(), c1.appliedCount(), c2.appliedCount(), f.active().Paused)
+	}
+	if err := f.eng.Load().Resume("op"); err != nil {
+		t.Fatalf("resume after the canary passed: %v", err)
+	}
+	waitRollout(t, "rollout to complete", func() bool { return f.auditCount(rollout.EventComplete) > 0 })
+	if c2.runningVersion() != "0.5.1" || c2.appliedCount() != 1 {
+		t.Fatalf("c2 %s/%d", c2.runningVersion(), c2.appliedCount())
+	}
+}
+
+func TestRolloutIntegrationEngineRestartMidCanaryRetryKeepsItAlone(t *testing.T) {
+	f := newIntegFleet(t, nil)
+	c1 := f.addChild("c1", false, "canary")
+	c2 := f.addChild("c2", false)
+	c1.outcome = "rolled_back"
+	f.waitRegistered(2)
+	f.startTicking()
+	if _, err := f.eng.Load().Create("0.5.1", "stable", "op", false); err != nil {
+		t.Fatal(err)
+	}
+	f.pausedForCanaryFailure()
+	c1.mu.Lock()
+	c1.outcome = "committed"
+	c1.gate = make(chan struct{})
+	c1.mu.Unlock()
+	if err := f.eng.Load().Retry(f.idOf("c1"), "op"); err != nil {
+		t.Fatal(err)
+	}
+	waitRollout(t, "the retried canary to start applying", func() bool { return c1.appliedCount() == 2 })
+	f.restartEngine()
+	if a := f.active(); a == nil || !a.Paused || !a.Nodes[f.idOf("c1")].Retried {
+		t.Fatalf("the retry did not survive the restart: %+v", a)
+	}
+	close(c1.gate)
+	waitRollout(t, "the canary to pass after the restart", func() bool {
+		return f.active().Nodes[f.idOf("c1")].State == rollout.NodeHealthy
+	})
+	time.Sleep(300 * time.Millisecond)
+	if c2.appliedCount() != 0 || !f.active().Paused {
+		t.Fatalf("c2 applies %d paused %v", c2.appliedCount(), f.active().Paused)
+	}
+	if err := f.eng.Load().Resume("op"); err != nil {
+		t.Fatal(err)
+	}
+}

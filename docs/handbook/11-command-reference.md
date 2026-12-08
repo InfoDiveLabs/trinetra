@@ -243,9 +243,9 @@ immediately.
 | `fleet rollout check` | none | Master only. Fetches the channel pointers now, verifies them and caches the releases they name for every architecture in the fleet. In `auto` mode this can start a rollout. |
 | `fleet rollout start` | `--version V` (default: the newest release a channel names), `--channel stable\|beta` (default: the channel whose pointer names the version) | Master only. Creates a rollout; it begins once the release is cached and the window is open. Supersedes a rollout that is only catching up. |
 | `fleet rollout pause` | `--reason R` | Master only. No new offers; offers that have not started are cancelled. |
-| `fleet rollout resume` | none | Master only. Clears a pause and recovers the incident; the rollout carries on with its remaining stages. A failed node stays failed until you `retry` it, and a new failure pauses the rollout again. |
+| `fleet rollout resume` | none | Master only. Clears a pause and recovers the incident; the rollout carries on with its remaining stages. Refused, with the node named, while a canary node or the master stage is failed: `retry` it and resume once it passes, or `abort`. A failed batch node stays failed until you `retry` it, and a new failure pauses the rollout again. |
 | `fleet rollout abort` | none | Master only. Ends the active rollout and cancels unstarted offers. The version is never restarted by `auto`. |
-| `fleet rollout retry <node>` | none | Master only. Puts a failed node back in line after a local fix. |
+| `fleet rollout retry <node>` | none | Master only. Puts a failed node back in line after a local fix. A failed canary node or master stage is offered again right away, alone, even while the rollout is paused for a failure. |
 | `fleet rollout pin <version>` / `unpin` | none | Master only. Caps rollouts at a version; with a pin, rollouts target exactly that version. |
 | `fleet rollout hold <node\|tag:x>` / `release <node\|tag:x>` | `--reason R` (hold) | Master only. Keeps a node (id or name), or every node with a tag, out of rollouts, and lets it back in. The master itself is excluded with `include_master=false` instead. |
 | `fleet rollout settings show` | `--json` | Master only. Prints the rollout settings. |

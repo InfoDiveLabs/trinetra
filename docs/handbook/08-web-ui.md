@@ -717,7 +717,9 @@ out updates](13-fleet.md#rolling-out-updates), and everything on it has a
   reason and who paused it. With none active it says so, and an admin gets a
   **Start rollout** form (version, blank for the newest, and an optional
   channel). An admin also gets **Pause** (with an optional reason) or **Resume**,
-  and **Abort**, which asks for a second click to confirm.
+  and **Abort**, which asks for a second click to confirm. While a canary node or
+  the master stage has failed, Resume is replaced by the reason (retry the failed
+  node and resume once it passes, or abort).
 - **Nodes:** one row per node (the master is marked) with its running version,
   channel and architecture, link, group (`master`, `canary`, `batch N`), state and
   a note: the failure, or the reason it is skipped, in words. The table refreshes

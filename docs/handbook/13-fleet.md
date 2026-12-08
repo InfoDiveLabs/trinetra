@@ -454,11 +454,19 @@ trinetra fleet rollout abort                      # ends the rollout
 trinetra fleet rollout retry <node>               # put a failed node back in line after a local fix
 ```
 
-`resume` clears the pause and the rollout carries on with its remaining stages,
-so after a canary failure it offers the same release to the batches; resume only
-when you have decided that is what you want, and `hold` nodes first to keep some
-out. It does not clear the failed node, which stays `failed` until you fix it and
-`retry` it, and a new failure pauses the rollout again. `abort` ends the rollout.
+`resume` clears the pause and the rollout carries on with its remaining stages.
+It is refused while a canary node or the master stage has failed, so a known-bad
+release is never offered on to the batches; the error names the node and what to
+do (`canary child1 failed: retry it (trinetra fleet rollout retry child1) and
+resume once it passes, or abort`), and `status` and the web page show the same
+reason. `retry` puts the failed node back in line and, even while the rollout is
+paused for a failure, offers the release to that node alone (inside the
+maintenance window), after its usual soak. When it passes, `resume` is allowed;
+when it fails again the rollout stays paused under the same incident. An
+operator pause and a failed node in a later batch do not block `resume`; `hold`
+nodes first to keep some out of what follows. `abort` always works and ends the
+rollout. A failed batch node stays `failed` until you fix it and `retry` it, and
+a new failure pauses the rollout again.
 There is no fleet-wide remote rollback: a node that already
 committed the new version is rolled back on that node with
 `trinetra update rollback`.
