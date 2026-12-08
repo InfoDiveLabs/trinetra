@@ -141,6 +141,10 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 		},
 		OnExit: func(exitErr error, _ time.Duration) bool { return crashed(exitErr) },
 		OnStartFail: func(err error) bool {
+			if errors.Is(err, errDaemonStopping) {
+				s.logf("plugin %s: %v", id, err)
+				return false
+			}
 			if errors.Is(err, pluginrt.ErrHostPolicy) {
 				s.logf("plugin %s: %v", id, err)
 				if s.onFailed != nil {
@@ -229,6 +233,9 @@ func pluginUnitName(id string) string { return "trinetra-plugin@" + id + ".servi
 
 var shuttingDown atomic.Bool
 
+// errDaemonStopping marks a start skipped because the daemon is going down; it is neither a crash nor a failure of the plugin.
+var errDaemonStopping = errors.New("trinetra.service is stopping")
+
 // markShuttingDown stops the supervisor from starting plugin units once daemon shutdown has begun.
 func markShuttingDown() { shuttingDown.Store(true) }
 
@@ -252,7 +259,7 @@ func daemonUnitStopping(x Exec) bool {
 func startUnitProc(x Exec, id string) (*unitProc, error) {
 	u := pluginUnitName(id)
 	if daemonUnitStopping(x) {
-		return nil, fmt.Errorf("not starting %s: trinetra.service is stopping", u)
+		return nil, fmt.Errorf("not starting %s: %w", u, errDaemonStopping)
 	}
 	_, _ = x.Run("systemctl", "reset-failed", u)
 	if out, err := x.Run("systemctl", "restart", "--job-mode=fail", u); err != nil {

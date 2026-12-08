@@ -484,3 +484,41 @@ func TestUnitStartSkipsAfterShutdownBegan(t *testing.T) {
 		t.Fatalf("no systemctl call expected: %v", calls)
 	}
 }
+
+func TestStartRefusedWhileDaemonStoppingIsNotACrash(t *testing.T) {
+	fastSupervisor(t)
+	rec, bin := pluginTestRecord(t, "binary")
+	var mu sync.Mutex
+	starts := 0
+	stubPluginStartProc(t, func(plugin.Installed, string, string) (supervisedProc, error) {
+		mu.Lock()
+		starts++
+		mu.Unlock()
+		return nil, fmt.Errorf("wrapped: %w", errDaemonStopping)
+	})
+	sink := &alertSink{}
+	failed := make(chan string, 4)
+	d := &pluginDeps{deliverAlert: sink.add, logf: func(string, ...any) {}}
+	sup := newPluginSupervisor(d, func(id, reason string) { failed <- id + ":" + reason })
+	if err := sup.Start(rec, bin, "tok"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-failed:
+		t.Fatalf("plugin marked failed: %s", got)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if len(sink.all()) != 0 {
+		t.Fatalf("alerts: %+v", sink.all())
+	}
+	mu.Lock()
+	n := starts
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("starts = %d, want 1 (supervision ends)", n)
+	}
+	if _, restarts := sup.Running("demo"); restarts != 0 {
+		t.Fatalf("restarts = %d", restarts)
+	}
+	_ = sup.Stop("demo")
+}

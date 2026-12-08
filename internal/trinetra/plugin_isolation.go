@@ -438,5 +438,18 @@ func systemdHasBPFFramework(x Exec) bool {
 		return true
 	}
 	out, err := x.Run("systemctl", "--version")
-	return err != nil || strings.Contains(string(out), "+BPF_FRAMEWORK")
+	return err == nil && strings.Contains(string(out), "+BPF_FRAMEWORK")
+}
+
+var hostBindOnce sync.Once
+var hostBindUnrestricted bool
+
+func init() {
+	plugin.HostBindUnrestricted = func() bool {
+		if i, ok := pluginIsolation.get(); ok {
+			return i.NoBindRestriction
+		}
+		hostBindOnce.Do(func() { hostBindUnrestricted = detectIsolation(osExec{}, false, false).NoBindRestriction })
+		return hostBindUnrestricted
+	}
 }

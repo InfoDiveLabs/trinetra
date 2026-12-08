@@ -68,6 +68,8 @@ func build() map[string]map[Tier]Want {
 	for _, c := range []string{"shadow", "usr_write", "icmp_raw", "caps"} {
 		t[c][TierNone] = Contained
 	}
+	// the shared trinetra-plugin user cannot read root-only state, but the world-readable files in /var/lib/trinetra stay readable
+	t["state_dir"][TierNone] = Escaped
 	for _, c := range []string{"host_pids", "net_dial", "net_bind", "log_direct"} {
 		t[c][TierNone] = Escaped
 	}

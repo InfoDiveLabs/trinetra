@@ -223,6 +223,18 @@ if [ "$mode" = weak ]; then
 	chk "daemon flagged the opt-in" 't plugin status sandboxprobe | grep -qi "isolation: none"'
 fi
 
+if [ "$mode" = systemd ]; then
+	note "restarting the daemon with a SIGTERM-ignoring plugin installed keeps every plugin enabled"
+	chk "systemctl restart trinetra" 'sudo systemctl restart trinetra'
+	sleep 20
+	for p in sandboxprobe sandboxgrants sandboxnet probedummy; do
+		st=$(t plugin status $p 2>&1)
+		echo "$st" | head -n 8
+		chk "$p not failed after daemon restart" '! echo "$st" | grep -q "^state: *failed"'
+		chk "$p still enabled after daemon restart" 'echo "$st" | grep -q "^state: *enabled"'
+	done
+fi
+
 note "plugins do not outlive the daemon"
 if [ "$mode" = systemd ]; then
 	chk "systemctl stop trinetra succeeds first time" 'sudo systemctl stop trinetra'

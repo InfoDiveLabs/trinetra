@@ -758,3 +758,30 @@ func TestUserNSProbeFailureUnderAppArmorPointsAtApparmorInstall(t *testing.T) {
 		t.Fatalf("%q", why)
 	}
 }
+
+func TestSystemdBPFProbeFailsClosed(t *testing.T) {
+	for out, want := range map[string]bool{"systemd 255\n+PAM +BPF_FRAMEWORK -XKB": true, "systemd 255\n+PAM -BPF_FRAMEWORK -XKB": false} {
+		o := out
+		x := fakeExec{fn: func(string, ...string) ([]byte, error) { return []byte(o), nil }}
+		if got := systemdHasBPFFramework(x); got != want {
+			t.Errorf("%q: %v", o, got)
+		}
+	}
+	x := fakeExec{fn: func(string, ...string) ([]byte, error) { return nil, errors.New("no systemctl") }}
+	if systemdHasBPFFramework(x) {
+		t.Error("an erroring systemctl must not be assumed to enforce")
+	}
+}
+
+func TestConsentUsesTheRunningTiersBindRestriction(t *testing.T) {
+	clearIsolationForTest(t)
+	m := plugin.Manifest{ID: "x", Version: "1.0.0", Permissions: []plugin.Permission{plugin.PermNetOutbound}}
+	pluginIsolation.put(isolationInfo{Tier: pluginrt.TierNSRoot, NoBindRestriction: true})
+	if d := plugin.ConsentLines(m, m.Permissions)[0].Desc; !strings.Contains(d, "may also receive connections") {
+		t.Fatalf("%q", d)
+	}
+	pluginIsolation.put(isolationInfo{Tier: pluginrt.TierNSRoot})
+	if d := plugin.ConsentLines(m, m.Permissions)[0].Desc; strings.Contains(d, "receive") {
+		t.Fatalf("%q", d)
+	}
+}
