@@ -140,7 +140,10 @@ the data is gathered and graphable but nothing fires on it.
 Every fire and every recover is appended to `alertlog.jsonl` in the data
 directory the moment it happens: timestamp, kind (`fire`/`recover`), key,
 severity, title, and (routed alerts only) whether it was handed off to a
-fleet master. The file is pruned to roughly 30 days.
+fleet master. The file is pruned to roughly 30 days. Delivery outcomes (per
+channel, including retries) are appended to `alertlog-deliveries.jsonl` beside
+it and merged into each event when the history is read, so `alertlog.jsonl`
+itself is never rewritten.
 
 Read it with the `alerts` command. Bare `alerts` is the same as `alerts list`
 and prints two sections. The first, ACTIVE ALERTS, lists each key currently

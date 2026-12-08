@@ -294,9 +294,9 @@ transition the daemon has raised: every fire and every recover, written the
 instant the transition happens, by every anomaly check, the boot report, and
 the daily and weekly digests. Delivery itself is asynchronous (see [Alert
 history](06-alerting-and-channels.md#alert-history)), so an entry here is not
-a delivery receipt, just a record that the alert happened; its outcome, if a
-channel keeps failing after retries, only ever reaches the daemon's own
-journal. It is pruned to roughly 30 days on each slow tick. Read it with
+a delivery receipt, just a record that the alert happened; per-channel
+outcomes are appended separately to `alertlog-deliveries.jsonl` and merged in
+on read. It is pruned to roughly 30 days on each slow tick. Read it with
 `trinetra alerts` rather than parsing the file, which prints the currently
 active alerts followed by recent history.
 
@@ -323,6 +323,7 @@ Putting it all together, here is what lives under `/var/lib/trinetra`:
   baseline.json         rolling per-metric mean/stddev for the anomaly engine
   alerts.json           active-alert state (fire-once + recovery dedup)
   alertlog.jsonl        alert notification history (shape #3), pruned to ~30d
+  alertlog-deliveries.jsonl  per-channel delivery outcomes, appended, pruned with the log
 ```
 
 A note on the `<metric>` filenames: the metric id is used directly as the
