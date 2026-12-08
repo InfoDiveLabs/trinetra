@@ -35,7 +35,7 @@ func golden(t *testing.T, name, got string) {
 
 func dropIn(perms ...plugin.Permission) string {
 	return RenderDropIn("demo", "/usr/local/lib/trinetra/plugins/demo/1.0.0/bin/linux-amd64/trinetra-plugin-demo",
-		"/run/trinetra-plugins/host.sock", "/var/lib/trinetra/plugins/demo/token", perms, DefaultLimits)
+		"/run/trinetra-plugins/host.sock", "/var/lib/trinetra/plugins/demo/token", perms, DefaultLimits, nil)
 }
 
 func TestRenderTemplateUnitGolden(t *testing.T) {
@@ -113,7 +113,7 @@ func TestDynamicUserNameIsUniqueShortAndNotTheStaticUser(t *testing.T) {
 			t.Errorf("%q and %q share the dynamic user %q", prev, id, n)
 		}
 		seen[n] = id
-		if !strings.Contains(RenderDropIn(id, "/x", "/h", "/t", nil, DefaultLimits), "\nUser="+n+"\n") {
+		if !strings.Contains(RenderDropIn(id, "/x", "/h", "/t", nil, DefaultLimits, nil), "\nUser="+n+"\n") {
 			t.Errorf("drop-in for %q lacks User=%s", id, n)
 		}
 	}
@@ -121,7 +121,7 @@ func TestDynamicUserNameIsUniqueShortAndNotTheStaticUser(t *testing.T) {
 
 func TestRenderDropInRejectsBadID(t *testing.T) {
 	for _, id := range []string{"../x", "A", "", "a b", "x\nExecStart=/bin/sh"} {
-		if got := RenderDropIn(id, "/x", "/h", "/t", nil, DefaultLimits); got != "" {
+		if got := RenderDropIn(id, "/x", "/h", "/t", nil, DefaultLimits, nil); got != "" {
 			t.Errorf("id %q rendered %q", id, got)
 		}
 	}
@@ -151,5 +151,35 @@ func TestRlimits(t *testing.T) {
 	}
 	if _, err := Rlimits(Limits{MemoryMax: "lots", TasksMax: 1}); err == nil {
 		t.Fatal("expected size error")
+	}
+}
+
+func TestDropInHidesLogRoots(t *testing.T) {
+	roots := []string{"/var/log", "/srv/app/logs"}
+	for _, perms := range [][]plugin.Permission{nil, {plugin.PermLogsFiles}, {plugin.PermMetricsRead, plugin.PermNetOutbound}} {
+		got := RenderDropIn("demo", "/x", "/h", "/t", perms, DefaultLimits, roots)
+		for _, r := range roots {
+			if !strings.Contains(got, "\nInaccessiblePaths=-"+r+"\n") {
+				t.Errorf("%v: no InaccessiblePaths for %s:\n%s", perms, r, got)
+			}
+		}
+	}
+	if strings.Contains(RenderDropIn("demo", "/x", "/h", "/t", nil, DefaultLimits, nil), "InaccessiblePaths") {
+		t.Error("no roots, no InaccessiblePaths")
+	}
+}
+
+func TestDropInLogRootsCannotInjectDirectives(t *testing.T) {
+	got := RenderDropIn("demo", "/x", "/h", "/t", nil, DefaultLimits, []string{"/var/log\nExecStartPre=/bin/sh", "/srv/a b", "/srv/q\"x", "/srv/b\\x", "relative", "/srv/x%y", "/ok"})
+	if strings.Contains(got, "ExecStartPre") || strings.Contains(got, "relative") {
+		t.Fatalf("injected:\n%s", got)
+	}
+	if strings.Contains(got, "a b") || strings.Contains(got, "q\"x") || strings.Contains(got, "b\\x") {
+		t.Fatalf("unsafe root rendered:\n%s", got)
+	}
+	for _, want := range []string{"InaccessiblePaths=-/srv/x%%y\n", "InaccessiblePaths=-/ok\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
 	}
 }

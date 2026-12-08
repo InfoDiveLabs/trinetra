@@ -72,6 +72,14 @@ func (h *fakeHost) Ping(id string, r plugin.PingRequest) (plugin.PingResponse, e
 	return plugin.PingResponse{Addr: r.Host, Sent: 1, Received: 1, RTTMicros: []int64{250}}, nil
 }
 
+func (h *fakeHost) LogFiles(id string) (plugin.LogFilesResponse, error) {
+	return plugin.LogFilesResponse{Files: []plugin.LogFileInfo{{Path: "/var/log/a.log", ID: "1:2"}}}, nil
+}
+
+func (h *fakeHost) ReadLogFile(id string, r plugin.ReadLogFileRequest) (plugin.ReadLogFileResponse, error) {
+	return plugin.ReadLogFileResponse{Data: []byte(r.Path), Offset: r.Offset, ID: id}, nil
+}
+
 var _ plugin.Host = (*fakeHost)(nil)
 
 func TestPluginHostRoutesWithAuthenticatedID(t *testing.T) {
@@ -149,6 +157,31 @@ func TestPingDispatchIsGatedByNetICMP(t *testing.T) {
 	r := env.call(t, 1, plugin.MethodPing, plugin.PingRequest{Host: "127.0.0.1"}, "")
 	var resp plugin.PingResponse
 	if !r.OK || json.Unmarshal(r.Result, &resp) != nil || resp.Addr != "127.0.0.1" || len(resp.RTTMicros) != 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestLogFilesDispatchIsGatedByLogsFiles(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("without", Grant{PluginID: "alpha", Methods: plugin.AllowedMethods(nil)})
+	tk.Set("with", Grant{PluginID: "beta", Methods: plugin.AllowedMethods([]plugin.Permission{plugin.PermLogsFiles})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "without")
+	if r := env.call(t, 1, plugin.MethodLogFiles, struct{}{}, ""); r.OK {
+		t.Fatal("LogFiles dispatched without logs.files")
+	}
+	if r := env.call(t, 2, plugin.MethodReadLogFile, plugin.ReadLogFileRequest{Path: "/var/log/a.log"}, ""); r.OK {
+		t.Fatal("ReadLogFile dispatched without logs.files")
+	}
+	env, _ = dialAuth(t, &fakeAPI{}, h, tk, "with")
+	var list plugin.LogFilesResponse
+	r := env.call(t, 1, plugin.MethodLogFiles, struct{}{}, "")
+	if !r.OK || json.Unmarshal(r.Result, &list) != nil || len(list.Files) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	var read plugin.ReadLogFileResponse
+	r = env.call(t, 2, plugin.MethodReadLogFile, plugin.ReadLogFileRequest{Path: "/var/log/a.log", Offset: 7}, "")
+	if !r.OK || json.Unmarshal(r.Result, &read) != nil || string(read.Data) != "/var/log/a.log" || read.Offset != 7 || read.ID != "beta" {
 		t.Fatalf("%+v", r)
 	}
 }

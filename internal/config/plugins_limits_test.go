@@ -50,6 +50,23 @@ func TestConfigPluginLimitsRefused(t *testing.T) {
 		{"plugins.log_roots", "/var/log/", "plugins.log_roots"},
 		{"plugins.log_roots", "/var/*/log", "plugins.log_roots"},
 		{"plugins.log_roots", "/var/log,,/srv/a", "plugins.log_roots"},
+		{"plugins.log_roots", "/srv/my logs", "plugins.log_roots"},
+		{"plugins.log_roots", "/srv/a\tb", "plugins.log_roots"},
+		{"plugins.log_roots", "/srv/a\"b", "plugins.log_roots"},
+		{"plugins.log_roots", "/srv/a'b", "plugins.log_roots"},
+		{"plugins.log_roots", "/srv/a\x01b", "plugins.log_roots"},
+		{"plugins.log_roots", "/srv/a\x7fb", "plugins.log_roots"},
+		{"plugins.log_roots", "/var/lib/trinetra/x", "plugins.log_roots"},
+		{"plugins.log_roots", "/var/lib/trinetra", "plugins.log_roots"},
+		{"plugins.log_roots", "/var/lib/trinetra-plugins", "plugins.log_roots"},
+		{"plugins.log_roots", "/var/lib/trinetra-plugins/x", "plugins.log_roots"},
+		{"plugins.log_roots", "/var/lib", "plugins.log_roots"},
+		{"plugins.log_roots", "/var/lib/private/x", "plugins.log_roots"},
+		{"plugins.log_roots", "/run/trinetra", "plugins.log_roots"},
+		{"plugins.log_roots", "/run/trinetra-plugin/x", "plugins.log_roots"},
+		{"plugins.log_roots", "/run/trinetra/plugins", "plugins.log_roots"},
+		{"plugins.log_roots", "/usr/local/lib/trinetra/plugins", "plugins.log_roots"},
+		{"plugins.log_roots", "/usr/local/bin", "plugins.log_roots"},
 	}
 	for _, r := range rows {
 		var c Config

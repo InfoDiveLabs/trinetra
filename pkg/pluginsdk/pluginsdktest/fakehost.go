@@ -59,6 +59,11 @@ type FakeHost struct {
 	capReply  map[string]capReply
 	capGate   <-chan struct{}
 	pingFn    func(plugin.PingRequest) (plugin.PingResponse, error)
+	logFiles  map[string]*fakeLog
+	logSeq    int
+	logErr    string
+	logThrot  int
+	logTrunc  bool
 	active    []core.AlertRecord
 	nodeSer   map[string][]core.SeriesPoint
 	history   []core.AlertRecord
@@ -261,6 +266,80 @@ func (h *FakeHost) SetSeries(metric string, pts []core.SeriesPoint) {
 func (h *FakeHost) SetPing(fn func(plugin.PingRequest) (plugin.PingResponse, error)) {
 	h.mu.Lock()
 	h.pingFn = fn
+	h.mu.Unlock()
+}
+
+type fakeLog struct {
+	id   string
+	data []byte
+}
+
+func (h *FakeHost) newLogID() string {
+	h.logSeq++
+	return fmt.Sprintf("fa:%x", h.logSeq)
+}
+
+// SetLogFile sets the content of the fake host log file at path; an existing file keeps its id, so a shorter content is a truncation.
+func (h *FakeHost) SetLogFile(path, content string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.logFiles == nil {
+		h.logFiles = map[string]*fakeLog{}
+	}
+	f, ok := h.logFiles[path]
+	if !ok {
+		f = &fakeLog{id: h.newLogID()}
+		h.logFiles[path] = f
+	}
+	f.data = []byte(content)
+}
+
+// RotateLogFile renames the fake log file at path to path+".1" and leaves a new empty file with a new id at path.
+func (h *FakeHost) RotateLogFile(path string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.logFiles == nil {
+		h.logFiles = map[string]*fakeLog{}
+	}
+	if f, ok := h.logFiles[path]; ok {
+		h.logFiles[path+".1"] = f
+	}
+	h.logFiles[path] = &fakeLog{id: h.newLogID()}
+}
+
+// ThrottleLogFile makes the next n Plugin.LogFiles and Plugin.ReadLogFile calls fail with a rate-limit error.
+func (h *FakeHost) ThrottleLogFile(n int) {
+	h.mu.Lock()
+	h.logThrot = n
+	h.mu.Unlock()
+}
+
+// RemoveLogFile deletes the fake log file at path.
+func (h *FakeHost) RemoveLogFile(path string) {
+	h.mu.Lock()
+	delete(h.logFiles, path)
+	h.mu.Unlock()
+}
+
+// SetLogFilesTruncated makes Plugin.LogFiles report that it dropped entries.
+func (h *FakeHost) SetLogFilesTruncated(v bool) {
+	h.mu.Lock()
+	h.logTrunc = v
+	h.mu.Unlock()
+}
+
+func (h *FakeHost) throttled() error {
+	if h.logThrot > 0 {
+		h.logThrot--
+		return fmt.Errorf("%w: log reads rate limited", plugin.ErrRateLimited)
+	}
+	return nil
+}
+
+// SetLogFileError makes Plugin.LogFiles and Plugin.ReadLogFile fail with msg; an empty msg restores them.
+func (h *FakeHost) SetLogFileError(msg string) {
+	h.mu.Lock()
+	h.logErr = msg
 	h.mu.Unlock()
 }
 
@@ -663,6 +742,49 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			out.RTTMicros[i] = 1000
 		}
 		return out, nil
+	case plugin.MethodLogFiles:
+		if h.logErr != "" {
+			return nil, errors.New(h.logErr)
+		}
+		if err := h.throttled(); err != nil {
+			return nil, err
+		}
+		out := plugin.LogFilesResponse{Files: []plugin.LogFileInfo{}, Truncated: h.logTrunc}
+		for path, f := range h.logFiles {
+			out.Files = append(out.Files, plugin.LogFileInfo{Path: path, Size: int64(len(f.data)), ModTime: 1, ID: f.id})
+		}
+		sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Path < out.Files[j].Path })
+		return out, nil
+	case plugin.MethodReadLogFile:
+		var r plugin.ReadLogFileRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if h.logErr != "" {
+			return nil, errors.New(h.logErr)
+		}
+		if err := h.throttled(); err != nil {
+			return nil, err
+		}
+		f, ok := h.logFiles[r.Path]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", plugin.ErrNoLogFile, r.Path)
+		}
+		size := int64(len(f.data))
+		off := r.Offset
+		if off < 0 {
+			off = max(size+off, 0)
+		}
+		n := r.Max
+		if n <= 0 {
+			n = plugin.DefaultLogRead
+		}
+		n = min(n, plugin.MaxLogRead)
+		data := []byte{}
+		if off < size {
+			data = append(data, f.data[off:min(off+int64(n), size)]...)
+		}
+		return plugin.ReadLogFileResponse{Data: data, Offset: off, Size: size, ID: f.id, EOF: off+int64(len(data)) >= size}, nil
 	case plugin.MethodAlertHistory:
 		var r plugin.AlertHistoryRequest
 		if err := decode(req, &r); err != nil {

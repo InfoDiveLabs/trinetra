@@ -24,13 +24,14 @@ var (
 	ErrNoRegistryKeys       = errors.New("plugin: registry not configured in this build")
 	ErrCatalogStale         = errors.New("plugin: catalog is stale; refresh before installing registry plugins")
 	ErrProvider             = errors.New("plugin: capability provider failed")
-	ErrRateLimited          = errors.New("plugin: capability call rate limit exceeded")
+	ErrRateLimited          = errors.New("plugin: rate limit exceeded")
+	ErrNoLogFile            = errors.New("plugin: log file does not exist")
 )
 
 // Sentinels lists every error above, for control's wire-error reconstruction.
 var Sentinels = []error{ErrUnavailable, ErrNotFound, ErrConsentRequired, ErrUnverifiedDisallowed, ErrIncompatible,
 	ErrRevoked, ErrPermissionDenied, ErrDeadline, ErrTooLarge, ErrBusy, ErrNotRunning, ErrBadSignature,
-	ErrNoRegistryKeys, ErrCatalogStale, ErrProvider, ErrRateLimited}
+	ErrNoRegistryKeys, ErrCatalogStale, ErrProvider, ErrRateLimited, ErrNoLogFile}
 
 type wireError struct {
 	msg    string

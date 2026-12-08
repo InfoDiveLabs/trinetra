@@ -234,6 +234,9 @@ func (c *Config) PluginsLogRoots() []string {
 	return append([]string(nil), c.Plugins.LogRoots...)
 }
 
+// pluginProtectedDirs are Trinetra's own state, runtime, plugin and binary directories; no log root may hold or sit in one.
+var pluginProtectedDirs = []string{"/var/lib/trinetra", "/var/lib/private", "/usr/local/lib/trinetra", "/usr/local/bin", "/run/trinetra"}
+
 var pluginDeniedRoots = []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/proc", "/sys", "/dev", "/root"}
 
 func parseCanonicalUint(s string) (uint64, error) {
@@ -301,6 +304,8 @@ func parsePluginLogRoots(val string) ([]string, error) {
 			return nil, fmt.Errorf("plugins.log_roots %q invalid: empty entry", val)
 		case !strings.HasPrefix(r, "/") || filepath.Clean(r) != r || strings.ContainsAny(r, "\x00*?[\\"):
 			return nil, fmt.Errorf("plugins.log_roots %q invalid: want clean absolute directories without wildcards", r)
+		case strings.ContainsAny(r, " \t\"'`") || strings.IndexFunc(r, func(c rune) bool { return c < 0x20 || c == 0x7f }) >= 0:
+			return nil, fmt.Errorf("plugins.log_roots %q invalid: whitespace, quotes and control characters are not allowed", r)
 		case strings.Count(r, "/") < 2:
 			return nil, fmt.Errorf("plugins.log_roots %q invalid: want at least two path segments, such as /var/log", r)
 		}
@@ -308,6 +313,14 @@ func parsePluginLogRoots(val string) ([]string, error) {
 			if r == d || strings.HasPrefix(r, d+"/") {
 				return nil, fmt.Errorf("plugins.log_roots %q invalid: %s is not a log directory", r, d)
 			}
+		}
+		for _, d := range pluginProtectedDirs {
+			if strings.HasPrefix(r, d) || strings.HasPrefix(d, r+"/") {
+				return nil, fmt.Errorf("plugins.log_roots %q invalid: it holds or lies inside %s, which plugins must never read", r, d)
+			}
+		}
+		if strings.HasPrefix(r, "/run/trinetra") {
+			return nil, fmt.Errorf("plugins.log_roots %q invalid: /run/trinetra* is Trinetra's runtime directory", r)
 		}
 		out = append(out, r)
 	}

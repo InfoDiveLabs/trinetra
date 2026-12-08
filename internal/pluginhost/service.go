@@ -38,6 +38,7 @@ type ServiceDeps struct {
 	Report      func(AlertOut)
 	Logf        func(format string, args ...any)
 	Now         func() time.Time
+	LogRoots    func() []string
 }
 
 // Service bundles the host pieces and implements plugin.HostRegistry.
@@ -82,6 +83,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core, Caps: d.Caps,
 		Serve: caller.Serve, Catalog: d.Catalog,
 		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
+		LogRoots: d.LogRoots,
 	})
 	return &Service{Host: host, UI: NewUI(d.Inventory, caller, reg), Caller: caller, Registrar: reg, Alerts: book,
 		Series: series, Logs: logs, tokens: tokens, core: d.Core}, nil

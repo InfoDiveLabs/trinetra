@@ -394,3 +394,18 @@ func doctorPing() string {
 	}
 	return mode
 }
+
+// doctorLogRoots names the logs.files roots and what keeps plugins from reading them directly; it is empty while the isolation tier is unknown.
+func doctorLogRoots(c *config.Config, isolation string) string {
+	if isolation == "" {
+		return ""
+	}
+	roots := strings.Join(c.PluginsLogRoots(), ", ")
+	if strings.HasPrefix(isolation, string(pluginrt.TierSystemd)) {
+		return roots + " (hidden from plugins by the unit's InaccessiblePaths; read through logs.files)"
+	}
+	if strings.HasPrefix(isolation, string(pluginrt.TierNone)) {
+		return roots + " (plugins run unisolated: not hidden from them)"
+	}
+	return roots + " (not mounted into the plugin jail; read through logs.files)"
+}

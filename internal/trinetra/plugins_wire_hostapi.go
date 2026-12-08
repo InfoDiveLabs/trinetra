@@ -63,6 +63,8 @@ func wireHost(d *pluginDeps) {
 		},
 		Logf: logf,
 		Now:  d.now,
+
+		LogRoots: func() []string { return pluginHostPolicy(d).LogRoots },
 	})
 	if err != nil {
 		logf("plugins: host API unavailable: %v", err)

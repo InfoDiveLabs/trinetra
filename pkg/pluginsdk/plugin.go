@@ -338,6 +338,20 @@ func (p *Plugin) Ping(r plugin.PingRequest) (plugin.PingResponse, error) {
 	return out, err
 }
 
+// LogFiles lists the host log files matching the patterns this plugin was granted; it needs logs.files and host_api ^1.2.
+func (p *Plugin) LogFiles() (plugin.LogFilesResponse, error) {
+	var out plugin.LogFilesResponse
+	err := p.hostCall(plugin.MethodLogFiles, struct{}{}, &out)
+	return out, err
+}
+
+// ReadLogFile reads a window of a granted host log file; it needs logs.files and host_api ^1.2.
+func (p *Plugin) ReadLogFile(r plugin.ReadLogFileRequest) (plugin.ReadLogFileResponse, error) {
+	var out plugin.ReadLogFileResponse
+	err := p.hostCall(plugin.MethodReadLogFile, r, &out)
+	return out, err
+}
+
 // NodeSeries is Series for another fleet node's replicated history; it needs metrics.read and fleet.read and works on a master.
 func (p *Plugin) NodeSeries(node, metric string, from, to int64, res int) ([]core.SeriesPoint, error) {
 	var out []core.SeriesPoint
