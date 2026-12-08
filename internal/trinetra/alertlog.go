@@ -185,25 +185,32 @@ func (l *AlertLog) PruneAlertLog(beforeUnix int64) error {
 	if _, err := os.Stat(l.path); os.IsNotExist(err) {
 		return nil // nothing to prune; don't create an empty file
 	}
-	evs, err := l.rawEventsSince(beforeUnix)
-	if err != nil {
-		return err
-	}
-	if err := rewriteJSONL(l.path, evs); err != nil {
+	if err := pruneJSONL(l.path, beforeUnix, func(e AlertEvent) int64 { return e.Time }); err != nil {
 		return err
 	}
 	if _, err := os.Stat(l.deliveriesPath()); os.IsNotExist(err) {
 		return nil
 	}
-	var recs []deliveryRecord
-	if err := scanJSONL(l.deliveriesPath(), func(r deliveryRecord) {
-		if r.Time >= beforeUnix {
-			recs = append(recs, r)
+	return pruneJSONL(l.deliveriesPath(), beforeUnix, func(r deliveryRecord) int64 { return r.Time })
+}
+
+// pruneJSONL rewrites path without the items older than beforeUnix, and leaves the file alone when there are none.
+func pruneJSONL[T any](path string, beforeUnix int64, timeOf func(T) int64) error {
+	var keep []T
+	dropped := false
+	if err := scanJSONL(path, func(it T) {
+		if timeOf(it) >= beforeUnix {
+			keep = append(keep, it)
+		} else {
+			dropped = true
 		}
 	}); err != nil {
 		return err
 	}
-	return rewriteJSONL(l.deliveriesPath(), recs)
+	if !dropped {
+		return nil
+	}
+	return rewriteJSONL(path, keep)
 }
 
 func rewriteJSONL[T any](path string, items []T) error {
