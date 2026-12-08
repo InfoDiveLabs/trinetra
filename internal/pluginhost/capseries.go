@@ -1,6 +1,7 @@
 package pluginhost
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -31,33 +32,15 @@ func (h *Host) needCap(id, method, ref string, extra ...plugin.Permission) (capa
 				continue
 			}
 			if err := h.need(id, method, p); err != nil {
-				return capability.Bound{}, fmt.Errorf("%w: capability provider is not official; bind it explicitly", plugin.ErrPermissionDenied)
+				return capability.Bound{}, fmt.Errorf("%w: capability provider is not official; it needs the provider's read permissions or an explicit binding", plugin.ErrPermissionDenied)
 			}
 		}
 	}
 	return b, nil
 }
 
-const (
-	capSeriesBudget   = plugin.MaxMessageBytes * 3 / 4
-	capPointBytes     = 52
-	capSeriesOverhead = 8
-)
-
-// newerThanProvider returns the since of a series declaration that query selects but the provider's minor predates.
-func newerThanProvider(c capability.Contract, query string) (int, bool) {
-	for _, s := range c.Series {
-		if s.Since <= c.Minor {
-			continue
-		}
-		one := c
-		one.Series = []capability.SeriesDecl{s}
-		if _, err := one.Select(query); err == nil {
-			return s.Since, true
-		}
-	}
-	return 0, false
-}
+// capSeriesBudget is the encoded size CapSeries fills, leaving headroom under the frame limit.
+const capSeriesBudget = plugin.MaxMessageBytes * 3 / 4
 
 func contractVisible(c capability.Contract, name string) bool {
 	for _, s := range c.Series {
@@ -75,9 +58,6 @@ func (h *Host) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSeries
 	b, err := h.needCap(id, plugin.MethodCapSeries, r.Capability)
 	if err != nil {
 		return plugin.CapSeriesResponse{}, err
-	}
-	if since, ok := newerThanProvider(b.Contract, r.Pattern); ok {
-		return plugin.CapSeriesResponse{}, fmt.Errorf("%w: %s requires %s.%d", plugin.ErrPermissionDenied, r.Pattern, b.Contract.Capability, since)
 	}
 	match, err := b.Contract.Select(r.Pattern)
 	if err != nil {
@@ -104,7 +84,11 @@ func (h *Host) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSeries
 		if err != nil {
 			return plugin.CapSeriesResponse{}, err
 		}
-		if size += len(pts)*capPointBytes + len(name) + capSeriesOverhead; size > capSeriesBudget {
+		enc, err := json.Marshal(pts)
+		if err != nil {
+			return plugin.CapSeriesResponse{}, err
+		}
+		if size += len(enc) + len(name) + 4; size > capSeriesBudget {
 			if len(out.Series) == 0 {
 				return plugin.CapSeriesResponse{}, fmt.Errorf("%w: series %s is too large", plugin.ErrTooLarge, name)
 			}

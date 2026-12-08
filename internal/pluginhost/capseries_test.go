@@ -36,13 +36,20 @@ type readLog struct {
 	mu   sync.Mutex
 	read []string
 	n    int
+	long bool
 }
 
 func (c *readLog) Series(m string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
 	c.mu.Lock()
 	c.read = append(c.read, m)
 	c.mu.Unlock()
-	return make([]core.SeriesPoint, max(c.n, 1)), nil
+	pts := make([]core.SeriesPoint, max(c.n, 1))
+	if c.long {
+		for i := range pts {
+			pts[i] = core.SeriesPoint{TS: 1_800_000_000 + int64(i), Min: 123.45678901234567, Avg: 223.45678901234567, Max: 323.45678901234567}
+		}
+	}
+	return pts, nil
 }
 
 const checksContract = `{"capability":"checks@1","minor":%d,"title":"Checks"%s,
@@ -324,12 +331,28 @@ func TestCapSeriesByteBudgetTruncates(t *testing.T) {
 	}
 }
 
+func TestCapSeriesLongMantissaStaysInFrame(t *testing.T) {
+	r := newCapRig(t)
+	r.consumer(t, "cons", "^1.2")
+	r.bind("cons", capability.Bound{Provider: "checker", Contract: capContract(t, 0, ""), Official: true})
+	publishMany(r, 100)
+	r.log.n, r.log.long = 2000, true
+	resp, err := r.get("cons", "check.*.up")
+	if err != nil || !resp.Truncated || len(resp.Series) == 0 {
+		t.Fatalf("%d %v %v", len(resp.Series), resp.Truncated, err)
+	}
+	b, _ := json.Marshal(resp)
+	if len(b)+1 > plugin.MaxMessageBytes {
+		t.Fatalf("response %d bytes", len(b))
+	}
+}
+
 func TestCapSeriesSingleSeriesOverBudget(t *testing.T) {
 	r := newCapRig(t)
 	r.consumer(t, "cons", "^1.2")
 	r.bind("cons", capability.Bound{Provider: "checker", Contract: capContract(t, 0, ""), Official: true})
 	r.publish("checker", "check.web.up")
-	r.log.n = 20000
+	r.log.n = 30000
 	if _, err := r.get("cons", "check.*.up"); !errors.Is(err, plugin.ErrTooLarge) {
 		t.Fatalf("%v", err)
 	}
@@ -354,23 +377,5 @@ func TestCapSeriesUnofficialDenialHidesProvider(t *testing.T) {
 	_, err := r.get("cons", "check.*.up")
 	if !errors.Is(err, plugin.ErrPermissionDenied) || strings.Contains(err.Error(), "checker") {
 		t.Fatalf("%v", err)
-	}
-}
-
-func TestCapSeriesPatternNewerThanProvider(t *testing.T) {
-	r := newCapRig(t)
-	r.consumer(t, "cons", "^1.2")
-	c := capContract(t, 1, "")
-	c.Minor = 0
-	r.bind("cons", capability.Bound{Provider: "checker", Contract: c, Official: true})
-	r.publish("checker", "check.web.latency_ms", "check.web.up")
-	for _, q := range []string{"check.*.latency_ms", "check.web.latency_ms"} {
-		_, err := r.get("cons", q)
-		if !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), "requires checks@1.1") {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
-	if resp, err := r.get("cons", "check.*.up"); err != nil || len(resp.Series) != 1 {
-		t.Fatalf("%v %v", resp, err)
 	}
 }

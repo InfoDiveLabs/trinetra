@@ -183,8 +183,18 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 			resp.Result = result
 		}
 
-		if err := writeFrame(conn, resp); err != nil {
-			return
+		write := writeFrame
+		if capped {
+			write = plugin.WriteFrame
+		}
+		if err := write(conn, resp); err != nil {
+			if !errors.Is(err, plugin.ErrTooLarge) {
+				return
+			}
+			resp = response{ID: req.ID, Node: req.Node, Error: fmt.Sprintf("%v: reply exceeds %d bytes", plugin.ErrTooLarge, plugin.MaxMessageBytes)}
+			if write(conn, resp) != nil {
+				return
+			}
 		}
 	}
 }
