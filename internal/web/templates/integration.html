@@ -83,7 +83,7 @@
       </div>
       {{if .Push.Tags}}<label class="field"><span class="lb">Or every node with tag</span><select name="tag"><option value="">(none)</option>{{range .Push.Tags}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>{{end}}
       {{if .Push.Unverified}}
-      <div class="flash err">{{range .Push.Warning}}<p>{{.}}</p>{{end}}</div>
+      <div class="flash err plugin-risk">{{range .Push.Warning}}<p>{{.}}</p>{{end}}</div>
       <div class="note">The permissions below will be granted on every selected node.</div>
       {{range .Push.Perms}}<label class="chk"><input type="checkbox" name="accept" value="{{.Name}}" required> <span class="mono">{{.Name}}</span> {{.Desc}}</label>{{end}}
       <label class="chk"><input type="checkbox" name="ack_risk" value="1" required> I understand the risk of running this unverified plugin on those nodes.</label>
