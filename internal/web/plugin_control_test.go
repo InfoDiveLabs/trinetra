@@ -55,3 +55,17 @@ func TestRemoveGuardSurvivesControlSocket(t *testing.T) {
 	}
 	mustContain(t, rr.Body.String(), "uptime provides checks@1 to: digest", `name="force" value="1"`)
 }
+
+func TestEnableFailureFlashShowsReason(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.enableErr = fmt.Errorf("%w: demo needs checks@1: choose a provider\x1b[31m<b>", plugin.ErrUnavailable)
+	e := newPluginEnv(t, m)
+	rr := e.post(RoleAdmin, "/integrations/demo/enable", nil)
+	body := rr.Body.String()
+	if rr.Code == http.StatusInternalServerError {
+		t.Fatalf("%d", rr.Code)
+	}
+	mustContain(t, body, "could not be enabled", "demo needs checks@1: choose a provider")
+	mustContain(t, body, "&lt;b&gt;")
+	mustNotContain(t, body, "\x1b", "choose a provider<b>")
+}

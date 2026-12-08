@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
@@ -71,6 +72,28 @@ func renderPluginErr(w http.ResponseWriter, r *http.Request, d Deps, err error) 
 	}
 	log.Printf("web: plugin: %v", err)
 	http.Error(w, "plugin manager error", http.StatusInternalServerError)
+}
+
+// flashReason makes err's text safe and short enough to show in a flash.
+func flashReason(err error) string {
+	msg := strings.TrimPrefix(err.Error(), plugin.ErrUnavailable.Error()+": ")
+	msg = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, msg)
+	if r := []rune(msg); len(r) > 300 {
+		msg = string(r[:300]) + "..."
+	}
+	return msg
+}
+
+func renderEnableFailure(w http.ResponseWriter, r *http.Request, d Deps, id string, err error) {
+	renderIntegrationDetail(w, r, d, id, integrationPageOpts{
+		Flash:    "The plugin could not be enabled: " + flashReason(err),
+		FlashErr: true,
+	}, http.StatusUnprocessableEntity)
 }
 
 func resolveIntegrationFlash(r *http.Request) (string, bool) {
@@ -312,7 +335,7 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 				http.Error(w, "unverified plugins are disabled", http.StatusForbidden)
 				return
 			}
-			redirectIntegrations(w, r, "/integrations/"+url.PathEscape(id), "enable-error")
+			renderEnableFailure(w, r, d, id, err)
 			return
 		}
 		logAudit(d, r, "plugin.consent", id, "", strings.Join(expected, ","))

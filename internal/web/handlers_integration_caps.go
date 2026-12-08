@@ -286,7 +286,7 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 					return
 				}
 				log.Printf("web: plugin enable %q: %v", res.ID, err)
-				redirectIntegrations(w, r, target, "enable-error")
+				renderEnableFailure(w, r, d, res.ID, err)
 				return
 			}
 			redirectIntegrations(w, r, target, "enabled")
