@@ -22,7 +22,7 @@ Permissions:
 | `interval` | Poll interval, default 30s, minimum 10s. |
 | `watch` | Optional vmids. Empty means every guest can raise a stopped alert; with vmids only those do, and they are always graphed. |
 | `storage_full_pct` | Default 90. Warning at this level, critical from 97%. |
-| `pbs_url`, `pbs_token_id`, `pbs_token_secret` | Optional Proxmox Backup Server (`https://host:8007`). The token needs the `DatastoreAudit` role on `/datastore`. |
+| `pbs_url`, `pbs_token_id`, `pbs_token_secret` | Optional Proxmox Backup Server (`https://host:8007`). The token needs the `DatastoreAudit` role on `/datastore` and the `Audit` role on `/system/tasks` (Sys.Audit): without the second, PBS lists only the token's own tasks and failed backups are not reported. |
 | `backup_max_age` | Default 26h. A guest whose newest backup is older raises a stale alert. |
 
 Tokens are sent only in the `Authorization` header and are never logged. Use `https` URLs; the plugin does not follow redirects, so a token is never sent to another host.

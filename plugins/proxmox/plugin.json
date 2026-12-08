@@ -69,7 +69,7 @@
       "pbs_token_id": {
         "type": "string",
         "title": "Backup Server token id",
-        "description": "Format user@realm!tokenname, for example monitor@pbs!trinetra. Give the token the Audit role on /datastore (DatastoreAudit)."
+        "description": "Format user@realm!tokenname, for example monitor@pbs!trinetra. Give the token the DatastoreAudit role on /datastore and the Audit role on /system/tasks (Sys.Audit); without the latter failed backups are not reported."
       },
       "pbs_token_secret": {
         "type": "string",
