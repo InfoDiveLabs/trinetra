@@ -78,12 +78,12 @@ func (c Contract) Select(query string) (match func(key string) bool, err error) 
 	}, nil
 }
 
-// patternsOverlap reports whether one key could match both patterns, trying each pattern's skeleton against the other.
+// patternsOverlap reports whether one key could match both patterns: their fixed prefixes and their fixed suffixes are each nested.
 func patternsOverlap(a, b string) bool {
-	for _, p := range [][2]string{{a, b}, {b, a}} {
-		if _, ok := MatchSeries(p[1], strings.Replace(p[0], nameToken, "x", 1)); ok {
-			return true
-		}
+	pa, sa, okA := splitPattern(a)
+	pb, sb, okB := splitPattern(b)
+	if !okA || !okB {
+		return false
 	}
-	return false
+	return (strings.HasPrefix(pa, pb) || strings.HasPrefix(pb, pa)) && (strings.HasSuffix(sa, sb) || strings.HasSuffix(sb, sa))
 }

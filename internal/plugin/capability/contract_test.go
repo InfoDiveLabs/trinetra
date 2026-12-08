@@ -178,4 +178,8 @@ func TestParseContractRefusesOverlappingSeries(t *testing.T) {
 	if _, err := ParseContract([]byte(s)); err == nil || !strings.Contains(err.Error(), "overlap") {
 		t.Fatalf("%v", err)
 	}
+	s = replace(t, `check.<name>.latency_ms`, `check.web.<name>`)
+	if _, err := ParseContract([]byte(s)); err == nil || !strings.Contains(err.Error(), "overlap") {
+		t.Fatalf("crossed: %v", err)
+	}
 }
