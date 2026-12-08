@@ -512,8 +512,7 @@ The registry repository's `registry` GitHub environment (deployments limited
 to `main`) holds the CI and pointer seeds, the same values as this
 repository's `release` and `channels` environments. The maintainer key stays on
 a maintainer's machine, and a plugin version is co-signed with
-`trinetra-release cosign` (or the registry's `scripts/cosign.sh`, a wrapper
-around it); see [Operations](10-operations.md#publishing-a-plugin-version-plugin-registry).
+`trinetra-release cosign`; see [Operations](10-operations.md#publishing-a-plugin-version-plugin-registry).
 The step-by-step procedure, review criteria and revocation are in the
 registry's
 [MAINTAINING.md](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/MAINTAINING.md).

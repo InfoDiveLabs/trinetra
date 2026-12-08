@@ -438,17 +438,18 @@ The flow mirrors a release:
 2. A maintainer co-signs the draft with the same `trinetra-release` tool:
 
    ```bash
-   trinetra-release cosign                              # interactive menu of everything awaiting a signature
-   trinetra-release cosign --pending                    # list only, sign nothing
+   trinetra-release cosign --key maint.key                    # menu of everything awaiting a signature
+   trinetra-release cosign --pending                          # list only, sign nothing
    trinetra-release cosign vX.Y.Z --key maint.key --rebuild   # a Trinetra release
    trinetra-release cosign uptime-v0.1.1 --key maint.key      # a plugin version
    ```
 
-   With no arguments it lists Trinetra release drafts and registry plugin
-   drafts; you pick items, each shows what it will sign and asks you to retype
-   its identity, and the passphrase is asked once. Plugin targets do not
-   support `--rebuild` yet. The registry's `scripts/cosign.sh` is a wrapper
-   around this command that also starts the registry's `release.yml`.
+   Without a target it lists Trinetra release drafts and registry plugin
+   drafts and you pick one (`1`), several (`1,3`) or all (`a`). Each item shows
+   what it will sign and asks you to retype its identity; the passphrase is
+   asked once. Releases picked from the menu default to the rebuild check.
+   Plugin targets do not support `--rebuild` yet. After signing a plugin it
+   uploads `plugin.json.maint.sig` and starts the registry's `release.yml`.
 3. The registry's `release.yml` packages the plugin, refuses anything whose two
    signatures do not verify against the release keys, publishes it and signs a
    new `index.json` with the **pointer** key. `resign.yml` re-signs the index
