@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "slo",
+  "name": "SLO",
+  "version": "0.1.0",
+  "publisher": "InfoDiveLabs",
+  "description": "Availability objectives with error budgets and multi-window burn-rate alerts.",
+  "host_api": "^1.0",
+  "permissions": ["metrics.read", "metrics.publish", "alerts.raise"],
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "x-order": ["objectives"],
+    "properties": {
+      "objectives": {
+        "type": "array",
+        "title": "Objectives",
+        "description": "One objective per line: <name> series=<metric> good=\"<op> <value>\" target=<percent> window=<duration>. Operators: < <= > >= == !=. Example: web series=plugin.uptime.check.web.up good=\"== 1\" target=99.9 window=30d",
+        "items": {"type": "string", "title": "Objective"},
+        "maxItems": 50,
+        "default": []
+      }
+    }
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "settings.form", "id": "settings", "title": "SLO settings", "min_role": "admin"},
+      {"slot": "nav.page", "id": "objectives", "title": "SLOs", "min_role": "viewer"}
+    ]
+  }
+}
