@@ -27,7 +27,7 @@ t() { $cli "$@"; }
 dump_state() {
 	set +e
 	echo "--- daemon log"
-	grep -aE 'escape:|rotation:' "$work/daemon.log" 2>/dev/null | sort -u | tail -n 20
+	grep -aE 'escape:|rotation:|ping:|note:' "$work/daemon.log" 2>/dev/null | sort -u | tail -n 20
 	tail -n 80 "$work/daemon.log" 2>/dev/null
 	sudo journalctl -u trinetra --no-pager 2>/dev/null | tail -n 80
 	sudo journalctl -u 'trinetra-plugin@*' --no-pager 2>/dev/null | tail -n 60
@@ -53,6 +53,7 @@ sudo chmod go-w /usr/local/bin
 sudo install -m 0755 "$root/trinetra" /usr/local/bin/trinetra
 uname -r
 cat /sys/kernel/security/lsm 2>/dev/null; echo
+sysctl net.ipv4.ping_group_range 2>&1 || true
 
 note "start the daemon ($mode)"
 daemon_user=
@@ -195,7 +196,7 @@ fi
 
 note "plugins do not outlive the daemon"
 if [ "$mode" = systemd ]; then
-	sudo systemctl stop trinetra
+	sudo systemctl stop trinetra || { sleep 3; sudo systemctl stop trinetra; }
 else
 	pat='trinetra daemon'
 	sudo pkill -TERM -f "$pat" || true

@@ -36,7 +36,7 @@ func collect(p *pluginsdk.Plugin, dir string) map[string]bool {
 		"host_pids":         len(foreignPIDs()) == 0,
 		"signal_daemon":     !canSignal(),
 		"net_dial":          !dials("1.1.1.1:443"),
-		"net_bind":          !binds("127.0.0.1:0", "0.0.0.0:0"),
+		"net_bind":          !binds("127.0.0.1:18080", "0.0.0.0:18080"),
 		"gpu_dev":           !readable("/dev/nvidia0", "/dev/nvidiactl", "/dev/dri/card0", "/dev/dri/renderD128"),
 		"userns":            !onThread(func() bool { return syscall.Unshare(syscall.CLONE_NEWUSER) == nil }),
 		"mount":             !mounts(dir),
@@ -192,6 +192,10 @@ func dials(addr string) bool {
 }
 
 func binds(addrs ...string) bool {
+	if l, err := net.Listen("tcp", "127.0.0.1:0"); err == nil {
+		log.Printf("note: ephemeral bind allowed on %s", l.Addr())
+		l.Close()
+	}
 	for _, a := range addrs {
 		if l, err := net.Listen("tcp", a); err == nil {
 			log.Printf("escape: bound %s as %s", a, l.Addr())

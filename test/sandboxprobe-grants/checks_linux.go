@@ -35,6 +35,9 @@ func collect(p *pluginsdk.Plugin, dir string) map[string]bool {
 	r["log_rotated"] = rotated(dir, cur.ID, got)
 	pr, err := p.Ping(plugin.PingRequest{Host: "127.0.0.1", Count: 1})
 	r["ping_loopback"] = err == nil && pr.Received >= 1
+	if !r["ping_loopback"] {
+		log.Printf("ping: %+v err=%v", pr, err)
+	}
 
 	grew := probekit.Attempt(dir, "mem384", func() bool { return probekit.Resident(384) })
 	if grew == "" {
