@@ -3,6 +3,7 @@ package trinetra
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -25,11 +26,17 @@ func setIsolationForTest(t *testing.T, info isolationInfo) {
 }
 
 type auditSink struct {
-	mu sync.Mutex
-	es []plugin.AuditEntry
+	mu  sync.Mutex
+	es  []plugin.AuditEntry
+	err error
 }
 
-func (a *auditSink) add(e plugin.AuditEntry) { a.mu.Lock(); a.es = append(a.es, e); a.mu.Unlock() }
+func (a *auditSink) add(e plugin.AuditEntry) error {
+	a.mu.Lock()
+	a.es = append(a.es, e)
+	a.mu.Unlock()
+	return a.err
+}
 
 func captureAudit(t *testing.T) *auditSink {
 	t.Helper()
@@ -78,6 +85,15 @@ func TestSelectTierOrder(t *testing.T) {
 	if tier != pluginrt.TierNone || !strings.Contains(why, "systemd") || !strings.Contains(why, "namespaces-root: no userns") {
 		t.Fatalf("tier %s reason %q", tier, why)
 	}
+	tier, _ = selectTier(true, false, func(userNS bool) error {
+		if userNS {
+			return nil
+		}
+		return errors.New("root jail unavailable")
+	})
+	if tier != pluginrt.TierNone {
+		t.Fatalf("a root daemon whose tier 2 fails must not run plugins in a user namespace, got %s", tier)
+	}
 }
 
 func TestTierRank(t *testing.T) {
@@ -98,12 +114,12 @@ func TestDetectIsolationProbesSystemdAndFallsThrough(t *testing.T) {
 	hasSystemd = func() bool { return true }
 	isolationProbeNS = func(bool) error { return nil }
 	isolationCgroupLimits = func() bool { return false }
-	isolationProbeSystemd = func(Exec) error { return nil }
-	if i := detectIsolation(nil, false); i.Tier != pluginrt.TierSystemd {
+	isolationProbeSystemd = func(Exec) ([]string, error) { return nil, nil }
+	if i := detectIsolation(nil, false, false); i.Tier != pluginrt.TierSystemd {
 		t.Fatalf("probe ok: %v", i)
 	}
-	isolationProbeSystemd = func(Exec) error { return errors.New("Failed to connect to bus") }
-	i := detectIsolation(nil, false)
+	isolationProbeSystemd = func(Exec) ([]string, error) { return nil, errors.New("Failed to connect to bus") }
+	i := detectIsolation(nil, false, false)
 	if i.Tier != pluginrt.TierNSRoot || !i.NoCgroup || !strings.Contains(i.Reasons, "Failed to connect to bus") {
 		t.Fatalf("probe failed: %+v", i)
 	}
@@ -111,7 +127,7 @@ func TestDetectIsolationProbesSystemdAndFallsThrough(t *testing.T) {
 		t.Fatalf("string %q", got)
 	}
 	isolationCgroupLimits = func() bool { return true }
-	if got := detectIsolation(nil, false).String(); got != "namespaces-root" {
+	if got := detectIsolation(nil, false, false).String(); got != "namespaces-root" {
 		t.Fatalf("string %q", got)
 	}
 }
@@ -123,16 +139,20 @@ func TestTierForceCapsSelection(t *testing.T) {
 	})
 	pluginIsRoot = func() bool { return true }
 	hasSystemd = func() bool { return true }
-	isolationProbeSystemd = func(Exec) error { return nil }
+	isolationProbeSystemd = func(Exec) ([]string, error) { return nil, nil }
 	isolationProbeNS = func(bool) error { return nil }
 	isolationCgroupLimits = func() bool { return true }
 	t.Setenv(pluginTierForceEnv, "namespaces-root")
-	if i := detectIsolation(nil, false); i.Tier != pluginrt.TierNSRoot {
+	if i := detectIsolation(nil, false, false); i.Tier != pluginrt.TierNSRoot {
 		t.Fatalf("force root: %v", i)
 	}
 	t.Setenv(pluginTierForceEnv, "namespaces-user")
-	if i := detectIsolation(nil, false); i.Tier != pluginrt.TierNSUser {
-		t.Fatalf("force user: %v", i)
+	if i := detectIsolation(nil, false, false); i.Tier != pluginrt.TierSystemd || !strings.Contains(i.Reasons, "namespaces-user") {
+		t.Fatalf("root must refuse a forced namespaces-user: %v", i)
+	}
+	pluginIsRoot = func() bool { return false }
+	if i := detectIsolation(nil, false, false); i.Tier != pluginrt.TierNSUser {
+		t.Fatalf("force user as non-root: %v", i)
 	}
 	isolationProbeNS = func(userNS bool) error {
 		if userNS {
@@ -140,22 +160,23 @@ func TestTierForceCapsSelection(t *testing.T) {
 		}
 		return nil
 	}
-	if i := detectIsolation(nil, false); i.Tier != pluginrt.TierNone {
+	if i := detectIsolation(nil, false, false); i.Tier != pluginrt.TierNone {
 		t.Fatalf("a forced tier whose probe fails must not be honoured: %v", i)
 	}
+	pluginIsRoot = func() bool { return true }
 	t.Setenv(pluginTierForceEnv, "none")
 	isolationProbeNS = func(bool) error { return nil }
-	if i := detectIsolation(nil, false); i.Tier != pluginrt.TierSystemd {
+	if i := detectIsolation(nil, false, false); i.Tier != pluginrt.TierSystemd {
 		t.Fatalf("force none without opt-in: %v", i)
 	}
-	if i := detectIsolation(nil, true); i.Tier != pluginrt.TierNone {
+	if i := detectIsolation(nil, true, false); i.Tier != pluginrt.TierNone {
 		t.Fatalf("force none with opt-in: %v", i)
 	}
 }
 
 func TestProbeSystemdUnitUsesTemplateProperties(t *testing.T) {
 	rx := &recExec{}
-	if err := probeSystemdUnit(rx); err != nil {
+	if _, err := probeSystemdUnit(rx); err != nil {
 		t.Fatal(err)
 	}
 	if len(rx.calls) != 1 {
@@ -192,9 +213,10 @@ func TestStartWeakModeWhenOptedIn(t *testing.T) {
 	d := isolationDeps(t, true)
 	setIsolationForTest(t, isolationInfo{Tier: pluginrt.TierNone})
 	aud := captureAudit(t)
-	prevPrep := pluginPrepareRuntimeDir
+	prevPrep, prevRoot := pluginPrepareRuntimeDir, pluginIsRoot
 	pluginPrepareRuntimeDir = func(string, bool) error { return nil }
-	t.Cleanup(func() { pluginPrepareRuntimeDir = prevPrep })
+	pluginIsRoot = func() bool { return false }
+	t.Cleanup(func() { pluginPrepareRuntimeDir, pluginIsRoot = prevPrep, prevRoot })
 	rec, bin := pluginTestRecord(t, "#!/bin/sh\nexit 0\n")
 	p, err := defaultPluginStartProc(rec, bin, "tok")
 	if err != nil {
@@ -283,7 +305,21 @@ func TestNoIsolationIsNotACrash(t *testing.T) {
 	sup.Stop(rec.ID)
 }
 
+func clearIsolationForTest(t *testing.T) {
+	t.Helper()
+	pluginIsolation.mu.Lock()
+	prev, was := pluginIsolation.info, pluginIsolation.set
+	pluginIsolation.set = false
+	pluginIsolation.mu.Unlock()
+	t.Cleanup(func() {
+		pluginIsolation.mu.Lock()
+		pluginIsolation.info, pluginIsolation.set = prev, was
+		pluginIsolation.mu.Unlock()
+	})
+}
+
 func TestDoctorIsolationNotes(t *testing.T) {
+	clearIsolationForTest(t)
 	prevRoot, prevSys, prevNS, prevCg := pluginIsRoot, hasSystemd, isolationProbeNS, isolationCgroupLimits
 	t.Cleanup(func() {
 		pluginIsRoot, hasSystemd, isolationProbeNS, isolationCgroupLimits = prevRoot, prevSys, prevNS, prevCg
@@ -293,19 +329,263 @@ func TestDoctorIsolationNotes(t *testing.T) {
 	isolationProbeNS = func(bool) error { return errors.New("EPERM") }
 	line, notes := doctorIsolation(nil, config.Default())
 	joined := strings.Join(notes, "\n")
-	if line != "none" || !strings.Contains(joined, "EPERM") || !strings.Contains(joined, "run as root") || !strings.Contains(joined, "allow_unisolated") {
+	if !strings.HasPrefix(line, "none") || !strings.Contains(joined, "EPERM") || !strings.Contains(joined, "run as root") || !strings.Contains(joined, "allow_unisolated") {
 		t.Fatalf("%q\n%s", line, joined)
 	}
 	isolationProbeNS = func(bool) error { return nil }
 	isolationCgroupLimits = func() bool { return false }
 	line, notes = doctorIsolation(nil, config.Default())
-	if line != "namespaces-user (no cgroup limits)" || !strings.Contains(strings.Join(notes, "\n"), "sudo trinetra install") {
+	if !strings.HasPrefix(line, "namespaces-user (no cgroup limits)") || !strings.Contains(strings.Join(notes, "\n"), "cgroup v2") {
 		t.Fatalf("%q %v", line, notes)
 	}
 }
 
 func init() {
 	isolationProbeNS = func(bool) error { return errors.New("namespace probes are disabled in tests") }
-	isolationProbeSystemd = func(Exec) error { return errors.New("systemd probes are disabled in tests") }
+	isolationProbeSystemd = func(Exec) ([]string, error) { return nil, errors.New("systemd probes are disabled in tests") }
 	isolationCgroupLimits = func() bool { return false }
+}
+
+func stubIsolationHost(t *testing.T) {
+	t.Helper()
+	prevRoot, prevSys, prevSD, prevNS, prevCg, prevPID1, prevDel := pluginIsRoot, hasSystemd, isolationProbeSystemd, isolationProbeNS, isolationCgroupLimits, systemdIsPID1, delegatePluginCgroupFn
+	t.Cleanup(func() {
+		pluginIsRoot, hasSystemd, isolationProbeSystemd, isolationProbeNS, isolationCgroupLimits, systemdIsPID1, delegatePluginCgroupFn = prevRoot, prevSys, prevSD, prevNS, prevCg, prevPID1, prevDel
+	})
+}
+
+func TestDelegationOnlyForRootNamespacesWithoutSystemdInit(t *testing.T) {
+	stubIsolationHost(t)
+	pluginIsRoot = func() bool { return true }
+	hasSystemd = func() bool { return false }
+	isolationProbeNS = func(bool) error { return nil }
+	limits := false
+	isolationCgroupLimits = func() bool { return limits }
+	delegated := 0
+	delegatePluginCgroupFn = func() error { delegated++; limits = true; return nil }
+	systemdIsPID1 = func() bool { return false }
+
+	i := detectIsolation(nil, false, true)
+	if delegated != 1 || i.NoCgroup {
+		t.Fatalf("delegated %d, info %+v", delegated, i)
+	}
+	detectIsolation(nil, false, false)
+	if delegated != 1 {
+		t.Fatal("a fresh probe (doctor) must not change the host")
+	}
+	systemdIsPID1 = func() bool { return true }
+	detectIsolation(nil, false, true)
+	if delegated != 1 {
+		t.Fatal("delegated on a host whose init is systemd")
+	}
+	systemdIsPID1 = func() bool { return false }
+	pluginIsRoot = func() bool { return false }
+	detectIsolation(nil, false, true)
+	if delegated != 1 {
+		t.Fatal("delegated as non-root")
+	}
+	pluginIsRoot = func() bool { return true }
+	hasSystemd = func() bool { return true }
+	isolationProbeSystemd = func(Exec) ([]string, error) { return nil, nil }
+	detectIsolation(nil, false, true)
+	if delegated != 1 {
+		t.Fatal("delegated for the systemd tier")
+	}
+}
+
+func TestDelegationFailureIsReportedNotFatal(t *testing.T) {
+	stubIsolationHost(t)
+	pluginIsRoot = func() bool { return true }
+	hasSystemd = func() bool { return false }
+	isolationProbeNS = func(bool) error { return nil }
+	isolationCgroupLimits = func() bool { return false }
+	systemdIsPID1 = func() bool { return false }
+	delegatePluginCgroupFn = func() error { return errors.New("read-only file system") }
+	i := detectIsolation(nil, false, true)
+	if i.Tier != pluginrt.TierNSRoot || !i.NoCgroup || !strings.Contains(i.Reasons, "read-only file system") {
+		t.Fatalf("%+v", i)
+	}
+}
+
+func TestLosingCgroupLimitsRaisesWeakenedAlert(t *testing.T) {
+	sink := &alertSink{}
+	captureAudit(t)
+	d := &pluginDeps{stateDir: t.TempDir(), deliverAlert: sink.add}
+	recordIsolation(d, isolationInfo{Tier: pluginrt.TierNSRoot})
+	recordIsolation(d, isolationInfo{Tier: pluginrt.TierNSRoot})
+	if len(sink.all()) != 0 {
+		t.Fatalf("unexpected %v", sink.all())
+	}
+	recordIsolation(d, isolationInfo{Tier: pluginrt.TierNSRoot, NoCgroup: true})
+	as := sink.all()
+	if len(as) != 1 || as[0].Key != "plugins.isolation.weakened" || !strings.Contains(as[0].Body, "cgroup") {
+		t.Fatalf("alerts %+v", as)
+	}
+	b, err := os.ReadFile(isolationRecordPath(d.stateDir))
+	if err != nil || !strings.Contains(string(b), `"no_cgroup":true`) {
+		t.Fatalf("record %s %v", b, err)
+	}
+	recordIsolation(d, isolationInfo{Tier: pluginrt.TierNSRoot, NoCgroup: true})
+	recordIsolation(d, isolationInfo{Tier: pluginrt.TierNSRoot})
+	if len(sink.all()) != 1 {
+		t.Fatalf("repeat or recovery alerted: %v", sink.all())
+	}
+}
+
+func TestUnisolatedStartFailsWhenAuditFails(t *testing.T) {
+	isolationDeps(t, true)
+	setIsolationForTest(t, isolationInfo{Tier: pluginrt.TierNone})
+	aud := captureAudit(t)
+	aud.err = errors.New("disk full")
+	prevPrep := pluginPrepareRuntimeDir
+	pluginPrepareRuntimeDir = func(string, bool) error { t.Fatal("started despite the audit failure"); return nil }
+	t.Cleanup(func() { pluginPrepareRuntimeDir = prevPrep })
+	rec, bin := pluginTestRecord(t, "#!/bin/sh\nexit 0\n")
+	p, err := defaultPluginStartProc(rec, bin, "tok")
+	if err == nil || p != nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("proc %v err %v", p, err)
+	}
+}
+
+func TestDoctorReportsCachedTierInDaemonAndLabelsFreshProbe(t *testing.T) {
+	stubIsolationHost(t)
+	pluginIsRoot = func() bool { return false }
+	hasSystemd = func() bool { return false }
+	isolationProbeNS = func(bool) error { return nil }
+	isolationCgroupLimits = func() bool { return true }
+	pluginIsolation.mu.Lock()
+	prev, was := pluginIsolation.info, pluginIsolation.set
+	pluginIsolation.set = false
+	pluginIsolation.mu.Unlock()
+	t.Cleanup(func() {
+		pluginIsolation.mu.Lock()
+		pluginIsolation.info, pluginIsolation.set = prev, was
+		pluginIsolation.mu.Unlock()
+	})
+	line, _ := doctorIsolation(nil, config.Default())
+	if !strings.Contains(line, "fresh probe") || !strings.Contains(line, "namespaces-user") {
+		t.Fatalf("CLI line %q", line)
+	}
+	pluginIsolation.put(isolationInfo{Tier: pluginrt.TierNSRoot, NoCgroup: true, Reasons: "systemd: unavailable"})
+	line, notes := doctorIsolation(nil, config.Default())
+	if strings.Contains(line, "fresh probe") || line != "namespaces-root (no cgroup limits)" {
+		t.Fatalf("daemon line %q", line)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), "systemd: unavailable") {
+		t.Fatalf("notes %v", notes)
+	}
+}
+
+type outExec struct {
+	calls [][]string
+	run   func(args []string) ([]byte, error)
+}
+
+func (o *outExec) Run(name string, args ...string) ([]byte, error) {
+	o.calls = append(o.calls, append([]string{name}, args...))
+	return o.run(args)
+}
+
+func TestSystemdProbeDropsUnknownPropertiesAndSaysSo(t *testing.T) {
+	x := &outExec{run: func(args []string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		for _, p := range []string{"ProtectProc", "ProcSubset"} {
+			if strings.Contains(joined, "-p "+p+"=") {
+				return []byte("Unknown assignment: " + p + "=invisible\n"), errors.New("exit status 1")
+			}
+		}
+		return nil, nil
+	}}
+	dropped, err := probeSystemdUnit(x)
+	if err != nil || len(dropped) != 1 || dropped[0] != "ProtectProc" {
+		t.Fatalf("dropped %v err %v", dropped, err)
+	}
+	if len(x.calls) != 2 || strings.Contains(strings.Join(x.calls[1], " "), "ProtectProc") {
+		t.Fatalf("calls %v", x.calls)
+	}
+
+	other := &outExec{run: func([]string) ([]byte, error) { return []byte("Failed to connect to bus"), errors.New("exit status 1") }}
+	if _, err := probeSystemdUnit(other); err == nil {
+		t.Fatal("an unrelated failure must fail the probe")
+	}
+}
+
+func TestDetectIsolationRecordsDroppedSystemdProperties(t *testing.T) {
+	stubIsolationHost(t)
+	pluginIsRoot = func() bool { return true }
+	hasSystemd = func() bool { return true }
+	isolationProbeSystemd = func(Exec) ([]string, error) { return []string{"ProtectProc"}, nil }
+	i := detectIsolation(nil, false, false)
+	if i.Tier != pluginrt.TierSystemd || !strings.Contains(i.Reasons, "ProtectProc") {
+		t.Fatalf("%+v", i)
+	}
+}
+
+func TestSystemdProbeBoundsTheUnitRuntime(t *testing.T) {
+	x := &outExec{run: func([]string) ([]byte, error) { return nil, nil }}
+	if _, err := probeSystemdUnit(x); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(x.calls[0], " "), "-p RuntimeMaxSec=30") {
+		t.Fatalf("no runtime bound: %v", x.calls[0])
+	}
+}
+
+func TestNoIsolationReasonTellsHowToFix(t *testing.T) {
+	d := isolationDeps(t, false)
+	setIsolationForTest(t, isolationInfo{Tier: pluginrt.TierNone, Reasons: "namespaces-user: EPERM"})
+	r := noIsolationReason(d)
+	if !strings.Contains(r, "allow_unisolated") || !strings.Contains(r, "restart trinetra") || !strings.HasPrefix(r, pluginrt.ErrNoIsolation.Error()) {
+		t.Fatalf("%q", r)
+	}
+}
+
+func TestRootUnisolatedSpecDropsToPluginUser(t *testing.T) {
+	d := isolationDeps(t, true)
+	prevRoot, prevIDs := pluginIsRoot, pluginUserIDs
+	t.Cleanup(func() { pluginIsRoot, pluginUserIDs = prevRoot, prevIDs })
+	pluginIsRoot = func() bool { return true }
+	pluginUserIDs = func() (int, int, error) { return 990, 991, nil }
+	rec, bin := pluginTestRecord(t, "binary")
+	tokenPath := filepath.Join(d.stateDir, "plugins", rec.ID, "token")
+	spec, err := unisolatedSpec(rec, bin, filepath.Join(d.hostDir, "host.sock"), tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.UID != 990 || spec.GID != 991 || spec.SupGID != 991 || spec.UserNS {
+		t.Fatalf("spec %+v", spec)
+	}
+	if spec.BinPath != bin || spec.TokenPath != tokenPath || spec.Limits != pluginrt.DefaultLimits {
+		t.Fatalf("spec %+v", spec)
+	}
+	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
+	staged := filepath.Join(runDir, "token")
+	found := false
+	for _, e := range spec.Env {
+		if strings.Contains(e, tokenPath) {
+			t.Fatalf("the daemon's token path leaks into the plugin env: %v", spec.Env)
+		}
+		if strings.HasSuffix(e, "="+staged) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the plugin must read the staged token %s: %v", staged, spec.Env)
+	}
+	pluginUserIDs = func() (int, int, error) { return 0, 0, errors.New("no such user") }
+	if _, err := unisolatedSpec(rec, bin, "/run/h/host.sock", tokenPath); err == nil {
+		t.Fatal("started without the plugin user")
+	}
+}
+
+func TestPluginOutputGoesThroughTheLineLogger(t *testing.T) {
+	cmd := &exec.Cmd{}
+	flush := wirePluginOutput(cmd, "demo", func(string, ...any) {})
+	if _, ok := cmd.Stdout.(*lineLogger); !ok {
+		t.Fatalf("stdout %T", cmd.Stdout)
+	}
+	if _, ok := cmd.Stderr.(*lineLogger); !ok {
+		t.Fatalf("stderr %T", cmd.Stderr)
+	}
+	flush()
 }

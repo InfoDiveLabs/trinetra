@@ -377,25 +377,22 @@ const (
 	procJailUser
 )
 
-// startExecProc starts the plugin jailed when the daemon is root and unisolated otherwise.
-func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (supervisedProc, error) {
-	mode := procUnisolated
-	if pluginIsRoot() {
-		mode = procJailRoot
-	}
-	return startProc(rec, binPath, hostSock, tokenPath, mode)
-}
-
 func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode procMode) (supervisedProc, error) {
 	if err := pluginPrepareRuntimeDir(rec.ID, false); err != nil {
 		return nil, err
 	}
 	var cmd *exec.Cmd
 	var jail *pluginsandbox.Spec
-	var lim *logLimiter
 	limFlush := func() {}
-	if mode != procUnisolated {
-		c, sp, err := jailCommand(rec, binPath, hostSock, tokenPath, mode == procJailUser)
+	if mode != procUnisolated || pluginIsRoot() {
+		var c *exec.Cmd
+		var sp pluginsandbox.Spec
+		var err error
+		if mode == procUnisolated {
+			c, sp, err = unisolatedRootCommand(rec, binPath, hostSock, tokenPath)
+		} else {
+			c, sp, err = jailCommand(rec, binPath, hostSock, tokenPath, mode == procJailUser)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -406,13 +403,9 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 			logf = d.logf
 		}
 		if !pluginsandbox.CgroupApplied(cmd) {
-			logf("plugin %s: running in namespaces without cgroup limits (rlimits only)", rec.ID)
+			logf("plugin %s: running without cgroup limits (rlimits only)", rec.ID)
 		}
-		prefix := "plugin " + rec.ID + ": "
-		lim = &logLimiter{now: time.Now}
-		limFlush = func() { lim.flush(logf, prefix) }
-		cmd.Stdout = &lineLogger{logf: logf, prefix: prefix, lim: lim}
-		cmd.Stderr = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+		limFlush = wirePluginOutput(cmd, rec.ID, logf)
 	} else {
 		dataDir, err := unprivilegedPluginDataDir(tokenPath)
 		if err != nil {
@@ -421,8 +414,6 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 		cmd = exec.Command(binPath)
 		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
 		setParentDeathSignal(cmd)
-	}
-	if jail == nil {
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	}
 	if err := cmd.Start(); err != nil {
@@ -435,6 +426,65 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 		return &jailProc{execProc: execProc{cmd: cmd}, spec: *jail, flush: limFlush}, nil
 	}
 	return &execProc{cmd: cmd}, nil
+}
+
+// wirePluginOutput sends the plugin's stdout and stderr through the rate-limited line logger and returns the flush to call once the process has exited.
+func wirePluginOutput(cmd *exec.Cmd, id string, logf func(string, ...any)) func() {
+	prefix := "plugin " + id + ": "
+	lim := &logLimiter{now: time.Now}
+	cmd.Stdout = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+	cmd.Stderr = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+	return func() { lim.flush(logf, prefix) }
+}
+
+// pluginUserIDs is the uid and gid of the shared trinetra-plugin user.
+var pluginUserIDs = func() (int, int, error) {
+	u, err := user.Lookup(pluginSystemUser)
+	if err != nil {
+		return 0, 0, err
+	}
+	uid, err := strconv.Atoi(u.Uid)
+	if err != nil {
+		return 0, 0, err
+	}
+	gid, err := strconv.Atoi(u.Gid)
+	return uid, gid, err
+}
+
+// unisolatedSpec describes a root daemon's unisolated start: the plugin runs as the shared trinetra-plugin user with no namespaces.
+func unisolatedSpec(rec plugin.Installed, binPath, hostSock, tokenPath string) (pluginsandbox.Spec, error) {
+	var zero pluginsandbox.Spec
+	uid, gid, err := pluginUserIDs()
+	if err != nil {
+		return zero, err
+	}
+	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
+	dataDir := filepath.Join(pluginDataRoot, rec.ID)
+	return pluginsandbox.Spec{
+		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"),
+		HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
+		UID: uid, GID: gid, SupGID: gid,
+		Limits: pluginrt.DefaultLimits,
+		Env:    pluginEnv(rec.ID, hostSock, filepath.Join(runDir, plugin.TokenFileName), dataDir),
+	}, nil
+}
+
+// unisolatedRootCommand prepares the plugin's directories and returns the launcher that drops a root daemon's plugin to the trinetra-plugin user.
+func unisolatedRootCommand(rec plugin.Installed, binPath, hostSock, tokenPath string) (*exec.Cmd, pluginsandbox.Spec, error) {
+	var zero pluginsandbox.Spec
+	s, err := unisolatedSpec(rec, binPath, hostSock, tokenPath)
+	if err != nil {
+		return nil, zero, err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, zero, err
+	}
+	if err := pluginsandbox.PrepareDirs(s); err != nil {
+		return nil, zero, err
+	}
+	cmd, err := pluginsandbox.CommandUnisolated(self, s)
+	return cmd, s, err
 }
 
 // jailProc is a jailed plugin process; it removes the jail's host leftovers once the process has exited.

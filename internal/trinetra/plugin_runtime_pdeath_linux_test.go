@@ -27,7 +27,7 @@ func TestPluginPdeathHelperProcess(t *testing.T) {
 	pluginIsRoot = func() bool { return false }
 	pluginPrepareRuntimeDir = func(string, bool) error { return nil }
 	tokenPath := filepath.Join(os.Getenv(pluginPdeathHelperEnv+"_DIR"), "token")
-	proc, err := startExecProc(plugin.Installed{ID: "demo"}, os.Getenv(pluginPdeathHelperEnv+"_BIN"), "/nonexistent/host.sock", tokenPath)
+	proc, err := startProc(plugin.Installed{ID: "demo"}, os.Getenv(pluginPdeathHelperEnv+"_BIN"), "/nonexistent/host.sock", tokenPath, procUnisolated)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

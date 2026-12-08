@@ -291,6 +291,7 @@ func TestPluginRuntimeStartProcFallsBackToExecWithoutSystemd(t *testing.T) {
 	cfg.Plugins.AllowUnisolated = true
 	currentPluginDeps = &pluginDeps{stateDir: t.TempDir(), hostDir: "/run/trinetra-plugins", getCfg: func() *config.Config { return cfg }}
 	setIsolationForTest(t, isolationInfo{Tier: pluginrt.TierNone})
+	captureAudit(t)
 	rec, bin := pluginTestRecord(t, "#!/bin/sh\nexit 0\n")
 	p, err := defaultPluginStartProc(rec, bin, "tok")
 	if err != nil {
@@ -381,12 +382,12 @@ func TestPrepareRuntimeDirLetsPluginUsersTraverseTheRoot(t *testing.T) {
 	}
 }
 
-func TestStartExecProcRootRequiresSandboxUID(t *testing.T) {
+func TestStartProcRootJailRequiresSandboxUID(t *testing.T) {
 	prevRoot, prevPrep := pluginIsRoot, pluginPrepareRuntimeDir
 	t.Cleanup(func() { pluginIsRoot, pluginPrepareRuntimeDir = prevRoot, prevPrep })
 	pluginIsRoot = func() bool { return true }
 	pluginPrepareRuntimeDir = func(string, bool) error { return nil }
-	if _, err := startExecProc(plugin.Installed{ID: "demo"}, "/bin/true", "/run/h/host.sock", "/tok"); err == nil || !strings.Contains(err.Error(), "sandbox uid") {
+	if _, err := startProc(plugin.Installed{ID: "demo"}, "/bin/true", "/run/h/host.sock", "/tok", procJailRoot); err == nil || !strings.Contains(err.Error(), "sandbox uid") {
 		t.Fatalf("err = %v", err)
 	}
 }

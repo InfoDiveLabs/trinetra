@@ -25,8 +25,8 @@ func wireRuntime(d *pluginDeps) {
 		return
 	}
 	currentPluginDeps = d
-	pluginAudit = func(e plugin.AuditEntry) { _ = store.AppendAudit(e) }
-	info := detectIsolation(pluginExecutor, pluginsAllowUnisolated(d))
+	pluginAudit = store.AppendAudit
+	info := detectIsolation(pluginExecutor, pluginsAllowUnisolated(d), true)
 	pluginIsolation.put(info)
 	logf("plugins: isolation %s", describeIsolation(d))
 	if info.Reasons != "" {
@@ -58,6 +58,7 @@ func wireRuntime(d *pluginDeps) {
 		Logf:            logf,
 		AllocateUID:     func(used func(uid int) bool) (int, error) { return allocateSandboxUID(d, used) },
 		Isolation:       func() string { return describeIsolation(d) },
+		Unisolated:      func() bool { return pluginsUnisolated(d) },
 	})
 	d.lifecycle = mgr
 	d.inventory = mgr.Inventory()

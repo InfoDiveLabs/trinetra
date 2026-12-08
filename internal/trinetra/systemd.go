@@ -76,11 +76,6 @@ func cmdInstall(args []string) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if pluginIsRoot() {
-		if err := delegatePluginCgroupFn(); err != nil {
-			fmt.Fprintf(stderr, "warning: plugin cgroup limits not enabled: %v\n", err)
-		}
-	}
 	// An existing serverwatch install is migrated in place first (see
 	// migrate_legacy.go); planning only looks, so a refusal changes nothing.
 	plan, err := planLegacyMigration(defaultMigrationPaths(), opts)
