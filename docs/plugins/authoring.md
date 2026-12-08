@@ -75,6 +75,8 @@ Returning the plugin from a constructor instead of building it inside `main` is 
 | `Publish(ts, metrics)` | Add metrics to the store as `plugin.<id>.<name>`. | `metrics.publish` |
 | `RaiseAlert`, `ResolveAlert` | Alerts through the core's routing. | `alerts.raise` |
 
+`Publish` takes plugin-local names matching `^[a-z0-9][a-z0-9_.-]{0,95}$`, at most 1000 per call, and the host keeps at most 200 distinct names per plugin. Names it refuses come back in the response's `Rejected` list; report them (status line, UI) rather than dropping data silently. A name stays counted once published, so prefer one series per thing you track.
+
 Widget constructors (`Stat`, `Table`, `Timeseries`, ...) are covered in [Slots and widgets](slots-and-widgets.md). Every type a handler needs (`SlotRequest`, `Widget`, `ActionResult`, `DashboardView`, `Permission`, ...) is exported by `pkg/pluginsdk`, so a plugin in its own repository imports only `pkg/pluginsdk` and `pkg/pluginsdk/pluginsdktest`.
 
 ### Config changes
@@ -117,10 +119,11 @@ go vet ./plugins/prometheus/ && go test ./plugins/prometheus/
 ## 5. Run it locally
 
 ```
-trinetra plugin dev plugins/prometheus
+make plugins PLUGINS=prometheus
+trinetra plugin dev dist/plugins/prometheus
 ```
 
-Dev mode builds and runs the directory against your daemon without a signature, marked as a development plugin. Edit, save, repeat. Check state with `trinetra plugin status prometheus`, set values with `trinetra plugin set prometheus listen=0.0.0.0:9469`, and scrape it:
+Dev mode runs an already built plugin against your daemon without a signature or sandbox and prints a `DEV MODE` warning; it needs `plugin.json` with hashes filled in and the binary at `bin/<os>-<arch>/trinetra-plugin-<id>` (or pass `--bin PATH`), which `make plugins PLUGINS=prometheus` produces in `dist/plugins/prometheus`. Use `trinetra plugin dev dist/plugins/prometheus`, and rebuild and rerun after each edit. It is refused when the plugin is already installed or `plugins.allow_unverified` is off. Check state with `trinetra plugin status prometheus`, set values with `trinetra plugin set prometheus listen=0.0.0.0:9469`, and scrape it:
 
 ```
 curl -s localhost:9469/metrics | head
