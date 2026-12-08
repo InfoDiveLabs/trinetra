@@ -62,6 +62,8 @@ type Deps struct {
 	AllocateUID func(used func(uid int) bool) (int, error)
 	// Isolation describes the isolation plugins run under, for status output.
 	Isolation func() string
+	// Unisolated reports whether plugins run with no isolation because the admin opted in.
+	Unisolated func() bool
 }
 
 // Manager implements plugin.Lifecycle; Inventory() is its read view.
@@ -230,6 +232,10 @@ func (m *Manager) StartEnabled() {
 		return
 	}
 	for _, rec := range recs {
+		if rec.State == plugin.StateFailed && strings.HasPrefix(rec.Reason, ErrNoIsolation.Error()) {
+			rec.State, rec.Reason = plugin.StateEnabled, ""
+			m.setStateLocked(rec, plugin.StateEnabled, "", "plugin.retry")
+		}
 		if rec.State != plugin.StateEnabled {
 			continue
 		}
@@ -944,6 +950,9 @@ func (m *Manager) status(rec plugin.Installed) plugin.Status {
 	st.Running, st.Restarts = m.running(rec.ID)
 	if m.d.Isolation != nil {
 		st.Isolation = m.d.Isolation()
+	}
+	if m.d.Unisolated != nil {
+		st.Unisolated = m.d.Unisolated()
 	}
 	if h := m.host(); h != nil {
 		st.Health = h.Health(rec.ID)

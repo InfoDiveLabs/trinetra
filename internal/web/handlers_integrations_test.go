@@ -125,3 +125,22 @@ func TestIntegrationsInstallAuditedAndUpdate(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+func TestIntegrationShowsUnisolatedWarningBanner(t *testing.T) {
+	st := demoStatus()
+	st.Isolation = "none (opted in: plugins run unisolated)"
+	st.Unisolated = true
+	e := newPluginEnv(t, newFakeManager(st))
+	for _, target := range []string{"/integrations", "/integrations/demo"} {
+		body := e.get(RoleAdmin, target).Body.String()
+		if !strings.Contains(body, `class="collector-warn" role="alert"`) || !strings.Contains(body, "without isolation") {
+			t.Errorf("%s: no warning banner:\n%s", target, body)
+		}
+	}
+	st.Unisolated = false
+	st.Isolation = "namespaces-root"
+	body := newPluginEnv(t, newFakeManager(st)).get(RoleAdmin, "/integrations/demo").Body.String()
+	if strings.Contains(body, "without isolation") || !strings.Contains(body, "Isolation: namespaces-root") {
+		t.Errorf("isolated plugin page wrong:\n%s", body)
+	}
+}
