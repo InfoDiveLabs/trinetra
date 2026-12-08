@@ -352,7 +352,7 @@ func TestCapSeriesSingleSeriesOverBudget(t *testing.T) {
 	r.consumer(t, "cons", "^1.2")
 	r.bind("cons", capability.Bound{Provider: "checker", Contract: capContract(t, 0, ""), Official: true})
 	r.publish("checker", "check.web.up")
-	r.log.n = 30000
+	r.log.n = 40000
 	if _, err := r.get("cons", "check.*.up"); !errors.Is(err, plugin.ErrTooLarge) {
 		t.Fatalf("%v", err)
 	}
@@ -385,7 +385,7 @@ func TestCapSeriesNineHundredKiBSeriesFits(t *testing.T) {
 	r.consumer(t, "cons", "^1.2")
 	r.bind("cons", capability.Bound{Provider: "checker", Contract: capContract(t, 0, ""), Official: true})
 	r.publish("checker", "check.web.up")
-	r.log.n = 25600
+	r.log.n = 28000
 	resp, err := r.get("cons", "check.*.up")
 	if err != nil || resp.Truncated || len(resp.Series["check.web.up"]) != r.log.n {
 		t.Fatalf("%v %v", resp.Truncated, err)
