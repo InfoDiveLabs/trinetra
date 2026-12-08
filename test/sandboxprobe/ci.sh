@@ -30,6 +30,7 @@ dump_state() {
 	grep -aE 'escape:|rotation:' "$work/daemon.log" 2>/dev/null | sort -u | tail -n 20
 	tail -n 80 "$work/daemon.log" 2>/dev/null
 	sudo journalctl -u trinetra --no-pager 2>/dev/null | tail -n 80
+	sudo journalctl -u 'trinetra-plugin@*' --no-pager 2>/dev/null | tail -n 60
 	for p in sandboxprobe sandboxgrants probedummy; do t plugin status $p 2>&1; done
 	ps -eo user,pid,args | grep -E 'trinetra|sandbox' | grep -v grep
 }
@@ -48,7 +49,10 @@ printf '%s\n' "$known" | sudo tee "$logdir/a.log" >/dev/null
 sudo chmod 644 "$logdir/a.log"
 sudo ln -sf /etc/hostname "$logdir/link.log"
 echo outside | sudo tee "$logdir/other.txt" >/dev/null
+sudo chmod go-w /usr/local/bin
 sudo install -m 0755 "$root/trinetra" /usr/local/bin/trinetra
+uname -r
+cat /sys/kernel/security/lsm 2>/dev/null; echo
 
 note "start the daemon ($mode)"
 daemon_user=

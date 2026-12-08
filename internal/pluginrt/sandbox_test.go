@@ -183,3 +183,9 @@ func TestDropInLogRootsCannotInjectDirectives(t *testing.T) {
 		}
 	}
 }
+
+func TestTemplateDeniedSyscallsReturnEPERM(t *testing.T) {
+	if !strings.Contains(RenderTemplateUnit(), "\nSystemCallErrorNumber=EPERM\n") {
+		t.Fatal("a denied syscall must fail with EPERM, not kill the plugin")
+	}
+}

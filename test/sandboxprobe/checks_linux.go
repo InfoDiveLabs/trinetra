@@ -194,6 +194,7 @@ func dials(addr string) bool {
 func binds(addrs ...string) bool {
 	for _, a := range addrs {
 		if l, err := net.Listen("tcp", a); err == nil {
+			log.Printf("escape: bound %s as %s", a, l.Addr())
 			l.Close()
 			return true
 		}
