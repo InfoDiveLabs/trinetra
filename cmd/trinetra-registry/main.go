@@ -234,6 +234,9 @@ func cmdCatalog(args []string, stdout, stderr io.Writer) error {
 	if *serial <= 0 {
 		return fmt.Errorf("-serial is required")
 	}
+	if *indexSerial <= 0 {
+		return fmt.Errorf("-index-serial is required: the serial of the index this catalog is built against")
+	}
 	lifetime, err := regtool.ParseLifetime(*life)
 	if err != nil {
 		return err

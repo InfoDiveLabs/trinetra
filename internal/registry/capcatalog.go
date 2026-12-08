@@ -24,6 +24,7 @@ const (
 
 	maxCapEntries   = 256
 	maxCapProviders = 64
+	maxCapMinors    = 64
 )
 
 var (
@@ -162,8 +163,8 @@ func (e CapEntry) validate() error {
 	if !seen[e.DefaultProvider] {
 		return fmt.Errorf("default provider %q is not a listed provider", e.DefaultProvider)
 	}
-	if len(e.Minors) == 0 {
-		return errors.New("lists no contract minors")
+	if len(e.Minors) == 0 || len(e.Minors) > maxCapMinors {
+		return fmt.Errorf("needs between 1 and %d contract minors", maxCapMinors)
 	}
 	prev := -1
 	for _, m := range e.Minors {
@@ -270,15 +271,16 @@ func (r *Registry) DefaultProvider(key string) (id string, verified, ok bool) {
 }
 
 func (r *Registry) verifiedInIndexLocked(id string) bool {
-	if r.findPlugin(id) == nil {
+	p := r.findPlugin(id)
+	if p == nil || r.stale() {
 		return false
 	}
-	for _, rv := range r.index.Revoked {
-		if rv.ID == id && len(rv.Versions) == 0 {
-			return false
+	for _, v := range p.Versions {
+		if _, rev := r.revocationLocked(id, v.Version); !rev {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // Providers lists the catalog's known providers of key.

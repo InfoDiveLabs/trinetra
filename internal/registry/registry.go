@@ -41,6 +41,7 @@ type Registry struct {
 	capExpires time.Time
 	capState   CapState
 	capErr     string
+	capBlocked bool
 	onRevoke   []func([]plugin.Revocation)
 	refreshMu  sync.Mutex
 }
@@ -66,6 +67,7 @@ func (r *Registry) loadCache() {
 	if r.o.Dir == "" || len(r.o.Keys.Pointer) == 0 {
 		return
 	}
+	r.loadCapState()
 	st, err := LoadState(r.path("state.json"))
 	if err != nil {
 		r.o.Logf("registry: state: %v", err)
@@ -89,13 +91,22 @@ func (r *Registry) loadCache() {
 	r.loadCapCache()
 }
 
-func (r *Registry) loadCapCache() {
+func (r *Registry) loadCapState() {
 	st, err := LoadCapState(r.path("capabilities.state.json"))
 	if err != nil {
-		r.o.Logf("registry: capability state: %v", err)
+		r.capErr = fmt.Sprintf("registry: capability state unreadable: %v", err)
+		r.capBlocked = true
+		r.o.Logf("%s", r.capErr)
 		return
 	}
 	r.capState = st
+}
+
+func (r *Registry) loadCapCache() {
+	if r.capBlocked {
+		return
+	}
+	st := r.capState
 	b, err := os.ReadFile(r.path("capabilities.json"))
 	if err != nil {
 		return
@@ -166,8 +177,17 @@ func (r *Registry) refresh(ctx context.Context) error {
 }
 
 func (r *Registry) refreshCapCatalog(ctx context.Context) {
+	r.mu.Lock()
+	blocked := r.capBlocked
+	r.mu.Unlock()
+	if blocked {
+		return
+	}
 	b, sig, err := r.fetchCapCatalog(ctx)
 	if errors.Is(err, errNotFound) {
+		r.mu.Lock()
+		r.capErr = ""
+		r.mu.Unlock()
 		return
 	}
 	r.mu.Lock()

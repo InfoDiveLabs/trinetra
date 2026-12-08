@@ -102,3 +102,10 @@ func TestCatalogCommandSignsAndVerifies(t *testing.T) {
 		t.Fatal("catalog signature verified as an index signature")
 	}
 }
+
+func TestCatalogCommandRequiresIndexSerial(t *testing.T) {
+	code, _, e := runCLI("catalog", "-dir", "d", "-plugins", "p", "-serial", "1", "-out", filepath.Join(t.TempDir(), "o.json"))
+	if code == 0 || !strings.Contains(e, "-index-serial") {
+		t.Fatalf("%d %q", code, e)
+	}
+}

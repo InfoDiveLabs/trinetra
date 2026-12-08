@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -406,5 +408,116 @@ func TestLatestFallsBackWhenNothingCompatible(t *testing.T) {
 	r := refreshed(t, f, &now)
 	if v, ok := r.Latest("uptime"); !ok || v != "1.0.0" {
 		t.Fatalf("Latest = %q %v", v, ok)
+	}
+}
+
+func TestCatalogStateSurvivesMissingIndexCache(t *testing.T) {
+	f := newFakeServer(t)
+	f.set(t, sampleIndex(3), 7)
+	f.setCap(t, sampleCatalog(t, 5, 3), 7)
+	now := testNow
+	r := refreshed(t, f, &now)
+	_ = os.Remove(r.path("index.json"))
+	r2 := New(Options{Dir: r.o.Dir, BaseURL: r.o.BaseURL, Keys: keys(), HTTP: f.srv.Client(), Now: func() time.Time { return now }})
+	f.setCap(t, sampleCatalog(t, 4, 3), 7)
+	if err := r2.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r2.CatalogError(), "older") {
+		t.Fatalf("replayed catalog accepted: %q", r2.CatalogError())
+	}
+}
+
+func TestUnreadableCatalogStateRefusesCatalogs(t *testing.T) {
+	f := newFakeServer(t)
+	f.set(t, sampleIndex(3), 7)
+	f.setCap(t, sampleCatalog(t, 5, 3), 7)
+	now := testNow
+	r := refreshed(t, f, &now)
+	if err := os.WriteFile(r.path("capabilities.state.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r2 := New(Options{Dir: r.o.Dir, BaseURL: r.o.BaseURL, Keys: keys(), HTTP: f.srv.Client(), Now: func() time.Time { return now }})
+	f.setCap(t, sampleCatalog(t, 6, 3), 7)
+	if err := r2.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r2.CatalogError() == "" {
+		t.Fatal("catalog accepted with unreadable state")
+	}
+	if _, _, ok := r2.Contract("checks@1", 0); ok {
+		t.Fatal("catalog served with unreadable state")
+	}
+}
+
+func TestDefaultProviderNeedsFreshIndexAndLiveVersion(t *testing.T) {
+	f := newFakeServer(t)
+	f.set(t, sampleIndex(3), 7)
+	c := sampleCatalog(t, 2, 3)
+	c.Expires = testNow.Add(28 * 24 * time.Hour).Format(time.RFC3339)
+	f.setCap(t, c, 7)
+	now := testNow
+	r := refreshed(t, f, &now)
+	r.mu.Lock()
+	r.index.Revoked = []plugin.Revocation{{ID: "uptime", Versions: []string{"1.0.0", "1.1.0"}, Reason: "bad"}}
+	r.mu.Unlock()
+	if _, verified, ok := r.DefaultProvider("checks@1"); !ok || verified {
+		t.Fatalf("every version revoked still verified: %v %v", verified, ok)
+	}
+	r.mu.Lock()
+	r.index.Revoked = nil
+	r.mu.Unlock()
+	if _, verified, _ := r.DefaultProvider("checks@1"); !verified {
+		t.Fatal("not verified")
+	}
+	now = testNow.Add(25 * 24 * time.Hour)
+	if _, verified, ok := r.DefaultProvider("checks@1"); !ok || verified {
+		t.Fatalf("stale index still verified: %v %v", verified, ok)
+	}
+}
+
+func TestMissingCatalogClearsError(t *testing.T) {
+	f := newFakeServer(t)
+	f.set(t, sampleIndex(3), 7)
+	f.setCap(t, sampleCatalog(t, 2, 3), 9)
+	now := testNow
+	r := refreshed(t, f, &now)
+	if r.CatalogError() == "" {
+		t.Fatal("no error to clear")
+	}
+	f.mu.Lock()
+	f.cap, f.capSig = nil, nil
+	f.mu.Unlock()
+	if err := r.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r.CatalogError() != "" {
+		t.Fatalf("error = %q", r.CatalogError())
+	}
+}
+
+func TestCatalogMinorLimit(t *testing.T) {
+	c := sampleCatalog(t, 2, 3)
+	base := c.Capabilities[0].Minors[0].Contract
+	var minors []CapMinor
+	for i := 0; i <= maxCapMinors; i++ {
+		m := base
+		m.Minor = i
+		minors = append(minors, CapMinor{Minor: i, SHA256: m.Hash(), Contract: m})
+	}
+	c.Capabilities[0].Minors = minors
+	b, sig := capSigned(t, c, testPriv(7))
+	if _, _, err := VerifyCapCatalog(keys(), b, sig, testNow, CapState{}, 0); err == nil || !strings.Contains(err.Error(), "minors") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestIndexNotFoundTextUnchanged(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	r := New(Options{Dir: t.TempDir(), BaseURL: func() string { return srv.URL + "/index/" }, Keys: keys(), HTTP: srv.Client()})
+	err := r.Refresh(context.Background())
+	if err == nil || !strings.HasPrefix(err.Error(), "registry: GET ") {
+		t.Fatalf("err = %v", err)
 	}
 }

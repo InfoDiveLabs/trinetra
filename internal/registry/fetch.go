@@ -15,6 +15,11 @@ const maxSigBytes = 4 << 10
 
 var errNotFound = errors.New("registry: not found")
 
+type notFoundError string
+
+func (e notFoundError) Error() string        { return string(e) }
+func (e notFoundError) Is(target error) bool { return target == errNotFound }
+
 func (r *Registry) httpClient() *http.Client {
 	c := http.Client{Timeout: 30 * time.Second}
 	if r.o.HTTP != nil {
@@ -49,7 +54,7 @@ func (r *Registry) get(ctx context.Context, c *http.Client, u string, limit int6
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("%w: GET %s: %s", errNotFound, u, resp.Status)
+		return nil, notFoundError(fmt.Sprintf("registry: GET %s: %s", u, resp.Status))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("registry: GET %s: %s", u, resp.Status)
