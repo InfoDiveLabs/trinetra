@@ -34,12 +34,14 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
+	loose = strings.Replace(loose, `"provides": ["checks@1"],`,
+		`"provides": ["checks@1"], "contracts": {"checks@1": "`+strings.Repeat("b", 64)+`"},`, 1)
 	m, err := plugin.DecodeManifest([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
-	if m.ID != "uptime" {
-		t.Fatalf("id = %q", m.ID)
+	if m.ID != "uptime" || len(m.Provides) != 1 || m.Provides[0] != "checks@1" {
+		t.Fatalf("id = %q provides = %v", m.ID, m.Provides)
 	}
 	want := map[plugin.Permission]bool{plugin.PermNetOutbound: true, plugin.PermMetricsPublish: true, plugin.PermAlertsRaise: true, plugin.PermMetricsRead: true, plugin.PermFleetRead: true}
 	if len(m.Permissions) != len(want) {

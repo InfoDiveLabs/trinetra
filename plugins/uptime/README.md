@@ -60,6 +60,10 @@ A run that passes is good and a run that fails is bad; a period with no runs is 
 
 To hold a non-uptime series to an objective use the `slo` plugin.
 
+## Capability
+
+This plugin provides `checks@1` (host API 1.2): the series `check.<name>.up`, `check.<name>.latency_ms`, `cert.<name>.days_left` and `domain.<name>.days_left`, and a `list` method that returns the configured checks (name, kind and target). The `slo` plugin uses it for `series=checks:<name>` objectives.
+
 ## By location (fleet master)
 
 On a fleet master the Uptime page gets a **By location** table: one row per check, one column per node that runs this plugin, each cell `up`, `down` or `unknown` (no point in the last 10 minutes, or 3 times the check interval if longer). Run the plugin with the same checks on the master and on the nodes you want to compare. The table is read from the replicated history of `plugin.uptime.check.<name>.up` on each node.

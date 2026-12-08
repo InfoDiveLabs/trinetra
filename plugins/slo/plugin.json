@@ -2,10 +2,11 @@
   "schema": 1,
   "id": "slo",
   "name": "SLO",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "InfoDiveLabs",
   "description": "Availability objectives with error budgets and multi-window burn-rate alerts.",
-  "host_api": "^1.0",
+  "host_api": "^1.2",
+  "requires": [{"capability": "checks@1", "optional": true}],
   "permissions": ["metrics.read", "metrics.publish", "alerts.raise"],
   "permission_reasons": {
     "metrics.read": "Reads the metric history that each objective's good/bad test is evaluated on.",
@@ -22,7 +23,7 @@
       "objectives": {
         "type": "array",
         "title": "Objectives",
-        "description": "One objective per line: <name> series=<metric> good=\"<op> <value>\" target=<percent> window=<duration>. Operators: < <= > >= == !=. Example: web series=cpu good=\"< 90\" target=99 window=7d. Core series only; for uptime checks use slo= in the uptime plugin",
+        "description": "One objective per line: <name> series=<metric> good=\"<op> <value>\" target=<percent> window=<duration>. Operators: < <= > >= == !=. Example: web series=cpu good=\"< 90\" target=99 window=7d. For an uptime check use series=checks:<name> with no good= (needs the checks@1 capability); the uptime plugin also has its own slo= option",
         "items": {"type": "string", "title": "Objective"},
         "maxItems": 50,
         "default": []

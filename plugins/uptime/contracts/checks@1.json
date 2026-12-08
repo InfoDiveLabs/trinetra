@@ -1,0 +1,37 @@
+{
+  "capability": "checks@1",
+  "minor": 0,
+  "title": "Service checks",
+  "description": "Results of up/down checks against network targets.",
+  "series": [
+    {"pattern": "check.<name>.up", "unit": "bool", "description": "1 when the last run succeeded", "since": 0},
+    {"pattern": "check.<name>.latency_ms", "unit": "ms", "description": "Last run latency", "since": 0},
+    {"pattern": "cert.<name>.days_left", "unit": "days", "description": "TLS certificate days left (tls checks)", "since": 0},
+    {"pattern": "domain.<name>.days_left", "unit": "days", "description": "Domain registration days left (domain checks)", "since": 0}
+  ],
+  "services": [
+    {
+      "method": "list",
+      "description": "All configured checks",
+      "since": 0,
+      "request": {"type": "object", "properties": {}},
+      "response": {
+        "type": "object",
+        "properties": {
+          "checks": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {"type": "string", "maxLength": 64},
+                "kind": {"type": "string", "maxLength": 16},
+                "target": {"type": "string", "maxLength": 512}
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

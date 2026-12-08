@@ -83,6 +83,8 @@ func (g Good) Judge(min, max float64) bool {
 type Objective struct {
 	Name   string
 	Series string
+	// Check is the checks@1 check name for a series=checks:<name> target.
+	Check  string
 	Good   Good
 	Target float64
 	Window time.Duration
@@ -172,6 +174,14 @@ func ParseObjective(line string) (Objective, error) {
 		seen[k] = true
 		switch k {
 		case "series":
+			if strings.HasPrefix(v, checksPrefix) {
+				name, err := parseChecksTarget(v)
+				if err != nil {
+					return Objective{}, fmt.Errorf("col %d: %v", t.col, err)
+				}
+				o.Series, o.Check = v, name
+				continue
+			}
 			if !metricPattern.MatchString(v) {
 				return Objective{}, fmt.Errorf("col %d: series %q is not a valid metric name", t.col, v)
 			}
@@ -198,6 +208,13 @@ func ParseObjective(line string) (Objective, error) {
 		default:
 			return Objective{}, fmt.Errorf("col %d: unknown key %q (use series, good, target, window)", t.col, k)
 		}
+	}
+	if o.Check != "" {
+		if seen["good"] {
+			return Objective{}, fmt.Errorf("good is fixed to == 1 for %s targets", checksPrefix)
+		}
+		o.Good = Good{Op: OpEQ, Value: 1}
+		seen["good"] = true
 	}
 	for _, need := range []string{"series", "good", "target", "window"} {
 		if !seen[need] {
