@@ -1,0 +1,122 @@
+name: plugins-systemd
+on:
+  pull_request:
+    branches: [develop, main]
+    paths: ["internal/pluginrt/**", "internal/plugin/**", "internal/registry/**", "pkg/pluginsdk/**", "cmd/trinetra/**", "internal/trinetra/plugin*", "internal/trinetra/install*", "internal/trinetra/systemd*", ".github/workflows/plugins-systemd.yml"]
+  push:
+    branches: [develop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: versions
+        run: |
+          systemctl --version | head -1
+          cat /proc/1/comm
+          stat -fc %T /sys/fs/cgroup
+      - name: build
+        run: |
+          go build -o trinetra ./cmd/trinetra
+          go build -o trinetra-ctl ./cmd/trinetra-ctl
+          go build -o trinetra-web ./cmd/trinetra-web
+      - name: install daemon
+        run: |
+          sudo ./trinetra install
+          systemctl is-active trinetra
+          command -v trinetra
+      - name: install plugins from registry
+        run: |
+          set -x
+          sudo trinetra plugin catalog --refresh
+          for p in uptime prometheus; do
+            sudo trinetra plugin install $p
+            yes y | sudo trinetra plugin enable $p
+          done
+          sleep 10
+          sudo trinetra plugin list
+      - name: assert running state
+        run: |
+          set -u
+          fail=0
+          chk() { if ! eval "$2"; then echo "FAIL: $1"; fail=1; else echo "ok: $1"; fi; }
+          for p in uptime prometheus; do
+            u=trinetra-plugin@$p.service
+            echo "=== $u"
+            systemctl show "$u" -p User -p DynamicUser -p BindsTo -p CPUQuotaPerSecUSec -p MemoryMax -p NoNewPrivileges -p TasksMax -p MainPID -p ActiveState
+            s=$(systemctl show "$u")
+            chk "$p User" 'echo "$s" | grep -q "^User=trinetra-plugin-$p"'
+            chk "$p DynamicUser" 'echo "$s" | grep -q "^DynamicUser=yes"'
+            chk "$p BindsTo" 'echo "$s" | grep -q "^BindsTo=trinetra.service"'
+            systemctl cat "$u" | grep -E "LoadCredential|^User=|CPUQuota"
+            chk "$p LoadCredential" 'systemctl cat "$u" | grep -q "^LoadCredential=token:"'
+            chk "$p CPUQuota" 'echo "$s" | grep -q "^CPUQuotaPerSecUSec=500ms"'
+            chk "$p MemoryMax" 'echo "$s" | grep -q "^MemoryMax=268435456"'
+            chk "$p NoNewPrivileges" 'echo "$s" | grep -q "^NoNewPrivileges=yes"'
+            chk "$p active" '[ "$(systemctl is-active $u)" = active ]'
+            echo "--- status $p"
+            out=$(sudo trinetra plugin status $p); echo "$out"
+            chk "$p connected" 'echo "$out" | grep -q "connected true"'
+            chk "$p restarts 0" 'echo "$out" | grep -q "restarts 0"'
+          done
+          pu=$(systemctl show trinetra-plugin@uptime.service -p MainPID --value)
+          pp=$(systemctl show trinetra-plugin@prometheus.service -p MainPID --value)
+          uu=$(ps -o uid= -p $pu | tr -d ' '); up=$(ps -o uid= -p $pp | tr -d ' ')
+          echo "uids: uptime=$uu prometheus=$up"
+          chk "distinct uids" '[ -n "$uu" ] && [ -n "$up" ] && [ "$uu" != "$up" ] && [ "$uu" != 0 ]'
+          curl -sS http://127.0.0.1:9469/metrics | tee metrics.txt | head -20
+          chk "metrics" 'grep -qi "trinetra" metrics.txt'
+          exit $fail
+      - name: crash and restart behaviour
+        run: |
+          set -u
+          fail=0
+          chk() { if ! eval "$2"; then echo "FAIL: $1"; fail=1; else echo "ok: $1"; fi; }
+          main=$(systemctl show trinetra -p MainPID --value); echo "daemon pid $main"
+          sudo kill -9 "$main"
+          sleep 3
+          systemctl list-units --all 'trinetra-plugin@*' --no-legend || true
+          ps -eo pid,uid,args | grep -E 'plugins/(uptime|prometheus)' | grep -v grep || true
+          echo "--- waiting for restart"
+          for i in $(seq 1 90); do
+            n=$(systemctl list-units 'trinetra-plugin@*' --state=active --no-legend | wc -l)
+            [ "$n" = 2 ] && break; sleep 1
+          done
+          sleep 10
+          systemctl list-units 'trinetra-plugin@*' --no-legend
+          new=$(systemctl show trinetra -p MainPID --value); echo "new daemon pid $new"
+          chk "daemon restarted" '[ "$new" != 0 ] && [ "$new" != "$main" ]'
+          for p in uptime prometheus; do
+            u=trinetra-plugin@$p.service
+            cg=$(systemctl show $u -p ControlGroup --value)
+            cnt=$(wc -l < /sys/fs/cgroup$cg/cgroup.procs)
+            echo "$p cgroup procs: $cnt"
+            chk "$p exactly one process" '[ "$cnt" = 1 ]'
+            out=$(sudo trinetra plugin status $p); echo "$out"
+            chk "$p connected after restart" 'echo "$out" | grep -q "connected true"'
+            chk "$p restarts 0 after restart" 'echo "$out" | grep -q "restarts 0"'
+          done
+          echo "--- stop"
+          sudo systemctl stop trinetra
+          sleep 3
+          systemctl list-units --all 'trinetra-plugin@*' --no-legend
+          chk "no plugin units after stop" '[ -z "$(systemctl list-units "trinetra-plugin@*" --state=active,activating,deactivating --no-legend)" ]'
+          chk "no plugin processes after stop" '! pgrep -f "plugins/(uptime|prometheus)"'
+          exit $fail
+      - name: dump
+        if: always()
+        run: |
+          sudo journalctl -u trinetra --no-pager | tail -n 200 || true
+          sudo journalctl -u 'trinetra-plugin@*' --no-pager | tail -n 200 || true
+          sudo ls -la /run/credentials/ /run/credentials/* || true
+          sudo ls -la /etc/systemd/system/trinetra-plugin@* || true

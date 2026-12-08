@@ -107,7 +107,7 @@ const (
 // Frame is one push on the master-to-child stream (PathStream): the response body is
 // application/x-ndjson, one JSON-encoded Frame per line, flushed as soon as it is written.
 type Frame struct {
-	Type string          `json:"type"` // lease|receipt|ack|unack|silences|managed_config|rpc|revoked|ping|update_offer|update_cancel
+	Type string          `json:"type"` // lease|receipt|ack|unack|silences|managed_config|rpc|revoked|ping|update_offer|update_cancel|plugin_offer|plugin_remove|plugin_revoke
 	Data json.RawMessage `json:"data,omitempty"`
 }
 
@@ -164,6 +164,8 @@ type LiveUpdate struct {
 	// Managed reports this child's managed-config state: nil until the child has
 	// received a "managed_config" frame, so an old master leaves it nil forever.
 	Managed *ManagedReport `json:"managed,omitempty"`
+	// Plugins reports plugin push progress on this child.
+	Plugins []PluginReport `json:"plugins,omitempty"`
 	// Update is this child's update posture: nil from builds that predate fleet rollouts.
 	Update *UpdateReport `json:"update,omitempty"`
 }

@@ -7,6 +7,10 @@ plugins are separate binaries that carry their own, heavier dependencies and
 dial the daemon's control socket rather than reading state in-process. Keeping
 them out of the core is what lets the daemon stay small and dependency-free.
 
+> This page covers the two companion binaries that ship with Trinetra. For
+> installable plugins from the plugin registry (`trinetra plugin install`),
+> see [Plugins](../15-plugins.md).
+
 There are two plugins today:
 
 - **[trinetra-ctl](trinetra-ctl.md)** -- the interactive management TUI.

@@ -11,7 +11,8 @@
 <p align="center">
 One small Go daemon per server. Live dashboards, readable alert rules, Telegram in your pocket,<br>
 and, when you have more than one box, a whole fleet with incidents, routing and escalation.<br>
-No agent zoo, no cloud, no Prometheus, no external database.
+No agent zoo, no cloud, no Prometheus required, no external database.<br>
+Want Prometheus or Grafana anyway? Add a plugin: see <a href="docs/plugins/README.md">docs/plugins</a>.
 </p>
 
 <p align="center">
@@ -233,6 +234,11 @@ is lighter still. Binaries are built with `-trimpath -ldflags "-s -w"`.</sub>
 - **Heavy features are optional plugins.** The web UI and the terminal UI are
   separate binaries that talk to the core over a local socket, so their
   dependencies never touch the daemon.
+- **Installable plugins.** Extra checks and exporters (`uptime`, `prometheus`)
+  come from a [signed public registry](https://github.com/InfoDiveLabs/trinetra-plugins):
+  sandboxed, approved permission by permission, installed with
+  `trinetra plugin install` or from the Integrations page. See the
+  [plugins chapter](docs/handbook/15-plugins.md).
 - **Keeps working when the network doesn't.** Every host alerts on its own.
   In a fleet, a child hands alerts to the master, and falls back to
   delivering them itself if the master is unreachable.
@@ -428,6 +434,7 @@ Everything is in the handbook, one concern per chapter.
 | [Roadmap and status](docs/handbook/12-roadmap-and-status.md) | Where it is and what is planned |
 | [Fleet](docs/handbook/13-fleet.md) | Master and children: incidents, routing, silences, rules, managed config |
 | [Security](docs/handbook/14-security.md) | Trust model, signed releases and keys, safe self-update, manual verification |
+| [Plugins](docs/handbook/15-plugins.md) | Installable plugins: registry, verified vs unverified, consent, fleet push |
 
 ## Status
 

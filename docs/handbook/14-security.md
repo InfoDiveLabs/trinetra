@@ -495,6 +495,52 @@ either would be one more thing that could be forged. A compromised key is
 retired by shipping a release, signed with keys hosts still trust, whose
 binary compiles in a key set without it.
 
+## The plugin registry
+
+Installable [plugins](15-plugins.md) are published through a public registry,
+[InfoDiveLabs/trinetra-plugins](https://github.com/InfoDiveLabs/trinetra-plugins),
+and use the **same three release keys** as Trinetra itself; there is no
+separate registry key, and the public keys are the ones compiled into every
+build.
+
+| Object | Signed by | Prefix |
+| --- | --- | --- |
+| A plugin's `plugin.json` (it pins the sha256 and size of every per-platform binary) | `ci` key **and** `maint` key, both required | `"trinetra-plugin-v1\n"` |
+| The catalog `index.json` (versions, package URLs pinned by sha256 and size, revocations) | `pointer` key | `"trinetra-plugin-index-v1\n"` |
+
+The registry repository's `registry` GitHub environment (deployments limited
+to `main`) holds the CI and pointer seeds, the same values as this
+repository's `release` and `channels` environments. The maintainer key stays on
+a maintainer's machine, and a plugin version is co-signed with
+`trinetra-release cosign`; see [Operations](10-operations.md#publishing-a-plugin-version-plugin-registry).
+The step-by-step procedure, review criteria and revocation are in the
+registry's
+[MAINTAINING.md](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/MAINTAINING.md).
+
+Each signature has its own domain prefix, so a plugin signature can never
+stand in for a release or channel signature, or the reverse. A host marks a
+plugin **verified** only when both manifest signatures verify and the index
+that lists it verifies. The index has a serial (a lower one is refused) and an
+expiry; a host refuses one valid for more than 30 days and treats an expired
+one as stale (installed plugins keep running, new registry installs are
+refused). The registry re-signs weekly with a 21-day expiry. Revocations ship
+inside the signed index.
+
+What each key can and cannot do on its own:
+
+| Compromised | What an attacker gains | What still stops them |
+| --- | --- | --- |
+| **`ci` key** | Can CI-sign any plugin manifest. | No plugin is verified without the maintainer signature. |
+| **`maint` key** (and passphrase) | Can co-sign any manifest. | No plugin is verified without the CI signature. |
+| **`pointer` key** | Can sign an index: re-list existing packages, hold hosts on older versions, or drop revocations until the next genuine index. It cannot add code. | Every listed package still needs both manifest signatures, which hosts check themselves. |
+| **`ci` and `maint`** | Can publish a malicious plugin that hosts treat as verified. | Per-permission consent: a plugin still runs sandboxed with only the permissions you approve, and an update that adds permissions needs fresh consent. |
+
+Key rotation follows the release keys: each build trusts a current and a next
+key per role, so plugins signed with the old key keep verifying until a
+release drops it, and live plugin versions are re-signed with the new keys
+before that release. A compromised key is handled by rotating it with the
+release keys and revoking affected plugin versions.
+
 ## Honest limits
 
 - **Without `--rebuild`, the co-signature cannot detect a malicious CI
@@ -756,6 +802,11 @@ SHA-256 matches `/var/lib/trinetra/plugins.json` (`0600`), which `install`
 and every update rewrite. Any failure is a refusal. See
 [Architecture: The front-door safe-exec trust model](02-architecture.md#the-front-door-safe-exec-trust-model).
 
+Installable plugins (`uptime`, `prometheus`, third-party) are a separate
+mechanism: sandboxed processes, per-permission consent, and registry packages
+signed with the release keys. See [The plugin registry](#the-plugin-registry)
+and the [Plugins chapter](15-plugins.md).
+
 ### Control socket
 
 Plugins reach the daemon through `/run/trinetra/control.sock`: the directory
@@ -811,4 +862,4 @@ hosts can update.
 
 ---
 
-[Previous: Fleet mode](13-fleet.md) | [Handbook index](README.md)
+[Previous: Fleet mode](13-fleet.md) | [Handbook index](README.md) | [Next: Plugins](15-plugins.md)

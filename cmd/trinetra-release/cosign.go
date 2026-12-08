@@ -17,35 +17,79 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
-// cmdCosign implements: cosign vX.Y.Z [--repo InfoDiveLabs/trinetra] [--key FILE]
-// [--testkeys] [--rebuild [--source URL]]
+// cmdCosign implements: cosign [TARGET] [--key FILE] [--repo R] [--testkeys] [--rebuild [--source URL]]
+// [--force-resign] [--pending]. TARGET is a release tag (vX.Y.Z) or a registry plugin
+// (<id>-vX.Y.Z or <id>@X.Y.Z); with no TARGET it offers the pending drafts as a menu.
 func cmdCosign(args []string) error {
-	rebuild, source, args, err := splitRebuildFlags(args)
+	o, err := parseCosign(args)
 	if err != nil {
 		return err
 	}
-	version, repo, keyFile, testkeys, err := parseCosignArgs(args)
-	if err != nil {
-		return err
+	if o.pending {
+		return cmdCosignPending(o)
 	}
-	if keyFile == "" {
+	var tg cosignTarget
+	if o.target != "" {
+		if tg, err = classifyTarget(o.target); err != nil {
+			return err
+		}
+		if tg.kind == kindPlugin && o.rebuild {
+			return errors.New("cosign: --rebuild is release-only for now; the rebuild check does not cover plugins")
+		}
+	}
+	if o.keyFile == "" {
 		return errors.New("cosign: --key is required")
 	}
-
 	prod := update.ProductionKeys()
-	if testkeys {
+	if o.testkeys {
 		if testKeySet == nil {
 			return fmt.Errorf("cosign: %w", errTestKeysUnavailable)
 		}
 		prod = testKeySet()
 	}
+	sess := newKeySession(func() (ed25519.PrivateKey, error) {
+		pass, err := readPassphrase("Maintainer key passphrase: ")
+		if err != nil {
+			return nil, err
+		}
+		priv, err := readEncryptedKey(o.keyFile, pass)
+		if err != nil {
+			return nil, fmt.Errorf("cosign: %w", err)
+		}
+		if err := checkMaintKeyTrusted(priv, prod, o.testkeys); err != nil {
+			return nil, fmt.Errorf("cosign: %w", err)
+		}
+		return priv, nil
+	})
+	defer sess.close()
+	if o.target == "" {
+		return cosignInteractive(o, prod, sess, os.Stdout)
+	}
+	return cosignOne(o, tg, prod, sess, os.Stdout)
+}
 
+// cosignOne runs the flow for one resolved target.
+func cosignOne(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySession, out io.Writer) error {
+	if o.repo == "" {
+		o.repo = defaultRepo(tg.kind)
+	}
+	if tg.kind == kindPlugin {
+		if o.rebuild {
+			return errors.New("cosign: --rebuild is release-only for now; the rebuild check does not cover plugins")
+		}
+		return cosignPlugin(o, tg, prod, sess, out)
+	}
+	return cosignRelease(o, tg.tag, prod, sess)
+}
+
+// cosignRelease co-signs a Trinetra release draft and publishes it.
+func cosignRelease(o cosignOpts, version string, prod update.KeySet, sess *keySession) error {
+	repo, rebuild, source := o.repo, o.rebuild, o.source
 	tmp, err := os.MkdirTemp("", "trinetra-cosign-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-
 	if err := ghRun(
 		"release", "download", version,
 		"--repo", repo,
@@ -91,16 +135,9 @@ func cmdCosign(args []string) error {
 		return fmt.Errorf("cosign: %w", err)
 	}
 
-	pass, err := readPassphrase("Maintainer key passphrase: ")
+	priv, err := sess.load()
 	if err != nil {
 		return err
-	}
-	priv, err := readEncryptedKey(keyFile, pass)
-	if err != nil {
-		return fmt.Errorf("cosign: %w", err)
-	}
-	if err := checkMaintKeyTrusted(priv, prod, testkeys); err != nil {
-		return fmt.Errorf("cosign: %w", err)
 	}
 
 	maintSigPath := filepath.Join(tmp, "manifest.maint.sig")
@@ -130,60 +167,20 @@ func cmdCosign(args []string) error {
 	return nil
 }
 
-// parseCosignArgs parses "cosign vX.Y.Z [--repo R] [--key F] [--testkeys]", accepting the
-// version and flags in any order.
-func parseCosignArgs(args []string) (version, repo, keyFile string, testkeys bool, err error) {
-	repo = "InfoDiveLabs/trinetra"
-	repoSet := false
-	var positional []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "--testkeys" || a == "-testkeys":
-			testkeys = true
-		case a == "--repo" || a == "-repo":
-			i++
-			if i >= len(args) {
-				return "", "", "", false, fmt.Errorf("cosign: %s requires a value", a)
-			}
-			repo, repoSet = args[i], true
-		case strings.HasPrefix(a, "--repo="):
-			repo, repoSet = strings.TrimPrefix(a, "--repo="), true
-		case strings.HasPrefix(a, "-repo="):
-			repo, repoSet = strings.TrimPrefix(a, "-repo="), true
-		case a == "--key" || a == "-key":
-			i++
-			if i >= len(args) {
-				return "", "", "", false, fmt.Errorf("cosign: %s requires a value", a)
-			}
-			keyFile = args[i]
-		case strings.HasPrefix(a, "--key="):
-			keyFile = strings.TrimPrefix(a, "--key=")
-		case strings.HasPrefix(a, "-key="):
-			keyFile = strings.TrimPrefix(a, "-key=")
-		case strings.HasPrefix(a, "-") && a != "-":
-			return "", "", "", false, fmt.Errorf("cosign: unknown flag %q", a)
-		default:
-			positional = append(positional, a)
-		}
-	}
-	if len(positional) != 1 {
-		return "", "", "", false, errors.New("cosign: expected exactly one version argument, e.g. v1.2.3")
-	}
-	if testkeys && !repoSet {
-		// Never let a test-key co-sign default to the real repository.
-		return "", "", "", false, errors.New("cosign: --testkeys requires an explicit --repo (a test repository, never the real one by default)")
-	}
-	return positional[0], repo, keyFile, testkeys, nil
-}
-
 // ghRun shells out to gh with an explicit argument list; it never builds a
 // shell command string.
-func ghRun(args ...string) error {
+var ghRun = func(args ...string) error {
 	cmd := exec.Command("gh", args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+// ghOutput runs gh and returns its stdout.
+var ghOutput = func(args ...string) ([]byte, error) {
+	cmd := exec.Command("gh", args...)
+	cmd.Stderr = os.Stderr
+	return cmd.Output()
 }
 
 // checkManifestVersionMatchesTag refuses to co-sign a manifest whose version differs from
@@ -293,15 +290,22 @@ func requireInteractiveConfirmation(version string) error {
 	return confirmVersion(tty, tty, version)
 }
 
+// errDeclined is returned when the operator does not retype the version.
+var errDeclined = errors.New("version confirmation did not match; aborting")
+
 // confirmVersion requires the operator to retype version exactly before a co-sign proceeds.
 func confirmVersion(r io.Reader, w io.Writer, version string) error {
-	fmt.Fprint(w, "Type the version to co-sign: ")
+	prompt := "Type the version to co-sign: "
+	if strings.Contains(version, "@") {
+		prompt = "Type the plugin as <id>@<version> to co-sign: "
+	}
+	fmt.Fprint(w, prompt)
 	line, err := bufio.NewReader(r).ReadString('\n')
 	if err != nil && err != io.EOF {
 		return err
 	}
 	if strings.TrimSpace(line) != version {
-		return errors.New("version confirmation did not match; aborting")
+		return errDeclined
 	}
 	return nil
 }

@@ -1,0 +1,285 @@
+// Command trinetra-plugin-uptime is the Trinetra uptime plugin: HTTP, TCP, TLS-expiry and DNS checks.
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+)
+
+const (
+	version         = "0.1.0"
+	maxChecks       = 100
+	defaultInterval = 60 * time.Second
+	defaultTimeout  = 10 * time.Second
+	defaultDownRuns = 3
+	defaultCertDays = 14
+)
+
+type app struct {
+	p      *pluginsdk.Plugin
+	prober *Prober
+	store  *Store
+	rules  *Rules
+	sched  *Scheduler
+
+	mu           sync.Mutex
+	downAfter    int
+	certWarnDays int
+	warnedReject bool
+	running      int
+	notRun       int
+	lineErrs     []string
+	unrecorded   map[string]bool
+}
+
+func newApp(prober *Prober) *app {
+	a := &app{
+		p: pluginsdk.New(pluginsdk.Options{Version: version}), prober: prober,
+		store: NewStore(), rules: NewRules(), downAfter: defaultDownRuns, certWarnDays: defaultCertDays,
+	}
+	a.sched = NewScheduler(prober.Run, a.onResult)
+	a.p.OnConfig(a.apply)
+	a.p.HandleValidateConfig(validateConfig)
+	a.p.HandleSlot("checks", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
+		cs, res := a.store.Snapshot()
+		return ChecksPage(cs, res, a.notes()), nil
+	})
+	a.p.HandleSlot("overview", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
+		cs, res := a.store.Snapshot()
+		return Overview(cs, res), nil
+	})
+	return a
+}
+
+type parsed struct {
+	checks []Check
+	errs   []string
+}
+
+func parseLines(lines []string) parsed {
+	var out parsed
+	seen := map[string]int{}
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		c, err := ParseCheck(line)
+		if err != nil {
+			out.errs = append(out.errs, fmt.Sprintf("line %d %v", i+1, err))
+			continue
+		}
+		if first, dup := seen[c.Name]; dup {
+			out.errs = append(out.errs, fmt.Sprintf("line %d: name %q already used on line %d", i+1, c.Name, first))
+			continue
+		}
+		seen[c.Name] = i + 1
+		out.checks = append(out.checks, c)
+	}
+	return out
+}
+
+func joinErrs(errs []string) string {
+	const show = 3
+	if len(errs) <= show {
+		return strings.Join(errs, "; ")
+	}
+	return fmt.Sprintf("%s; and %d more", strings.Join(errs[:show], "; "), len(errs)-show)
+}
+
+func validateConfig(cfg pluginsdk.Config) pluginsdk.FieldErrors {
+	lines := cfg.Strings("checks")
+	errs := parseLines(lines).errs
+	if len(lines) > maxChecks {
+		errs = append(errs, fmt.Sprintf("at most %d checks", maxChecks))
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+	return pluginsdk.FieldErrors{"checks": joinErrs(errs)}
+}
+
+func orDefault(d, def time.Duration) time.Duration {
+	if d <= 0 {
+		return def
+	}
+	return d
+}
+
+func (a *app) apply(cfg pluginsdk.Config) {
+	p := parseLines(cfg.Strings("checks"))
+	notRun := 0
+	if len(p.checks) > maxChecks {
+		notRun = len(p.checks) - maxChecks
+		p.checks = p.checks[:maxChecks]
+	}
+	a.mu.Lock()
+	a.running, a.notRun, a.lineErrs, a.unrecorded = len(p.checks), notRun, p.errs, map[string]bool{}
+	a.downAfter = int(cfg.Int("down_after_runs"))
+	if a.downAfter < 1 {
+		a.downAfter = defaultDownRuns
+	}
+	a.certWarnDays = int(cfg.Int("cert_warn_days"))
+	if a.certWarnDays < 1 {
+		a.certWarnDays = defaultCertDays
+	}
+	a.mu.Unlock()
+
+	a.sched.Stop()
+	live := map[string]bool{}
+	for _, c := range p.checks {
+		live[c.Name] = true
+	}
+	for _, name := range a.rules.Names() {
+		if !live[name] {
+			a.send(a.rules.Forget(name))
+		}
+	}
+	a.store.SetChecks(p.checks)
+	a.sched.Apply(p.checks, orDefault(cfg.Duration("default_interval"), defaultInterval), orDefault(cfg.Duration("default_timeout"), defaultTimeout))
+
+	a.reportStatus()
+}
+
+func seriesNames(c Check) []string {
+	if c.Kind == KindTLS {
+		return []string{"check." + c.Name + ".up", "cert." + c.Name + ".days_left"}
+	}
+	return []string{"check." + c.Name + ".up", "check." + c.Name + ".latency_ms"}
+}
+
+// seriesFor returns what a result publishes: up always, plus latency (success) or certificate days left (tls).
+func seriesFor(c Check, r Result) map[string]float64 {
+	names := seriesNames(c)
+	m := map[string]float64{names[0]: 0}
+	if r.OK {
+		m[names[0]] = 1
+	}
+	switch {
+	case c.Kind == KindTLS && r.HasCert:
+		m[names[1]] = r.CertDays
+	case c.Kind != KindTLS && r.OK:
+		m[names[1]] = float64(r.Latency.Microseconds()) / 1000
+	}
+	return m
+}
+
+func (a *app) onResult(c Check, r Result) {
+	a.store.Record(c, r)
+	a.publish(c, seriesFor(c, r))
+	a.mu.Lock()
+	down, cert := a.downAfter, a.certWarnDays
+	a.mu.Unlock()
+	a.send(a.rules.Observe(c, r, down, cert))
+}
+
+func (a *app) publish(c Check, m map[string]float64) {
+	resp, err := a.p.Publish(0, m)
+	if err != nil {
+		a.p.Logf("warn", "publish %s: %v", c.Name, err)
+		return
+	}
+	rejected := false
+	for _, n := range resp.Rejected {
+		for _, own := range seriesNames(c) {
+			rejected = rejected || n == own
+		}
+	}
+	a.mu.Lock()
+	changed := a.unrecorded[c.Name] != rejected
+	if rejected {
+		a.unrecorded[c.Name] = true
+	} else {
+		delete(a.unrecorded, c.Name)
+	}
+	first := rejected && !a.warnedReject
+	a.warnedReject = a.warnedReject || rejected
+	a.mu.Unlock()
+	if first {
+		a.p.Logf("warn", "host rejected series %s", strings.Join(resp.Rejected, ", "))
+	}
+	if changed {
+		a.reportStatus()
+	}
+}
+
+func (a *app) summary() (state, msg string, notes []string, unrecorded map[string]bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	state, msg = "ok", fmt.Sprintf("%d checks running", a.running)
+	unrecorded = make(map[string]bool, len(a.unrecorded))
+	var names []string
+	for n := range a.unrecorded {
+		unrecorded[n] = true
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	if a.notRun > 0 {
+		notes = append(notes, fmt.Sprintf("%d checks not run: only the first %d checks are used (limit of %d).", a.notRun, maxChecks, maxChecks))
+	}
+	if len(names) > 0 {
+		list := names
+		more := ""
+		if len(list) > 5 {
+			more = fmt.Sprintf(" and %d more", len(list)-5)
+			list = list[:5]
+		}
+		notes = append(notes, fmt.Sprintf("%d checks not recorded: the host's series limit for this plugin is reached, so their results are shown here but not stored or graphed (%s%s).", len(names), strings.Join(list, ", "), more))
+	}
+	if len(notes) > 0 || len(a.lineErrs) > 0 {
+		state = "degraded"
+		parts := append([]string(nil), notes...)
+		if len(a.lineErrs) > 0 {
+			parts = append(parts, joinErrs(a.lineErrs))
+		}
+		msg += "; " + strings.Join(parts, " ")
+	}
+	return state, msg, notes, unrecorded
+}
+
+func (a *app) reportStatus() {
+	state, msg, _, _ := a.summary()
+	_ = a.p.ReportStatus(state, msg)
+}
+
+func (a *app) notes() *Notes {
+	_, _, lines, unrecorded := a.summary()
+	return &Notes{Lines: lines, Unrecorded: unrecorded}
+}
+
+func (a *app) send(ops []Op) {
+	for _, op := range ops {
+		var err error
+		if op.Resolve {
+			err = a.p.ResolveAlert(op.Key, op.Body)
+		} else {
+			err = a.p.RaiseAlert(op.Key, op.Severity, op.Title, op.Body)
+		}
+		if err != nil {
+			a.rules.Revert(op)
+			a.p.Logf("warn", "alert %s: %v", op.Key, err)
+		}
+	}
+}
+
+func (a *app) run(ctx context.Context) error {
+	defer a.sched.Stop()
+	return a.p.Run(ctx)
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := newApp(&Prober{}).run(ctx); err != nil {
+		log.Fatal(err)
+	}
+}

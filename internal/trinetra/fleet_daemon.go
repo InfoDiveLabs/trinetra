@@ -628,6 +628,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 		engine.PushLeaseNow(id, now)
 		engine.PushSilencesNow(id, now)
 		managedPush.PushOne(id)
+		masterPlugins.onConnect(id)
 		if rolloutEng != nil {
 			rolloutEng.OnConnect(id)
 		}
@@ -678,8 +679,12 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 	loop.rollout = rolloutEng
 	m := fleet.NewMaster(fleet.MasterConfig{
 		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub, Logf: d.logf, Releases: rolloutEng.ReleaseStore(),
-		OnSkew: loop.observeSkew,
+		OnSkew:         loop.observeSkew,
+		PluginPackages: &masterPlugins,
 		OnContact: func(id string, now time.Time, u *fleet.LiveUpdate) {
+			if u != nil {
+				masterPlugins.onReport(id, u.Plugins)
+			}
 			backlog := int64(-1)
 			if u != nil {
 				backlog = 0
@@ -804,8 +809,14 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	reporter.offer = agent.Report
 	sh = fleet.NewShipper(fleet.ShipperConfig{
 		MasterURL: cfg.Fleet.MasterURL, Pin: cfg.Fleet.CAPin, Identity: id, Outbox: ob,
-		Gaps:      &localGapFiller{store: d.store, alog: d.alog, rawRetention: configuredRawRetention(cfg), now: time.Now},
-		Live:      live.Build,
+		Gaps: &localGapFiller{store: d.store, alog: d.alog, rawRetention: configuredRawRetention(cfg), now: time.Now},
+		Live: func() (fleet.LiveUpdate, error) {
+			u, err := live.Build()
+			if err == nil {
+				u.Plugins = childPluginReports()
+			}
+			return u, err
+		},
 		LiveEvery: time.Duration(cfg.FastInterval) * time.Second,
 		Logf:      d.logf,
 		OnFrame: func(f fleet.Frame) {
@@ -813,6 +824,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 			applyAckFrame(d.self, f)
 			applyManagedConfigFrame(managedState, f)
 			handleRPCFrame(d.self, sh, d.logf, f)
+			handleChildPluginFrame(sh.FetchPluginChunk, f)
 			agent.HandleFrame(f)
 		},
 	})

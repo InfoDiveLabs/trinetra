@@ -1,0 +1,128 @@
+package pluginrt
+
+import (
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+)
+
+var updateGolden = flag.Bool("update", false, "rewrite golden files")
+
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	p := filepath.Join("testdata", name)
+	if *updateGolden {
+		if err := os.MkdirAll("testdata", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(want) != got {
+		t.Fatalf("%s differs:\n%s", name, got)
+	}
+}
+
+func dropIn(perms ...plugin.Permission) string {
+	return RenderDropIn("demo", "/usr/local/lib/trinetra/plugins/demo/1.0.0/bin/linux-amd64/trinetra-plugin-demo",
+		"/run/trinetra-plugins/host.sock", "/var/lib/trinetra/plugins/demo/token", perms, DefaultLimits)
+}
+
+func TestRenderTemplateUnitGolden(t *testing.T) {
+	golden(t, "template_unit.golden", RenderTemplateUnit())
+}
+
+func TestRenderDropInNoNetwork(t *testing.T) {
+	golden(t, "dropin_nonet.golden", dropIn(plugin.PermMetricsRead))
+}
+
+func TestRenderDropInOutbound(t *testing.T) {
+	golden(t, "dropin_outbound.golden", dropIn(plugin.PermNetOutbound))
+}
+
+func TestRenderDropInListen(t *testing.T) {
+	golden(t, "dropin_listen.golden", dropIn(plugin.PermNetListen))
+}
+
+func TestRenderDropInCPUQuotaIsLiteral(t *testing.T) {
+	got := dropIn(plugin.PermMetricsRead)
+	if !strings.Contains(got, "\nCPUQuota=50%\n") {
+		t.Fatalf("CPUQuota must carry a single %% (systemd does not expand specifiers there):\n%s", got)
+	}
+}
+
+func TestRenderDropInAvoidsSpecifiersMissingOnOlderSystemd(t *testing.T) {
+	got := dropIn(plugin.PermMetricsRead)
+	if strings.Contains(got, "%d") {
+		t.Fatalf("%%d needs systemd 250; systemd 249 rejects it:\n%s", got)
+	}
+	if !strings.Contains(got, "=/run/credentials/%n/token\n") {
+		t.Fatalf("token path must be derived with %%n:\n%s", got)
+	}
+}
+
+func TestDynamicUserNameIsUniqueShortAndNotTheStaticUser(t *testing.T) {
+	long := strings.Repeat("a", 32)
+	seen := map[string]string{}
+	for _, id := range []string{"uptime", "prometheus", "ab", long, long[:31] + "b", strings.Repeat("a", 31) + "c", "a-very-long-plugin-id-one", "a-very-long-plugin-id-two"} {
+		n := DynamicUserName(id)
+		if len(n) > 31 || n == "" {
+			t.Errorf("%q -> %q: length %d, systemd accepts at most 31", id, n, len(n))
+		}
+		if n == "trinetra-plugin" {
+			t.Errorf("%q maps to the static plugin user", id)
+		}
+		if prev, dup := seen[n]; dup {
+			t.Errorf("%q and %q share the dynamic user %q", prev, id, n)
+		}
+		seen[n] = id
+		if !strings.Contains(RenderDropIn(id, "/x", "/h", "/t", nil, DefaultLimits), "\nUser="+n+"\n") {
+			t.Errorf("drop-in for %q lacks User=%s", id, n)
+		}
+	}
+}
+
+func TestRenderDropInRejectsBadID(t *testing.T) {
+	for _, id := range []string{"../x", "A", "", "a b", "x\nExecStart=/bin/sh"} {
+		if got := RenderDropIn(id, "/x", "/h", "/t", nil, DefaultLimits); got != "" {
+			t.Errorf("id %q rendered %q", id, got)
+		}
+	}
+}
+
+func TestDropInPath(t *testing.T) {
+	if DropInPath("demo") != "/etc/systemd/system/trinetra-plugin@demo.service.d/50-trinetra.conf" {
+		t.Fatal(DropInPath("demo"))
+	}
+}
+
+func TestRlimits(t *testing.T) {
+	rl, err := Rlimits(DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int]Rlimit{}
+	for _, r := range rl {
+		got[r.Resource] = r
+	}
+	if got[syscall.RLIMIT_DATA].Cur != 256<<20 || got[rlimitNproc].Cur != SharedNprocCap ||
+		got[syscall.RLIMIT_NOFILE].Cur != 1024 || got[syscall.RLIMIT_CORE].Max != 0 || len(got) != 4 {
+		t.Fatalf("rlimits = %+v", rl)
+	}
+	if _, ok := got[syscall.RLIMIT_AS]; ok {
+		t.Fatalf("rlimits = %+v", rl)
+	}
+	if _, err := Rlimits(Limits{MemoryMax: "lots", TasksMax: 1}); err == nil {
+		t.Fatal("expected size error")
+	}
+}
