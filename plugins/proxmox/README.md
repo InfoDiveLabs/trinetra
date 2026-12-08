@@ -22,7 +22,7 @@ Permissions:
 | `interval` | Poll interval, default 30s, minimum 10s. |
 | `watch` | Optional vmids. Empty means every guest can raise a stopped alert; with vmids only those do, and they are always graphed. |
 | `storage_full_pct` | Default 90. Warning at this level, critical from 97%. |
-| `pbs_url`, `pbs_token_id`, `pbs_token_secret` | Optional Proxmox Backup Server (`https://host:8007`). The token needs the `DatastoreAudit` role on `/datastore` and the `Audit` role on `/system/tasks` (Sys.Audit): without the second, PBS lists only the token's own tasks and failed backups are not reported. |
+| `pbs_url`, `pbs_token_id`, `pbs_token_secret` | Optional Proxmox Backup Server (`https://host:8007`). The token needs the `DatastoreAudit` role on `/datastore` and the `Audit` role on `/system/tasks` (Sys.Audit): without the second, PBS lists only the token's own tasks and failed backups are not reported. Backups in namespaces are read with the same role on `/datastore/{store}/{ns}` with propagate; `/datastore/{store}` with propagate covers all of them. If the namespace listing is refused (HTTP 403), only the root namespace is checked and the plugin status says which permission (Datastore.Audit) is missing. At most 64 namespaces are checked across all datastores. |
 | `backup_max_age` | Default 26h. A guest whose newest backup is older raises a stale alert. |
 
 Tokens are sent only in the `Authorization` header and are never logged. Use `https` URLs; the plugin does not follow redirects, so a token is never sent to another host.
@@ -45,13 +45,14 @@ Names are lower-cased and anything outside `a-z 0-9 _ . -` becomes `_`.
 | `node.<name>.offline` | The node's status is not online. | critical |
 | `storage.<id>.full`, `storage.<node>.<id>.full` | Usage at or above `storage_full_pct` (shared storage uses the first form). | warning, critical from 97% |
 | `backup.<datastore>.failed` | A backup task in the last `backup_max_age` ended with an error and no newer snapshot of that guest exists in the datastore. | warning |
-| `backup.<vmid>.stale` | The newest snapshot of a guest, across all datastores, is older than `backup_max_age`. Guests that no longer exist in PVE are ignored. | warning |
+| `backup.<vmid>.stale`, `backup.<ns>.<vmid>.stale` | The newest snapshot of a guest, across all datastores, is older than `backup_max_age`. Guests in a namespace are tracked per namespace (`<ns>` has `/` replaced by `_`). Guests that no longer exist in PVE are ignored. | warning |
+| `pbs.<datastore>.unavailable` | PBS reports an error for the datastore or it is not mounted (a removable datastore). Its snapshots are not read, the panel shows `unavailable: <reason>` instead of a percentage, and the alert resolves when it recovers. | warning |
 
 While an API call fails (bad token, HTTP 5xx, timeout, untrusted certificate) the plugin status turns `degraded` with the reason, the page shows the last good data with a note, and existing alerts are kept: an outage never resolves them.
 
 ## Page and panel
 
-The Proxmox page shows notes (errors and limits), node status with CPU, memory and uptime, a guests table (running and busiest first, up to 500 rows), guest and node CPU graphs, storage sorted by use, and with a Backup Server: datastore usage, the 15 newest backups with their verify state, and failed backup tasks. The dashboard panel shows guests running, nodes online, fullest storage, backup problems as four compact tiles; the graphs stay on the Proxmox page.
+The Proxmox page shows notes (errors and limits), node status with CPU, memory and uptime, a guests table (running and busiest first, up to 500 rows), guest and node CPU graphs, storage sorted by use, and with a Backup Server: datastore usage, the 15 newest backups with their verify state (guests in a namespace are shown as `<ns>/<type>/<id>`), and failed backup tasks. The dashboard panel shows guests running, nodes online, fullest storage, backup problems as four compact tiles; the graphs stay on the Proxmox page.
 
 ## Build
 

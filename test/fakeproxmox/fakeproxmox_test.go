@@ -70,6 +70,68 @@ func TestResponsesMatchSchema(t *testing.T) {
 	}
 }
 
+func nsFake(o Options) *Fake {
+	d := DefaultData(testNow)
+	d.Datastores = append(d.Datastores, Datastore{Name: "usb", Unmounted: true}, Datastore{Name: "broken", Error: "unable to open chunk store"})
+	d.Namespaces = []Namespace{{Store: "main", NS: "prod", Comment: "production"}, {Store: "main", NS: "prod/db"}, {Store: "main", NS: "prod/db/x"}}
+	d.Snapshots = append(d.Snapshots, Snapshot{Store: "main", NS: "prod", Type: "vm", ID: "100", Time: testNow.Unix() - 60, Size: gib, Owner: "monitor@pbs"})
+	return NewPBS(d, o)
+}
+
+func TestNamespacesAndUnavailableMatchSchema(t *testing.T) {
+	f := nsFake(Options{})
+	for _, c := range []struct{ path, url string }{
+		{"/admin/datastore/{store}/namespace", "/api2/json/admin/datastore/main/namespace"},
+		{"/admin/datastore/{store}/namespace", "/api2/json/admin/datastore/main/namespace?max-depth=7"},
+		{"/admin/datastore/{store}/namespace", "/api2/json/admin/datastore/main/namespace?parent=prod&max-depth=1"},
+		{"/admin/datastore/{store}/snapshots", "/api2/json/admin/datastore/main/snapshots?ns=prod"},
+		{"/status/datastore-usage", "/api2/json/status/datastore-usage"},
+	} {
+		data, _ := okGet(t, f, c.url)
+		if errs := ValidateResponse("pbs", c.path, data); len(errs) > 0 {
+			t.Errorf("%s: %s", c.url, strings.Join(errs, "\n  "))
+		}
+	}
+	nsList := func(u string) []string {
+		data, _ := okGet(t, f, u)
+		var out []string
+		for _, it := range data.([]any) {
+			out = append(out, it.(map[string]any)["ns"].(string))
+		}
+		return out
+	}
+	if got := strings.Join(nsList("/api2/json/admin/datastore/main/namespace?max-depth=0"), ","); got != "" {
+		t.Errorf("depth 0 = %q, want only the root", got)
+	}
+	if got := strings.Join(nsList("/api2/json/admin/datastore/main/namespace"), ","); got != ",prod,prod/db,prod/db/x" {
+		t.Errorf("all = %q", got)
+	}
+	if got := strings.Join(nsList("/api2/json/admin/datastore/main/namespace?parent=prod&max-depth=1"), ","); got != "prod/db" {
+		t.Errorf("parent prod depth 1 = %q", got)
+	}
+	data, _ := okGet(t, f, "/api2/json/admin/datastore/main/snapshots?ns=prod")
+	if n := len(data.([]any)); n != 1 {
+		t.Errorf("prod snapshots = %d", n)
+	}
+	data, _ = okGet(t, f, "/api2/json/admin/datastore/main/snapshots")
+	if n := len(data.([]any)); n != 7 {
+		t.Errorf("root snapshots = %d, want 7", n)
+	}
+	if code, _ := get(t, f, f.authHeader(), "/api2/json/admin/datastore/usb/snapshots"); code != http.StatusBadRequest {
+		t.Errorf("unmounted store snapshots = %d", code)
+	}
+}
+
+func TestNamespaceListForbidden(t *testing.T) {
+	f := nsFake(Options{NoNamespaceList: true})
+	if code, _ := get(t, f, f.authHeader(), "/api2/json/admin/datastore/main/namespace"); code != http.StatusForbidden {
+		t.Fatalf("code = %d", code)
+	}
+	if code, _ := get(t, f, f.authHeader(), "/api2/json/admin/datastore/main/snapshots"); code != http.StatusOK {
+		t.Fatalf("snapshots code = %d", code)
+	}
+}
+
 func TestValidatorCatchesDrift(t *testing.T) {
 	bad := []struct {
 		name, product, path string

@@ -1,0 +1,6 @@
+{"data":[
+{"avail":2897751374848,"backend-type":"filesystem","gc-status":{"disk-bytes":1500295136256,"disk-chunks":357698,"index-data-bytes":4500885408768,"index-file-count":412,"pending-bytes":0,"pending-chunks":0,"removed-bad":0,"removed-bytes":8589934592,"removed-chunks":2048,"still-bad":0},"history":[0.31,0.32,0.32],"history-delta":1800,"history-start":1733000000,"mount-status":"nonremovable","store":"main","total":4398046511104,"used":1500295136256},
+{"avail":298644268032,"backend-type":"filesystem","gc-status":{"disk-bytes":1900378987520,"disk-chunks":453085,"index-data-bytes":5701136962560,"index-file-count":412,"pending-bytes":0,"pending-chunks":0,"removed-bad":0,"removed-bytes":8589934592,"removed-chunks":2048,"still-bad":0},"history":[0.31,0.32,0.32],"history-delta":1800,"history-start":1733000000,"mount-status":"nonremovable","store":"offsite","total":2199023255552,"used":1900378987520},
+{"backend-type":"filesystem","mount-status":"notmounted","store":"usb"},
+{"backend-type":"filesystem","error":"unable to open chunk store 'broken' at \"/mnt/broken/.chunks\" - No such file or directory (os error 2)","mount-status":"nonremovable","store":"broken"}
+]}

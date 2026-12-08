@@ -103,7 +103,7 @@ func TestParsersSurviveEmptyAndGarbage(t *testing.T) {
 		"nodes":      func(b []byte) (int, error) { v, err := parseNodes(b); return len(v), err },
 		"storage":    func(b []byte) (int, error) { v, err := parseStorages(b); return len(v), err },
 		"datastores": func(b []byte) (int, error) { v, err := parseDatastores(b); return len(v), err },
-		"snapshots":  func(b []byte) (int, error) { v, err := parseSnapshots("s", b); return len(v), err },
+		"snapshots":  func(b []byte) (int, error) { v, err := parseSnapshots("s", "", b); return len(v), err },
 		"tasks":      func(b []byte) (int, error) { v, err := parseTasks(b); return len(v), err },
 	}
 	for name, p := range parsers {
@@ -134,7 +134,7 @@ func TestParseDatastores(t *testing.T) {
 }
 
 func TestParseSnapshots(t *testing.T) {
-	ss, err := parseSnapshots("main", dataOf(t, fixture(t, "pbs_snapshots_main.json")))
+	ss, err := parseSnapshots("main", "", dataOf(t, fixture(t, "pbs_snapshots_main.json")))
 	if err != nil || len(ss) != 5 {
 		t.Fatalf("snapshots = %+v, %v", ss, err)
 	}

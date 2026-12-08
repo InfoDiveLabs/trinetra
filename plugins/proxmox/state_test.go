@@ -26,7 +26,7 @@ func pbsFromFixtures(t testing.TB) PBSData {
 	ds, _ := parseDatastores(dataOf(t, fixture(t, "pbs_datastore_usage.json")))
 	var snaps []Snap
 	for _, s := range []string{"main", "offsite"} {
-		v, err := parseSnapshots(s, dataOf(t, fixture(t, "pbs_snapshots_"+s+".json")))
+		v, err := parseSnapshots(s, "", dataOf(t, fixture(t, "pbs_snapshots_"+s+".json")))
 		if err != nil {
 			t.Fatal(err)
 		}
