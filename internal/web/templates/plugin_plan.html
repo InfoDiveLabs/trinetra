@@ -1,0 +1,28 @@
+{{define "content"}}
+<div id="plugin-plan">
+  <p class="note">Installing this plugin also installs what it needs. Each step is installed and enabled in the order shown, with the permissions listed.</p>
+  {{range .Notes}}<div class="flash" role="status">{{.}}</div>{{end}}
+  <form method="post" action="/integrations/install-plan">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <input type="hidden" name="ref" value="{{.Ref}}">
+    <input type="hidden" name="plan_digest" value="{{.Digest}}">
+    <div class="plan-flow">
+      {{range .Cards}}
+      <div class="panel plugin-card plan-step">
+        <div class="head"><b>{{.Name}}</b><span class="badge {{.TrustClass}}">{{.TrustLabel}}</span></div>
+        <div class="note mono">{{.ID}} {{.Version}}{{if .Installed}} &middot; already installed{{end}}</div>
+        {{if not .Root}}<div class="also">also installs: {{.Name}} (provides {{range $i, $k := .Provides}}{{if $i}}, {{end}}{{$k}}{{end}}){{if .For}} for <span class="mono">{{.For}}</span>{{end}}</div>{{end}}
+        {{if .Perms}}{{range .Perms}}<div class="row"><span class="mono">{{.Name}}</span> &mdash; {{.Desc}}{{range .Details}}<div class="note mono perm-detail">{{.}}</div>{{end}}</div>{{end}}
+        {{else}}<div class="note">No special permissions are requested.</div>{{end}}
+        {{if and .Root .Unverified}}<div class="flash err plugin-risk">This plugin is unverified, so it asks for its own consent: it is installed but not enabled until you review it next.</div>{{end}}
+      </div>
+      {{end}}
+    </div>
+    <label class="chk"><input type="checkbox" name="confirm_plan" value="1" required> I have reviewed these plugins and the permissions they ask for.</label>
+    <div class="plugin-actions">
+      <button class="btn primary" type="submit">Install and enable</button>
+      <a class="btn ghost" href="/integrations">Cancel</a>
+    </div>
+  </form>
+</div>
+{{end}}

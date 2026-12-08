@@ -211,7 +211,7 @@ func removeGuardError(id string, deps map[string][]string) error {
 	for i, k := range keys {
 		parts[i] = k + " to: " + strings.Join(deps[k], ", ")
 	}
-	return fmt.Errorf("%s provides %s; uninstall them first or use --force", id, strings.Join(parts, "; "))
+	return fmt.Errorf("%w: %s provides %s; uninstall them first or use --force", plugin.ErrRemoveGuard, id, strings.Join(parts, "; "))
 }
 
 func flatten(deps map[string][]string) []string {

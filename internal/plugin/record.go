@@ -102,6 +102,7 @@ const (
 // RequirementStatus is the binding state of one capability a plugin requires.
 type RequirementStatus struct {
 	Capability string `json:"capability"`
+	Title      string `json:"title,omitempty"`
 	Optional   bool   `json:"optional,omitempty"`
 	Provider   string `json:"provider,omitempty"`
 	Unverified bool   `json:"unverified,omitempty"`
@@ -111,6 +112,7 @@ type RequirementStatus struct {
 // ProvideStatus describes one capability a plugin provides and who consumes it.
 type ProvideStatus struct {
 	Capability string   `json:"capability"`
+	Title      string   `json:"title,omitempty"`
 	Minor      int      `json:"minor"`
 	Official   bool     `json:"official"`
 	Consumers  []string `json:"consumers,omitempty"`

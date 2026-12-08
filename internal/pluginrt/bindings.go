@@ -554,7 +554,11 @@ func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status, recs *recor
 			continue
 		}
 		rs.Provider, rs.Unverified = prov.ID, !isVerified(prov.Trust)
-		switch c, err := m.contractFor(prov, key); {
+		c, err := m.contractFor(prov, key)
+		if err == nil {
+			rs.Title = c.Title
+		}
+		switch {
 		case prov.State != plugin.StateEnabled:
 			rs.State = plugin.ReqProviderDisabled
 		case err != nil:
@@ -570,6 +574,7 @@ func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status, recs *recor
 	for _, key := range rec.Manifest.Provides {
 		ps := plugin.ProvideStatus{Capability: key}
 		if c, err := m.contractFor(rec, key); err == nil {
+			ps.Title = c.Title
 			ps.Minor, ps.Official = c.Minor, m.official(rec, key, c)
 			used[key] = capability.Bound{Provider: rec.ID, Contract: c}
 		}
