@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -32,6 +33,7 @@ type integrationPageOpts struct {
 	Section  plugin.Slot
 	Flash    string
 	FlashErr bool
+	Force    bool
 }
 
 type IntegrationPageData struct {
@@ -48,6 +50,8 @@ type IntegrationPageData struct {
 	NeedsConsent bool
 	HasPending   bool
 	Push         *pushView
+	Caps         capsView
+	ForceRemove  bool
 }
 
 func renderPluginErr(w http.ResponseWriter, r *http.Request, d Deps, err error) {
@@ -71,6 +75,10 @@ func resolveIntegrationFlash(r *http.Request) (string, bool) {
 		return "The plugin could not be enabled. See the daemon log for details.", true
 	case "pushed":
 		return "Push started.", false
+	case "bound":
+		return "Provider bound.", false
+	case "bind-error":
+		return "The provider could not be bound. See the daemon log for details.", true
 	case "push-error":
 		return "The push failed. See the daemon log for details.", true
 	}
@@ -121,6 +129,8 @@ func renderIntegrationDetail(w http.ResponseWriter, r *http.Request, d Deps, id 
 	data.NeedsConsent = st.State != plugin.StateEnabled && st.State != plugin.StateRevoked && st.State != plugin.StateIncompatible
 	data.HasPending = st.Pending != nil
 	data.Push = buildPushView(r, d, m, st)
+	data.Caps = buildCapsView(m, st)
+	data.ForceRemove = opts.Force
 	if err := renderIntegrationsPageStatus(w, "integration.html", data, status); err != nil {
 		log.Printf("web: render integration: %v", err)
 	}
@@ -142,6 +152,15 @@ type ConsentPageData struct {
 	Version    string
 	Warning    []string
 	Digest     string
+	Notes      []string
+	Changes    *pendingChanges
+}
+
+type pendingChanges struct {
+	NewRequires     []string
+	NewProvides     []string
+	RemovedProvides []string
+	Affected        []string
 }
 
 func isUnverifiedTrust(t plugin.Trust) bool {
@@ -194,6 +213,10 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 			Pending:  pending,
 			Version:  mf.Version,
 			Digest:   plugin.ConsentDigest(mf, mf.Permissions),
+			Notes:    st.ConsentNotes,
+		}
+		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides) > 0 {
+			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected}
 		}
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true
@@ -311,6 +334,30 @@ func integrationRemoveHandler(d Deps) http.HandlerFunc {
 		m := pluginManager(d)
 		if m == nil {
 			renderNotFound(w, r, d, "plugins are unavailable")
+			return
+		}
+		st, err := m.Get(id)
+		if err != nil {
+			renderPluginErr(w, r, d, err)
+			return
+		}
+		consumers := buildCapsView(m, st).Affected
+		if len(consumers) > 0 {
+			if r.FormValue("force") != "1" {
+				renderIntegrationDetail(w, r, d, id, integrationPageOpts{
+					Flash:    fmt.Sprintf("%s provides capabilities that %s use. Remove it and disable them, or keep it.", id, strings.Join(consumers, ", ")),
+					FlashErr: true,
+					Force:    true,
+				}, http.StatusConflict)
+				return
+			}
+			disabled, err := m.RemoveForce(id, auditUser(r), "web")
+			if err != nil {
+				renderPluginErr(w, r, d, err)
+				return
+			}
+			logAudit(d, r, "plugin.remove", id, "", "forced; disabled: "+strings.Join(disabled, ","))
+			http.Redirect(w, r, "/integrations", http.StatusSeeOther)
 			return
 		}
 		if err := m.Remove(id, auditUser(r), "web"); err != nil {

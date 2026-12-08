@@ -2,6 +2,12 @@
 <div id="plugin-consent" class="panel">
   <div class="head"><b>{{.Plugin.Manifest.Name}}</b> <span class="badge {{.Plugin.TrustClass}}">{{.Plugin.TrustLabel}}</span></div>
   {{if .Pending}}<p class="note">This update asks for additional permissions.</p>{{end}}
+  {{with .Changes}}<div class="cap-changes" id="plugin-cap-changes">
+    {{if .NewRequires}}<div class="note">Now needs: {{range $i, $k := .NewRequires}}{{if $i}}, {{end}}<span class="mono">{{$k}}</span>{{end}}</div>{{end}}
+    {{if .NewProvides}}<div class="note">Now provides: {{range $i, $k := .NewProvides}}{{if $i}}, {{end}}<span class="mono">{{$k}}</span>{{end}}</div>{{end}}
+    {{if .RemovedProvides}}<div class="flash err">No longer provides: {{range $i, $k := .RemovedProvides}}{{if $i}}, {{end}}<span class="mono">{{$k}}</span>{{end}}{{if .Affected}}. This breaks: {{range $i, $c := .Affected}}{{if $i}}, {{end}}<span class="mono">{{$c}}</span>{{end}}{{end}}</div>{{end}}
+  </div>{{end}}
+  {{if .Notes}}<div class="note">{{range .Notes}}<div>{{.}}</div>{{end}}</div>{{end}}
   {{if and .Unverified .Disallowed}}
   <div class="flash err">Unverified plugins are disabled on this host (<span class="mono">plugins.allow_unverified</span> is false), so this plugin cannot be enabled.</div>
   <a class="btn ghost" href="/integrations/{{.Plugin.ID}}">Back</a>

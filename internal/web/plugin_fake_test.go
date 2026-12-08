@@ -41,6 +41,14 @@ type fakeManager struct {
 	slotNodes []string
 	refreshed int
 
+	binds       []plugin.BindRequest
+	bindErr     error
+	plan        plugin.InstallPlan
+	planErr     error
+	forced      []string
+	forceResult []string
+	calls       []string
+
 	installErr error
 	enableErr  error
 	setCfgErr  error
@@ -82,23 +90,49 @@ func (f *fakeManager) Install(r plugin.InstallRequest) (plugin.InstallResult, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.installed = append(f.installed, r)
+	f.calls = append(f.calls, "install "+r.Ref)
 	if f.installErr != nil {
 		return plugin.InstallResult{}, f.installErr
 	}
-	return plugin.InstallResult{ID: "demo", Version: "1.0.0"}, nil
+	id, _, _ := strings.Cut(r.Ref, "@")
+	if id == "" || strings.Contains(id, "/") {
+		id = "demo"
+	}
+	trust := plugin.TrustVerified
+	for _, st := range f.plan.Steps {
+		if st.ID == id {
+			trust = st.Trust
+		}
+	}
+	return plugin.InstallResult{ID: id, Version: "1.0.0", Trust: trust}, nil
 }
 
 func (f *fakeManager) Enable(r plugin.EnableRequest) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.enabled = append(f.enabled, r)
+	f.calls = append(f.calls, "enable "+r.ID)
 	return f.enableErr
 }
 
-func (f *fakeManager) Bind(plugin.BindRequest) error           { return nil }
-func (f *fakeManager) Plan(string) (plugin.InstallPlan, error) { return plugin.InstallPlan{}, nil }
-func (f *fakeManager) RemoveForce(string, string, string) ([]string, error) {
-	return nil, nil
+func (f *fakeManager) Bind(r plugin.BindRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.binds = append(f.binds, r)
+	return f.bindErr
+}
+
+func (f *fakeManager) Plan(string) (plugin.InstallPlan, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.plan, f.planErr
+}
+
+func (f *fakeManager) RemoveForce(id, actor, via string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forced = append(f.forced, id)
+	return f.forceResult, nil
 }
 
 func (f *fakeManager) Disable(id, actor, via string) error {
