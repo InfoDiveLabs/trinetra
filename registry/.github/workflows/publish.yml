@@ -56,7 +56,7 @@ jobs:
             trinetra-registry sign -key "$RUNNER_TEMP/ci.key" -kind manifest -in "$d/plugin.json" -out "$d/plugin.json.ci.sig"
             tar -C "$d" -czf "$RUNNER_TEMP/$id-$version-build.tgz" .
             gh release create "$tag" --draft --title "$tag" \
-              --notes "Plugin $id $version, CI-signed. Awaiting maintainer co-sign: scripts/cosign.sh $id $version"
+              --notes "Plugin $id $version, CI-signed. Awaiting maintainer co-sign: trinetra-release cosign $id-v$version"
             gh release upload "$tag" "$RUNNER_TEMP/$id-$version-build.tgz"
           done
           rm -f "$RUNNER_TEMP/ci.key"

@@ -8,7 +8,7 @@ Plugins are signed with the same keys as Trinetra releases, so there is no separ
 
 - `plugin.json` is the plugin's code identity: it pins the sha256 of every per-platform binary. It carries two signatures, and hosts require both:
   - `plugin.json.ci.sig`, made by CI with the release CI key (`TRINETRA_CI_SIGNING_KEY`);
-  - `plugin.json.maint.sig`, made by a maintainer on their own machine with the release maintainer key (`trinetra-release plugin-cosign`).
+  - `plugin.json.maint.sig`, made by a maintainer on their own machine with the release maintainer key (`trinetra-release cosign <id>-v<version>`).
 - `index.json` (the catalog: versions, package URLs pinned by sha256 and size, revocations) is signed by CI with the release pointer key (`TRINETRA_POINTER_SIGNING_KEY`), like the release channel pointer. That lets the weekly re-sign run unattended. The pointer key alone cannot add code: every listed package still needs the maintainer signature.
 - Each signature has its own domain prefix, so a plugin signature can never stand in for a release or channel signature, or the reverse.
 - The public keys are the release keys compiled into every Trinetra build (`internal/update/keys.go`).
@@ -22,7 +22,6 @@ plugins/<id>/            plugin source: plugin.json, main.go, tests, optional fi
 plugins/_template/       starting point for a new plugin
 revoked.json             list of revoked plugin versions
 scripts/build-all.sh     builds, tests and hashes plugins
-scripts/cosign.sh        maintainer co-sign of a CI-signed draft
 .github/workflows/       pr.yml, publish.yml, release.yml, resign.yml
 ```
 
@@ -34,7 +33,7 @@ Packages are release assets named `<id>-v<version>`. The index is the `index` re
 2. Open a pull request. CI runs `go vet`, `go test` and `go build` for linux on amd64, arm64 and arm, validates the manifest and its `host_api` range, and checks that the binaries hash. PR builds have no secrets.
 3. A maintainer reviews the code and the requested permissions.
 4. On merge to `main`, `publish.yml` builds every new plugin version, writes the binary hashes into the manifest, signs it with the CI key and uploads the build to a draft release `<id>-v<version>`.
-5. A maintainer runs `scripts/cosign.sh <id> <version>`. It shows the id, version, publisher, permissions and binary hashes, asks for `<id>@<version>` to be retyped, signs with the maintainer key and starts `release.yml`.
+5. A maintainer runs `trinetra-release cosign <id>-v<version> --key FILE` (or `trinetra-release cosign --key FILE` to pick from the pending drafts). It shows the id, version, publisher, permissions and binary hashes, asks for `<id>@<version>` to be retyped, signs with the maintainer key and starts `release.yml`.
 6. `release.yml` packages each platform, refuses anything whose two signatures do not verify against the release keys, publishes the release and signs a new index with the pointer key.
 
 Nothing reaches the verified catalog without a maintainer signature.
