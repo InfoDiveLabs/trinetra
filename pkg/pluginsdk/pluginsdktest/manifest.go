@@ -10,7 +10,7 @@ import (
 func ManifestJSON(id string) []byte {
 	b, err := json.Marshal(plugin.Manifest{
 		Schema: plugin.ManifestSchema, ID: id, Name: id, Version: "1.0.0", Publisher: "test",
-		HostAPI: "^1.0", Permissions: []plugin.Permission{}, Binaries: []plugin.Binary{},
+		HostAPI: "^" + plugin.HostAPIString(), Permissions: []plugin.Permission{}, Binaries: []plugin.Binary{},
 	})
 	if err != nil {
 		panic(err)
