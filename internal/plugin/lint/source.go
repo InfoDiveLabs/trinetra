@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
 // sdkMethods maps pluginsdk.Plugin method names to the host method they call.
@@ -29,6 +30,8 @@ var sdkMethods = map[string]string{
 	"Notify":        plugin.MethodNotify,
 	"ReportStatus":  plugin.MethodReportStatus,
 	"Logf":          plugin.MethodLog,
+	"CapSeries":     plugin.MethodCapSeries,
+	"Call":          plugin.MethodCallCapability,
 }
 
 var gpuMarkers = []string{"/dev/nvidia", "/dev/dri", "nvidia-smi", "rocm-smi"}
@@ -40,6 +43,7 @@ type scan struct {
 	used    map[plugin.Permission]string
 	calls   map[string]string
 	local   map[string]bool
+	uses    []capUse
 	out     []Finding
 }
 
@@ -56,6 +60,10 @@ func (s *scan) at(n ast.Node) string {
 
 // Source scans the non-test Go files of dir for the permissions they exercise and compares them with m.
 func Source(dir string, m plugin.Manifest) ([]Finding, error) {
+	return source(dir, m, nil, nil)
+}
+
+func source(dir string, m plugin.Manifest, contracts map[string]capability.Contract, cat capability.Catalog) ([]Finding, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
@@ -92,6 +100,13 @@ func Source(dir string, m plugin.Manifest) ([]Finding, error) {
 			s.out = append(s.out, Finding{Rule: "method-api", Msg: fmt.Sprintf("%s: %v", why, err)})
 		}
 	}
+	s.capSource(m, contracts, cat)
+	implied := map[plugin.Permission]bool{}
+	for _, c := range resolveRequired(m, contracts, cat) {
+		for _, p := range c.RequiresPermissions {
+			implied[p] = true
+		}
+	}
 	declared := map[plugin.Permission]bool{}
 	for _, p := range m.Permissions {
 		declared[p] = true
@@ -102,7 +117,7 @@ func Source(dir string, m plugin.Manifest) ([]Finding, error) {
 		}
 	}
 	for _, p := range m.Permissions {
-		if _, ok := s.used[p]; !ok {
+		if _, ok := s.used[p]; !ok && !implied[p] {
 			s.out = append(s.out, Finding{Rule: "perm-unused", Msg: fmt.Sprintf("%s is declared but no code uses it", p), Warn: true})
 		}
 	}
@@ -163,7 +178,7 @@ func (s *scan) selector(x *ast.SelectorExpr, pkgOf func(ast.Expr) string) {
 		s.use(plugin.PermNetOutbound, s.at(x)+" uses http.DefaultClient")
 		return
 	}
-	if pkgOf(x.X) != "" || s.local[name] {
+	if pkgOf(x.X) != "" || s.local[name] || name == "Call" {
 		return
 	}
 	if method, ok := sdkMethods[name]; ok {
@@ -190,13 +205,20 @@ func (s *scan) call(c *ast.CallExpr, pkgOf func(ast.Expr) string) {
 	case pkg != "":
 		return
 	}
+	if name == "Serve" && len(c.Args) == 3 && !s.local[name] {
+		s.capCall(name, c)
+		return
+	}
 	if name == "HandleDeliver" && !s.local[name] {
 		s.use(plugin.PermAlertsDeliver, s.at(c)+" calls HandleDeliver")
 		return
 	}
 	method, ok := sdkMethods[name]
-	if !ok || s.local[name] {
+	if !ok || s.local[name] || (name == "Call" && len(c.Args) != 5) {
 		return
+	}
+	if name == "Call" || (name == "CapSeries" && len(c.Args) > 0) {
+		s.capCall(name, c)
 	}
 	if _, seen := s.calls[method]; !seen {
 		s.calls[method] = s.at(c) + " calls " + name

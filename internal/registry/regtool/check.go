@@ -15,16 +15,20 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
 // Check is CheckBasic plus the registry lint rules (warnings included) and the embedded-manifest comparison.
-func Check(pluginDir string) error {
+func Check(pluginDir string) error { return CheckWith(pluginDir, nil) }
+
+// CheckWith is Check that also compares the plugin's capabilities with cat.
+func CheckWith(pluginDir string, cat capability.Catalog) error {
 	if err := CheckBasic(pluginDir); err != nil {
 		return err
 	}
-	fs, err := lint.Dir(pluginDir, lint.ModeRegistry)
+	fs, err := lint.DirWith(pluginDir, lint.ModeRegistry, lint.Options{Catalog: cat})
 	if err != nil {
 		return err
 	}

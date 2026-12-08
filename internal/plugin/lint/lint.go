@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -70,8 +71,11 @@ func Manifest(m plugin.Manifest, mode Mode) []Finding {
 			}
 		}
 	}
+	capsAPI := plugin.CapsMinAPIError(m)
 	for _, err := range plugin.ManifestMinAPIErrors(m) {
-		add("channels-api", "%v", err)
+		if capsAPI == nil || err.Error() != capsAPI.Error() {
+			add("channels-api", "%v", err)
+		}
 	}
 	if mode != ModeRegistry {
 		return fs
@@ -96,8 +100,11 @@ func Manifest(m plugin.Manifest, mode Mode) []Finding {
 	return fs
 }
 
-// Dir lints the plugin source tree at dir.
-func Dir(dir string, mode Mode) ([]Finding, error) {
+// Dir lints the plugin source tree at dir without a capability catalog.
+func Dir(dir string, mode Mode) ([]Finding, error) { return DirWith(dir, mode, Options{}) }
+
+// DirWith lints the plugin source tree at dir, comparing its capabilities with o.Catalog when set.
+func DirWith(dir string, mode Mode, o Options) ([]Finding, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
 	if err != nil {
 		return nil, err
@@ -106,8 +113,13 @@ func Dir(dir string, mode Mode) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
+	contracts, _, err := capability.ReadDir(filepath.Join(dir, "contracts"))
+	if err != nil {
+		return nil, err
+	}
 	fs := Manifest(m, mode)
-	src, err := Source(dir, m)
+	fs = append(fs, Caps(m, contracts, o.Catalog, mode)...)
+	src, err := source(dir, m, contracts, o.Catalog)
 	if err != nil {
 		return nil, err
 	}
