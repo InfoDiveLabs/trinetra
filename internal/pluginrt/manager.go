@@ -57,6 +57,8 @@ type Deps struct {
 	WithDefaults    func(*plugin.ConfigSchema, map[string]json.RawMessage) map[string]json.RawMessage
 	Redact          func(*plugin.ConfigSchema, map[string]json.RawMessage) (map[string]json.RawMessage, []string)
 	Logf            func(string, ...any)
+	// AllocateUID picks a per-plugin sandbox uid on hosts that jail plugins by namespace; nil or a zero result means none is needed.
+	AllocateUID func(used func(uid int) bool) (int, error)
 }
 
 // Manager implements plugin.Lifecycle; Inventory() is its read view.
@@ -139,13 +141,17 @@ func (m *Manager) token(id string) (string, bool) {
 	return t, ok
 }
 
-func (m *Manager) startLocked(rec plugin.Installed) error {
+// startLocked starts rec; it records a newly allocated sandbox uid in rec so the caller's later Save keeps it.
+func (m *Manager) startLocked(rec *plugin.Installed) error {
 	h := m.host()
 	if h == nil {
 		return plugin.ErrUnavailable
 	}
 	if m.d.Supervisor == nil {
 		return plugin.ErrUnavailable
+	}
+	if err := m.ensureSandboxUID(rec); err != nil {
+		return err
 	}
 	tok, err := h.Register(rec.ID, rec.Granted, false)
 	if err != nil {
@@ -155,11 +161,40 @@ func (m *Manager) startLocked(rec plugin.Installed) error {
 		h.Unregister(rec.ID)
 		return err
 	}
-	if err := m.d.Supervisor.Start(rec, m.binPath(rec), tok); err != nil {
+	if err := m.d.Supervisor.Start(*rec, m.binPath(*rec), tok); err != nil {
 		h.Unregister(rec.ID)
 		return err
 	}
 	m.setToken(rec.ID, tok)
+	return nil
+}
+
+// ensureSandboxUID allocates and persists rec's sandbox uid on first use; removing the record frees it.
+func (m *Manager) ensureSandboxUID(rec *plugin.Installed) error {
+	if m.d.AllocateUID == nil || rec.SandboxUID != 0 {
+		return nil
+	}
+	others, err := m.d.Store.List()
+	if err != nil {
+		return err
+	}
+	uid, err := m.d.AllocateUID(func(uid int) bool {
+		for _, o := range others {
+			if o.ID != rec.ID && o.SandboxUID == uid {
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil || uid == 0 {
+		return err
+	}
+	next := *rec
+	next.SandboxUID = uid
+	if err := m.d.Store.Save(next); err != nil {
+		return err
+	}
+	*rec = next
 	return nil
 }
 
@@ -198,7 +233,7 @@ func (m *Manager) StartEnabled() {
 				continue
 			}
 		}
-		if err := m.startLocked(rec); err != nil {
+		if err := m.startLocked(&rec); err != nil {
 			m.d.Logf("plugins: start %s: %v", rec.ID, err)
 			m.setStateLocked(rec, plugin.StateFailed, "start: "+err.Error(), "plugin.failed")
 		}
@@ -503,7 +538,7 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 		cur.State, cur.Reason, cur.Granted = plugin.StateInstalled, "", nil
 	}
 	if wasEnabled {
-		if err := m.startLocked(cur); err != nil {
+		if err := m.startLocked(&cur); err != nil {
 			cur.Version, cur.Manifest = old, m.restoreManifest(cur.ID, old, cur.Manifest)
 			m.d.Logf("plugins: update %s: start failed: %v", cur.ID, err)
 			return false, fmt.Errorf("plugin %s: start after update: %w", cur.ID, err)
@@ -578,7 +613,7 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 	next.Consents = append(append([]plugin.ConsentRecord(nil), rec.Consents...), consent)
 	next.State, next.Reason, next.UpdatedAt = plugin.StateEnabled, "", m.now()
 	m.stopLocked(next.ID)
-	if err := m.startLocked(next); err != nil {
+	if err := m.startLocked(&next); err != nil {
 		return err
 	}
 	if err := m.d.Store.Save(next); err != nil {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -339,18 +340,17 @@ func prepareRuntimeDir(id string, chownToPluginUser bool) error {
 }
 
 func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (supervisedProc, error) {
-	root := pluginIsRoot()
-	if err := pluginPrepareRuntimeDir(rec.ID, root); err != nil {
+	if err := pluginPrepareRuntimeDir(rec.ID, false); err != nil {
 		return nil, err
 	}
 	var cmd *exec.Cmd
-	if root {
-		self, err := os.Executable()
+	if pluginIsRoot() {
+		c, err := jailCommand(rec, binPath, hostSock, tokenPath)
 		if err != nil {
 			return nil, err
 		}
-		cmd = exec.Command(self, "plugin-exec", rec.ID, binPath, tokenPath)
-		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", plugin.EnvHostSocket + "=" + hostSock}
+		cmd = c
+		defer pluginsandbox.Started(cmd)
 	} else {
 		dataDir, err := unprivilegedPluginDataDir(tokenPath)
 		if err != nil {
@@ -358,13 +358,49 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		}
 		cmd = exec.Command(binPath)
 		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
+		setParentDeathSignal(cmd)
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	setParentDeathSignal(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	return &execProc{cmd: cmd}, nil
+}
+
+// jailCommand prepares the plugin's directories and returns the namespace launcher command.
+func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string) (*exec.Cmd, error) {
+	if rec.SandboxUID == 0 {
+		return nil, fmt.Errorf("plugin %s has no sandbox uid", rec.ID)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	g, err := user.LookupGroup(pluginSystemUser)
+	if err != nil {
+		return nil, err
+	}
+	supGID, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		return nil, err
+	}
+	has := map[plugin.Permission]bool{}
+	for _, p := range rec.Granted {
+		has[p] = true
+	}
+	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
+	dataDir := filepath.Join(pluginDataRoot, rec.ID)
+	s := pluginsandbox.Spec{
+		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
+		UID: rec.SandboxUID, GID: rec.SandboxUID, SupGID: supGID,
+		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
+		Limits: pluginrt.DefaultLimits,
+		Env:    pluginEnv(rec.ID, hostSock, filepath.Join(runDir, plugin.TokenFileName), dataDir),
+	}
+	if err := pluginsandbox.PrepareDirs(s); err != nil {
+		return nil, err
+	}
+	return pluginsandbox.Command(self, s)
 }
 
 // unprivilegedPluginDataDir creates the data dir next to the plugin's token, private to the daemon user.

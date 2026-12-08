@@ -78,8 +78,8 @@ func TestMainRoutesPluginAndHiddenPluginExec(t *testing.T) {
 	var buf bytes.Buffer
 	stderr = &buf
 	t.Cleanup(func() { stderr = prev })
-	if code := cmdPluginExec(nil); code != 2 {
-		t.Fatalf("plugin-exec without args exit %d", code)
+	if code := cmdPluginExec([]string{"bogus"}); code != 2 {
+		t.Fatalf("plugin-exec with bad args exit %d", code)
 	}
 	if strings.Contains(usage, "plugin-exec") {
 		t.Fatal("plugin-exec must stay hidden from usage")

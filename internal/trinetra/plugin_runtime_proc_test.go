@@ -374,3 +374,13 @@ func TestPrepareRuntimeDirLetsPluginUsersTraverseTheRoot(t *testing.T) {
 		t.Fatalf("plugin dir mode %v, %v; want 0700", st.Mode().Perm(), err)
 	}
 }
+
+func TestStartExecProcRootRequiresSandboxUID(t *testing.T) {
+	prevRoot, prevPrep := pluginIsRoot, pluginPrepareRuntimeDir
+	t.Cleanup(func() { pluginIsRoot, pluginPrepareRuntimeDir = prevRoot, prevPrep })
+	pluginIsRoot = func() bool { return true }
+	pluginPrepareRuntimeDir = func(string, bool) error { return nil }
+	if _, err := startExecProc(plugin.Installed{ID: "demo"}, "/bin/true", "/run/h/host.sock", "/tok"); err == nil || !strings.Contains(err.Error(), "sandbox uid") {
+		t.Fatalf("err = %v", err)
+	}
+}

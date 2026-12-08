@@ -825,3 +825,43 @@ func TestFileServesDeclaredOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestStartAllocatesPersistsAndFreesSandboxUID(t *testing.T) {
+	e := newEnv(t)
+	e.m.d.AllocateUID = func(used func(int) bool) (int, error) {
+		for uid := 1000; ; uid++ {
+			if !used(uid) {
+				return uid, nil
+			}
+		}
+	}
+	e.installEnabled("alpha")
+	e.installEnabled("beta")
+	got := map[string]int{}
+	for _, id := range []string{"alpha", "beta"} {
+		rec, err := e.store.Load(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[id] = rec.SandboxUID
+	}
+	if got["alpha"] != 1000 || got["beta"] != 1001 {
+		t.Fatalf("uids %v", got)
+	}
+	last := e.sup.starts[len(e.sup.starts)-1]
+	if last.rec.ID != "beta" || last.rec.SandboxUID != 1001 {
+		t.Fatalf("supervisor saw %+v", last.rec)
+	}
+	e.m.StopAll()
+	e.m.StartEnabled()
+	if rec, _ := e.store.Load("alpha"); rec.SandboxUID != 1000 {
+		t.Fatalf("uid changed across restart: %d", rec.SandboxUID)
+	}
+	if err := e.m.Remove("alpha", "root", "cli"); err != nil {
+		t.Fatal(err)
+	}
+	e.installEnabled("gamma")
+	if rec, _ := e.store.Load("gamma"); rec.SandboxUID != 1000 {
+		t.Fatalf("freed uid not reused: %d", rec.SandboxUID)
+	}
+}
