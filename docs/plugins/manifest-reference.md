@@ -11,14 +11,19 @@ Every plugin ships a `plugin.json`. It is decoded strictly: unknown fields, trai
 | `name` | yes | 1-64 characters. |
 | `version` | yes | Semantic version, for example `0.1.0`. |
 | `publisher` | yes | 1-64 characters. |
-| `description` | no | At most 280 characters. |
-| `homepage` | no | Must start with `https://`. |
-| `host_api` | yes | Semver range of the host API you need, for example `^1.0`. Anything that uses a 1.1 feature, such as `contributes.channels`, needs `^1.1`. An incompatible range is refused at install time. |
+| `description` | no | At most 280 characters; the registry requires 1 to 160. |
+| `license` | registry | SPDX identifier such as `Apache-2.0`. |
+| `homepage` | no | Must start with `https://`. The registry requires it and expects it to link to the plugin source. |
+| `host_api` | yes | Semver range of the host API you need, for example `^1.0`. Anything that uses a 1.1 feature, such as `contributes.channels`, needs `^1.1`; `provides`, `requires` and the permissions `logs.files`, `net.icmp` and `resources.raise` need `^1.2`. An incompatible range is refused at install time. |
 | `min_trinetra` | no | Oldest Trinetra version that can run the plugin. |
 | `permissions` | yes | List from the [permission vocabulary](permissions.md). No duplicates; reserved names are refused. |
+| `permission_reasons` | registry | Map from each declared permission to one sentence saying why the plugin needs it. Shown on the consent screens and written into the README by `trinetra plugin lint --fix`. Optional for a local install, required for every permission in the registry. It is consent text only: it never excuses an unused permission. |
 | `binaries` | yes | One entry per platform: `os` (`linux` or `darwin`), `arch` (`amd64`, `arm64`, `arm`), `sha256` (64 lowercase hex characters), `size` (positive). Filled in by `trinetra-registry hash`. |
 | `config_schema` | no | Settings, see below. |
 | `contributes` | no | Slots, actions and files, see below. |
+| `provides` | no | Capabilities this plugin offers other plugins, as `name@major` (at most 8), each with a contract file in `contracts/`. See [Capabilities](capabilities.md). Needs `^1.2`. |
+| `requires` | no | Capabilities this plugin uses, as `{"capability": "name@major", "optional": true}` (at most 16). `name@major.minor` sets a minimum contract minor. Mandatory unless `optional`. A plugin cannot require what it provides. Needs `^1.2`. |
+| `contracts` | filled in | Map from each `provides` entry to the sha256 of its contract. Filled in by `trinetra-registry hash` like `binaries`, so keep it out of the source `plugin.json`. The host refuses a package whose contract files do not match. |
 | `log_files` | with `logs.files` | 1 to 8 absolute log file patterns, see [permissions](permissions.md). |
 | `resources` | with `resources.raise` | `{"memory": "1G", "cpu": "200%", "tasks": 256}`; each field optional, see [permissions](permissions.md). |
 | `activation` | no | `always` (default), `on-slot` or `on-event`. Validated but not acted on yet: every enabled plugin is started and kept running. |
@@ -39,8 +44,8 @@ Property keys:
 | Key | Applies to | Meaning |
 |---|---|---|
 | `type` | all | `string`, `integer`, `number`, `boolean` or `array`. |
-| `title` | all | Label in the settings form. |
-| `description` | all | Help text under the field. |
+| `title` | all | Label in the settings form. Required for every property. |
+| `description` | all | Help text under the field. Required for every property. |
 | `default` | all | JSON value of the declared type. |
 | `format` | string | `secret` (write-only, never echoed back to the UI) or `duration` (for example `30s`). |
 | `enum` | string | Up to 64 allowed values. Cannot be combined with `format`. |

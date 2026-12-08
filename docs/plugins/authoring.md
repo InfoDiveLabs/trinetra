@@ -8,7 +8,8 @@ You need Go and a Trinetra checkout. Plugins are Go programs built on `pkg/plugi
 
 ```
 plugins/prometheus/
-  plugin.json                  manifest
+  plugin.json                  manifest (embedded into the binary)
+  README.md                    settings, series and a generated Permissions block
   main.go                      wiring: SDK, config, validator
   server.go                    the HTTP listener and /metrics handler
   exposition.go                Prometheus text writer
@@ -35,8 +36,11 @@ Because `settings.form` is rendered by the host from `config_schema`, this plugi
 A plugin is a `main` package. `pluginsdk.New` returns a `Plugin`; you register handlers, then `Run` connects to the daemon and blocks until the context ends.
 
 ```go
+//go:embed plugin.json
+var manifestJSON []byte
+
 func newPlugin() (*pluginsdk.Plugin, *exporter) {
-    p := pluginsdk.New(pluginsdk.Options{Version: version})
+    p := pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON})
     exp := newExporter(p, func(state, msg string) { _ = p.ReportStatus(state, msg) })
     p.HandleValidateConfig(validateListen)
     p.OnConfig(func(c pluginsdk.Config) { exp.apply(settingsFrom(c)) })
@@ -56,6 +60,12 @@ func main() {
 
 Returning the plugin from a constructor instead of building it inside `main` is what makes it testable.
 
+### The embedded manifest
+
+The plugin embeds its own `plugin.json`, and the SDK takes the id, version and `host_api` from it, so they are declared once. There are no `Version` or `HostAPI` options. At Hello the host compares them with the installed manifest and refuses the plugin on a mismatch, naming the field. Every other call is refused until Hello has succeeded. A plugin built with an older SDK sends no identity and is refused with "rebuild with pluginsdk from this release or newer".
+
+`<binary> manifest` prints the embedded manifest (its identity form: no `binaries`, no signatures) and exits. The registry builds your binary and compares that output with the submitted `plugin.json`, so a binary cannot carry a different identity than the one that was reviewed.
+
 ### What the SDK gives you
 
 | Call | Purpose | Permission |
@@ -74,6 +84,13 @@ Returning the plugin from a constructor instead of building it inside `main` is 
 | `Containers()` | Docker containers with CPU and memory use. | `docker.read` |
 | `ContainerLogs(name, lines)` | The last lines of a container's log. | `docker.read`, `logs.read` |
 | `FleetNodes()` | Fleet roster on a master. | `fleet.read` |
+| `Ping(PingRequest)` | Ping an address or name through the daemon; one round-trip time per echo in microseconds, -1 for a lost one. Limits in [permissions](permissions.md#neticmp). | `net.icmp` |
+| `LogFiles()` | The host log files that match your granted `log_files` patterns. | `logs.files` |
+| `ReadLogFile(ReadLogFileRequest)` | Read a window of a granted log file. | `logs.files` |
+| `FollowLogFile(ctx, path, fn)` | Call `fn` with each new chunk of a log file, across rotation. | `logs.files` |
+| `CapSeries(cap, pattern, from, to, res)` | Read a provider's series through a [capability](capabilities.md). | the contract's read permissions |
+| `Call(ctx, cap, method, req, &resp)` | Call a service of a bound provider. | none (the bound requirement) |
+| `Serve(cap, method, handler)` | Answer a capability method you provide. The handler gets the caller's plugin id. | none |
 | `Publish(ts, metrics)` | Add metrics to the store as `plugin.<id>.<name>`. | `metrics.publish` |
 | `RaiseAlert`, `ResolveAlert` | Alerts through the core's routing. | `alerts.raise` |
 | `Notify(title, body, severity)` | Send a one-off report through the notification channels. Severity is `info`, `warning` or `critical`; title at most 200 characters, body at most 16 KiB; 6 per hour. | `notify.send` |
@@ -84,6 +101,37 @@ Returning the plugin from a constructor instead of building it inside `main` is 
 `HandleDeliver` is called by the core with the channel's settings and the alert (`Key`, `Title`, `Body`, `Severity`, `Kind` of `fire`, `recover` or `test`, `Source`, `Node`, `Time`). It has 10 seconds and the body is at most 16 KiB. A returned error is shown on the channel and the core retries with backoff, like any other channel. A hung plugin is cut off at the deadline, and the other channels for the same alert are sent in parallel. In tests, `FakeHost.Deliver(kind, settings, alert)` makes the same call.
 
 `Notify` sends the message as an alert of kind `report` with the key `plugin.<id>.report` and the source `plugin:<id>`. It goes through each channel's routing (minimum severity, include and exclude kinds, quiet hours) and is written to the alert history, but it is never an active alert. Past the limit it returns `notify rate limit: 6 per hour`. In tests, `FakeHost.Notified()` returns what the plugin sent.
+
+### Host log files
+
+`logs.files` plugins read host logs through the daemon. Declare the patterns in `log_files`, then list and read:
+
+```go
+files, err := p.LogFiles() // pluginsdk.LogFilesResponse: Files ([]pluginsdk.LogFileInfo: Path, Size, ModTime, ID) and Truncated
+```
+
+`ReadLogFile` takes a `pluginsdk.ReadLogFileRequest` with `Path`, `Offset` and `Max` (default 64 KiB, at most 256 KiB; a negative offset counts from the end) and returns a `pluginsdk.ReadLogFileResponse` with `Data`, the `Offset` it starts at, the file's `Size` and `ID`, and `EOF`. To tail a file, use the follower instead of writing the rotation logic yourself:
+
+```go
+err := p.FollowLogFile(ctx, "/var/log/nginx/access.log", func(chunk []byte) error {
+    return feed(chunk) // chunks arrive in order; return an error to stop
+})
+```
+
+`FollowLogFile` starts at the current end of the file (`FollowLogFileWith` with `LogFollowOptions{FromStart: true}` starts at 0) and polls once a second. The rotation rules it applies, which you rely on when you read by hand:
+
+- Every call is by path, and each file has an opaque `id`. If the id behind the path changes, the file was rotated by rename: the follower drains the old file under its rotated name when that name matches one of your patterns (`access.log*` covers `access.log.1`), then starts the new file at 0. A rotated file it cannot find or finish reading is reported to `OnGap` and the follow goes on.
+- If the size falls below your offset and the id is the same, the file was truncated (`copytruncate`) and the follower restarts at 0. A truncated file that regrows past the old offset between two polls is not noticed.
+- A missing file is waited for, not an error.
+- Host rate limits are waited out with an exponential backoff (up to 30 seconds) instead of ending the follow.
+
+Paths and patterns are fixed in the manifest so the consent screen can show them; they cannot come from settings at runtime. A path no pattern covers, or one the host denies (see [permissions](permissions.md#logsfiles)), fails the same way. Do not open `/var/log` directly: it is not visible in the sandbox, and `trinetra plugin lint` warns about it (`logfiles-direct`).
+
+### Ping
+
+`p.Ping` takes a `pluginsdk.PingRequest` with `Host`, `Network` (`""`, `"ip4"` or `"ip6"`), `Count` and `TimeoutMS` and returns a `pluginsdk.PingResponse` with `Addr`, `Sent`, `Received` and `RTTMicros`.
+
+A plugin that needs only ping asks for `net.icmp` alone. Raw ICMP sockets do not work in the sandbox (`icmp-direct` warns).
 
 Widget constructors (`Stat`, `Table`, `Timeseries`, ...) are covered in [Slots and widgets](slots-and-widgets.md). Every type a handler needs (`SlotRequest`, `Widget`, `ActionResult`, `DashboardView`, `Permission`, ...) is exported by `pkg/pluginsdk`, so a plugin in its own repository imports only `pkg/pluginsdk` and `pkg/pluginsdk/pluginsdktest`.
 
@@ -114,9 +162,9 @@ h.Start(p)
 // scrape exp.addr(), then assert on h.Status(), h.Published(), h.Alerts(), h.Render(...)
 ```
 
-Useful pieces of the fake host: `SetConfig` (pushes a change), `SetSnapshot`, `SetFleetNodes`, `Status`, `Logs`, `Published`, `Alerts`, `Resolved`, `Render`, `Invoke` and `Call` for raw core-to-plugin calls.
+Useful pieces of the fake host: `SetConfig` (pushes a change), `SetSnapshot`, `SetFleetNodes`, `SetPing`, `SetLogFile`, `RotateLogFile`, `ThrottleLogFile`, `SetCapSeries`, `SetCapReply`, `CallServe`, `Status`, `Logs`, `Published`, `Alerts`, `Resolved`, `Render`, `Invoke` and `Call` for raw core-to-plugin calls.
 
-Test the pure parts directly. The exposition writer has a golden-output test, an escaping test and a NaN test, and none of them need a host. Also run `trinetra-registry check -dir .` so a manifest typo fails before install.
+Test the pure parts directly. The exposition writer has a golden-output test, an escaping test and a NaN test, and none of them need a host. Also run `trinetra plugin lint .` and `trinetra-registry check -dir .` so a manifest typo or a wrong permission fails before install.
 
 For a test against the real daemon path, build and install the plugin the way the user would. `internal/plugin/plugintest.BuildFrom` compiles a plugin directory, signs a throwaway manifest and returns a package that `internal/trinetra`'s end-to-end harness can install and enable; see `internal/trinetra/plugins_prometheus_e2e_test.go`.
 
@@ -124,7 +172,32 @@ For a test against the real daemon path, build and install the plugin the way th
 go vet ./plugins/prometheus/ && go test ./plugins/prometheus/
 ```
 
-## 5. Run it locally
+## 5. Lint it
+
+```
+trinetra plugin lint plugins/prometheus
+trinetra plugin lint --fix plugins/prometheus     # write the README permissions block
+trinetra plugin lint --registry plugins/prometheus
+```
+
+`lint` reads `plugin.json` and the plugin's Go source (standard library parser only; it never runs your code) and prints one `error:` or `warning:` line per finding, then `ok` when nothing is an error. The same rules run in three places: the host applies the hard ones when a package is installed, you run all of them locally, and the registry runs them with warnings counted as errors (`--registry` does the same on your machine).
+
+| Rule | Meaning |
+|---|---|
+| `id`, `semver`, `host_api` | The id pattern, strict semver and a caret `host_api` range. |
+| `config-title` | Every `config_schema` property needs a title and a description. |
+| `perm-undeclared` | The source uses a host call whose permission is not declared (an error). `net/http` and `net` dialling count as `net.outbound`, listening as `net.listen`, `nvidia-smi` or `/dev/nvidia*` as `hw.gpu`. |
+| `perm-unused` | A permission is declared but no code uses it (a warning locally, an error in the registry). `permission_reasons` explains a permission to the operator; it does not waive this. |
+| `perm-api`, `method-api`, `channels-api` | A permission, host call or feature newer than your declared `host_api`. |
+| `series-prefix` | A published name starts with `plugin.<id>.`; the host adds that prefix. |
+| `logfiles-direct`, `icmp-direct` | Source opens `/var/log/...` or raw ICMP directly, neither of which works in the sandbox (warnings). |
+| `logfiles-root`, `resources-ceiling` | A `log_files` pattern outside `/var/log`, or a `resources` request above the default ceilings. Warnings locally, because they install only where the admin allows them; errors in the registry. |
+| `readme-perms` | The README's generated permissions block is missing or stale. `lint --fix` writes it from `permission_reasons`. |
+| `cap-*` | The [capability rules](capabilities.md#lint). |
+
+The registry also requires `publisher`, a `description` of at most 160 characters, an SPDX `license`, a `homepage` that links to the source, and a `permission_reasons` entry for every permission (`publisher`, `description`, `license`, `source`, `perm-reason`).
+
+## 6. Run it locally
 
 ```
 make plugins PLUGINS=prometheus
@@ -139,7 +212,7 @@ curl -s localhost:9469/metrics | head
 
 The environment a plugin process receives is `TRINETRA_PLUGIN_ID`, `TRINETRA_PLUGIN_HOST_SOCKET`, `TRINETRA_PLUGIN_SOCKET`, `TRINETRA_PLUGIN_TOKEN_FILE` and `TRINETRA_PLUGIN_DATA_DIR`. The SDK reads them for you. `DATA_DIR` is the only place the sandbox lets you write.
 
-## 6. Build and package
+## 7. Build and package
 
 ```
 make plugins
@@ -177,7 +250,9 @@ Hosts install it as unverified: the operator sees a risk warning and confirms ea
 
 ## Checklist
 
-- Smallest permission set that works.
+- `plugin.json` embedded with `go:embed` and passed as `Options.Manifest`.
+- Smallest permission set that works, each with a `permission_reasons` entry.
+- `trinetra plugin lint` clean, and the README permissions block generated with `--fix`.
 - Every host call and goroutine honors the context passed to `Run` or the handler, so shutdown is prompt.
 - Secrets use `format: secret`; never log them.
 - Defaults for every optional setting, so a fresh install runs.

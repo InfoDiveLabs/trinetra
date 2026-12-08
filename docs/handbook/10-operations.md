@@ -477,8 +477,8 @@ this host: the Docker access method it found (`socket`, `group`, `sudo`, or
 `unavailable`), whether `smartctl` responds, how many thermal zones exist, the
 total number of targets discovery found, the on/off state of each opt-in
 collector (`container_stats`, `net_throughput`, `services`, `processes`,
-`smart_attrs`), and the time-series store's current series count and on-disk
-size. A typical run looks like:
+`smart_attrs`), how plugins are isolated on this host, and the time-series
+store's current series count and on-disk size. A typical run looks like:
 
 ```
 docker: available=true method=sudo
@@ -486,9 +486,13 @@ smartctl: ok
 thermal zones: 2
 targets discovered: 14
 collectors: container_stats=on net_throughput=on services=on processes=on smart_attrs=on
+plugin isolation: systemd
+plugin ping: datagram
+plugin log roots: /var/log (hidden from plugins by the unit's InaccessiblePaths; read through logs.files)
 time-series: 14 series, 2.3 MB on disk (raw+1m)
 ```
 
+The `plugin` lines are about [plugins](15-plugins.md). `plugin isolation:` names the tier plugins run under (`systemd`, `namespaces-root`, `namespaces-user` or `none`), with a `(no cgroup limits)` label when only rlimits apply and indented lines for anything it found wrong, such as why a stronger tier was skipped. `plugin ping:` shows how the daemon sends ping for plugins (`datagram`, `raw (root)` or `unavailable: ...` with the fix), and `plugin log roots:` the directories plugins with `logs.files` may read. When the running daemon builds the report it states the tier the plugins actually use; a probe run by the command line itself is labelled `[fresh probe, not the running daemon's result]`.
 That single output answers most "why isn't X being monitored" questions
 directly. Anything shown as unavailable is simply skipped, never a crash.
 
@@ -531,6 +535,8 @@ port already in use), that failure is logged to the journal but never stops
 monitoring. The daemon keeps sampling and alerting over Telegram regardless.
 Look for the error with `journalctl -u trinetra` and fix the `web.*` config,
 then restart, since `web.*` needs a restart rather than a SIGHUP.
+
+**Plugins are installed but not started.** Run `doctor`. If `plugin isolation:` says `none`, this host cannot isolate plugins (no usable systemd, and no namespace support for the user the daemon runs as), so they are refused with "not started: this host cannot isolate plugins". The lines under it say why: for example `install systemd`, run the daemon as root, or on Ubuntu 23.10 and later run `sudo trinetra apparmor-install` so a non-root daemon may create user namespaces. Restart `trinetra` after the fix. As a last resort, `sudo trinetra config set plugins.allow_unisolated true` runs them without isolation (see [Isolation](15-plugins.md#isolation)).
 
 **Docker is not being monitored.** Run `doctor`. If it reports docker
 `unavailable`, either add the service user to the `docker` group or make sure

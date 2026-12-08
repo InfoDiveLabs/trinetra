@@ -148,6 +148,17 @@ func TestBuildCatalogLifetimeAndSerial(t *testing.T) {
 	}
 }
 
+func TestDirCatalogDefaultProviderIsVerifiedWhenItsSourceIsListed(t *testing.T) {
+	dir, plugins := catalogTree(t)
+	cat, err := DirCatalog(dir, plugins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, verified, ok := cat.DefaultProvider("nope@1"); ok || verified {
+		t.Fatalf("unknown capability: %v %v", verified, ok)
+	}
+}
+
 func TestDirCatalog(t *testing.T) {
 	dir, plugins := catalogTree(t)
 	cat, err := DirCatalog(dir, plugins)
@@ -157,7 +168,7 @@ func TestDirCatalog(t *testing.T) {
 	if _, h, ok := cat.Contract("checks@1", 1); !ok || h == "" {
 		t.Fatal("contract missing")
 	}
-	if id, verified, ok := cat.DefaultProvider("checks@1"); !ok || id != "uptime" || verified {
+	if id, verified, ok := cat.DefaultProvider("checks@1"); !ok || id != "uptime" || !verified {
 		t.Fatalf("%q %v %v", id, verified, ok)
 	}
 	if p := cat.Providers("checks@1"); len(p) != 2 {

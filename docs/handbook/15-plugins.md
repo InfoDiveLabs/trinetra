@@ -17,13 +17,45 @@ Two things in this handbook are called plugins, and they are different:
 A plugin is its own program. The daemon starts it, and the plugin talks back over a local socket. The core never loads plugin code into itself, so the daemon stays standard-library only and a host with no plugins behaves exactly as before.
 
 - **Signed.** A registry plugin's manifest (`plugin.json`, which pins the hash of every binary) carries two signatures, one from CI and one from a maintainer, checked against the release keys compiled into your Trinetra build. See [Verified and unverified](#verified-and-unverified).
-- **Sandboxed.** Each plugin runs as a systemd service under its own dynamic user: no new privileges, read-only system, no home directory, a private state directory as the only writable place, and no network unless it was granted. The details are in the [permissions reference](../plugins/permissions.md#sandbox).
-- **Permissions you approve.** A plugin can only do what its manifest asks for and you consented to (for example `net.outbound`, `metrics.publish`). Each plugin gets its own token, and that token only opens the calls its granted permissions allow.
+- **Isolated.** Each plugin runs in the strongest isolation the host offers, probed at every start: a systemd service under its own dynamic user, or Trinetra's own namespace jail with a per-plugin user. Either way: no new privileges, a read-only system, no home directory, a private state directory as the only writable place, and no network unless it was granted. A host that can do neither does not run plugins unless you opt in (see [Isolation](#isolation)). The details are in the [permissions reference](../plugins/permissions.md#sandbox).
+- **Permissions you approve.** A plugin can only do what its manifest asks for and you consented to (for example `net.outbound`, `metrics.publish`). Each plugin gets its own token, and that token only opens the calls its granted permissions allow. Permissions with a scope, such as the log files a plugin may read or the memory it may use, show that scope on the consent screen and are enforced as shown.
 - **JSON only.** A plugin never sends HTML or JavaScript. It describes its UI as data (tables, charts, forms), and `trinetra-web` renders that with its own code. The browser never talks to a plugin, and the web UI's content security policy is unchanged.
 - **Bounded.** Every call from the core to a plugin has a deadline and a size cap. A hung or broken plugin shows an error card in its own panel and nothing else.
 - **Nothing runs until you say so.** Installing a plugin does not start it. Enabling it shows the permissions and records your consent.
 
-Where systemd is not available the plugin runs as a plain child process without the filesystem and system call sandbox; treat that as development only (see the [permissions reference](../plugins/permissions.md#sandbox)).
+## Isolation
+
+The daemon picks the strongest of four tiers when it starts and says which one in `trinetra plugin list` (ISOLATION), `trinetra plugin status <id>`, the plugin's Integrations page and `trinetra doctor`.
+
+| Tier | When | Isolation |
+|---|---|---|
+| `systemd` | Root daemon, systemd works | A hardened service per plugin, with its own dynamic user |
+| `namespaces-root` | Root daemon, no usable systemd (containers, Alpine, Proxmox LXC without nesting) | Trinetra's own jail: separate mount, PID, IPC and UTS namespaces, a minimal filesystem, a system call filter and a per-plugin user |
+| `namespaces-user` | Non-root daemon, the kernel allows user namespaces | The same jail entered through a user namespace |
+| `none` | Nothing above works | Plugins are installed but **not started**: "not started: this host cannot isolate plugins" |
+
+The tier is checked by a real trial launch, not assumed, and it never drops silently: if a start finds a weaker tier than the last one, the daemon logs it, raises an info alert `plugins.isolation.weakened` and records it in the audit log. A tier whose cgroup limits are unavailable is labelled `(no cgroup limits)`; plugin limits then fall back to rlimits.
+
+**Non-root daemon on Ubuntu 23.10 or later.** AppArmor blocks unprivileged user namespaces for binaries without a profile. `sudo trinetra install` installs one; if you run Trinetra without installing it, run `sudo trinetra apparmor-install` once (add `--force` to replace a profile attached to another path).
+
+**Opting in to run unisolated.** On a host that falls to `none`, `doctor` lists why. Fix it, or accept the risk:
+
+```bash
+sudo trinetra config set plugins.allow_unisolated true
+```
+
+This is weak mode: a root daemon drops each plugin to the shared `trinetra-plugin` user with rlimits and `no_new_privs`, a non-root daemon runs it as itself, and there is no filesystem, network or system call sandbox. Every start is written to the audit log, and the Integrations page and `doctor` show a standing warning. It is off by default.
+
+`trinetra doctor` prints the isolation tier and what it found. On a host where plugins do not start it adds the reasons, for example:
+
+```text
+plugin isolation: none
+  systemd: unavailable (install systemd)
+  namespaces-root: ...
+  plugins will not start; set plugins.allow_unisolated=true to run them without isolation
+```
+
+It also prints `plugin ping:` (how the daemon sends ping for plugins that hold `net.icmp`) and `plugin log roots:` (the directories `logs.files` may read, and that plugins cannot open them directly).
 
 ## Browsing the catalog
 
@@ -75,13 +107,13 @@ sudo trinetra plugin install ./uptime.tar.gz # a local file (unverified unless s
 sudo trinetra plugin install https://example.com/x.tar.gz --sha256 <hex>
 ```
 
-Install downloads, verifies and stores the plugin and prints its trust level and permissions. It does **not** start it. The next step is consent:
+Install downloads, verifies and stores the plugin and prints its trust level and permissions. It does **not** start it. If the plugin needs another plugin's capability and none is installed, install first shows the plan and asks (see [Plugins that use other plugins](#plugins-that-use-other-plugins)). The next step is consent:
 
 ```bash
 sudo trinetra plugin enable uptime
 ```
 
-This lists each permission with its plain-language description and asks `Grant these permissions? [y/N]`. For scripts, `--accept=perm1,perm2` must list exactly the plugin's permissions; unverified plugins additionally need `--i-understand-the-risk`. The grant is recorded with who gave it, from where (`cli`, `web` or a fleet master) and for which version.
+This lists each permission with its plain-language description, and under it the scope you are granting: the exact log file patterns for `logs.files`, and the requested memory, CPU and tasks next to the defaults for `resources.raise`. It then asks `Grant these permissions? [y/N]`. For scripts, `--accept=perm1,perm2` must list exactly the plugin's permissions; unverified plugins additionally need `--i-understand-the-risk`. The grant is recorded with who gave it, from where (`cli`, `web` or a fleet master) and for which version.
 
 In the web UI, **Install** on a catalog entry (or the **Install from URL** box, which takes a catalog id such as `uptime` or `uptime@0.1.0`, or an `https://` URL; local files are CLI only) opens the plugin's page, and **Enable** leads to a consent page with the same list.
 
@@ -112,13 +144,13 @@ sudo trinetra plugin update uptime
 sudo trinetra plugin update --all
 ```
 
-Only plugins installed from the registry are updated this way, and only to a verified version. If the new version asks for **no new permissions**, it replaces the old one and restarts. If it asks for **new permissions**, or drops from verified to unverified, the new version is downloaded and held as pending: the old version keeps running on its old grant, and you are told to run `trinetra plugin enable <id>` to review and accept the new permissions (on the web, **Update** takes you to the consent page). Nothing is widened without a fresh consent. This holds for `plugin update`, `plugin install <id>@<version>` over an enabled plugin and the web **Update** button alike; a disabled or failed plugin is updated with no grant at all and asks for every permission when you enable it. There is no automatic plugin update.
+Only plugins installed from the registry are updated this way, and only to a verified version. If the new version asks for **no new permissions**, it replaces the old one and restarts. If it asks for **new permissions**, or drops from verified to unverified, the new version is downloaded and held as pending: the old version keeps running on its old grant, and you are told to run `trinetra plugin enable <id>` to review and accept the new permissions (on the web, **Update** takes you to the consent page). A wider scope counts too: a version that adds a log file pattern, or asks for more memory, CPU or tasks than you granted, waits for consent even though the permission name is the same. Nothing is widened without a fresh consent. This holds for `plugin update`, `plugin install <id>@<version>` over an enabled plugin and the web **Update** button alike; a disabled or failed plugin is updated with no grant at all and asks for every permission when you enable it. There is no automatic plugin update.
 
 ## First-party plugins
 
 These plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
 
-**uptime** adds HTTP(S), TCP, TLS-certificate-expiry, DNS, domain-expiry (RDAP), SMTP and IMAP checks, each with a graph, and alerts when a check fails several runs in a row, or a certificate or domain registration is about to expire. Domain checks send the domain name to rdap.org and run at most every 12 hours. On a fleet master it also shows a **By location** table (each check as `up`, `down` or `unknown` on every node running the plugin) and raises `down_everywhere` when at least two locations report a check and all are down. Permissions: `net.outbound`, `metrics.publish`, `metrics.read`, `fleet.read`, `alerts.raise`; an update from 0.1.x adds the last two, so it waits for your approval (see [Updating](#updating)). Add `slo=99.9` (and optionally `slo_window=7d`) to a check to give it an availability objective: it gets an error-budget series, an Objectives table and `slo_fast_burn` and `slo_slow_burn` alerts. Checks are one per line in the `checks` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/uptime) for the syntax and series.
+**uptime** adds HTTP(S), TCP, TLS-certificate-expiry, DNS, domain-expiry (RDAP), SMTP and IMAP checks, each with a graph, and alerts when a check fails several runs in a row, or a certificate or domain registration is about to expire. Domain checks send the domain name to rdap.org and run at most every 12 hours. On a fleet master it also shows a **By location** table (each check as `up`, `down` or `unknown` on every node running the plugin) and raises `down_everywhere` when at least two locations report a check and all are down. Permissions: `net.outbound`, `metrics.publish`, `metrics.read`, `fleet.read`, `alerts.raise`; an update from 0.1.x adds the last two, so it waits for your approval (see [Updating](#updating)). Add `slo=99.9` (and optionally `slo_window=7d`) to a check to give it an availability objective: it gets an error-budget series, an Objectives table and `slo_fast_burn` and `slo_slow_burn` alerts. Checks are one per line in the `checks` setting. From 0.4.0 it also provides the `checks@1` capability, so other plugins (such as slo) can read its check results; it needs host API 1.2. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/uptime) for the syntax and series.
 
 **prometheus** serves your host's metrics at `GET /metrics` in Prometheus text format on its own listener (default `127.0.0.1:9469`, optional bearer token), and ships a Grafana dashboard. On a fleet master it can add per-node series. Permissions: `metrics.read`, `net.listen`, `fleet.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/prometheus) for settings and the metric list.
 
@@ -130,7 +162,7 @@ These plugins are built by the Trinetra team and published in the same registry,
 
 **mcp** lets an AI assistant (Claude Code, Claude Desktop, Cursor) read your host over the Model Context Protocol: status, active alerts, alert history, metric history, fleet nodes and containers. It is read-only, listens on `127.0.0.1:9471` by default and needs a bearer token before it starts. Permissions: `net.listen`, `metrics.read`, `alerts.read`, `fleet.read`, `docker.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/mcp) for client configuration.
 
-**slo** tracks availability and latency objectives over a window you choose, shows the error budget left, and raises `slo.<name>.fast_burn` (critical) and `slo.<name>.slow_burn` (warning) using the multi-window burn-rate thresholds from the Google SRE workbook. Gaps in a series count as neither good nor bad. Permissions: `metrics.read`, `metrics.publish`, `alerts.raise`. Objectives are one per line in the `objectives` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/slo) for the syntax and series.
+**slo** tracks availability and latency objectives over a window you choose, shows the error budget left, and raises `slo.<name>.fast_burn` (critical) and `slo.<name>.slow_burn` (warning) using the multi-window burn-rate thresholds from the Google SRE workbook. Gaps in a series count as neither good nor bad. From 0.3.0 an objective can track an uptime check with `series=checks:<name>` through the optional `checks@1` capability (provided by uptime); until a provider is bound it shows `waiting for checks@1` and the other objectives keep running. That version needs host API 1.2. Permissions: `metrics.read`, `metrics.publish`, `alerts.raise`. Objectives are one per line in the `objectives` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/slo) for the syntax and series.
 
 **assets** keeps notes, costs and renewal dates for your servers and other things you pay for. It shows them next to each node's state and version, totals the monthly cost per currency without converting, and raises `renewal.<name>.due` when a renewal is close. Permissions: `fleet.read`, `alerts.raise`. Items are one per line in the `items` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/assets) for the syntax.
 
@@ -146,6 +178,37 @@ These plugins are built by the Trinetra team and published in the same registry,
 
 **noise** finds the alerts that cry wolf. From the last 7 days of alert history it lists each alert with its fire count, whether it flaps (4 fire and recover cycles within an hour), its median time to recover and the share that recover within 2 minutes, and suggests a higher threshold (with the value, for built-in cpu, memory, swap, temperature and disk alerts), a for-duration, or a quiet window when most fires land in the same 3 hours of the day. It only suggests; it changes nothing. Needs host API 1.1. Permissions: `alerts.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/noise).
 
+## Plugins that use other plugins
+
+A plugin can build on another through a named **capability**, such as `checks@1`. It asks for the capability, not for a specific plugin, so any plugin that provides it can answer. Everything goes through the Trinetra host; plugins never talk to each other directly. Plugin authors: see [Capabilities](../plugins/capabilities.md).
+
+A plugin's Integrations page has a **Uses** panel (what it needs, which provider is bound, and whether that provider is verified) and a **Provides** panel (what it offers and who uses it). `trinetra plugin status <id>` prints the same as `requires:` and `provides:` lines.
+
+**Installing.** Installing a plugin that needs a capability nobody provides installs the registry's default provider with it, in one plan:
+
+```text
+$ sudo trinetra plugin install <consumer>
+also installs: Uptime 0.4.0 (provides checks@1) — asks for: net.outbound, metrics.publish, ...
+Install these first? [y/N]
+```
+
+Plugin install now asks before installing required providers; scripts pass `--yes`. Each provider is enabled and consented like any plugin (`trinetra plugin enable <id>`), providers first. The web UI shows the plan on one page ("also installs: ...") and installs and enables every step after you confirm. Only verified registry plugins are installed this way. A community (unverified) provider is never installed or bound for you, and an optional requirement is never installed for you. With no verified provider the install fails with "checks@1 has no verified provider; install one first" and lists the ones the catalog knows.
+
+**Choosing a provider.** When exactly one verified provider is enabled, it is bound automatically. With several, or when the only one is a community plugin, the requirement shows `choose` until you pick:
+
+```bash
+sudo trinetra plugin bind <consumer> <capability> <provider>
+sudo trinetra plugin bind slo checks@1 uptime
+```
+
+The web page has a selector in the **Uses** panel. A binding is audited and never changes silently. A verified plugin bound to an unverified provider works, and both pages say "uses an unverified plugin for ...".
+
+**When a provider is not there.** The consumer keeps running and reports `waiting for checks@1`; nothing crashes. Stopping or disabling a provider is allowed, and warns with the list of plugins that depend on it. Removing one is refused while an enabled plugin has a mandatory requirement bound to it and no other verified provider could take over: "uninstall them first or use --force". `sudo trinetra plugin remove <id> --force` (or the **Remove and disable the plugins that use it** button) disables those plugins first and records it in the audit log. An update that stops providing a capability others use waits for your confirmation, with the affected plugins listed.
+
+**Fleet.** The master's push confirmation lists the providers a node also needs, once, and `trinetra plugin push ... --yes` answers it in scripts. Each node resolves them against what it already has and never overrides a provider it uses. A node that cannot install one fails that push with the reason; the others carry on.
+
+**Catalog.** The registry also signs a capabilities catalog (the official contracts and each capability's default provider) as a separate file, fetched and cached with the plugin index. A host refuses a catalog older than one it has seen, expired, or built against an older index. Hosts that predate capabilities never fetch it.
+
 ## Pushing plugins to a fleet
 
 On a [fleet](13-fleet.md) master you can install and enable a plugin on several nodes at once. The master must already have the plugin installed.
@@ -156,9 +219,9 @@ sudo trinetra plugin push uptime --tag prod
 sudo trinetra plugin push uptime --tag prod --remove
 ```
 
-`--nodes` takes node names or ids and `--tag` every node carrying a tag. The command shows the permissions and asks you to confirm once, for all targets; unverified plugins get the risk warning and a per-permission prompt (`--accept=perm,perm --i-understand-the-risk` skips the prompts in scripts). The result is a table of node, phase (`offered`, `downloading`, `installed`, `enabled`, `failed`, `removed`), version and error. The same is on the plugin's Integrations page under **Push to nodes**.
+`--nodes` takes node names or ids and `--tag` every node carrying a tag. The command shows the permissions, with the same scope lines as `enable`, and asks you to confirm once, for all targets; if a plugin needs providers the nodes may lack, it lists those too and asks "Install these providers on each node too?" (`--yes` answers it in scripts); unverified plugins get the risk warning and a per-permission prompt (`--accept=perm,perm --i-understand-the-risk` skips the prompts in scripts). The result is a table of node, phase (`offered`, `downloading`, `installed`, `enabled`, `failed`, `removed`), version and error. The same is on the plugin's Integrations page under **Push to nodes**.
 
-Your consent on the master is what is recorded on each node (as `fleet:<master id>`), so the children do not prompt. They do not trust the master blindly, though. Each child:
+Each node applies its own `plugins.log_roots` and `plugins.max_*` ceilings when it installs; a node that refuses shows `failed` with the reason. Your consent on the master is what is recorded on each node (as `fleet:<master id>`), so the children do not prompt. They do not trust the master blindly, though. Each child:
 
 - downloads the package from the master and checks its size and sha256 against the offer;
 - for a verified plugin, checks both signatures itself against its own compiled-in release keys, so a master cannot push something the child would refuse from the registry;
@@ -182,6 +245,11 @@ The registry signs its catalog with an expiry of 21 days and re-signs it every w
 |---|---|---|
 | `plugins.allow_unverified` | `true` | Whether unverified plugins may be installed and enabled on this host, including pushes from a fleet master. Set `false` to allow only registry-verified plugins. |
 | `plugins.registry_url` | the `index` release of `InfoDiveLabs/trinetra-plugins` | `https://` URL of the directory holding `index.json` and `index.json.sig`. Point it at a mirror if you run one; the index must still be signed with the release keys. |
+| `plugins.allow_unisolated` | `false` | Run plugins with no isolation on a host that cannot isolate them (no usable systemd, no namespace support). Off by default: such a host does not start plugins. See [Isolation](#isolation). |
+| `plugins.log_roots` | `/var/log` | Comma-separated directories plugins with `logs.files` may read from. A plugin whose patterns lie outside them is refused at install. Add a root for logs kept elsewhere: `sudo trinetra config set plugins.log_roots /var/log,/srv/app/logs`. Trinetra's own directories and system directories such as `/etc` and `/usr` are refused. |
+| `plugins.max_memory` | `1G` | The most memory a plugin may request with `resources.raise`. A plugin asking for more is refused at install, never clamped. |
+| `plugins.max_cpu` | `200%` | The most CPU a plugin may request (100% is one core). |
+| `plugins.max_tasks` | `512` | The most tasks (processes and threads) a plugin may request. Plugins run with 256M, 50% and 64 tasks unless they hold `resources.raise`. |
 
 ```bash
 trinetra config get plugins.allow_unverified
@@ -205,6 +273,18 @@ Each plugin's own settings are separate: use `trinetra plugin set` or its Integr
 **Install fails with a signature error.** A registry package whose signatures do not verify against this build's keys is refused. An older Trinetra build may not yet trust a key a plugin was signed with; update Trinetra.
 
 **"unverified plugins are disabled".** `plugins.allow_unverified` is `false` on this host (or on the node you pushed to).
+
+**"not started: this host cannot isolate plugins".** The host has no usable systemd and no namespace support for the daemon's user, and `plugins.allow_unisolated` is off. The plugin's state is `failed` and its reason lists what the probe found. Run `sudo trinetra doctor` for the same reasons and a fix, such as `sudo trinetra apparmor-install` for a non-root daemon on Ubuntu 23.10 or later, running the daemon as root, or enabling unprivileged user namespaces. To run plugins anyway, see [Isolation](#isolation). Plugins retry when the daemon next starts.
+
+**"not started by host policy: ...".** The plugin asks for more than this host allows: log files outside `plugins.log_roots`, or memory, CPU or tasks above `plugins.max_memory`, `plugins.max_cpu` or `plugins.max_tasks`. Raise the setting, or leave the plugin disabled.
+
+**A log-reading plugin says "Trinetra runs as <user> and cannot read <path>".** The daemon can only read what its own user can read. Add that user to the file's group (often `adm`) and restart `trinetra`. A root daemon does not hit this.
+
+**A ping plugin says "this host does not allow unprivileged ping".** The daemon is not root and its group is outside `net.ipv4.ping_group_range`. Set that sysctl to include the group the message names (Trinetra never changes it); `trinetra doctor` prints `plugin ping:` with the mode in use.
+
+**A plugin says "waiting for checks@1".** It needs a capability no running provider supplies. Install or enable one, or choose one with `trinetra plugin bind` (see [Plugins that use other plugins](#plugins-that-use-other-plugins)).
+
+**A plugin refuses to start after an upgrade with "rebuild with pluginsdk".** It was built with an older plugin SDK and sends no identity. Update it (`trinetra plugin update <id>`).
 
 **No Integrations page.** It is for admins; a viewer account does not see it.
 
