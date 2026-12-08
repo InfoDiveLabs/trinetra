@@ -57,6 +57,8 @@ sysctl net.ipv4.ping_group_range 2>&1 || true
 
 case $mode in ns-root | ns-user)
 	(cd "$root" && go test ./internal/pluginsandbox -run TestLandlockDeniesOutsidePaths -v -count=1) || true
+	(cd "$root" && GODEBUG=multipathtcp=0 go test ./internal/pluginsandbox -run TestLandlockDeniesOutsidePaths -v -count=1) || true
+	sysctl net.mptcp.enabled 2>&1 || true
 	;;
 esac
 

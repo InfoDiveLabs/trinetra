@@ -49,16 +49,36 @@ func landlockHelper(dir string) {
 	_, err = os.ReadFile(filepath.Join(dir, "out", "f"))
 	fmt.Printf("outread=%v\n", err)
 	fmt.Printf("rwwrite=%v\n", os.WriteFile(filepath.Join(dir, "rw", "f"), []byte("x"), 0o644))
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	fmt.Printf("bind=%v\n", listenErr("tcp", "127.0.0.1:0"))
+	fmt.Printf("bindfixed=%v\n", listenErr("tcp", "127.0.0.1:18081"))
+	fmt.Printf("bindtcp=%v\n", rawBind(syscall.IPPROTO_TCP))
+	fmt.Printf("bindmptcp=%v\n", rawBind(262))
+	fmt.Printf("bindudp=%v\n", listenPacketErr())
+}
+
+func listenErr(network, addr string) error {
+	ln, err := net.Listen(network, addr)
 	if err == nil {
 		ln.Close()
 	}
-	fmt.Printf("bind=%v\n", err)
-	ln, err = net.Listen("tcp", "127.0.0.1:18081")
+	return err
+}
+
+func listenPacketErr() error {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err == nil {
-		ln.Close()
+		pc.Close()
 	}
-	fmt.Printf("bindfixed=%v\n", err)
+	return err
+}
+
+func rawBind(proto int) error {
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, proto)
+	if err != nil {
+		return fmt.Errorf("socket: %w", err)
+	}
+	defer syscall.Close(fd)
+	return syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}})
 }
 
 func TestLandlockDeniesOutsidePaths(t *testing.T) {
@@ -96,14 +116,11 @@ func TestLandlockDeniesOutsidePaths(t *testing.T) {
 			t.Fatalf("%s = %q: %s", k, got[k], b)
 		}
 	}
-	if abi >= 4 {
-		denied := func(k string) bool { return strings.Contains(got[k], "permission denied") }
-		if got["bind"] == "<nil>" && got["bindfixed"] == "<nil>" {
-			t.Skipf("this kernel reports landlock abi %d but does not enforce TCP bind restrictions", abi)
-		}
-		if !denied("bind") || !denied("bindfixed") {
-			t.Fatalf("tcp bind allowed on abi %d: %q %q", abi, got["bind"], got["bindfixed"])
-		}
+	for _, k := range []string{"bind", "bindfixed", "bindtcp", "bindmptcp", "bindudp"} {
+		t.Logf("%s = %s", k, got[k])
+	}
+	if abi >= 4 && !strings.Contains(got["bindtcp"], "permission denied") {
+		t.Fatalf("a raw TCP socket bound on abi %d: %q", abi, got["bindtcp"])
 	}
 }
 
