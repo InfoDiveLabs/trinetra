@@ -39,8 +39,8 @@ func (h *Host) needCap(id, method, ref string, extra ...plugin.Permission) (capa
 	return b, nil
 }
 
-// capSeriesBudget is the encoded size CapSeries fills, leaving headroom under the frame limit.
-const capSeriesBudget = plugin.MaxMessageBytes * 3 / 4
+// capSeriesBudget is the encoded size CapSeries fills, leaving room for the frame envelope.
+const capSeriesBudget = plugin.MaxMessageBytes - 1024
 
 func contractVisible(c capability.Contract, name string) bool {
 	for _, s := range c.Series {
@@ -90,7 +90,7 @@ func (h *Host) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSeries
 		}
 		if size += len(enc) + len(name) + 4; size > capSeriesBudget {
 			if len(out.Series) == 0 {
-				return plugin.CapSeriesResponse{}, fmt.Errorf("%w: series %s is too large", plugin.ErrTooLarge, name)
+				return plugin.CapSeriesResponse{}, fmt.Errorf("%w: series too large; narrow the time range", plugin.ErrTooLarge)
 			}
 			out.Truncated = true
 			break
