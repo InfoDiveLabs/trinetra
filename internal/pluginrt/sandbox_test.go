@@ -61,6 +61,16 @@ func TestRenderDropInCPUQuotaIsLiteral(t *testing.T) {
 	}
 }
 
+func TestRenderDropInAvoidsSpecifiersMissingOnOlderSystemd(t *testing.T) {
+	got := dropIn(plugin.PermMetricsRead)
+	if strings.Contains(got, "%d") {
+		t.Fatalf("%%d needs systemd 250; systemd 249 rejects it:\n%s", got)
+	}
+	if !strings.Contains(got, "=/run/credentials/%n/token\n") {
+		t.Fatalf("token path must be derived with %%n:\n%s", got)
+	}
+}
+
 func TestDynamicUserNameIsUniqueShortAndNotTheStaticUser(t *testing.T) {
 	long := strings.Repeat("a", 32)
 	seen := map[string]string{}
