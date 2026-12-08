@@ -117,6 +117,30 @@ func TestAvailabilityLocal(t *testing.T) {
 	}
 }
 
+func TestAvailabilityClampedToDataStart(t *testing.T) {
+	s := t0.Unix()
+	in := input(
+		rec("disk:/", "critical", "fire", s+10*hour),
+		rec("disk:/", "critical", "recover", s+90*hour),
+	)
+	in.DataFrom = t0.Add(84 * time.Hour)
+	out := Build(in)
+	// the incident is clipped to the 84h of recorded time: 6h of 84h open
+	for _, want := range []string{"Availability since 4 Dec 21:00 UTC", "This host: 92.86%"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+	in.DataFrom = time.Time{}
+	if out := Build(in); strings.Contains(out, "since") {
+		t.Errorf("unclamped report says since:\n%s", out)
+	}
+	in.DataFrom = t0.Add(-time.Hour)
+	if out := Build(in); strings.Contains(out, "since") {
+		t.Errorf("data before the period clamps:\n%s", out)
+	}
+}
+
 func TestAvailabilityPerNode(t *testing.T) {
 	s := t0.Unix()
 	in := input(

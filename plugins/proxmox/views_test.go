@@ -131,6 +131,14 @@ func TestOverviewPanel(t *testing.T) {
 	if s := stats["Backup problems"]; s == nil || s.Value != "3" || s.Tone != "crit" && s.Tone != "warn" {
 		t.Fatalf("backup stat = %+v", s)
 	}
+	if len(ws) != 4 {
+		t.Fatalf("panel has %d widgets, want the 4 stats", len(ws))
+	}
+	for _, w := range ws {
+		if w.Kind != plugin.WidgetStat {
+			t.Fatalf("panel carries a %s widget %q", w.Kind, w.Title)
+		}
+	}
 	v.Data.PVE.Nodes[0].Online = false
 	for _, w := range overviewPanel(v) {
 		if w.Title == "Nodes online" && w.Stat.Tone != "crit" {

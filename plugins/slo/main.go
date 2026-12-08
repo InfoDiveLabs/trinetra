@@ -23,8 +23,8 @@ const (
 	recentSpan      = SlowLong
 	resRaw          = 0
 	resAuto         = 2
-	budgetSeriesFmt = "slo.%s.budget_remaining_pct"
-	burnSeriesFmt   = "slo.%s.burn_1h"
+	budgetSeriesFmt = "%s.budget_remaining_pct"
+	burnSeriesFmt   = "%s.burn_1h"
 )
 
 type objState struct {

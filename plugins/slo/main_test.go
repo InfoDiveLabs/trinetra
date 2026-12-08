@@ -127,9 +127,9 @@ func TestAgainstFakeHost(t *testing.T) {
 	})
 	waitFor(t, "series published", func() bool {
 		for _, p := range h.Published() {
-			if _, ok := p.Metrics["slo.calm.budget_remaining_pct"]; ok {
-				if p.Metrics["slo.calm.burn_1h"] != 0 {
-					t.Errorf("calm burn_1h = %v", p.Metrics["slo.calm.burn_1h"])
+			if _, ok := p.Metrics["calm.budget_remaining_pct"]; ok {
+				if p.Metrics["calm.burn_1h"] != 0 {
+					t.Errorf("calm burn_1h = %v", p.Metrics["calm.burn_1h"])
 				}
 				return true
 			}
@@ -165,7 +165,7 @@ func TestAgainstFakeHost(t *testing.T) {
 		t.Fatalf("table = %+v", tbl)
 	}
 	last := res.Widgets[len(res.Widgets)-1]
-	if last.Kind != plugin.WidgetTimeseries || last.Timeseries.Series[0].Metric != "plugin.slo.slo.web.budget_remaining_pct" {
+	if last.Kind != plugin.WidgetTimeseries || last.Timeseries.Series[0].Metric != "plugin.slo.web.budget_remaining_pct" {
 		t.Fatalf("chart = %+v", last)
 	}
 
@@ -204,6 +204,25 @@ func TestObjectiveLimit(t *testing.T) {
 	errs := validateConfig(pluginsdk.Config{Values: map[string]json.RawMessage{"objectives": raw}})
 	if !strings.Contains(errs["objectives"], "at most") {
 		t.Fatalf("errs = %v", errs)
+	}
+}
+
+func TestErrorStateIsShortAndMessageListed(t *testing.T) {
+	o := Objective{Name: "web", Series: "cpu", Target: 99, Window: 24 * time.Hour}
+	msg := "read series: permission denied for a very long reason that would not fit a cell"
+	ws := ObjectivesPage([]Objective{o}, map[string]ObjState{"web": {Err: msg}}, nil)
+	row := ws[0].Table.Rows[0]
+	if got := row[len(row)-1]; got != "error" {
+		t.Fatalf("state cell = %q", got)
+	}
+	found := false
+	for _, w := range ws {
+		if w.Kind == plugin.WidgetText && strings.Contains(w.Text.Text, msg) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("full error not listed: %+v", ws)
 	}
 }
 

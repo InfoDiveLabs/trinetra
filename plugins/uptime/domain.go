@@ -17,6 +17,7 @@ const (
 	defaultRDAPBase   = "https://rdap.org"
 	domainMinInterval = 12 * time.Hour
 	maxRedirects      = 5
+	domainTimeout     = 30 * time.Second
 )
 
 type rdapEntry struct {
@@ -35,6 +36,17 @@ func effectiveInterval(c Check, def time.Duration) time.Duration {
 	return iv
 }
 
+// effectiveTimeout is the check timeout, or domainTimeout for a domain check with no explicit timeout (RDAP via rdap.org can be slow).
+func effectiveTimeout(c Check, def time.Duration) time.Duration {
+	if c.Timeout > 0 {
+		return c.Timeout
+	}
+	if c.Kind == KindDomain && def < domainTimeout {
+		return domainTimeout
+	}
+	return def
+}
+
 func (p *Prober) rdapBase() string {
 	if p.RDAPBase != "" {
 		return strings.TrimRight(p.RDAPBase, "/")
@@ -46,6 +58,9 @@ func (p *Prober) domain(ctx context.Context, c Check) Result {
 	start := time.Now()
 	expiry, err := p.rdapExpiry(ctx, c.Target)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
+			return fail(start, "RDAP lookup timed out")
+		}
 		return fail(start, "%v", err)
 	}
 	res := Result{Latency: time.Since(start), HasDomain: true, DomainDays: daysUntil(expiry, p.now())}

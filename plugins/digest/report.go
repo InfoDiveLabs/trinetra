@@ -33,6 +33,7 @@ type Input struct {
 	Label      string
 	Hist       []pluginsdk.AlertRecord
 	HistCapped bool
+	DataFrom   time.Time
 	Nodes      []pluginsdk.NodeSummary
 	Disks      []DiskChange
 }
@@ -146,9 +147,13 @@ type section struct{ name, text string }
 func Build(in Input) string {
 	start, end := in.Start.Unix(), in.End.Unix()
 	inc := PairIncidents(in.Hist, start, end)
+	avStart := start
+	if f := in.DataFrom.Unix(); !in.DataFrom.IsZero() && f > start && f < end {
+		avStart = f
+	}
 	return join([]section{
 		{"Period", periodText(in)},
-		{"Availability", availabilityText(in, inc, start, end)},
+		{"Availability", availabilityText(in, PairIncidents(in.Hist, avStart, end), avStart, start, end)},
 		{"Alert counts", countText(in, start, end)},
 		{"Noisiest alerts", noisyText(in, start, end)},
 		{"Longest incident", longestText(inc)},
@@ -170,7 +175,7 @@ func periodText(in Input) string {
 	return s
 }
 
-func availabilityText(in Input, inc []Incident, start, end int64) string {
+func availabilityText(in Input, inc []Incident, start, periodStart, end int64) string {
 	total := end - start
 	byNode := map[string][]span{}
 	var local []span
@@ -191,7 +196,15 @@ func availabilityText(in Input, inc []Incident, start, end int64) string {
 		return fmt.Sprintf("%.2f%%", 100*float64(total-unionSeconds(s))/float64(total))
 	}
 	var b strings.Builder
-	b.WriteString("Availability (share of the period with no critical alert open):\n")
+	if start > periodStart {
+		loc := in.Loc
+		if loc == nil {
+			loc = time.UTC
+		}
+		fmt.Fprintf(&b, "Availability since %s (when this host started recording; share of that time with no critical alert open):\n", time.Unix(start, 0).In(loc).Format("2 Jan 15:04 MST"))
+	} else {
+		b.WriteString("Availability (share of the period with no critical alert open):\n")
+	}
 	if len(in.Nodes) <= 1 {
 		fmt.Fprintf(&b, "  This host: %s\n", pct(local))
 		return b.String()

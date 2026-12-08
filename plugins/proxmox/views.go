@@ -346,8 +346,5 @@ func overviewPanel(v *view) []pluginsdk.Widget {
 		}
 		out = append(out, pluginsdk.StatTone(pluginsdk.Stat("Backup problems", strconv.Itoa(failed+stale), ""), bt))
 	}
-	if d.PVE.Configured {
-		out = append(out, cpuCharts(v)...)
-	}
 	return out
 }

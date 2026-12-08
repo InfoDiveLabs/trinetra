@@ -30,7 +30,7 @@ One per line in the `checks` setting:
 
 ### Domain, SMTP and IMAP
 
-- `domain` asks `https://rdap.org/domain/<name>`, which redirects to the registry, and reads the `expiration` event. An unknown domain or TLD, a response without an expiration date, or an RDAP error makes the check fail with that reason. The lookup runs at most every 12 hours: a shorter `interval=` is raised to 12h, and the result is cached across settings changes. Names are sent to rdap.org and the registry, so leave this kind out if that is not acceptable.
+- `domain` asks `https://rdap.org/domain/<name>`, which redirects to the registry, and reads the `expiration` event. An unknown domain or TLD, a response without an expiration date, or an RDAP error makes the check fail with that reason. The lookup runs at most every 12 hours: a shorter `interval=` is raised to 12h, and the result is cached across settings changes. Because registries and rdap.org can be slow, a domain check without `timeout=` waits up to 30s (or `default_timeout` if that is longer); a timeout shows as "RDAP lookup timed out". Names are sent to rdap.org and the registry, so leave this kind out if that is not acceptable.
 - `smtp` and `imap` on ports 465 and 993 use TLS from the first byte. On other ports `starttls=` decides: `auto` (default) upgrades when the server offers STARTTLS, `require` fails when it does not, `off` stays in plain text. When TLS is used the certificate must verify for the host and its days left are reported. The check never authenticates or sends mail; it ends with `QUIT` or `LOGOUT`. Banner text shown in the Uptime table is cut to 80 characters.
 
 Quote values containing spaces: `keyword="all systems go"`. `interval` is at least 10s, `timeout` at most 60s.

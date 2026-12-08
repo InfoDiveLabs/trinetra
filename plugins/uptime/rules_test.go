@@ -118,6 +118,17 @@ func TestDomainExpiringAlert(t *testing.T) {
 	eq(t, r.Forget("mine"), "resolve:check.mine.down", "resolve:domain.mine.expiring")
 }
 
+func TestFailingDomainCheckGoesDownAfterRuns(t *testing.T) {
+	r := NewRules()
+	c := Check{Name: "gh", Kind: KindDomain, Target: "github.com"}
+	timedOut := Result{Detail: "RDAP lookup timed out"}
+	eq(t, r.Observe(c, timedOut, 3, 14, 30))
+	eq(t, r.Observe(c, timedOut, 3, 14, 30))
+	eq(t, r.Observe(c, timedOut, 3, 14, 30), "critical:check.gh.down")
+	eq(t, r.Observe(c, timedOut, 3, 14, 30))
+	eq(t, r.Observe(c, domain(200, true), 3, 14, 30), "resolve:check.gh.down")
+}
+
 func TestDomainRevert(t *testing.T) {
 	r := NewRules()
 	c := Check{Name: "mine", Kind: KindDomain}

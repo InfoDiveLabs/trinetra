@@ -187,6 +187,41 @@ func TestEndToEndSendsOnceAndSurvivesRestart(t *testing.T) {
 	}
 }
 
+func TestYoungHostAvailabilityStartsAtFirstData(t *testing.T) {
+	dir := stateDir(t, tue.AddDate(0, 0, -7))
+	now := tue.Add(5 * time.Minute)
+	e := newEnv(t, dir, now, weeklyTue)
+	first := now.Add(-4 * time.Hour).Unix()
+	e.h.SetSeries("cpu", []core.SeriesPoint{{TS: first, Avg: 5}, {TS: first + 60, Avg: 6}})
+	e.h.SetAlertHistory([]core.AlertRecord{
+		{Key: "disk:/", Severity: "critical", Kind: "fire", Time: first + 3600},
+		{Key: "disk:/", Severity: "critical", Kind: "recover", Time: first + 7200},
+	})
+	e.a.tick()
+	got := e.h.Notified()
+	if len(got) != 1 {
+		t.Fatalf("notified %d times", len(got))
+	}
+	for _, want := range []string{"Availability since 8 Dec 05:05 UTC", "This host: 75.00%"} {
+		if !strings.Contains(got[0].Body, want) {
+			t.Errorf("body lacks %q:\n%s", want, got[0].Body)
+		}
+	}
+}
+
+func TestOldHostAvailabilityIsNotClamped(t *testing.T) {
+	dir := stateDir(t, tue.AddDate(0, 0, -7))
+	now := tue.Add(5 * time.Minute)
+	e := newEnv(t, dir, now, weeklyTue)
+	first := now.Add(-7 * 24 * time.Hour).Unix()
+	e.h.SetSeries("cpu", []core.SeriesPoint{{TS: first, Avg: 5}, {TS: first + 60, Avg: 6}})
+	e.a.tick()
+	got := e.h.Notified()
+	if len(got) != 1 || strings.Contains(got[0].Body, "since") {
+		t.Fatalf("notified %+v", got)
+	}
+}
+
 func TestRestartSendsARunMissedByUnderSixHours(t *testing.T) {
 	dir := stateDir(t, tue.AddDate(0, 0, -7))
 	e := newEnv(t, dir, tue.Add(5*time.Hour+59*time.Minute), weeklyTue)

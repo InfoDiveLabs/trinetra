@@ -96,6 +96,42 @@ func TestDomainCheckRefusedAndTimeout(t *testing.T) {
 	}
 }
 
+func TestDomainTimeoutDetailIsClear(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(400 * time.Millisecond) }))
+	defer slow.Close()
+	r := (&Prober{RDAPBase: slow.URL}).Run(context.Background(), Check{Kind: KindDomain, Target: "example.com"}, 50*time.Millisecond)
+	if r.OK || r.Detail != "RDAP lookup timed out" {
+		t.Fatalf("detail = %q", r.Detail)
+	}
+}
+
+func TestDomainTimeoutDefault(t *testing.T) {
+	if got := effectiveTimeout(Check{Kind: KindDomain}, 10*time.Second); got != domainTimeout {
+		t.Fatalf("domain default = %s", got)
+	}
+	if got := effectiveTimeout(Check{Kind: KindDomain}, 45*time.Second); got != 45*time.Second {
+		t.Fatalf("larger default kept: %s", got)
+	}
+	if got := effectiveTimeout(Check{Kind: KindDomain, Timeout: 5 * time.Second}, 10*time.Second); got != 5*time.Second {
+		t.Fatalf("explicit timeout = %s", got)
+	}
+	if got := effectiveTimeout(Check{Kind: KindTLS}, 10*time.Second); got != 10*time.Second {
+		t.Fatalf("tls = %s", got)
+	}
+	var got atomic.Int64
+	s := NewScheduler(func(_ context.Context, c Check, to time.Duration) Result {
+		got.Store(int64(to))
+		return Result{OK: true}
+	}, func(Check, Result) {})
+	s.jitter = func(time.Duration) time.Duration { return 0 }
+	s.Apply([]Check{{Name: "d", Kind: KindDomain}}, time.Minute, 10*time.Second)
+	time.Sleep(100 * time.Millisecond)
+	s.Stop()
+	if time.Duration(got.Load()) != domainTimeout {
+		t.Fatalf("scheduler passed %s", time.Duration(got.Load()))
+	}
+}
+
 func TestDomainLookupsAreCached(t *testing.T) {
 	var hits atomic.Int32
 	now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)

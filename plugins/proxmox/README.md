@@ -51,7 +51,7 @@ While an API call fails (bad token, HTTP 5xx, timeout, untrusted certificate) th
 
 ## Page and panel
 
-The Proxmox page shows notes (errors and limits), node status with CPU, memory and uptime, a guests table (running and busiest first, up to 500 rows), guest and node CPU graphs, storage sorted by use, and with a Backup Server: datastore usage, the 15 newest backups with their verify state, and failed backup tasks. The dashboard panel shows guests running, nodes online, fullest storage, backup problems and CPU graphs.
+The Proxmox page shows notes (errors and limits), node status with CPU, memory and uptime, a guests table (running and busiest first, up to 500 rows), guest and node CPU graphs, storage sorted by use, and with a Backup Server: datastore usage, the 15 newest backups with their verify state, and failed backup tasks. The dashboard panel shows guests running, nodes online, fullest storage, backup problems as four compact tiles; the graphs stay on the Proxmox page.
 
 ## Build
 
