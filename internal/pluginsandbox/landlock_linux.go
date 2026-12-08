@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -167,4 +168,31 @@ func landlockPaths(s Spec) (ro, rw []string) {
 		rw = append(rw, m...)
 	}
 	return ro, rw
+}
+
+// LandlockBindEnforced reports whether this kernel really denies a raw TCP bind under a Landlock TCP-bind ruleset. It applies the ruleset on a locked thread that exits afterwards, so the caller stays unrestricted.
+func LandlockBindEnforced() bool {
+	if LandlockABI() < 4 {
+		return false
+	}
+	res := make(chan bool, 1)
+	go func() {
+		runtime.LockOSThread()
+		if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); e != 0 {
+			res <- false
+			return
+		}
+		if applyLandlock(nil, true) != nil {
+			res <- false
+			return
+		}
+		fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
+		if err != nil {
+			res <- false
+			return
+		}
+		defer syscall.Close(fd)
+		res <- syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}) == syscall.EACCES
+	}()
+	return <-res
 }

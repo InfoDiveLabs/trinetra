@@ -39,7 +39,9 @@ const (
 type isolationInfo struct {
 	Tier     pluginrt.Tier
 	NoCgroup bool
-	Reasons  string
+	// NoBindRestriction is set when Landlock TCP bind denial is unavailable or not enforced by the kernel.
+	NoBindRestriction bool
+	Reasons           string
 }
 
 // String renders the tier for status output, e.g. "namespaces-root (no cgroup limits)".
@@ -48,8 +50,17 @@ func (i isolationInfo) String() string {
 	if i.Tier == "" {
 		s = "unknown"
 	}
-	if i.NoCgroup && (i.Tier == pluginrt.TierNSRoot || i.Tier == pluginrt.TierNSUser) {
-		s += " (no cgroup limits)"
+	if i.Tier == pluginrt.TierNSRoot || i.Tier == pluginrt.TierNSUser || i.Tier == pluginrt.TierSystemd {
+		var gaps []string
+		if i.NoCgroup && i.Tier != pluginrt.TierSystemd {
+			gaps = append(gaps, "no cgroup limits")
+		}
+		if i.NoBindRestriction {
+			gaps = append(gaps, "no bind restriction")
+		}
+		if len(gaps) > 0 {
+			s += " (" + strings.Join(gaps, ", ") + ")"
+		}
 	}
 	return s
 }
@@ -80,6 +91,8 @@ var (
 	isolationProbeSystemd  = probeSystemdUnit
 	isolationCgroupLimits  = pluginsandbox.CgroupLimitsAvailable
 	isolationLandlockABI   = pluginsandbox.LandlockABI
+	isolationBindEnforced  = pluginsandbox.LandlockBindEnforced
+	isolationSystemdBPF    = systemdHasBPFFramework
 	delegatePluginCgroupFn = pluginsandbox.DelegateCgroup
 	systemdIsPID1          = func() bool {
 		b, err := os.ReadFile("/proc/1/comm")
@@ -173,6 +186,10 @@ func detectIsolation(x Exec, allowUnisolated, delegate bool) isolationInfo {
 		notes = append(notes, why)
 	}
 	info := isolationInfo{Tier: tier}
+	if tier == pluginrt.TierSystemd && !isolationSystemdBPF(x) {
+		info.NoBindRestriction = true
+		notes = append(notes, "no bind restriction (this systemd is built without BPF_FRAMEWORK, so SocketBindDeny is not enforced)")
+	}
 	if tier == pluginrt.TierNSRoot || tier == pluginrt.TierNSUser {
 		if delegate && tier == pluginrt.TierNSRoot && !systemdIsPID1() {
 			if err := delegatePluginCgroupFn(); err != nil {
@@ -180,11 +197,16 @@ func detectIsolation(x Exec, allowUnisolated, delegate bool) isolationInfo {
 			}
 		}
 		info.NoCgroup = !isolationCgroupLimits()
-		switch abi := isolationLandlockABI(); {
+		abi := isolationLandlockABI()
+		info.NoBindRestriction = abi < 4
+		switch {
 		case abi < 2:
 			notes = append(notes, "landlock unavailable (ABI < 2); plugin files are restricted by mounts only")
 		case abi < 4:
 			notes = append(notes, "no bind restriction (landlock ABI < 4)")
+		case !isolationBindEnforced():
+			notes = append(notes, fmt.Sprintf("no bind restriction (landlock ABI %d, but TCP bind denial is not enforced by this kernel)", abi))
+			info.NoBindRestriction = true
 		}
 	}
 	info.Reasons = strings.Join(notes, "; ")
@@ -408,4 +430,26 @@ func doctorLogRoots(c *config.Config, isolation string) string {
 		return roots + " (plugins run unisolated: not hidden from them)"
 	}
 	return roots + " (not mounted into the plugin jail; read through logs.files)"
+}
+
+// systemdHasBPFFramework reports whether systemd was built with BPF support, which SocketBindDeny needs; builds without it accept the property and enforce nothing.
+func systemdHasBPFFramework(x Exec) bool {
+	if x == nil {
+		return true
+	}
+	out, err := x.Run("systemctl", "--version")
+	return err == nil && strings.Contains(string(out), "+BPF_FRAMEWORK")
+}
+
+var hostBindOnce sync.Once
+var hostBindUnrestricted bool
+
+func init() {
+	plugin.HostBindUnrestricted = func() bool {
+		if i, ok := pluginIsolation.get(); ok {
+			return i.NoBindRestriction
+		}
+		hostBindOnce.Do(func() { hostBindUnrestricted = detectIsolation(osExec{}, false, false).NoBindRestriction })
+		return hostBindUnrestricted
+	}
 }

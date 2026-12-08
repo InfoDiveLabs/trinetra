@@ -106,6 +106,7 @@ func TestTierRank(t *testing.T) {
 }
 
 func TestDetectIsolationProbesSystemdAndFallsThrough(t *testing.T) {
+	stubIsolationHost(t)
 	prevRoot, prevSys, prevSD, prevNS, prevCg := pluginIsRoot, hasSystemd, isolationProbeSystemd, isolationProbeNS, isolationCgroupLimits
 	t.Cleanup(func() {
 		pluginIsRoot, hasSystemd, isolationProbeSystemd, isolationProbeNS, isolationCgroupLimits = prevRoot, prevSys, prevSD, prevNS, prevCg
@@ -334,6 +335,10 @@ func TestDoctorIsolationNotes(t *testing.T) {
 	}
 	isolationProbeNS = func(bool) error { return nil }
 	isolationCgroupLimits = func() bool { return false }
+	prevABI, prevEnf := isolationLandlockABI, isolationBindEnforced
+	t.Cleanup(func() { isolationLandlockABI, isolationBindEnforced = prevABI, prevEnf })
+	isolationLandlockABI = func() int { return 8 }
+	isolationBindEnforced = func() bool { return true }
 	line, notes = doctorIsolation(nil, config.Default())
 	if !strings.HasPrefix(line, "namespaces-user (no cgroup limits)") || !strings.Contains(strings.Join(notes, "\n"), "cgroup v2") {
 		t.Fatalf("%q %v", line, notes)
@@ -352,6 +357,29 @@ func stubIsolationHost(t *testing.T) {
 	t.Cleanup(func() {
 		pluginIsRoot, hasSystemd, isolationProbeSystemd, isolationProbeNS, isolationCgroupLimits, systemdIsPID1, delegatePluginCgroupFn = prevRoot, prevSys, prevSD, prevNS, prevCg, prevPID1, prevDel
 	})
+	prevABI, prevEnf := isolationLandlockABI, isolationBindEnforced
+	t.Cleanup(func() { isolationLandlockABI, isolationBindEnforced = prevABI, prevEnf })
+	isolationLandlockABI = func() int { return 8 }
+	isolationBindEnforced = func() bool { return true }
+	prevBPF := isolationSystemdBPF
+	t.Cleanup(func() { isolationSystemdBPF = prevBPF })
+	isolationSystemdBPF = func(Exec) bool { return true }
+}
+
+func TestSystemdTierSaysWhenSocketBindDenyIsNotEnforced(t *testing.T) {
+	stubIsolationHost(t)
+	pluginIsRoot = func() bool { return true }
+	hasSystemd = func() bool { return true }
+	isolationProbeSystemd = func(Exec) ([]string, error) { return nil, nil }
+	isolationSystemdBPF = func(Exec) bool { return false }
+	i := detectIsolation(nil, false, false)
+	if i.Tier != pluginrt.TierSystemd || !i.NoBindRestriction || i.String() != "systemd (no bind restriction)" || !strings.Contains(i.Reasons, "BPF_FRAMEWORK") {
+		t.Fatalf("%q %+v", i.String(), i)
+	}
+	isolationSystemdBPF = func(Exec) bool { return true }
+	if i := detectIsolation(nil, false, false); i.NoBindRestriction || i.String() != "systemd" {
+		t.Fatalf("%q", i.String())
+	}
 }
 
 func TestDelegationOnlyForRootNamespacesWithoutSystemdInit(t *testing.T) {
@@ -661,6 +689,7 @@ func TestMissingLandlockIsRecordedNotFatal(t *testing.T) {
 		t.Fatalf("%+v", i)
 	}
 	isolationLandlockABI = func() int { return 4 }
+	isolationBindEnforced = func() bool { return true }
 	if i := detectIsolation(nil, false, false); strings.Contains(i.Reasons, "landlock") {
 		t.Fatalf("%+v", i)
 	}
@@ -668,6 +697,36 @@ func TestMissingLandlockIsRecordedNotFatal(t *testing.T) {
 	isolationLandlockABI = func() int { return 0 }
 	if i := detectIsolation(nil, false, false); i.Tier != pluginrt.TierNSUser || !strings.Contains(i.Reasons, "landlock") {
 		t.Fatalf("%+v", i)
+	}
+}
+
+func TestTierLineSaysWhenBindRestrictionIsNotInForce(t *testing.T) {
+	stubIsolationHost(t)
+	prevABI, prevEnf := isolationLandlockABI, isolationBindEnforced
+	t.Cleanup(func() { isolationLandlockABI, isolationBindEnforced = prevABI, prevEnf })
+	pluginIsRoot = func() bool { return true }
+	hasSystemd = func() bool { return false }
+	isolationProbeNS = func(bool) error { return nil }
+	isolationCgroupLimits = func() bool { return true }
+	for _, c := range []struct {
+		abi      int
+		enforced bool
+		want     bool
+	}{{0, false, true}, {3, false, true}, {8, false, true}, {8, true, false}} {
+		isolationLandlockABI = func() int { return c.abi }
+		isolationBindEnforced = func() bool { return c.enforced }
+		i := detectIsolation(nil, false, false)
+		if got := strings.Contains(i.String(), "no bind restriction"); got != c.want {
+			t.Errorf("abi %d enforced %v: tier line %q", c.abi, c.enforced, i.String())
+		}
+	}
+	isolationLandlockABI = func() int { return 8 }
+	isolationBindEnforced = func() bool { return false }
+	if i := detectIsolation(nil, false, false); !strings.Contains(i.Reasons, "not enforced") {
+		t.Fatalf("reasons must say why: %q", i.Reasons)
+	}
+	if got := (isolationInfo{Tier: pluginrt.TierNSRoot, NoCgroup: true, NoBindRestriction: true}).String(); got != "namespaces-root (no cgroup limits, no bind restriction)" {
+		t.Fatalf("%q", got)
 	}
 }
 
@@ -697,5 +756,32 @@ func TestUserNSProbeFailureUnderAppArmorPointsAtApparmorInstall(t *testing.T) {
 	_, why = selectTier(false, false, probe)
 	if strings.Contains(why, "apparmor-install") {
 		t.Fatalf("%q", why)
+	}
+}
+
+func TestSystemdBPFProbeFailsClosed(t *testing.T) {
+	for out, want := range map[string]bool{"systemd 255\n+PAM +BPF_FRAMEWORK -XKB": true, "systemd 255\n+PAM -BPF_FRAMEWORK -XKB": false} {
+		o := out
+		x := fakeExec{fn: func(string, ...string) ([]byte, error) { return []byte(o), nil }}
+		if got := systemdHasBPFFramework(x); got != want {
+			t.Errorf("%q: %v", o, got)
+		}
+	}
+	x := fakeExec{fn: func(string, ...string) ([]byte, error) { return nil, errors.New("no systemctl") }}
+	if systemdHasBPFFramework(x) {
+		t.Error("an erroring systemctl must not be assumed to enforce")
+	}
+}
+
+func TestConsentUsesTheRunningTiersBindRestriction(t *testing.T) {
+	clearIsolationForTest(t)
+	m := plugin.Manifest{ID: "x", Version: "1.0.0", Permissions: []plugin.Permission{plugin.PermNetOutbound}}
+	pluginIsolation.put(isolationInfo{Tier: pluginrt.TierNSRoot, NoBindRestriction: true})
+	if d := plugin.ConsentLines(m, m.Permissions)[0].Desc; !strings.Contains(d, "may also receive connections") {
+		t.Fatalf("%q", d)
+	}
+	pluginIsolation.put(isolationInfo{Tier: pluginrt.TierNSRoot})
+	if d := plugin.ConsentLines(m, m.Permissions)[0].Desc; strings.Contains(d, "receive") {
+		t.Fatalf("%q", d)
 	}
 }

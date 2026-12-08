@@ -277,12 +277,20 @@ type ConsentLine struct {
 	Details []string
 }
 
+// HostBindUnrestricted, when set by the host, reports that this host cannot stop a plugin from listening on network ports; consent for net.outbound then says so. It changes descriptions only, never the consent digest.
+var HostBindUnrestricted func() bool
+
+const bindUnrestrictedNote = "; this host does not restrict listening, so the plugin may also receive connections on network ports"
+
 // ConsentLines returns the line for each of perms, with m's scope as detail lines.
 func ConsentLines(m Manifest, perms []Permission) []ConsentLine {
 	sc := m.Scope()
 	out := make([]ConsentLine, 0, len(perms))
 	for _, p := range perms {
 		l := ConsentLine{Name: string(p), Desc: Describe(p)}
+		if p == PermNetOutbound && HostBindUnrestricted != nil && HostBindUnrestricted() {
+			l.Desc += bindUnrestrictedNote
+		}
 		switch p {
 		case PermLogsFiles:
 			l.Details = slices.Clone(sc.LogFiles)

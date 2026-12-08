@@ -56,6 +56,7 @@ var hardenedServiceProps = []string{
 	"MemoryDenyWriteExecute=yes",
 	"SystemCallArchitectures=native",
 	"SystemCallFilter=@system-service",
+	"SystemCallErrorNumber=EPERM",
 	"CapabilityBoundingSet=",
 	"AmbientCapabilities=",
 	"UMask=0077",

@@ -11,7 +11,7 @@ import (
 // TestSdNotifyUnsetIsNoop asserts sdNotify is a silent no-op when $NOTIFY_SOCKET is unset
 // (i.e. not running under systemd), so callers may invoke it unconditionally.
 func TestSdNotifyUnsetIsNoop(t *testing.T) {
-	t.Setenv("NOTIFY_SOCKET", "")
+	notifySocket = ""
 	if err := sdNotify("WATCHDOG=1"); err != nil {
 		t.Fatalf("sdNotify with unset NOTIFY_SOCKET: got %v, want nil", err)
 	}
@@ -37,7 +37,8 @@ func TestSdNotifyHappyPath(t *testing.T) {
 		os.Remove(sockPath)
 	})
 
-	t.Setenv("NOTIFY_SOCKET", sockPath)
+	notifySocket = sockPath
+	t.Cleanup(func() { notifySocket = "" })
 
 	if err := sdNotify("WATCHDOG=1"); err != nil {
 		t.Fatalf("sdNotify: %v", err)

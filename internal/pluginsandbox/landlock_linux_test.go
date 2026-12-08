@@ -49,15 +49,41 @@ func landlockHelper(dir string) {
 	_, err = os.ReadFile(filepath.Join(dir, "out", "f"))
 	fmt.Printf("outread=%v\n", err)
 	fmt.Printf("rwwrite=%v\n", os.WriteFile(filepath.Join(dir, "rw", "f"), []byte("x"), 0o644))
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	fmt.Printf("bind=%v\n", listenErr("tcp", "127.0.0.1:0"))
+	fmt.Printf("bindfixed=%v\n", listenErr("tcp", "127.0.0.1:18081"))
+	fmt.Printf("bindtcp=%v\n", rawBind(syscall.IPPROTO_TCP))
+	fmt.Printf("bindmptcp=%v\n", rawBind(262))
+	fmt.Printf("bindudp=%v\n", listenPacketErr())
+}
+
+func listenErr(network, addr string) error {
+	ln, err := net.Listen(network, addr)
 	if err == nil {
 		ln.Close()
 	}
-	fmt.Printf("bind=%v\n", err)
+	return err
+}
+
+func listenPacketErr() error {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err == nil {
+		pc.Close()
+	}
+	return err
+}
+
+func rawBind(proto int) error {
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, proto)
+	if err != nil {
+		return fmt.Errorf("socket: %w", err)
+	}
+	defer syscall.Close(fd)
+	return syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}})
 }
 
 func TestLandlockDeniesOutsidePaths(t *testing.T) {
 	abi := LandlockABI()
+	t.Logf("landlock abi %d", abi)
 	if abi < 1 {
 		t.Skip("landlock is not available on this kernel")
 	}
@@ -71,7 +97,7 @@ func TestLandlockDeniesOutsidePaths(t *testing.T) {
 		}
 	}
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = []string{landlockHelperEnv + "=" + dir}
+	cmd.Env = []string{landlockHelperEnv + "=" + dir, "GODEBUG=" + os.Getenv("GODEBUG")}
 	b, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, b)
@@ -90,8 +116,11 @@ func TestLandlockDeniesOutsidePaths(t *testing.T) {
 			t.Fatalf("%s = %q: %s", k, got[k], b)
 		}
 	}
-	if abi >= 4 && !strings.Contains(got["bind"], "permission denied") {
-		t.Fatalf("tcp bind allowed on abi %d: %q", abi, got["bind"])
+	for _, k := range []string{"bind", "bindfixed", "bindtcp", "bindmptcp", "bindudp"} {
+		t.Logf("%s = %s", k, got[k])
+	}
+	if abi >= 4 && !strings.Contains(got["bindtcp"], "permission denied") {
+		t.Fatalf("a raw TCP socket bound on abi %d: %q", abi, got["bindtcp"])
 	}
 }
 
@@ -270,5 +299,24 @@ func TestUserNSJailAsNobodyInner(t *testing.T) {
 	}
 	if got["fds"] != "0,1,2" || got["nnp"] != "1" || got["uid"] != "1000" || got["token"] != "tok <nil>" {
 		t.Errorf("identity or token: %v", got)
+	}
+}
+
+func TestLandlockBindEnforcedLeavesTheCallerFree(t *testing.T) {
+	abi := LandlockABI()
+	got := LandlockBindEnforced()
+	if abi < 4 && got {
+		t.Fatalf("abi %d cannot restrict bind", abi)
+	}
+	if abi >= 4 && !got {
+		t.Fatalf("abi %d but a raw TCP bind was not denied", abi)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("the check restricted the calling process: %v", err)
+	}
+	ln.Close()
+	if err := os.WriteFile(filepath.Join(t.TempDir(), "f"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("the check restricted file access of the calling process: %v", err)
 	}
 }

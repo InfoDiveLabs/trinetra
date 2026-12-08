@@ -1,6 +1,7 @@
 package pluginsandbox
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"runtime"
@@ -14,6 +15,11 @@ func runBPF(t *testing.T, prog []syscall.SockFilter, arch, nr, arg0 uint32) uint
 }
 
 func runBPFArgs(t *testing.T, prog []syscall.SockFilter, arch, nr, arg0, arg1 uint32) uint32 {
+	t.Helper()
+	return runBPF3(t, prog, arch, nr, arg0, arg1, 0)
+}
+
+func runBPF3(t *testing.T, prog []syscall.SockFilter, arch, nr, arg0, arg1, arg2 uint32) uint32 {
 	t.Helper()
 	var a uint32
 	pc := 0
@@ -31,6 +37,8 @@ func runBPFArgs(t *testing.T, prog []syscall.SockFilter, arch, nr, arg0, arg1 ui
 				a = arg0
 			case offArg1:
 				a = arg1
+			case offArg2:
+				a = arg2
 			default:
 				t.Fatalf("unexpected load offset %d", in.K)
 			}
@@ -223,6 +231,31 @@ func TestSeccompBlocksUnshareInChild(t *testing.T) {
 			os.Stderr.WriteString("TIOCSTI: " + e.Error())
 			os.Exit(17)
 		}
+		if _, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 262); err != syscall.EPERM {
+			os.Stderr.WriteString("mptcp socket: " + errString(err))
+			os.Exit(18)
+		}
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			os.Stderr.WriteString("tcp listen: " + err.Error())
+			os.Exit(19)
+		}
+		c, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			os.Stderr.WriteString("tcp dial: " + err.Error())
+			os.Exit(20)
+		}
+		c.Close()
+		ln.Close()
+		u, err := net.Dial("udp", "127.0.0.1:9")
+		if err == nil {
+			_, err = u.Write([]byte("x"))
+			u.Close()
+		}
+		if err != nil {
+			os.Stderr.WriteString("udp dial: " + err.Error())
+			os.Exit(21)
+		}
 		if syscall.Getpid() <= 0 {
 			os.Exit(13)
 		}
@@ -240,4 +273,32 @@ func errString(err error) string {
 		return "nil"
 	}
 	return err.Error()
+}
+
+func TestDenyFilterSocketProtocols(t *testing.T) {
+	for _, arch := range []struct {
+		name  string
+		audit uint32
+		nr    uint32
+	}{{"amd64", auditArchX86_64, condAMD64.socket}, {"arm64", auditArchAARCH64, condARM64.socket}} {
+		prog, err := DenyFilter(arch.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fam := range []uint32{afInet, afInet6} {
+			for _, proto := range []uint32{0, 6, 17} {
+				if got := runBPF3(t, prog, arch.audit, arch.nr, fam, 1, proto); got != seccompRetAllow {
+					t.Errorf("%s family %d protocol %d: got %#x, want allow", arch.name, fam, proto, got)
+				}
+			}
+			for _, proto := range []uint32{1, 58, 132, 136, 255, 262} {
+				if got := runBPF3(t, prog, arch.audit, arch.nr, fam, 1, proto); got != wantEPERM {
+					t.Errorf("%s family %d protocol %d: got %#x, want EPERM", arch.name, fam, proto, got)
+				}
+			}
+		}
+		if got := runBPF3(t, prog, arch.audit, arch.nr, afUnix, 1, 0); got != seccompRetAllow {
+			t.Errorf("%s unix: got %#x, want allow", arch.name, got)
+		}
+	}
 }
