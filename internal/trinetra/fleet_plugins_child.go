@@ -215,7 +215,7 @@ func (c *pluginChild) handleOffer(o fleet.PluginOffer, fetch chunkFetcher) {
 func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha string, fetch chunkFetcher) {
 	left, err := c.installDeps(ctx, o.Deps, fetch, 1)
 	if err == nil {
-		err = c.installOne(ctx, o, sha, fetch)
+		_, err = c.installShared(ctx, o, sha, fetch)
 		if err == nil {
 			return
 		}
@@ -272,27 +272,34 @@ type depCall struct {
 	err  error
 }
 
-// installShared installs dependency d once however many offers need it at the same time; did reports whether this call did the install.
+// installShared installs package sha once however many offers, top-level or dependency, need it at the same time; did reports whether this call did the install. A waiter retries once when the install it waited on was cancelled by its own offer.
 func (c *pluginChild) installShared(ctx context.Context, d fleet.PluginOffer, sha string, fetch chunkFetcher) (did bool, err error) {
-	c.mu.Lock()
-	if call, busy := c.depCalls[sha]; busy {
+	for attempt := 0; ; attempt++ {
+		c.mu.Lock()
+		call, busy := c.depCalls[sha]
+		if !busy {
+			call = &depCall{done: make(chan struct{})}
+			c.depCalls[sha] = call
+		}
 		c.mu.Unlock()
+		if !busy {
+			call.err = c.installOne(ctx, d, sha, fetch)
+			c.mu.Lock()
+			delete(c.depCalls, sha)
+			c.mu.Unlock()
+			close(call.done)
+			return call.err == nil, call.err
+		}
 		select {
 		case <-call.done:
-			return false, call.err
 		case <-ctx.Done():
 			return false, ctx.Err()
 		}
+		if errors.Is(call.err, context.Canceled) && ctx.Err() == nil && attempt == 0 {
+			continue
+		}
+		return false, call.err
 	}
-	call := &depCall{done: make(chan struct{})}
-	c.depCalls[sha] = call
-	c.mu.Unlock()
-	call.err = c.installOne(ctx, d, sha, fetch)
-	c.mu.Lock()
-	delete(c.depCalls, sha)
-	c.mu.Unlock()
-	close(call.done)
-	return call.err == nil, call.err
 }
 
 // decide says whether dependency d is already satisfied on this node (skip), may be installed, or cannot be: the node's own provider is never replaced by an older one or re-enabled.
@@ -314,6 +321,9 @@ func (c *pluginChild) decide(d fleet.PluginOffer, sha string) (skip bool, err er
 		return false
 	}
 	if st, err := lc.Get(d.ID); err == nil {
+		if st.PackageSHA256 != sha && st.Trust != plugin.TrustVerified && st.Trust != plugin.TrustFirstParty {
+			return false, fmt.Errorf("a different copy of %s is installed on this node", d.ID)
+		}
 		switch {
 		case st.State != plugin.StateEnabled:
 			return false, fmt.Errorf("provider %s is disabled on this node", d.ID)

@@ -70,7 +70,11 @@ func (p *planner) resolve(mf plugin.Manifest, chain []string, depth int) error {
 			continue
 		}
 		if id, ok := p.communityProvider(mf.ID, key, ref.Minor); ok {
-			p.notes = append(p.notes, fmt.Sprintf("choose a provider: trinetra plugin bind %s %s %s", mf.ID, key, id))
+			note := fmt.Sprintf("choose a provider: trinetra plugin bind %s %s %s", mf.ID, key, id)
+			if def, verified, ok := p.defaultProvider(key); ok && verified && def != id {
+				note += fmt.Sprintf(" (or install the verified default, %s: trinetra plugin install %s)", def, def)
+			}
+			p.notes = append(p.notes, note)
 			continue
 		}
 		if err := p.addDefault(mf.ID, key, ref.Minor, chain, depth); err != nil {
@@ -96,6 +100,13 @@ func (p *planner) satisfiedBy(consumer, key string, floor int) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func (p *planner) defaultProvider(key string) (string, bool, bool) {
+	if p.cat == nil {
+		return "", false, false
+	}
+	return p.cat.DefaultProvider(key)
 }
 
 // communityProvider finds an installed, enabled, unverified provider of key; the admin binds it by hand, it is never auto-bound.
@@ -277,6 +288,7 @@ func (m *Manager) restoreConsumers(ids []string, removed, actor, via string) {
 	for _, c := range ids {
 		rec, err := m.d.Store.Load(c)
 		if err != nil {
+			m.audit(actor, via, "plugin.failed", c, "", fmt.Sprintf("could not restore %s after failed removal of %s: %v", c, removed, err))
 			continue
 		}
 		perms := rec.Manifest.Permissions

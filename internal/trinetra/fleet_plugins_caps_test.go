@@ -34,7 +34,7 @@ func (fx *pusherFixture) addProvider(t *testing.T, unverified bool) []byte {
 func TestPushIncludesProviderDeps(t *testing.T) {
 	fx := newPusherFixture(t, plugin.TrustVerified)
 	data := fx.addProvider(t, false)
-	if _, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, Actor: "root", Via: "cli", ConfirmDeps: []string{"up"}}); err != nil {
+	if _, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, Actor: "root", Via: "cli", DepsDigest: fx.digest(t)}); err != nil {
 		t.Fatal(err)
 	}
 	var o fleet.PluginOffer
@@ -59,6 +59,47 @@ func TestPushIncludesProviderDeps(t *testing.T) {
 		json.Unmarshal(f.Data, &again)
 		if again.For != "" {
 			t.Fatal("dependency re-sent as a standalone offer")
+		}
+	}
+}
+
+func (fx *pusherFixture) digest(t *testing.T) string {
+	t.Helper()
+	pv, err := fx.p.Push(plugin.PushRequest{ID: "xp", Preview: true})
+	if err != nil || pv.DepsDigest == "" || pv.DepsDigest != plugin.DepsDigest(pv.Deps) {
+		t.Fatalf("%+v %v", pv, err)
+	}
+	return pv.DepsDigest
+}
+
+func TestPushRefusesWhenProviderChangedAfterPreview(t *testing.T) {
+	fx := newPusherFixture(t, plugin.TrustVerified)
+	fx.addProvider(t, false)
+	old := fx.digest(t)
+	for name, change := range map[string]func(){
+		"package": func() {
+			pk := fx.lc.pkgs["up"]
+			pk.SHA256 = shaOf([]byte("newer provider"))
+			fx.lc.pkgs["up"] = pk
+		},
+		"version": func() {
+			st := fx.lc.installed["up"]
+			st.Version = "0.4.0"
+			fx.lc.installed["up"] = st
+		},
+		"consent": func() {
+			st := fx.lc.installed["up"]
+			st.Manifest.Permissions = []plugin.Permission{"metrics.read", "metrics.write"}
+			fx.lc.installed["up"] = st
+		},
+	} {
+		fx = newPusherFixture(t, plugin.TrustVerified)
+		fx.addProvider(t, false)
+		old = fx.digest(t)
+		change()
+		_, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, Actor: "root", Via: "web", DepsDigest: old})
+		if err == nil || !strings.Contains(err.Error(), "providers changed; review again") || len(fx.frames) != 0 {
+			t.Fatalf("%s: %v", name, err)
 		}
 	}
 }
@@ -313,12 +354,93 @@ func TestPushRequiresConfirmedDeps(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "also installs") || len(fx.frames) != 0 {
 		t.Fatalf("unconfirmed deps pushed: %v", err)
 	}
-	res, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, Actor: "root", Via: "web", ConfirmDeps: []string{"up"}})
+	res, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, Actor: "root", Via: "web", DepsDigest: fx.digest(t)})
 	if err != nil || len(res.Deps) != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
 	b, _ := os.ReadFile(fx.audit)
 	if !strings.Contains(string(b), "also installs up 0.3.0 (metrics.read)") {
 		t.Fatalf("audit: %s", b)
+	}
+}
+
+func TestChildRefusesToOverwriteLocalUnverifiedCopy(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	st := provStatus("up", "0.3.0", plugin.StateEnabled, "local-sha", 0)
+	st.Trust = plugin.TrustUnverified
+	lc.installed["up"] = st
+	c := runDepOffer(t, lc, "checks@1")
+	r := rootReport(c)
+	if len(lc.installs) != 0 || r.Phase != phaseFailed || !strings.Contains(r.Error, "a different copy of up is installed on this node") {
+		t.Fatalf("%+v %+v", lc.installs, r)
+	}
+}
+
+func TestChildWaiterRetriesWhenSharedInstallWasCancelled(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	c := newTestPluginChild(t, lc, false)
+	dep := []byte("shared dep bytes")
+	d := fleet.PluginOffer{ID: "up", Version: "0.3.0", SHA256: shaOf(dep), Size: int64(len(dep)), Trust: plugin.TrustVerified, For: "checks@1",
+		Consent: plugin.ConsentRecord{Actor: "root", Via: "cli"}}
+	started := make(chan struct{})
+	blocking := func(ctx context.Context, sha string, off int64) ([]byte, int64, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, 0, ctx.Err()
+	}
+	ctxA, cancelA := context.WithCancel(context.Background())
+	errA := make(chan error, 1)
+	go func() { _, err := c.installShared(ctxA, d, shaOf(dep), blocking); errA <- err }()
+	<-started
+	errB := make(chan error, 1)
+	go func() {
+		_, err := c.installShared(context.Background(), d, shaOf(dep), multiFetcher(map[string][]byte{shaOf(dep): dep}))
+		errB <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	cancelA()
+	if err := <-errA; !errors.Is(err, context.Canceled) {
+		t.Fatalf("leader: %v", err)
+	}
+	if err := <-errB; err != nil {
+		t.Fatalf("waiter: %v", err)
+	}
+	if len(lc.installs) != 1 {
+		t.Fatalf("%+v", lc.installs)
+	}
+}
+
+func TestChildTopLevelAndDependencyOfSameShaInstallOnce(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	c := newTestPluginChild(t, lc, false)
+	up := []byte("provider bytes")
+	root := []byte("consumer bytes")
+	cons := fleet.PluginOffer{ID: "slo", Version: "1.0.0", SHA256: shaOf(root), Size: int64(len(root)), Trust: plugin.TrustVerified, Consent: plugin.ConsentRecord{Actor: "root", Via: "cli"},
+		Deps: []fleet.PluginOffer{{ID: "up", Version: "0.3.0", SHA256: shaOf(up), Size: int64(len(up)), Trust: plugin.TrustVerified, For: "checks@1", Consent: plugin.ConsentRecord{Actor: "root", Via: "cli"}}}}
+	top := fleet.PluginOffer{ID: "up", Version: "0.3.0", SHA256: shaOf(up), Size: int64(len(up)), Trust: plugin.TrustVerified, Consent: plugin.ConsentRecord{Actor: "root", Via: "cli"}}
+	pkgs := map[string][]byte{shaOf(up): up, shaOf(root): root}
+	fetch := func(ctx context.Context, sha string, off int64) ([]byte, int64, error) {
+		time.Sleep(100 * time.Millisecond)
+		d := pkgs[sha]
+		return d[off:], int64(len(d)), nil
+	}
+	for _, o := range []fleet.PluginOffer{cons, top} {
+		b, _ := json.Marshal(o)
+		c.HandleFrame(fleet.Frame{Type: fleet.FramePluginOffer, Data: b}, fetch)
+	}
+	c.wg.Wait()
+	n := 0
+	for _, in := range lc.installs {
+		if in.ExpectSHA256 == shaOf(up) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("provider installed %d times", n)
+	}
+	for _, r := range c.Reports() {
+		if r.Phase != phaseEnabled {
+			t.Fatalf("%+v", c.Reports())
+		}
 	}
 }

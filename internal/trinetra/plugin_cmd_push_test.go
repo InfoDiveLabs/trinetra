@@ -14,9 +14,11 @@ type fakeFleetOps struct {
 	deps   []plugin.PlanStep
 }
 
+func (f *fakeFleetOps) digest() string { return plugin.DepsDigest(f.deps) }
+
 func (f *fakeFleetOps) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	if r.Preview {
-		return plugin.PushResult{Deps: f.deps}, nil
+		return plugin.PushResult{Deps: f.deps, DepsDigest: f.digest()}, nil
 	}
 	f.pushes = append(f.pushes, r)
 	if f.err != nil {
@@ -141,7 +143,7 @@ func TestPluginPushConfirmsProviderDeps(t *testing.T) {
 	if !strings.Contains(c.out.String(), "also installs on each node: Uptime 0.3.0 (metrics.read)") {
 		t.Fatalf("%s", c.out)
 	}
-	if len(c.ops.pushes) != 1 || len(c.ops.pushes[0].ConfirmDeps) != 1 || c.ops.pushes[0].ConfirmDeps[0] != "up" {
+	if len(c.ops.pushes) != 1 || c.ops.pushes[0].DepsDigest != c.ops.digest() {
 		t.Fatalf("%+v", c.ops.pushes)
 	}
 	d := setupPushCLI(t, plugin.TrustVerified, "y\nn\n")
@@ -151,7 +153,7 @@ func TestPluginPushConfirmsProviderDeps(t *testing.T) {
 	}
 	e := setupPushCLI(t, plugin.TrustVerified, "y\n")
 	e.ops.deps = dep
-	if code := cmdPluginPush([]string{"xp", "--nodes", "web-1", "--yes"}); code != 0 || len(e.ops.pushes) != 1 || len(e.ops.pushes[0].ConfirmDeps) != 1 {
+	if code := cmdPluginPush([]string{"xp", "--nodes", "web-1", "--yes"}); code != 0 || len(e.ops.pushes) != 1 || e.ops.pushes[0].DepsDigest != e.ops.digest() {
 		t.Fatalf("--yes: %d %+v", code, e.ops.pushes)
 	}
 }

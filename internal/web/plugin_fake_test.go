@@ -212,7 +212,7 @@ func (f *fakeManager) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.Preview {
-		return plugin.PushResult{Deps: f.pushDeps}, nil
+		return plugin.PushResult{Deps: f.pushDeps, DepsDigest: plugin.DepsDigest(f.pushDeps)}, nil
 	}
 	f.pushed = append(f.pushed, r)
 	return plugin.PushResult{Deps: f.pushDeps}, nil

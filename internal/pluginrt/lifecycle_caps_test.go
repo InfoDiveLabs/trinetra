@@ -220,3 +220,17 @@ func TestRemoveForceRestoresConsumersWhenRemovalFails(t *testing.T) {
 		t.Fatal(e.auditDetails("plugin.enable"))
 	}
 }
+
+func TestRestoreAuditsConsumerThatCannotBeLoaded(t *testing.T) {
+	e := newEnv(t)
+	e.restoreFor("ghost")
+	found := false
+	for _, d := range e.auditDetails("plugin.failed") {
+		found = found || strings.Contains(d, "ghost")
+	}
+	if !found {
+		t.Fatal(e.auditDetails("plugin.failed"))
+	}
+}
+
+func (e *env) restoreFor(id string) { e.m.restoreConsumers([]string{id}, "up", "root", "cli") }

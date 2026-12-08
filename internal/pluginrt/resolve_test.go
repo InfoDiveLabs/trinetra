@@ -176,3 +176,16 @@ func TestPlanStepsArePinnedToTheirPackage(t *testing.T) {
 		t.Fatal("moved package was installed")
 	}
 }
+
+func TestCommunityNoteNamesVerifiedDefault(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("comm", capSpec{provides: "checks@1"})
+	e.mustEnable("comm")
+	e.addCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	e.useCatalog(planCatalog{def: map[string]string{"checks@1": "up"}})
+	p, err := e.m.Plan("slo")
+	want := "choose a provider: trinetra plugin bind slo checks@1 comm (or install the verified default, up: trinetra plugin install up)"
+	if err != nil || !slices.Equal(p.Notes, []string{want}) {
+		t.Fatalf("%q %v", p.Notes, err)
+	}
+}

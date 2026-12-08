@@ -74,7 +74,7 @@ func cmdPluginPush(args []string) int {
 			if err := confirmPush(in, st, targets, *accept, *risk, &req); err != nil {
 				return err
 			}
-			if err := confirmDeps(in, m, req, *yes, &req.ConfirmDeps); err != nil {
+			if err := confirmDeps(in, m, req, *yes, &req.DepsDigest); err != nil {
 				return err
 			}
 		}
@@ -144,8 +144,8 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 	return nil
 }
 
-// confirmDeps shows the providers a push also installs on each node and records the ones the admin confirmed.
-func confirmDeps(in pushPrompter, m plugin.Manager, req plugin.PushRequest, yes bool, confirmed *[]string) error {
+// confirmDeps shows the providers a push also installs on each node and records the digest of what the admin confirmed.
+func confirmDeps(in pushPrompter, m plugin.Manager, req plugin.PushRequest, yes bool, digest *string) error {
 	pv, err := m.Push(plugin.PushRequest{ID: req.ID, Preview: true, Actor: req.Actor, Via: req.Via})
 	if err != nil {
 		return err
@@ -159,11 +159,14 @@ func confirmDeps(in pushPrompter, m plugin.Manager, req plugin.PushRequest, yes 
 			perms = permNames(d.Permissions)
 		}
 		fmt.Fprintf(stdout, "also installs on each node: %s %s (%s)\n", plugin.SanitizePrintable(d.Name), plugin.SanitizePrintable(d.Version), perms)
-		*confirmed = append(*confirmed, d.ID)
+		for _, l := range d.Details {
+			fmt.Fprintf(stdout, "      %s\n", plugin.SanitizePrintable(l))
+		}
 	}
 	if !yes && !in.yes("Install these providers on each node too?") {
 		return errPushDeclined
 	}
+	*digest = pv.DepsDigest
 	return nil
 }
 
