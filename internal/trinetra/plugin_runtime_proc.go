@@ -458,6 +458,9 @@ func unisolatedSpec(rec plugin.Installed, binPath, hostSock, tokenPath string) (
 	if err != nil {
 		return zero, err
 	}
+	if uid == 0 || gid == 0 {
+		return zero, fmt.Errorf("the %s user resolves to uid %d gid %d: refusing to run a plugin as root", pluginSystemUser, uid, gid)
+	}
 	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
 	dataDir := filepath.Join(pluginDataRoot, rec.ID)
 	return pluginsandbox.Spec{

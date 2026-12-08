@@ -25,6 +25,9 @@ func EnterUnisolated() error {
 		return err
 	}
 	_ = os.Unsetenv(SpecEnv)
+	if s.UID == 0 || s.GID == 0 || s.SupGID == 0 {
+		return fmt.Errorf("refusing to run a plugin as root (uid %d, gid %d, supplementary gid %d)", s.UID, s.GID, s.SupGID)
+	}
 	tok, err := os.ReadFile(s.TokenPath)
 	if err != nil {
 		return err

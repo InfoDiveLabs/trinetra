@@ -98,6 +98,9 @@ func enter(probe bool) error {
 	if err := closeInheritedFDs(); err != nil {
 		return err
 	}
+	if err := jailLandlock(s); err != nil {
+		return err
+	}
 	if err := InstallSeccomp(); err != nil {
 		return err
 	}

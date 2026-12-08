@@ -76,6 +76,7 @@ var (
 	isolationProbeNS       = pluginsandbox.Probe
 	isolationProbeSystemd  = probeSystemdUnit
 	isolationCgroupLimits  = pluginsandbox.CgroupLimitsAvailable
+	isolationLandlockABI   = pluginsandbox.LandlockABI
 	delegatePluginCgroupFn = pluginsandbox.DelegateCgroup
 	systemdIsPID1          = func() bool {
 		b, err := os.ReadFile("/proc/1/comm")
@@ -172,12 +173,15 @@ func detectIsolation(x Exec, allowUnisolated, delegate bool) isolationInfo {
 			}
 		}
 		info.NoCgroup = !isolationCgroupLimits()
+		if isolationLandlockABI() < 1 {
+			notes = append(notes, "landlock: not available on this kernel; plugin files are restricted by mounts only")
+		}
 	}
 	info.Reasons = strings.Join(notes, "; ")
 	return info
 }
 
-var unknownPropertyRe = regexp.MustCompile(`(?i)unknown (?:assignment|property|setting|key|lvalue)|invalid argument|not supported|failed to set property`)
+var unknownPropertyRe = regexp.MustCompile(`(?i)\bunknown (?:assignment|property)\b`)
 
 // probeSystemdUnit starts a transient unit with the hardened template's properties and requires it to run to success. When this host's systemd rejects a property as unknown it retries without it and returns the dropped names; any other failure is an error.
 func probeSystemdUnit(x Exec) ([]string, error) {

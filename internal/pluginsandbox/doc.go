@@ -1,2 +1,3 @@
 // Package pluginsandbox holds the Linux isolation primitives used to jail plugins.
+// Weak mode stages the token from root into the plugin-owned run dir with O_EXCL|O_NOFOLLOW: an accepted exception to the rule that the plugin never owns what the daemon writes.
 package pluginsandbox

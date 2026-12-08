@@ -1,0 +1,223 @@
+//go:build linux
+
+package pluginsandbox
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+const (
+	landlockHelperEnv = "TRINETRA_LANDLOCK_HELPER"
+	userNSInnerEnv    = "TRINETRA_USERNS_INNER_SPEC"
+)
+
+func init() {
+	if dir := os.Getenv(landlockHelperEnv); dir != "" {
+		landlockHelper(dir)
+		os.Exit(0)
+	}
+}
+
+func landlockHelper(dir string) {
+	runtime.LockOSThread()
+	if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); e != 0 {
+		fmt.Println("nnp", e)
+		return
+	}
+	if err := ApplyLandlock([]string{filepath.Join(dir, "ro")}, []string{filepath.Join(dir, "rw")}, true); err != nil {
+		fmt.Println("apply", err)
+		return
+	}
+	_, err := os.ReadFile(filepath.Join(dir, "ro", "f"))
+	fmt.Printf("roread=%v\n", err)
+	fmt.Printf("rowrite=%v\n", os.WriteFile(filepath.Join(dir, "ro", "f"), []byte("x"), 0o644))
+	fmt.Printf("rocreate=%v\n", os.WriteFile(filepath.Join(dir, "ro", "g"), []byte("x"), 0o644))
+	_, err = os.ReadFile(filepath.Join(dir, "out", "f"))
+	fmt.Printf("outread=%v\n", err)
+	fmt.Printf("rwwrite=%v\n", os.WriteFile(filepath.Join(dir, "rw", "f"), []byte("x"), 0o644))
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err == nil {
+		ln.Close()
+	}
+	fmt.Printf("bind=%v\n", err)
+}
+
+func TestLandlockDeniesOutsidePaths(t *testing.T) {
+	abi := LandlockABI()
+	if abi < 1 {
+		t.Skip("landlock is not available on this kernel")
+	}
+	dir := t.TempDir()
+	for _, d := range []string{"ro", "rw", "out"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, d, "f"), []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = []string{landlockHelperEnv + "=" + dir}
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	got := map[string]string{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if k, v, ok := strings.Cut(l, "="); ok {
+			got[k] = v
+		}
+	}
+	if got["roread"] != "<nil>" || got["rwwrite"] != "<nil>" {
+		t.Fatalf("allowed paths: %v\n%s", got, b)
+	}
+	for _, k := range []string{"rowrite", "rocreate", "outread"} {
+		if !strings.Contains(got[k], "permission denied") {
+			t.Fatalf("%s = %q: %s", k, got[k], b)
+		}
+	}
+	if abi >= 4 && !strings.Contains(got["bind"], "permission denied") {
+		t.Fatalf("tcp bind allowed on abi %d: %q", abi, got["bind"])
+	}
+}
+
+func TestLandlockPathsMatchTheJailMounts(t *testing.T) {
+	s := Spec{BinPath: "/opt/p/bin", HostDir: "/run/h", DataDir: "/var/d", RunDir: "/run/p"}
+	ro, rw := landlockPaths(s)
+	has := func(l []string, v string) bool {
+		for _, x := range l {
+			if x == v {
+				return true
+			}
+		}
+		return false
+	}
+	for _, p := range []string{"/usr", "/etc/ssl", "/proc", "/opt/p/bin", "/run/h", JailTokenPath} {
+		if !has(ro, p) {
+			t.Errorf("ro misses %s", p)
+		}
+	}
+	for _, p := range []string{"/var/d", "/run/p", "/tmp", "/dev/null"} {
+		if !has(rw, p) {
+			t.Errorf("rw misses %s", p)
+		}
+	}
+	if has(rw, "/run/h") || has(rw, "/usr") || has(rw, "/dev/dri") {
+		t.Errorf("rw too wide: %v", rw)
+	}
+	s.GPU = true
+	if _, rw = landlockPaths(s); !has(rw, "/dev/dri") {
+		t.Error("gpu plugin must reach /dev/dri")
+	}
+}
+
+func TestJailAppliesLandlock(t *testing.T) {
+	needRoot(t)
+	if LandlockABI() < 1 {
+		t.Skip("landlock is not available on this kernel")
+	}
+	t.Run("root", func(t *testing.T) {
+		s, _ := jailSpec(t)
+		if got := runJail(t, s); !strings.Contains(got["procwrite"], "permission denied") {
+			t.Fatalf("landlock not applied in tier 2: %v", got)
+		}
+	})
+	t.Run("userns", func(t *testing.T) {
+		if err := Probe(true); err != nil {
+			t.Skipf("user namespaces unavailable: %v", err)
+		}
+		s, _ := jailSpec(t)
+		s.UserNS = true
+		if got := runJail(t, s); !strings.Contains(got["procwrite"], "permission denied") {
+			t.Fatalf("landlock not applied in tier 3: %v", got)
+		}
+	})
+}
+
+func TestUserNSJailAsNobody(t *testing.T) {
+	needRoot(t)
+	if raw := os.Getenv(userNSInnerEnv); raw != "" {
+		t.Skip("inner run")
+	}
+	s, base := jailSpec(t)
+	s.UserNS = true
+	s.UID, s.GID, s.SupGID = 1000, 1000, 0
+	if err := os.Chmod(filepath.Dir(base), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(base, "inner.test")
+	if err := os.WriteFile(inner, self, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := filepath.Walk(base, func(p string, _ os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(p, 65534, 65534)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(inner, "-test.run=^TestUserNSJailAsNobodyInner$", "-test.v")
+	cmd.Env = append(os.Environ(), userNSInnerEnv+"="+string(raw))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534, NoSetGroups: true}}
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	} else if t.Logf("%s", b); strings.Contains(string(b), "--- SKIP") {
+		t.Skipf("%s", b)
+	}
+}
+
+func TestUserNSJailAsNobodyInner(t *testing.T) {
+	raw := os.Getenv(userNSInnerEnv)
+	if raw == "" {
+		t.Skip("run by TestUserNSJailAsNobody")
+	}
+	if os.Geteuid() != 65534 {
+		t.Fatalf("euid %d", os.Geteuid())
+	}
+	var s Spec
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		t.Fatal(err)
+	}
+	if err := Probe(true); err != nil {
+		t.Skipf("user namespaces unavailable to an unprivileged user: %v", err)
+	}
+	got := runJail(t, s)
+	if got["sibling"] != "false" || got["sibbin"] != "false" {
+		t.Errorf("sibling visible: %v", got)
+	}
+	if !strings.Contains(got["dial"], "network is unreachable") {
+		t.Errorf("network: %v", got)
+	}
+	if got["pid"] != "1" {
+		t.Errorf("pid: %v", got)
+	}
+	if !strings.Contains(got["usrwrite"], "read-only file system") {
+		t.Errorf("usr writable: %v", got)
+	}
+	for _, k := range []string{"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"} {
+		if strings.Trim(got[k], "0") != "" || got[k] == "" {
+			t.Errorf("%s = %q", k, got[k])
+		}
+	}
+	if got["fds"] != "0,1,2" || got["nnp"] != "1" || got["uid"] != "1000" || got["token"] != "tok <nil>" {
+		t.Errorf("identity or token: %v", got)
+	}
+}

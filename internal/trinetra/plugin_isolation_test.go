@@ -589,3 +589,89 @@ func TestPluginOutputGoesThroughTheLineLogger(t *testing.T) {
 	}
 	flush()
 }
+
+func TestUnknownPropertyRegexMatchesOnlySystemdUnknownForms(t *testing.T) {
+	match := []string{
+		"Unknown assignment: ProtectProc=invisible\n",
+		"Failed to parse property: Unknown assignment: ProcSubset=pid.",
+		"Failed to start transient service unit: Unknown property 'ProtectProc'.",
+		"Cannot set property RestrictFileSystems, or unknown property.",
+	}
+	for _, s := range match {
+		if !unknownPropertyRe.MatchString(s) {
+			t.Errorf("must match: %q", s)
+		}
+	}
+	other := []string{
+		"Failed to start transient service unit: Invalid argument",
+		"Failed to set property MemoryMax: Invalid argument",
+		"Failed to start transient service unit: Operation not supported",
+		"Failed to connect to bus: No such file or directory",
+		"Failed to set property ProtectHome: not supported",
+	}
+	for _, s := range other {
+		if unknownPropertyRe.MatchString(s) {
+			t.Errorf("must not match: %q", s)
+		}
+	}
+}
+
+func TestSystemdProbeDoesNotDropAPropertyOnInvalidArgument(t *testing.T) {
+	x := &outExec{run: func(args []string) ([]byte, error) {
+		return []byte("Failed to start transient service unit: Invalid argument (ProtectProc)"), errors.New("exit status 1")
+	}}
+	if _, err := probeSystemdUnit(x); err == nil || len(x.calls) != 1 {
+		t.Fatalf("err %v calls %d", err, len(x.calls))
+	}
+}
+
+func TestUnisolatedSpecRefusesRootUser(t *testing.T) {
+	d := isolationDeps(t, true)
+	prev := pluginUserIDs
+	t.Cleanup(func() { pluginUserIDs = prev })
+	rec, bin := pluginTestRecord(t, "binary")
+	tokenPath := filepath.Join(d.stateDir, "plugins", rec.ID, "token")
+	for _, ids := range [][2]int{{0, 991}, {990, 0}, {0, 0}} {
+		pluginUserIDs = func() (int, int, error) { return ids[0], ids[1], nil }
+		if _, err := unisolatedSpec(rec, bin, "/run/h/host.sock", tokenPath); err == nil || !strings.Contains(err.Error(), "root") {
+			t.Fatalf("ids %v: err %v", ids, err)
+		}
+	}
+}
+
+func TestMissingLandlockIsRecordedNotFatal(t *testing.T) {
+	stubIsolationHost(t)
+	prev := isolationLandlockABI
+	t.Cleanup(func() { isolationLandlockABI = prev })
+	pluginIsRoot = func() bool { return true }
+	hasSystemd = func() bool { return false }
+	isolationProbeNS = func(bool) error { return nil }
+	isolationCgroupLimits = func() bool { return true }
+	isolationLandlockABI = func() int { return 0 }
+	i := detectIsolation(nil, false, false)
+	if i.Tier != pluginrt.TierNSRoot || !strings.Contains(i.Reasons, "landlock") {
+		t.Fatalf("%+v", i)
+	}
+	isolationLandlockABI = func() int { return 4 }
+	if i := detectIsolation(nil, false, false); strings.Contains(i.Reasons, "landlock") {
+		t.Fatalf("%+v", i)
+	}
+	pluginIsRoot = func() bool { return false }
+	isolationLandlockABI = func() int { return 0 }
+	if i := detectIsolation(nil, false, false); i.Tier != pluginrt.TierNSUser || !strings.Contains(i.Reasons, "landlock") {
+		t.Fatalf("%+v", i)
+	}
+}
+
+func TestRootDaemonNeverPicksUserNamespaceTier(t *testing.T) {
+	var asked []bool
+	tier, _ := selectTier(true, false, func(userNS bool) error { asked = append(asked, userNS); return errors.New("no") })
+	if tier != pluginrt.TierNone {
+		t.Fatalf("tier %s", tier)
+	}
+	for _, u := range asked {
+		if u {
+			t.Fatal("a root daemon probed the user-namespace tier")
+		}
+	}
+}

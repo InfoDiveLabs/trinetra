@@ -44,6 +44,12 @@ func PrepareDirs(s Spec) error {
 			}
 			continue
 		}
+		if st.Uid >= UIDMin && st.Uid <= UIDMax {
+			if err := migrateTree(d, s.UID, s.GID); err != nil {
+				return fmt.Errorf("migrate %s: %w", d, err)
+			}
+			continue
+		}
 		if err := os.Lchown(d, s.UID, s.GID); err != nil {
 			return err
 		}
