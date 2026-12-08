@@ -19,6 +19,7 @@ type InstallResult struct {
 	NewPermissions []Permission `json:"new_permissions,omitempty"`
 	Enabled        bool         `json:"enabled"`
 	Updated        bool         `json:"updated"`
+	Pending        bool         `json:"pending,omitempty"` // an update is staged awaiting consent
 }
 
 type EnableRequest struct {
@@ -41,6 +42,7 @@ type UpdateResult struct {
 	From         string       `json:"from"`
 	To           string       `json:"to"`
 	NeedsConsent []Permission `json:"needs_consent,omitempty"`
+	Pending      bool         `json:"pending,omitempty"` // an update is staged awaiting consent
 	Error        string       `json:"error,omitempty"`
 }
 
@@ -59,6 +61,23 @@ type BindRequest struct {
 	Provider   string `json:"provider"`
 	Actor      string `json:"actor"`
 	Via        string `json:"via"`
+}
+
+// PlanStep is one package an install brings: a provider the plugin needs, or the plugin itself.
+type PlanStep struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Version     string       `json:"version"`
+	Trust       Trust        `json:"trust"`
+	Permissions []Permission `json:"permissions"`
+	Provides    []string     `json:"provides,omitempty"`
+	For         string       `json:"for,omitempty"` // the plugin this step was added for
+	Installed   bool         `json:"installed,omitempty"`
+}
+
+// InstallPlan lists what installing a plugin installs, providers first and the requested plugin last.
+type InstallPlan struct {
+	Steps []PlanStep `json:"steps"`
 }
 
 type PackageInfo struct {
@@ -182,6 +201,10 @@ type Lifecycle interface {
 	DevAttach(DevRequest) (DevSession, error)
 	DevDetach(id string) error
 	Bind(BindRequest) error
+	// Plan resolves what installing ref installs, providers before the plugin itself.
+	Plan(ref string) (InstallPlan, error)
+	// RemoveForce removes id after disabling the consumers that depend on it, and returns their ids.
+	RemoveForce(id, actor, via string) (disabled []string, err error)
 }
 
 // UI renders slots and runs actions on this node (hostapi track).

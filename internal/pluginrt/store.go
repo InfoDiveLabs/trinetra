@@ -121,6 +121,9 @@ func (s *Store) ListSkipped() (recs []plugin.Installed, skipped []string, err er
 			continue
 		}
 		rec, err := s.Load(e.Name())
+		if errors.Is(err, plugin.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			skipped = append(skipped, e.Name())
 			continue

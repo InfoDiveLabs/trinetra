@@ -260,6 +260,7 @@ func (m *Manager) loadBindings() error {
 	bs, err := m.d.Store.LoadBindings()
 	if errors.Is(err, errBindingsCorrupt) {
 		m.d.Logf("plugins: %v; starting with no bindings", err)
+		m.audit("system", "system", "plugin.unbind", "", "", err.Error())
 		bs, err = nil, nil
 	}
 	m.bmu.Lock()
@@ -490,12 +491,38 @@ func (m *Manager) checkRequires(rec plugin.Installed, r records, plan []Binding)
 	return nil
 }
 
+// checkEnableRequires runs the dry-run binding gate for next; pending says next replaces its stored record.
+func (m *Manager) checkEnableRequires(next plugin.Installed, pending bool) error {
+	var override *plugin.Installed
+	if pending {
+		override = &next
+	}
+	if err := m.ensureBindings(); err != nil {
+		return err
+	}
+	recs, err := m.records(override)
+	if err != nil {
+		return err
+	}
+	plan, _ := m.planBindings(recs, m.bindingsSnapshot())
+	return m.checkRequires(next, recs, plan)
+}
+
 // capStatus fills the Requires and Provides views of a plugin's status.
 func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status, recs *records) {
 	if len(rec.Manifest.Requires) == 0 && len(rec.Manifest.Provides) == 0 {
 		return
 	}
 	bs := m.bindingsSnapshot()
+	used := map[string]capability.Bound{}
+	defer func() {
+		st.ConsentNotes = ConsentLines(rec.Manifest, used, func(id string) string {
+			if p, ok := m.installed(id); ok {
+				return p.Manifest.Name
+			}
+			return ""
+		})
+	}()
 	if recs == nil && len(rec.Manifest.Requires) > 0 {
 		all, _ := m.records(nil)
 		recs = &all
@@ -524,6 +551,7 @@ func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status, recs *recor
 			rs.State = plugin.ReqTooOld
 		default:
 			rs.State = plugin.ReqBound
+			used[key] = capability.Bound{Provider: prov.ID, Contract: c}
 		}
 		st.Requires = append(st.Requires, rs)
 	}
@@ -531,6 +559,7 @@ func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status, recs *recor
 		ps := plugin.ProvideStatus{Capability: key}
 		if c, err := m.contractFor(rec, key); err == nil {
 			ps.Minor, ps.Official = c.Minor, m.official(rec, key, c)
+			used[key] = capability.Bound{Provider: rec.ID, Contract: c}
 		}
 		for _, b := range bs {
 			if b.Provider == rec.ID && b.Capability == key {
