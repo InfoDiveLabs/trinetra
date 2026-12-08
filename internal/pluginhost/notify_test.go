@@ -35,6 +35,7 @@ func (r *notifyRig) enable(t *testing.T, id string, perms ...plugin.Permission) 
 	if _, err := r.reg.Register(id, perms, false); err != nil {
 		t.Fatal(err)
 	}
+	r.reg.MarkHello(id)
 }
 
 func (r *notifyRig) advance(d time.Duration) {

@@ -55,10 +55,20 @@ func newHostRig(t *testing.T) *hostRig {
 	return rig
 }
 
-func (r *hostRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
+func (r *hostRig) enableNoHello(t *testing.T, id string, perms ...plugin.Permission) {
 	t.Helper()
 	r.inv.add(enabledPlugin(id, perms...))
 	if _, err := r.reg.Register(id, perms, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// enable registers an enabled plugin and completes its Hello.
+func (r *hostRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
+	t.Helper()
+	r.enableNoHello(t, id, perms...)
+	p, _ := r.inv.Get(id)
+	if _, err := r.h.Hello(id, identityReq(t, p.Manifest)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -234,7 +244,7 @@ func TestSilentConnectionClosedAfterHelloTimeout(t *testing.T) {
 		t.Skip("waits for the 10s hello timeout")
 	}
 	r := newHostRig(t)
-	r.enable(t, "probe", plugin.PermMetricsRead)
+	r.enableNoHello(t, "probe", plugin.PermMetricsRead)
 	sock := filepath.Join(sockDir(t), "h.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {

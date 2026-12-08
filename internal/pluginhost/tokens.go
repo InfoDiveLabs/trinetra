@@ -13,6 +13,7 @@ type entry struct {
 	token   string
 	granted []plugin.Permission
 	dev     bool
+	hello   bool
 }
 
 // Registrar mints and revokes the per-plugin tokens accepted on the host socket.
@@ -52,6 +53,23 @@ func (r *Registrar) Unregister(id string) {
 		r.tokens.Remove(old.token)
 		delete(r.byID, id)
 	}
+}
+
+// MarkHello records that id's current registration completed a successful Hello.
+func (r *Registrar) MarkHello(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok := r.byID[id]; ok {
+		e.hello = true
+		r.byID[id] = e
+	}
+}
+
+// Helloed reports whether id's current registration completed Hello.
+func (r *Registrar) Helloed(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.byID[id].hello
 }
 
 // Granted returns id's permissions, whether it is a dev session, and whether id is registered.

@@ -70,6 +70,9 @@ func (h *Host) need(id string, perms ...plugin.Permission) error {
 	if !ok {
 		return fmt.Errorf("%w: %s is not registered", plugin.ErrPermissionDenied, id)
 	}
+	if !h.d.Registrar.Helloed(id) {
+		return fmt.Errorf("%w: %s has not completed hello", plugin.ErrPermissionDenied, id)
+	}
 	if missing := plugin.Missing(granted, perms); len(missing) > 0 {
 		return fmt.Errorf("%w: %s lacks %s", plugin.ErrPermissionDenied, id, missing[0])
 	}
@@ -98,6 +101,7 @@ func (h *Host) Hello(id string, req plugin.HelloRequest) (plugin.HelloResponse, 
 			return plugin.HelloResponse{}, err
 		}
 	}
+	h.d.Registrar.MarkHello(id)
 	h.mu.Lock()
 	h.connected[id] = true
 	h.mu.Unlock()
