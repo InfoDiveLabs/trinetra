@@ -10,7 +10,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
-// needCap runs need(id, method), resolves ref to id's bound provider and checks id holds the contract's permissions, extra, and for an unofficial contract the read permissions the provider holds.
+// needCap runs need(id, method), resolves ref to id's bound provider and checks id holds the contract's permissions, extra, and for an unofficial, not explicitly bound contract the read permissions the provider holds.
 func (h *Host) needCap(id, method, ref string, extra ...plugin.Permission) (capability.Bound, error) {
 	if err := h.need(id, method); err != nil {
 		return capability.Bound{}, err
@@ -26,7 +26,7 @@ func (h *Host) needCap(id, method, ref string, extra ...plugin.Permission) (capa
 	if err := h.need(id, method, want...); err != nil {
 		return capability.Bound{}, err
 	}
-	if !b.Official {
+	if !b.Official && !b.Explicit {
 		for _, p := range b.ProviderGranted {
 			if !slices.Contains(capability.ReadPermissions, p) {
 				continue

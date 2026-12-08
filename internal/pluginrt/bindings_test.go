@@ -128,7 +128,7 @@ func TestAutoBindSingleVerifiedProvider(t *testing.T) {
 		t.Fatal(e.auditActions())
 	}
 	b, err := e.m.Resolve("slo", "checks@1")
-	if err != nil || b.Provider != "up" || b.Contract.Capability != "checks@1" || !b.Official {
+	if err != nil || b.Provider != "up" || b.Contract.Capability != "checks@1" || !b.Official || b.Explicit {
 		t.Fatalf("%+v %v", b, err)
 	}
 }
@@ -173,7 +173,7 @@ func TestNoAutoBindToCommunityProvider(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	b, err := e.m.Resolve("slo", "checks@1")
-	if err != nil || b.Official {
+	if err != nil || b.Official || !b.Explicit {
 		t.Fatalf("%+v %v", b, err)
 	}
 }

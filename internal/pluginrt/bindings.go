@@ -468,7 +468,7 @@ func (m *Manager) Resolve(consumer, ref string) (capability.Bound, error) {
 	if c.Minor < floor {
 		return unavailable("%s", tooOld(key, c.Minor, floor))
 	}
-	return capability.Bound{Provider: prov.ID, Contract: c, Official: m.official(prov, key, c),
+	return capability.Bound{Provider: prov.ID, Contract: c, Official: m.official(prov, key, c), Explicit: b.Manual,
 		ProviderGranted: slices.Clone(prov.Granted)}, nil
 }
 

@@ -7,6 +7,7 @@ type Bound struct {
 	Provider        string
 	Contract        Contract
 	Official        bool
+	Explicit        bool
 	ProviderGranted []plugin.Permission
 }
 
