@@ -89,6 +89,9 @@ func ChecksPage(checks []Check, res map[string]Result, n *Notes) []pluginsdk.Wid
 			if r.HasCert {
 				row[5] = fmt.Sprintf("%.0f", r.CertDays)
 			}
+			if r.HasDomain {
+				row[5] = fmt.Sprintf("%.0f", r.DomainDays)
+			}
 		}
 		if n != nil && n.Unrecorded[c.Name] {
 			item.Detail = strings.TrimSpace(item.Detail + " (not recorded: series limit)")
@@ -102,7 +105,7 @@ func ChecksPage(checks []Check, res map[string]Result, n *Notes) []pluginsdk.Wid
 	}
 	return append(out,
 		pluginsdk.Status("Checks", items...),
-		pluginsdk.Table("Details", []string{"Name", "Kind", "Target", "Last check", "Latency", "Cert days"}, rows))
+		pluginsdk.Table("Details", []string{"Name", "Kind", "Target", "Last check", "Latency", "Days left"}, rows))
 }
 
 // Overview renders the dashboard panel: combined latency graph and the expiring-certs stat.
@@ -115,7 +118,7 @@ func Overview(checks []Check, res map[string]Result) []pluginsdk.Widget {
 		if len(series) == pluginsdk.MaxSeriesPerChart {
 			break
 		}
-		if c.Kind == KindTLS {
+		if c.Kind == KindTLS || c.Kind == KindDomain {
 			continue
 		}
 		series = append(series, pluginsdk.Series(seriesNames(c)[1], c.Name))

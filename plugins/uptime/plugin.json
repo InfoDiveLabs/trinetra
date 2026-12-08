@@ -2,20 +2,20 @@
   "schema": 1,
   "id": "uptime",
   "name": "Uptime",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
-  "description": "HTTP(S), TCP, TLS certificate expiry and DNS checks with latency graphs and down/expiry alerts.",
+  "description": "HTTP(S), TCP, TLS certificate expiry, DNS, domain expiry, SMTP and IMAP checks with latency graphs and down/expiry alerts.",
   "host_api": "^1.0",
   "permissions": ["net.outbound", "metrics.publish", "alerts.raise"],
   "binaries": [],
   "config_schema": {
     "type": "object",
-    "x-order": ["checks", "default_interval", "default_timeout", "down_after_runs", "cert_warn_days"],
+    "x-order": ["checks", "default_interval", "default_timeout", "down_after_runs", "cert_warn_days", "domain_warn_days"],
     "properties": {
       "checks": {
         "type": "array",
         "title": "Checks",
-        "description": "One check per line: <kind> <target> [name=] [interval=] [timeout=] [keyword=] [expect=] [record=] [value=]. Kinds: http, tcp, tls, dns.",
+        "description": "One check per line: <kind> <target> [name=] [interval=] [timeout=] [keyword=] [expect=] [record=] [value=] [starttls=]. Kinds: http, tcp, tls, dns, domain, smtp, imap.",
         "items": {"type": "string", "title": "Check"},
         "maxItems": 100,
         "default": []
@@ -53,6 +53,14 @@
         "minimum": 1,
         "maximum": 365,
         "default": 14
+      },
+      "domain_warn_days": {
+        "type": "integer",
+        "title": "Warn when a domain registration expires in (days) or fewer",
+        "x-section": "alert.rules",
+        "minimum": 1,
+        "maximum": 365,
+        "default": 30
       }
     }
   },

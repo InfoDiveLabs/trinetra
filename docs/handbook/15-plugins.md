@@ -120,7 +120,7 @@ Some plugins are built by the Trinetra team and published in the same registry, 
 
 Three plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
 
-**uptime** adds HTTP(S), TCP, TLS-certificate-expiry and DNS checks, each with a latency graph, and alerts when a check fails several runs in a row or a certificate is about to expire. Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. Checks are one per line in the `checks` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/uptime) for the syntax and series.
+**uptime** adds HTTP(S), TCP, TLS-certificate-expiry, DNS, domain-expiry (RDAP), SMTP and IMAP checks, each with a graph, and alerts when a check fails several runs in a row, or a certificate or domain registration is about to expire. Domain checks send the domain name to rdap.org and run at most every 12 hours. Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. Checks are one per line in the `checks` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/uptime) for the syntax and series.
 
 **prometheus** serves your host's metrics at `GET /metrics` in Prometheus text format on its own listener (default `127.0.0.1:9469`, optional bearer token), and ships a Grafana dashboard. On a fleet master it can add per-node series. Permissions: `metrics.read`, `net.listen`, `fleet.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/prometheus) for settings and the metric list.
 
