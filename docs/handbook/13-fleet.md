@@ -363,7 +363,13 @@ A rollout targets one version and goes through these stages in order:
 2. **Canary.** The nodes tagged `canary` (`canary_tag`) update next. If no node
    carries the tag, the first `canary_count` nodes by name do. Canaries soak for
    `canary_soak`. Any canary failure pauses the rollout, whatever `max_failures`
-   says.
+   says. A canary that is offline when the stage starts is **deferred** and the
+   rollout waits for it: batches never start without a canary having passed. It
+   is offered the release when it comes back; `hold` it to go on without it, or
+   `abort`. A canary (or any node) that was already offered the release and
+   then drops off, for instance while restarting for the update, stays offered
+   and is judged by the result it reports when it returns, or fails after
+   `node_timeout`.
 3. **Batches.** The remaining nodes follow in name order, `batch_size` at a time
    (a count, or a percentage of the remaining nodes with a minimum of one). A
    batch starts only when every node of the previous batch is healthy, failed
@@ -401,8 +407,11 @@ Some nodes are **skipped** rather than updated; skipping is never a failure:
 | `bad` | The child previously marked this version bad (for example after a rollback). |
 | `revoked` | The node is revoked. |
 
-A node that is offline when its batch starts is **deferred**, not failed, and is
-picked up by the catch-up.
+A batch node that is offline when its batch starts is **deferred**, not failed,
+and is picked up by the catch-up. A canary that is offline at the start of its
+stage is deferred too, but the rollout waits for it (see above) instead of
+moving on. A node that goes offline after it was offered the release is never
+deferred: it counts as failed if it reports a rollback or `node_timeout` passes.
 
 ### Modes, the window and pins
 

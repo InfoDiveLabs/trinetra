@@ -107,13 +107,14 @@ type integFleet struct {
 
 	mu     sync.Mutex
 	audits []string
+	down   map[string]bool
 
 	stopTick func()
 }
 
 func newIntegFleet(t *testing.T, settings func(*rolloutState)) *integFleet {
 	t.Helper()
-	f := &integFleet{t: t, kids: map[string]*integChild{}, hub: fleet.NewHub(t.Logf), tracker: fleet.NewTracker(fleet.DefaultTrackerConfig(time.Minute))}
+	f := &integFleet{t: t, kids: map[string]*integChild{}, down: map[string]bool{}, hub: fleet.NewHub(t.Logf), tracker: fleet.NewTracker(fleet.DefaultTrackerConfig(time.Minute))}
 	f.m = newE2EMasterWith(t, nil)
 	f.m.hub = f.hub
 	f.m.onContact = func(id string, now time.Time, u *fleet.LiveUpdate) {
@@ -155,8 +156,15 @@ func (f *integFleet) newEngine() *rolloutEngine {
 		store: store,
 		cache: func() (rolloutCache, error) { return &fakeRolloutCache{cached: true}, nil },
 		nodes: f.m.reg.List,
-		link:  func(id string) string { return string(f.tracker.State(id)) },
-		push:  f.hub.Push,
+		link: func(id string) string {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.down[id] {
+				return string(fleet.StateDown)
+			}
+			return string(f.tracker.State(id))
+		},
+		push: f.hub.Push,
 		audit: func(actor, action, target, detail string, _ int64) {
 			f.mu.Lock()
 			f.audits = append(f.audits, action+"|"+target+"|"+detail)
@@ -425,5 +433,66 @@ func TestRolloutIntegrationEngineRestartMidCanaryRetryKeepsItAlone(t *testing.T)
 	}
 	if err := f.eng.Load().Resume("op"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func (f *integFleet) setDown(name string, down bool) {
+	f.mu.Lock()
+	f.down[f.idOf(name)] = down
+	f.mu.Unlock()
+}
+
+func TestRolloutIntegrationOfflineCanaryBlocksBatchesUntilItIsBack(t *testing.T) {
+	f := newIntegFleet(t, nil)
+	c1 := f.addChild("c1", false, "canary")
+	c2 := f.addChild("c2", false)
+	f.waitRegistered(2)
+	f.setDown("c1", true)
+	f.startTicking()
+	if _, err := f.eng.Load().Create("0.5.1", "stable", "op", false); err != nil {
+		t.Fatal(err)
+	}
+	waitRollout(t, "the canary to be deferred", func() bool {
+		a := f.active()
+		return a != nil && a.Nodes[f.idOf("c1")] != nil && a.Nodes[f.idOf("c1")].State == rollout.NodeDeferred
+	})
+	time.Sleep(time.Second)
+	if c2.appliedCount() != 0 || c1.appliedCount() != 0 || f.active().Phase != rollout.PhaseCanary {
+		t.Fatalf("batches must wait for the canary: c1 %d c2 %d phase %s", c1.appliedCount(), c2.appliedCount(), f.active().Phase)
+	}
+	f.setDown("c1", false)
+	waitRollout(t, "rollout to complete", func() bool { return f.auditCount(rollout.EventComplete) > 0 })
+	if c1.runningVersion() != "0.5.1" || c2.runningVersion() != "0.5.1" {
+		t.Fatalf("c1 %s c2 %s", c1.runningVersion(), c2.runningVersion())
+	}
+}
+
+func TestRolloutIntegrationOfferedCanaryGoingUnreachableIsJudgedByItsResult(t *testing.T) {
+	f := newIntegFleet(t, nil)
+	c1 := f.addChild("c1", false, "canary")
+	c2 := f.addChild("c2", false)
+	c1.outcome = "rolled_back"
+	c1.gate = make(chan struct{})
+	f.waitRegistered(2)
+	f.startTicking()
+	if _, err := f.eng.Load().Create("0.5.1", "stable", "op", false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-c1.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the canary was never offered")
+	}
+	f.setDown("c1", true)
+	time.Sleep(time.Second)
+	if st := f.active().Nodes[f.idOf("c1")].State; st == rollout.NodeDeferred || st == rollout.NodeFailed || c2.appliedCount() != 0 {
+		t.Fatalf("c1 %s c2 applies %d", st, c2.appliedCount())
+	}
+	f.setDown("c1", false)
+	close(c1.gate)
+	f.pausedForCanaryFailure()
+	time.Sleep(300 * time.Millisecond)
+	if f.active().Nodes[f.idOf("c1")].State != rollout.NodeFailed || c2.appliedCount() != 0 {
+		t.Fatalf("c1 %+v c2 applies %d", f.active().Nodes[f.idOf("c1")], c2.appliedCount())
 	}
 }

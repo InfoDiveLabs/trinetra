@@ -402,50 +402,93 @@ func TestStepReofferAfter30s(t *testing.T) {
 	}
 }
 
-func TestStepUnacknowledgedNodeGoesDown(t *testing.T) {
+func TestStepOfferedCanaryGoingUnreachableIsNotDeferred(t *testing.T) {
 	f := newFx(t)
 	f.startToCanary()
 	f.n("c1").Link = LinkDown
 	acts := f.step(5 * time.Second)
-	if f.state("c1") != NodeDeferred || !has(acts, ActCancel, "c1") {
+	if f.state("c1") != NodeOffered || has(acts, ActCancel, "c1") {
 		t.Fatalf("c1 %+v acts %v", f.r.Nodes["c1"], kinds(acts))
 	}
-	if f.r.Paused {
-		t.Fatal("deferral is not a failure")
+	acts = f.step(time.Minute)
+	if hasKind(acts, ActOffer) || f.r.Phase != PhaseCanary || f.r.Paused {
+		t.Fatalf("batches wait for the canary: phase %s acts %v", f.r.Phase, kinds(acts))
 	}
-	if f.r.Phase != PhaseBatches {
-		t.Fatalf("a deferred canary no longer holds the rollout: %s", f.r.Phase)
+	f.n("c1").Link = LinkOnline
+	f.rollback("c1")
+	acts = f.step(time.Second)
+	if f.state("c1") != NodeFailed || !f.r.Paused || !hasKind(acts, ActAlert) || hasKind(acts, ActOffer) {
+		t.Fatalf("the result it reports on return decides: %+v paused %v %v", f.r.Nodes["c1"], f.r.Paused, kinds(acts))
 	}
 }
 
-func TestStepDeferredNodeWithANewRollbackResultFails(t *testing.T) {
+func TestStepOfferedCanaryUnreachablePastNodeTimeoutFails(t *testing.T) {
 	f := newFx(t)
 	f.startToCanary()
 	f.n("c1").Link = LinkDown
 	f.step(5 * time.Second)
-	if f.state("c1") != NodeDeferred {
-		t.Fatal("setup")
-	}
-	f.n("c1").Link = LinkOnline
-	f.step(time.Second)
-	f.rollback("c1")
-	acts := f.step(time.Second)
+	acts := f.step(21 * time.Minute)
 	if f.state("c1") != NodeFailed || !f.r.Paused || !hasKind(acts, ActAlert) {
-		t.Fatalf("a node that applied while the master lost sight of it is still judged by its result: %+v paused %v", f.r.Nodes["c1"], f.r.Paused)
+		t.Fatalf("%+v paused %v", f.r.Nodes["c1"], f.r.Paused)
 	}
 }
 
-func TestStepDeferredNodeNeverOfferedIgnoresOldResults(t *testing.T) {
+func TestStepOfferedBatchNodeUnreachableThenRolledBackCountsAsFailure(t *testing.T) {
 	f := newFx(t)
 	f.s.CanaryCount = 0
 	f.n("c1").Tags = nil
-	f.n("b").Link = LinkDown
 	f.startToCanary()
+	f.n("b").Link = LinkDown
+	f.step(time.Minute)
+	if f.state("b") != NodeOffered {
+		t.Fatalf("b %v", f.state("b"))
+	}
 	f.n("b").Link = LinkOnline
 	f.rollback("b")
 	f.step(time.Second)
-	if f.state("b") != NodeDeferred {
-		t.Fatalf("b %v", f.state("b"))
+	if f.state("b") != NodeFailed || f.r.Failures != 1 {
+		t.Fatalf("b %+v failures %d", f.r.Nodes["b"], f.r.Failures)
+	}
+}
+
+func TestStepCanaryOfflineAtStartBlocksBatchesUntilItIsBack(t *testing.T) {
+	f := newFx(t)
+	f.n("c1").Link = LinkDown
+	f.startToCanary()
+	if f.state("c1") != NodeDeferred || !strings.Contains(f.r.Nodes["c1"].Reason, "hold") {
+		t.Fatalf("c1 %+v", f.r.Nodes["c1"])
+	}
+	acts := f.step(time.Hour)
+	if hasKind(acts, ActOffer) || f.r.Phase != PhaseCanary {
+		t.Fatalf("no batch before a canary passed: phase %s %v", f.r.Phase, kinds(acts))
+	}
+	f.n("c1").Link = LinkOnline
+	acts = f.step(time.Second)
+	if !has(acts, ActOffer, "c1") || f.state("c1") != NodeOffered || hasKind(acts, ActAlert) {
+		t.Fatalf("the canary is offered when it is back: %v", kinds(acts))
+	}
+}
+
+func TestStepDeferredCanaryIsNotOfferedWhilePaused(t *testing.T) {
+	f := newFx(t)
+	f.n("c1").Link = LinkDown
+	f.startToCanary()
+	f.r, _ = Pause(f.r, "", "alice", f.now)
+	f.n("c1").Link = LinkOnline
+	if acts := f.step(time.Second); hasKind(acts, ActOffer) {
+		t.Fatalf("%v", kinds(acts))
+	}
+}
+
+func TestStepHeldDeferredCanaryLetsTheRolloutProceed(t *testing.T) {
+	f := newFx(t)
+	f.n("c1").Link = LinkDown
+	f.startToCanary()
+	f.in.Holds = Holds{"c1": {Reason: "decommissioning"}}
+	f.step(time.Second)
+	acts := f.step(time.Second)
+	if f.state("c1") != NodeSkipped || f.r.Nodes["c1"].Skip != SkipHeld || f.r.Phase != PhaseBatches || !has(acts, ActOffer, "a") {
+		t.Fatalf("c1 %+v phase %s %v", f.r.Nodes["c1"], f.r.Phase, kinds(acts))
 	}
 }
 
