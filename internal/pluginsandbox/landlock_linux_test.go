@@ -54,10 +54,16 @@ func landlockHelper(dir string) {
 		ln.Close()
 	}
 	fmt.Printf("bind=%v\n", err)
+	ln, err = net.Listen("tcp", "127.0.0.1:18081")
+	if err == nil {
+		ln.Close()
+	}
+	fmt.Printf("bindfixed=%v\n", err)
 }
 
 func TestLandlockDeniesOutsidePaths(t *testing.T) {
 	abi := LandlockABI()
+	t.Logf("landlock abi %d", abi)
 	if abi < 1 {
 		t.Skip("landlock is not available on this kernel")
 	}
@@ -92,6 +98,9 @@ func TestLandlockDeniesOutsidePaths(t *testing.T) {
 	}
 	if abi >= 4 && !strings.Contains(got["bind"], "permission denied") {
 		t.Fatalf("tcp bind allowed on abi %d: %q", abi, got["bind"])
+	}
+	if abi >= 4 && !strings.Contains(got["bindfixed"], "permission denied") {
+		t.Fatalf("tcp bind to a fixed port allowed on abi %d: %q", abi, got["bindfixed"])
 	}
 }
 

@@ -55,6 +55,11 @@ uname -r
 cat /sys/kernel/security/lsm 2>/dev/null; echo
 sysctl net.ipv4.ping_group_range 2>&1 || true
 
+case $mode in ns-root | ns-user)
+	(cd "$root" && go test ./internal/pluginsandbox -run TestLandlockDeniesOutsidePaths -v -count=1) || true
+	;;
+esac
+
 note "start the daemon ($mode)"
 daemon_user=
 case $mode in
@@ -73,6 +78,7 @@ ns-user | refuse)
 	sudo mkdir -p /etc/trinetra /var/lib/trinetra /run/trinetra /run/trinetra-plugin /run/trinetra-plugins /usr/local/lib/trinetra/plugins
 	sudo chown -R "$daemon_user" /etc/trinetra /var/lib/trinetra /run/trinetra /run/trinetra-plugin /run/trinetra-plugins /usr/local/lib/trinetra
 	if [ "$mode" = ns-user ]; then
+		sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
 		sudo /usr/local/bin/trinetra apparmor-install
 	fi
 	nohup /usr/local/bin/trinetra daemon >"$work/daemon.log" 2>&1 &
