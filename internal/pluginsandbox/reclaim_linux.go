@@ -101,6 +101,7 @@ func killCgroup(dir string) error {
 		return nil
 	}
 	viaFile := os.WriteFile(filepath.Join(dir, "cgroup.kill"), []byte("1"), 0o644) == nil
+	id := filepath.Base(dir)
 	for i := 0; i < killAttempts; i++ {
 		pids := cgroupPIDs(dir)
 		if len(pids) == 0 {
@@ -108,12 +109,31 @@ func killCgroup(dir string) error {
 		}
 		if !viaFile {
 			for _, pid := range pids {
-				_ = killProcess(pid, func() bool { return true })
+				pid := pid
+				_ = killProcess(pid, func() bool { return inPluginCgroup(pid, id) })
 			}
 		}
 		time.Sleep(killInterval)
 	}
 	return fmt.Errorf("processes remain in %s after SIGKILL", dir)
+}
+
+// procMount is where /proc is mounted; tests point it at a fake tree.
+var procMount = "/proc"
+
+// inPluginCgroup reports whether pid is still in the plugin's cgroup, so a pid that moved or was reused is never signalled.
+func inPluginCgroup(pid int, id string) bool {
+	b, err := os.ReadFile(filepath.Join(procMount, strconv.Itoa(pid), "cgroup"))
+	if err != nil {
+		return false
+	}
+	suffix := "trinetra-plugins/" + id
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if strings.HasSuffix(l, "/"+suffix) || strings.HasSuffix(l, ":"+suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func removeCgroup(dir string) error {
@@ -131,28 +151,50 @@ func pidFilePath(s Spec) string {
 	return filepath.Join(filepath.Dir(s.RootDir), ".pid-"+s.ID)
 }
 
-func writePidFile(s Spec, pid int) {
-	_ = os.WriteFile(pidFilePath(s), []byte(strconv.Itoa(pid)+"\n"), 0o600)
+// procStartTime returns field 22 of /proc/<pid>/stat, the process start time in clock ticks since boot.
+func procStartTime(pid int) (string, bool) {
+	b, err := os.ReadFile(filepath.Join(procMount, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return "", false
+	}
+	i := strings.LastIndexByte(string(b), ')')
+	if i < 0 {
+		return "", false
+	}
+	f := strings.Fields(string(b)[i+1:])
+	if len(f) < 20 {
+		return "", false
+	}
+	return f[19], true
 }
 
-// killStalePid kills the previous instance recorded in the pidfile when /proc/<pid>/exe is still the plugin binary.
+// writePidFile records the plugin's pid and start time so a later reclaim can tell it from a reused pid.
+func writePidFile(s Spec, pid int) {
+	st, ok := procStartTime(pid)
+	if !ok {
+		return
+	}
+	_ = os.WriteFile(pidFilePath(s), []byte(strconv.Itoa(pid)+" "+st+"\n"), 0o600)
+}
+
+// killStalePid kills the previous instance recorded in the pidfile when its pid and start time still match.
 func killStalePid(s Spec) error {
 	b, err := os.ReadFile(pidFilePath(s))
 	if err != nil {
 		return nil
 	}
 	defer os.Remove(pidFilePath(s))
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	f := strings.Fields(string(b))
+	if len(f) != 2 {
+		return nil
+	}
+	pid, err := strconv.Atoi(f[0])
 	if err != nil || pid <= 1 {
 		return nil
 	}
-	want, err := os.Stat(s.BinPath)
-	if err != nil {
-		return nil
-	}
 	same := func() bool {
-		got, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid), "exe"))
-		return err == nil && os.SameFile(want, got)
+		st, ok := procStartTime(pid)
+		return ok && st == f[1]
 	}
 	if !same() {
 		return nil

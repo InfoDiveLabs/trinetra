@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 func TestPluginsAllowUnverifiedDefaultsTrue(t *testing.T) {
 	var c Config
@@ -57,5 +61,22 @@ func TestPluginsConfigKeysGetSet(t *testing.T) {
 	}
 	if !names["plugins.allow_unverified"] || !names["plugins.registry_url"] {
 		t.Fatal("keys not listed in Keys()")
+	}
+}
+
+func TestPluginsAllowUnisolated(t *testing.T) {
+	c := Default()
+	if v, ok := c.Get("plugins.allow_unisolated"); !ok || v != "false" {
+		t.Fatalf("default = %q %v", v, ok)
+	}
+	if err := c.Set("plugins.allow_unisolated", "true"); err != nil || !c.Plugins.AllowUnisolated {
+		t.Fatalf("set: %v %v", err, c.Plugins.AllowUnisolated)
+	}
+	if err := c.Set("plugins.allow_unisolated", "maybe"); err == nil {
+		t.Fatal("bad bool accepted")
+	}
+	b, _ := json.Marshal(Default().Plugins)
+	if strings.Contains(string(b), "allow_unisolated") {
+		t.Fatalf("zero value serialised: %s", b)
 	}
 }

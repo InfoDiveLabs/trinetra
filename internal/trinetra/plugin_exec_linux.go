@@ -8,10 +8,13 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 )
 
-func runPluginExec(probe bool) int {
+func runPluginExec(mode execMode) int {
 	enter := pluginsandbox.Enter
-	if probe {
+	switch mode {
+	case execProbe:
 		enter = pluginsandbox.EnterProbe
+	case execUnisolated:
+		enter = pluginsandbox.EnterUnisolated
 	}
 	if err := enter(); err != nil {
 		fmt.Fprintf(stderr, "trinetra plugin-exec: %v\n", err)

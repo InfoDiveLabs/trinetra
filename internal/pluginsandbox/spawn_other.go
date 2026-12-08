@@ -12,6 +12,9 @@ var errUnsupported = errors.New("pluginsandbox: namespace jails are only availab
 // Command is unsupported off linux.
 func Command(string, Spec) (*exec.Cmd, error) { return nil, errUnsupported }
 
+// CommandUnisolated is unsupported off linux.
+func CommandUnisolated(string, Spec) (*exec.Cmd, error) { return nil, errUnsupported }
+
 // Started is a no-op off linux.
 func Started(*exec.Cmd) {}
 
@@ -26,3 +29,9 @@ func Cleanup(Spec) {}
 
 // CgroupApplied is always false off linux.
 func CgroupApplied(*exec.Cmd) bool { return false }
+
+// CgroupLimitsAvailable is always false off linux.
+func CgroupLimitsAvailable() bool { return false }
+
+// DelegateCgroup is a no-op off linux.
+func DelegateCgroup() error { return nil }

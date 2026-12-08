@@ -63,6 +63,10 @@ type Deps struct {
 	AllocateUID func(used func(uid int) bool) (int, error)
 	// Catalog returns the cached capability catalog; nil or a nil result means none is cached.
 	Catalog func() capability.Catalog
+	// Isolation describes the isolation plugins run under, for status output.
+	Isolation func() string
+	// Unisolated reports whether plugins run with no isolation because the admin opted in.
+	Unisolated func() bool
 }
 
 // Manager implements plugin.Lifecycle; Inventory() is its read view.
@@ -240,6 +244,10 @@ func (m *Manager) StartEnabled() {
 	m.resolveBindingsLocked("system", "system")
 	var enabled []plugin.Installed
 	for _, rec := range recs {
+		if rec.State == plugin.StateFailed && strings.HasPrefix(rec.Reason, ErrNoIsolation.Error()) {
+			rec.State, rec.Reason = plugin.StateEnabled, ""
+			m.setStateLocked(rec, plugin.StateEnabled, "", "plugin.retry")
+		}
 		if rec.State == plugin.StateEnabled {
 			enabled = append(enabled, rec)
 		}
@@ -980,6 +988,12 @@ func (m *Manager) status(rec plugin.Installed, recs *records) plugin.Status {
 	st := plugin.Status{Installed: rec}
 	m.capStatus(rec, &st, recs)
 	st.Running, st.Restarts = m.running(rec.ID)
+	if m.d.Isolation != nil {
+		st.Isolation = m.d.Isolation()
+	}
+	if m.d.Unisolated != nil {
+		st.Unisolated = m.d.Unisolated()
+	}
 	if h := m.host(); h != nil {
 		st.Health = h.Health(rec.ID)
 	}

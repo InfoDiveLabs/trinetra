@@ -160,6 +160,9 @@ func TestRenderDoctorReportUnavailable(t *testing.T) {
 // TestCmdDoctorOutputUnchanged runs the real `doctor` command and checks every line
 // renderDoctorReport produces is present with the wording cmdDoctor has always printed.
 func TestCmdDoctorOutputUnchanged(t *testing.T) {
+	prevIso := doctorIsolationFn
+	doctorIsolationFn = func(Exec, *config.Config) (string, []string) { return "", nil }
+	t.Cleanup(func() { doctorIsolationFn = prevIso })
 	dir := t.TempDir()
 	cfgPath = filepath.Join(dir, "config.json")
 	stateDir = filepath.Join(dir, "state")

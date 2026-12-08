@@ -137,9 +137,19 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 			}
 			return p, err
 		},
-		OnExit:      func(exitErr error, _ time.Duration) bool { return crashed(exitErr) },
-		OnStartFail: crashed,
-		Logf:        s.logf,
+		OnExit: func(exitErr error, _ time.Duration) bool { return crashed(exitErr) },
+		OnStartFail: func(err error) bool {
+			if errors.Is(err, pluginrt.ErrNoIsolation) {
+				reason := noIsolationReason(s.d)
+				s.logf("plugin %s: %s", id, reason)
+				if s.onFailed != nil {
+					go s.onFailed(id, reason)
+				}
+				return false
+			}
+			return crashed(err)
+		},
+		Logf: s.logf,
 	}
 	s.mu.Lock()
 	s.runs[id] = run
@@ -270,13 +280,21 @@ func defaultPluginStartProc(rec plugin.Installed, binPath, token string) (superv
 	}
 	tokenPath := filepath.Join(d.stateDir, "plugins", rec.ID, plugin.TokenFileName)
 	hostSock := filepath.Join(d.hostDir, "host.sock")
-	if pluginIsRoot() && hasSystemd() {
+	switch currentIsolation(d).Tier {
+	case pluginrt.TierSystemd:
 		if err := writePluginUnitFn(pluginExecutor, rec, binPath, hostSock, tokenPath); err != nil {
 			return nil, err
 		}
 		return startUnitProc(pluginExecutor, rec.ID)
+	case pluginrt.TierNSRoot:
+		return startProc(rec, binPath, hostSock, tokenPath, procJailRoot)
+	case pluginrt.TierNSUser:
+		return startProc(rec, binPath, hostSock, tokenPath, procJailUser)
 	}
-	return startExecProc(rec, binPath, hostSock, tokenPath)
+	if !pluginsAllowUnisolated(d) {
+		return nil, pluginrt.ErrNoIsolation
+	}
+	return startUnisolated(rec, binPath, hostSock, tokenPath)
 }
 
 // currentPluginDeps is set by wireRuntime so the default process starter can find paths.
@@ -351,16 +369,30 @@ func prepareRuntimeDir(id string, chownToPluginUser bool) error {
 	return nil
 }
 
-func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (supervisedProc, error) {
+type procMode int
+
+const (
+	procUnisolated procMode = iota
+	procJailRoot
+	procJailUser
+)
+
+func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode procMode) (supervisedProc, error) {
 	if err := pluginPrepareRuntimeDir(rec.ID, false); err != nil {
 		return nil, err
 	}
 	var cmd *exec.Cmd
 	var jail *pluginsandbox.Spec
-	var lim *logLimiter
 	limFlush := func() {}
-	if pluginIsRoot() {
-		c, sp, err := jailCommand(rec, binPath, hostSock, tokenPath)
+	if mode != procUnisolated || pluginIsRoot() {
+		var c *exec.Cmd
+		var sp pluginsandbox.Spec
+		var err error
+		if mode == procUnisolated {
+			c, sp, err = unisolatedRootCommand(rec, binPath, hostSock, tokenPath)
+		} else {
+			c, sp, err = jailCommand(rec, binPath, hostSock, tokenPath, mode == procJailUser)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -371,13 +403,9 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 			logf = d.logf
 		}
 		if !pluginsandbox.CgroupApplied(cmd) {
-			logf("plugin %s: running in namespaces without cgroup limits (rlimits only)", rec.ID)
+			logf("plugin %s: running without cgroup limits (rlimits only)", rec.ID)
 		}
-		prefix := "plugin " + rec.ID + ": "
-		lim = &logLimiter{now: time.Now}
-		limFlush = func() { lim.flush(logf, prefix) }
-		cmd.Stdout = &lineLogger{logf: logf, prefix: prefix, lim: lim}
-		cmd.Stderr = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+		limFlush = wirePluginOutput(cmd, rec.ID, logf)
 	} else {
 		dataDir, err := unprivilegedPluginDataDir(tokenPath)
 		if err != nil {
@@ -386,8 +414,6 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		cmd = exec.Command(binPath)
 		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
 		setParentDeathSignal(cmd)
-	}
-	if jail == nil {
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	}
 	if err := cmd.Start(); err != nil {
@@ -400,6 +426,65 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		return &jailProc{execProc: execProc{cmd: cmd}, spec: *jail, flush: limFlush}, nil
 	}
 	return &execProc{cmd: cmd}, nil
+}
+
+// wirePluginOutput sends the plugin's stdout and stderr through the rate-limited line logger and returns the flush to call once the process has exited.
+func wirePluginOutput(cmd *exec.Cmd, id string, logf func(string, ...any)) func() {
+	prefix := "plugin " + id + ": "
+	lim := &logLimiter{now: time.Now}
+	cmd.Stdout = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+	cmd.Stderr = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+	return func() { lim.flush(logf, prefix) }
+}
+
+// pluginUserIDs is the uid and gid of the shared trinetra-plugin user.
+var pluginUserIDs = func() (int, int, error) {
+	u, err := user.Lookup(pluginSystemUser)
+	if err != nil {
+		return 0, 0, err
+	}
+	uid, err := strconv.Atoi(u.Uid)
+	if err != nil {
+		return 0, 0, err
+	}
+	gid, err := strconv.Atoi(u.Gid)
+	return uid, gid, err
+}
+
+// unisolatedSpec describes a root daemon's unisolated start: the plugin runs as the shared trinetra-plugin user with no namespaces.
+func unisolatedSpec(rec plugin.Installed, binPath, hostSock, tokenPath string) (pluginsandbox.Spec, error) {
+	var zero pluginsandbox.Spec
+	uid, gid, err := pluginUserIDs()
+	if err != nil {
+		return zero, err
+	}
+	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
+	dataDir := filepath.Join(pluginDataRoot, rec.ID)
+	return pluginsandbox.Spec{
+		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"),
+		HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
+		UID: uid, GID: gid, SupGID: gid,
+		Limits: pluginrt.DefaultLimits,
+		Env:    pluginEnv(rec.ID, hostSock, filepath.Join(runDir, plugin.TokenFileName), dataDir),
+	}, nil
+}
+
+// unisolatedRootCommand prepares the plugin's directories and returns the launcher that drops a root daemon's plugin to the trinetra-plugin user.
+func unisolatedRootCommand(rec plugin.Installed, binPath, hostSock, tokenPath string) (*exec.Cmd, pluginsandbox.Spec, error) {
+	var zero pluginsandbox.Spec
+	s, err := unisolatedSpec(rec, binPath, hostSock, tokenPath)
+	if err != nil {
+		return nil, zero, err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, zero, err
+	}
+	if err := pluginsandbox.PrepareDirs(s); err != nil {
+		return nil, zero, err
+	}
+	cmd, err := pluginsandbox.CommandUnisolated(self, s)
+	return cmd, s, err
 }
 
 // jailProc is a jailed plugin process; it removes the jail's host leftovers once the process has exited.
@@ -507,36 +592,43 @@ func (l *lineLogger) Write(b []byte) (int, error) {
 }
 
 // jailCommand prepares the plugin's directories and returns the namespace launcher command.
-func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string) (*exec.Cmd, pluginsandbox.Spec, error) {
+func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string, userNS bool) (*exec.Cmd, pluginsandbox.Spec, error) {
 	var zero pluginsandbox.Spec
-	if rec.SandboxUID == 0 {
-		return nil, zero, fmt.Errorf("plugin %s has no sandbox uid", rec.ID)
-	}
 	self, err := os.Executable()
 	if err != nil {
 		return nil, zero, err
 	}
-	g, err := user.LookupGroup(pluginSystemUser)
-	if err != nil {
-		return nil, zero, err
-	}
-	supGID, err := strconv.Atoi(g.Gid)
-	if err != nil {
-		return nil, zero, err
+	uid, gid, supGID := rec.SandboxUID, rec.SandboxUID, 0
+	dataDir := filepath.Join(pluginDataRoot, rec.ID)
+	if userNS {
+		if dataDir, err = unprivilegedPluginDataDir(tokenPath); err != nil {
+			return nil, zero, err
+		}
+		uid, gid = os.Getuid(), os.Getgid()
+	} else {
+		if rec.SandboxUID == 0 {
+			return nil, zero, fmt.Errorf("plugin %s has no sandbox uid", rec.ID)
+		}
+		g, err := user.LookupGroup(pluginSystemUser)
+		if err != nil {
+			return nil, zero, err
+		}
+		if supGID, err = strconv.Atoi(g.Gid); err != nil {
+			return nil, zero, err
+		}
 	}
 	has := map[plugin.Permission]bool{}
 	for _, p := range rec.Granted {
 		has[p] = true
 	}
 	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
-	dataDir := filepath.Join(pluginDataRoot, rec.ID)
 	libDir := ""
 	if currentPluginDeps != nil {
 		libDir = currentPluginDeps.libDir
 	}
 	s := pluginsandbox.Spec{
 		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"), LibDir: libDir, HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
-		UID: rec.SandboxUID, GID: rec.SandboxUID, SupGID: supGID,
+		UID: uid, GID: gid, SupGID: supGID, UserNS: userNS,
 		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
 		Limits: pluginrt.DefaultLimits,
 		Env:    pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),

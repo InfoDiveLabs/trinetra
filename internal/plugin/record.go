@@ -112,6 +112,8 @@ type Status struct {
 	Running         bool                `json:"running"`
 	Restarts        int                 `json:"restarts"`
 	Health          Health              `json:"health"`
+	Isolation       string              `json:"isolation,omitempty"`
+	Unisolated      bool                `json:"unisolated,omitempty"`
 	UpdateAvailable string              `json:"update_available,omitempty"`
 	RevokedReason   string              `json:"revoked_reason,omitempty"`
 }

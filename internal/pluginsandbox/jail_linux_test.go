@@ -25,6 +25,8 @@ func TestMain(m *testing.M) {
 		var err error
 		if len(os.Args) > 2 && os.Args[2] == "--probe" {
 			err = EnterProbe()
+		} else if len(os.Args) > 2 && os.Args[2] == "--weak" {
+			err = EnterUnisolated()
 		} else {
 			err = Enter()
 		}
@@ -73,6 +75,22 @@ func jailHelper() {
 	fmt.Printf("true=%v\n", exec.Command("/bin/true").Run())
 	fmt.Printf("uid=%d\n", os.Getuid())
 	fmt.Printf("env=%d\n", len(os.Environ()))
+	fmt.Printf("gid=%d\n", os.Getgid())
+	groups, _ := os.Getgroups()
+	fmt.Printf("groups=%v\n", groups)
+	nnp, _, _ := syscall.Syscall6(syscall.SYS_PRCTL, 39, 0, 0, 0, 0, 0)
+	fmt.Printf("nnp=%d\n", nnp)
+	var nofile syscall.Rlimit
+	_ = syscall.Getrlimit(syscall.RLIMIT_NOFILE, &nofile)
+	fmt.Printf("nofile=%d\n", nofile.Cur)
+	if tf := os.Getenv("JAIL_TOKENFILE"); tf != "" {
+		b, err := os.ReadFile(tf)
+		fi, _ := os.Stat(tf)
+		fmt.Printf("tokenfile=%s %v\n", b, err)
+		if fi != nil {
+			fmt.Printf("tokenfilemode=%o\n", fi.Mode().Perm())
+		}
+	}
 	fmt.Printf("mount=%v\n", syscall.Mount("tmpfs", "/tmp", "tmpfs", 0, ""))
 	_, err = os.ReadFile("/proc/1/environ")
 	fmt.Printf("selfenv=%v\n", err)
@@ -94,7 +112,7 @@ func jailHelper() {
 	mi, _ := os.ReadFile("/proc/self/mountinfo")
 	for _, l := range strings.Split(string(mi), "\n") {
 		p := strings.Fields(l)
-		if len(p) > 5 && (p[4] == "/usr" || p[4] == "/sys" || p[4] == "/dev/null" || p[4] == os.Getenv("JAIL_HOSTDIR")) {
+		if len(p) > 5 && (p[4] == "/usr" || p[4] == "/sys" || p[4] == "/proc/sys" || p[4] == "/proc/sysrq-trigger" || p[4] == "/dev/null" || p[4] == os.Getenv("JAIL_HOSTDIR")) {
 			fmt.Printf("mnt%s=%s\n", strings.ReplaceAll(p[4], "/", "_"), p[5])
 		}
 	}
@@ -173,10 +191,15 @@ func jailSpec(t *testing.T) (Spec, string) {
 
 func runJail(t *testing.T, s Spec, extra ...*os.File) map[string]string {
 	t.Helper()
+	return runJailWith(t, s, Command, extra...)
+}
+
+func runJailWith(t *testing.T, s Spec, build func(string, Spec) (*exec.Cmd, error), extra ...*os.File) map[string]string {
+	t.Helper()
 	if err := PrepareDirs(s); err != nil {
 		t.Fatal(err)
 	}
-	cmd, err := Command(os.Args[0], s)
+	cmd, err := build(os.Args[0], s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,6 +348,30 @@ func TestJailDynamicToolsAndSysReadOnly(t *testing.T) {
 	}
 }
 
+func TestJailProcSysAndSysrqReadOnly(t *testing.T) {
+	needRoot(t)
+	check := func(t *testing.T, s Spec) {
+		got := runJail(t, s)
+		for _, k := range []string{"mnt_proc_sys", "mnt_proc_sysrq-trigger"} {
+			if !contains(strings.Split(got[k], ","), "ro") {
+				t.Fatalf("%s options %q: %v", k, got[k], got)
+			}
+		}
+	}
+	t.Run("root", func(t *testing.T) {
+		s, _ := jailSpec(t)
+		check(t, s)
+	})
+	t.Run("userns", func(t *testing.T) {
+		if err := Probe(true); err != nil {
+			t.Skipf("user namespaces unavailable: %v", err)
+		}
+		s, _ := jailSpec(t)
+		s.UserNS = true
+		check(t, s)
+	})
+}
+
 func contains(l []string, v string) bool {
 	for _, x := range l {
 		if x == v {
@@ -401,6 +448,9 @@ func TestJailMigrationNeverFollowsSymlinks(t *testing.T) {
 	}
 	if owner(t, filepath.Join(s.DataDir, "dirlink")) != s.UID || owner(t, s.DataDir) != s.UID {
 		t.Fatal("links and top dir should be migrated")
+	}
+	if fi, err := os.Stat(s.DataDir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("top data dir mode = %v %v, want 0700", fi, err)
 	}
 }
 
@@ -706,11 +756,37 @@ func TestKillCgroupFileAndPidFallback(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir2, "cgroup.procs"), []byte(fmt.Sprintln(child.Process.Pid)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	prev := killProcess
+	fake := t.TempDir()
+	prevProc := procMount
+	procMount = fake
+	t.Cleanup(func() { procMount = prevProc })
+	pd := filepath.Join(fake, fmt.Sprint(child.Process.Pid))
+	if err := os.MkdirAll(pd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cgFile := filepath.Join(pd, "cgroup")
+	if err := os.WriteFile(cgFile, []byte("0::/other/trinetra-plugins/"+filepath.Base(dir2)+"x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	killProcess = func(pid int, verify func() bool) error {
-		err := prev(pid, verify)
+		var err error
+		if verify() {
+			err = syscall.Kill(pid, syscall.SIGKILL)
+		}
 		_ = os.WriteFile(filepath.Join(dir2, "cgroup.procs"), nil, 0o644)
 		return err
+	}
+	if err := killCgroup(dir2); err != nil {
+		t.Fatal(err)
+	}
+	if child.Process.Signal(syscall.Signal(0)) != nil {
+		t.Fatal("a process outside the plugin cgroup was killed")
+	}
+	if err := os.WriteFile(filepath.Join(dir2, "cgroup.procs"), []byte(fmt.Sprintln(child.Process.Pid)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cgFile, []byte("0::/trinetra-plugins/"+filepath.Base(dir2)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	if err := killCgroup(dir2); err != nil {
 		t.Fatal(err)
@@ -750,11 +826,109 @@ func TestKillStalePidOnlyWhenExeMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Process.Kill()
-	writePidFile(s, other.Process.Pid)
+	st, ok := procStartTime(other.Process.Pid)
+	if !ok {
+		t.Fatal("no start time")
+	}
+	if err := os.WriteFile(pidFilePath(s), []byte(fmt.Sprintf("%d %s1\n", other.Process.Pid, st)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := killStalePid(s); err != nil {
 		t.Fatal(err)
 	}
 	if other.Process.Signal(syscall.Signal(0)) != nil {
-		t.Fatal("a process with a different exe was killed")
+		t.Fatal("a process with a different start time was killed")
+	}
+}
+
+func TestPidFileRecordsStartTime(t *testing.T) {
+	dir := t.TempDir()
+	s := Spec{ID: "pf2", RootDir: filepath.Join(dir, "root")}
+	writePidFile(s, os.Getpid())
+	b, err := os.ReadFile(pidFilePath(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := procStartTime(os.Getpid())
+	if got := strings.TrimSpace(string(b)); got != fmt.Sprintf("%d %s", os.Getpid(), st) {
+		t.Fatalf("pidfile = %q", got)
+	}
+}
+
+func TestDelegateCgroupEnablesControllers(t *testing.T) {
+	root := t.TempDir()
+	prev := cgroupRoot
+	cgroupRoot = root
+	t.Cleanup(func() { cgroupRoot = prev })
+	if err := DelegateCgroup(); err != nil {
+		t.Fatalf("no cgroup v2: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu memory pids\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := DelegateCgroup(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "trinetra-plugins", "cgroup.subtree_control")); string(b) != "+memory +cpu +pids" {
+		t.Fatalf("subtree_control = %q", b)
+	}
+}
+
+func TestUnisolatedLaunchDropsToPluginUser(t *testing.T) {
+	needRoot(t)
+	s, base := jailSpec(t)
+	if err := os.Chmod(filepath.Dir(base), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.UID, s.GID, s.SupGID = 64902, 64903, 64903
+	s.Env = append(s.Env, "JAIL_TOKENFILE="+filepath.Join(s.RunDir, "token"))
+	got := runJailWith(t, s, CommandUnisolated)
+	if got["uid"] != "64902" || got["gid"] != "64903" || got["groups"] != "[64903]" {
+		t.Fatalf("identity: %v", got)
+	}
+	if got["nnp"] != "1" || got["nofile"] != "1024" {
+		t.Fatalf("no_new_privs/rlimits: %v", got)
+	}
+	if got["tokenfile"] != "tok <nil>" || got["tokenfilemode"] != "400" {
+		t.Fatalf("token: %v", got)
+	}
+	if got["pid"] == "1" || got["sibling"] != "true" {
+		t.Fatalf("a namespace was created: %v", got)
+	}
+	if got["sid"] != got["pid"] {
+		t.Fatalf("setsid: sid %s pid %s", got["sid"], got["pid"])
+	}
+	if got["selfenv"] == "<nil>" {
+		t.Fatalf("root's environ readable: %v", got)
+	}
+}
+
+func TestUnisolatedCommandBuildsNoNamespaces(t *testing.T) {
+	s, _ := jailSpec(t)
+	cmd, err := CommandUnisolated("/bin/self", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { Cleanup(s) })
+	if cmd.SysProcAttr.Cloneflags != 0 || !cmd.SysProcAttr.Setsid || cmd.SysProcAttr.Pdeathsig != syscall.SIGKILL {
+		t.Fatalf("attrs %+v", cmd.SysProcAttr)
+	}
+	if got := strings.Join(cmd.Args[1:], " "); got != "plugin-exec --weak" {
+		t.Fatalf("args %q", got)
+	}
+}
+
+func TestProbeTimesOutAndReturnsAnError(t *testing.T) {
+	needRoot(t)
+	prev := probeTimeout
+	probeTimeout = time.Nanosecond
+	t.Cleanup(func() { probeTimeout = prev })
+	start := time.Now()
+	err := Probe(false)
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("err = %v", err)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("probe did not return promptly")
 	}
 }

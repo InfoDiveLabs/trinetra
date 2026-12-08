@@ -924,3 +924,24 @@ func TestFailedUpdateStartKeepsStoredRecordExceptSandboxUID(t *testing.T) {
 		t.Fatalf("stored record changed:\nbefore %+v\nafter  %+v", before, after)
 	}
 }
+
+func TestStartEnabledRetriesPluginsRefusedForLackOfIsolation(t *testing.T) {
+	e := newEnv(t)
+	e.installEnabled("demo")
+	e.installEnabled("crashy")
+	e.m.MarkFailed("demo", ErrNoIsolation.Error()+" (namespaces-user: EPERM); set plugins.allow_unisolated")
+	e.m.MarkFailed("crashy", "crash loop: 5 crashes in 10 minutes")
+	e.m.StopAll()
+	before := len(e.sup.starts)
+	m2 := NewManager(e.m.d)
+	m2.StartEnabled()
+	if len(e.sup.starts) != before+1 || e.sup.starts[before].rec.ID != "demo" {
+		t.Fatalf("starts %d -> %d", before, len(e.sup.starts))
+	}
+	if rec, _ := e.store.Load("demo"); rec.State != plugin.StateEnabled || rec.Reason != "" {
+		t.Fatalf("demo %s %q", rec.State, rec.Reason)
+	}
+	if rec, _ := e.store.Load("crashy"); rec.State != plugin.StateFailed {
+		t.Fatalf("a crash-looping plugin was restarted: %s", rec.State)
+	}
+}
