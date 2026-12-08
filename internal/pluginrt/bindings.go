@@ -25,7 +25,9 @@ type Binding struct {
 	Capability string `json:"capability"`
 	Provider   string `json:"provider"`
 	Manual     bool   `json:"manual,omitempty"`
-	At         int64  `json:"at"`
+	// BoundUnofficial records that the provider was not official when an admin bound it; only then does the binding stand in for the provider's read permissions.
+	BoundUnofficial bool  `json:"bound_unofficial,omitempty"`
+	At              int64 `json:"at"`
 }
 
 type bindingsFile struct {
@@ -400,7 +402,7 @@ func (m *Manager) Bind(req plugin.BindRequest) error {
 			detail = fmt.Sprintf("%s -> %s (manual, from=%s)", key, req.Provider, b.Provider)
 		}
 	}
-	next = append(next, Binding{Consumer: req.Consumer, Capability: key, Provider: req.Provider, Manual: true, At: m.now()})
+	next = append(next, Binding{Consumer: req.Consumer, Capability: key, Provider: req.Provider, Manual: true, BoundUnofficial: !m.official(prov, key, c), At: m.now()})
 	sortBindings(next)
 	if err := m.d.Store.SaveBindings(next); err != nil {
 		return err
@@ -468,7 +470,7 @@ func (m *Manager) Resolve(consumer, ref string) (capability.Bound, error) {
 	if c.Minor < floor {
 		return unavailable("%s", tooOld(key, c.Minor, floor))
 	}
-	return capability.Bound{Provider: prov.ID, Contract: c, Official: m.official(prov, key, c), Explicit: b.Manual,
+	return capability.Bound{Provider: prov.ID, Contract: c, Official: m.official(prov, key, c), Explicit: b.Manual && b.BoundUnofficial,
 		ProviderGranted: slices.Clone(prov.Granted)}, nil
 }
 

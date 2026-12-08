@@ -616,6 +616,31 @@ func TestManualBindingSurvivesTrustDowngrade(t *testing.T) {
 	if got := e.req("slo"); got.Provider != "up" || !got.Unverified {
 		t.Fatalf("%+v", got)
 	}
+	if b, err := e.m.Resolve("slo", "checks@1"); err != nil || b.Official || b.Explicit {
+		t.Fatalf("a binding made while verified must not stay explicit after the downgrade: %+v %v", b, err)
+	}
+	if err := e.bind("slo", "up"); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := e.m.Resolve("slo", "checks@1"); err != nil || !b.Explicit {
+		t.Fatalf("a fresh bind to the now-unofficial provider is explicit: %+v %v", b, err)
+	}
+}
+
+func TestLegacyBindingIsNotExplicit(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	e.installCap("comm", capSpec{provides: "checks@1"})
+	e.mustEnable("comm")
+	if err := e.bind("slo", "comm"); err != nil {
+		t.Fatal(err)
+	}
+	e.m.bmu.Lock()
+	e.m.bindings[0].BoundUnofficial = false
+	e.m.bmu.Unlock()
+	if b, err := e.m.Resolve("slo", "checks@1"); err != nil || b.Explicit {
+		t.Fatalf("%+v %v", b, err)
+	}
 }
 
 func TestUnreadableRecordKeepsItsBindings(t *testing.T) {
