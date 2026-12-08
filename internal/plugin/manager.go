@@ -173,6 +173,9 @@ type PushRequest struct {
 	Remove           bool         `json:"remove,omitempty"`
 	AcknowledgedRisk bool         `json:"acknowledged_risk,omitempty"`
 	Accepted         []Permission `json:"accepted,omitempty"`
+	// Preview returns the providers the push would also install, and sends nothing; ConfirmDeps lists the provider ids the admin confirmed.
+	Preview     bool     `json:"preview,omitempty"`
+	ConfirmDeps []string `json:"confirm_deps,omitempty"`
 }
 
 type NodeState struct {
@@ -188,6 +191,8 @@ type NodeState struct {
 
 type PushResult struct {
 	Targets []NodeState `json:"targets"`
+	// Deps are the providers installed on each node ahead of the plugin.
+	Deps []PlanStep `json:"deps,omitempty"`
 }
 
 // Lifecycle is install/consent/config management (runtime track).

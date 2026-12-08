@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -32,7 +34,7 @@ func (fx *pusherFixture) addProvider(t *testing.T, unverified bool) []byte {
 func TestPushIncludesProviderDeps(t *testing.T) {
 	fx := newPusherFixture(t, plugin.TrustVerified)
 	data := fx.addProvider(t, false)
-	if _, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, Actor: "root", Via: "cli"}); err != nil {
+	if _, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, Actor: "root", Via: "cli", ConfirmDeps: []string{"up"}}); err != nil {
 		t.Fatal(err)
 	}
 	var o fleet.PluginOffer
@@ -162,5 +164,161 @@ func TestChildRefusesUnverifiedDep(t *testing.T) {
 	c.wg.Wait()
 	if len(lc.installs) != 0 {
 		t.Fatalf("%+v", lc.installs)
+	}
+}
+
+func provStatus(id, version string, state plugin.State, sha string, minor int) plugin.Status {
+	return plugin.Status{Installed: plugin.Installed{ID: id, Version: version, Trust: plugin.TrustVerified, State: state, PackageSHA256: sha},
+		Provides: []plugin.ProvideStatus{{Capability: "checks@1", Minor: minor}}}
+}
+
+func runDepOffer(t *testing.T, lc *fleetFakeLifecycle, forRef string) *pluginChild {
+	t.Helper()
+	c := newTestPluginChild(t, lc, false)
+	f, fetch := depOfferFrame(t, []byte("root package bytes"), []byte("dep package bytes"))
+	var o fleet.PluginOffer
+	json.Unmarshal(f.Data, &o)
+	o.Deps[0].For = forRef
+	f.Data, _ = json.Marshal(o)
+	c.HandleFrame(f, fetch)
+	c.wg.Wait()
+	return c
+}
+
+func rootReport(c *pluginChild) fleet.PluginReport {
+	for _, r := range c.Reports() {
+		if r.ID == "x" {
+			return r
+		}
+	}
+	return fleet.PluginReport{}
+}
+
+func TestChildKeepsItsOwnNewerProvider(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	lc.installed["up"] = provStatus("up", "0.4.0", plugin.StateEnabled, "other-sha", 1)
+	runDepOffer(t, lc, "checks@1.1")
+	if len(lc.installs) != 1 || lc.installs[0].ExpectSHA256 != shaOf([]byte("root package bytes")) {
+		t.Fatalf("overrode the node's provider: %+v", lc.installs)
+	}
+}
+
+func TestChildDoesNotReenableDisabledProvider(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	lc.installed["up"] = provStatus("up", "0.3.0", plugin.StateInstalled, "other-sha", 0)
+	c := runDepOffer(t, lc, "checks@1")
+	r := rootReport(c)
+	if len(lc.installs) != 0 || len(lc.enables) != 0 || r.Phase != phaseFailed || !strings.Contains(r.Error, "provider up is disabled on this node") {
+		t.Fatalf("%+v %+v %+v", lc.installs, lc.enables, r)
+	}
+}
+
+func TestChildNeverDowngradesProvider(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	lc.installed["up"] = provStatus("up", "0.5.0", plugin.StateEnabled, "other-sha", 0)
+	c := runDepOffer(t, lc, "checks@1.2")
+	if len(lc.installs) != 0 || rootReport(c).Phase != phaseFailed {
+		t.Fatalf("%+v %+v", lc.installs, rootReport(c))
+	}
+}
+
+func TestChildProviderMinorFloorIsChecked(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	lc.installed["other"] = provStatus("other", "1.0.0", plugin.StateEnabled, "o", 0)
+	runDepOffer(t, lc, "checks@1.2")
+	if len(lc.installs) != 2 {
+		t.Fatalf("old provider satisfied a higher floor: %+v", lc.installs)
+	}
+	lc2 := newFleetFakeLifecycle()
+	lc2.installed["other"] = provStatus("other", "1.0.0", plugin.StateEnabled, "o", 2)
+	runDepOffer(t, lc2, "checks@1.2")
+	if len(lc2.installs) != 1 {
+		t.Fatalf("new enough provider ignored: %+v", lc2.installs)
+	}
+}
+
+func TestChildNamesDepsLeftInstalledWhenRootFails(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	root := shaOf([]byte("root package bytes"))
+	lc.installErrFn = func(r plugin.InstallRequest) error {
+		if r.ExpectSHA256 == root {
+			return errors.New("refused")
+		}
+		return nil
+	}
+	r := rootReport(runDepOffer(t, lc, "checks@1"))
+	if r.Phase != phaseFailed || !strings.Contains(r.Error, "dependencies left installed: up") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestChildConcurrentOffersShareOneDepInstall(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	c := newTestPluginChild(t, lc, false)
+	dep := []byte("shared dep bytes")
+	mk := func(id string, data []byte) fleet.Frame {
+		o := fleet.PluginOffer{ID: id, Version: "1.0.0", SHA256: shaOf(data), Size: int64(len(data)), Trust: plugin.TrustVerified,
+			Consent: plugin.ConsentRecord{Actor: "root", Via: "cli"},
+			Deps: []fleet.PluginOffer{{ID: "up", Version: "0.3.0", SHA256: shaOf(dep), Size: int64(len(dep)), Trust: plugin.TrustVerified, For: "checks@1",
+				Consent: plugin.ConsentRecord{Actor: "root", Via: "cli"}}}}
+		b, _ := json.Marshal(o)
+		return fleet.Frame{Type: fleet.FramePluginOffer, Data: b}
+	}
+	a, b := []byte("root a bytes"), []byte("root b bytes")
+	pkgs := map[string][]byte{shaOf(a): a, shaOf(b): b, shaOf(dep): dep}
+	var mu sync.Mutex
+	depFetches := 0
+	fetch := func(ctx context.Context, sha string, off int64) ([]byte, int64, error) {
+		if sha == shaOf(dep) {
+			mu.Lock()
+			depFetches++
+			mu.Unlock()
+			time.Sleep(150 * time.Millisecond)
+		}
+		d := pkgs[sha]
+		return d[off:], int64(len(d)), nil
+	}
+	c.HandleFrame(mk("xa", a), fetch)
+	c.HandleFrame(mk("xb", b), fetch)
+	c.wg.Wait()
+	depInstalls := 0
+	for _, in := range lc.installs {
+		if in.ExpectSHA256 == shaOf(dep) {
+			depInstalls++
+		}
+	}
+	if len(lc.installs) != 3 || depInstalls != 1 {
+		t.Fatalf("installs %d, dep installs %d", len(lc.installs), depInstalls)
+	}
+	for _, r := range c.Reports() {
+		if (r.ID == "xa" || r.ID == "xb") && r.Phase != phaseEnabled {
+			t.Fatalf("%+v", r)
+		}
+	}
+}
+
+func TestPushPreviewListsDepsAndSendsNothing(t *testing.T) {
+	fx := newPusherFixture(t, plugin.TrustVerified)
+	fx.addProvider(t, false)
+	res, err := fx.p.Push(plugin.PushRequest{ID: "xp", Preview: true})
+	if err != nil || len(res.Deps) != 1 || res.Deps[0].ID != "up" || len(res.Deps[0].Permissions) != 1 || len(fx.frames) != 0 || len(res.Targets) != 0 {
+		t.Fatalf("%+v %v %d", res, err, len(fx.frames))
+	}
+}
+
+func TestPushRequiresConfirmedDeps(t *testing.T) {
+	fx := newPusherFixture(t, plugin.TrustVerified)
+	fx.addProvider(t, false)
+	_, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, Actor: "root", Via: "web"})
+	if err == nil || !strings.Contains(err.Error(), "also installs") || len(fx.frames) != 0 {
+		t.Fatalf("unconfirmed deps pushed: %v", err)
+	}
+	res, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, Actor: "root", Via: "web", ConfirmDeps: []string{"up"}})
+	if err != nil || len(res.Deps) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	b, _ := os.ReadFile(fx.audit)
+	if !strings.Contains(string(b), "also installs up 0.3.0 (metrics.read)") {
+		t.Fatalf("audit: %s", b)
 	}
 }

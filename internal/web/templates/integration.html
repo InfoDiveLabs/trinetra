@@ -84,6 +84,7 @@
         {{range .Push.Nodes}}<label class="chk"><input type="checkbox" name="node" value="{{.ID}}"> {{.Name}}</label> {{end}}
       </div>
       <div class="note">Each node applies its own limits and log roots; a node that refuses shows failed with the reason.</div>
+      {{range .Push.Deps}}<label class="chk"><input type="checkbox" name="confirm_dep" value="{{.ID}}" required> also installs on each node: <span class="mono">{{.Name}} {{.Version}}</span>{{if .Permissions}} (asks for {{range $i, $p := .Permissions}}{{if $i}}, {{end}}{{$p}}{{end}}){{end}}</label>{{end}}
       {{if .Push.Tags}}<label class="field"><span class="lb">Or every node with tag</span><select name="tag"><option value="">(none)</option>{{range .Push.Tags}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>{{end}}
       {{if .Push.Unverified}}
       <div class="flash err plugin-risk">{{range .Push.Warning}}<p>{{.}}</p>{{end}}</div>

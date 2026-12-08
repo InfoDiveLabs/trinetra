@@ -112,6 +112,9 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	if !plugin.IDPattern.MatchString(req.ID) {
 		return plugin.PushResult{}, fmt.Errorf("invalid plugin id %q", req.ID)
 	}
+	if req.Preview && !req.Remove {
+		return p.previewDeps(req)
+	}
 	targets, err := p.resolveTargets(req)
 	if err != nil {
 		return plugin.PushResult{}, err
@@ -156,6 +159,10 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	if err != nil {
 		return plugin.PushResult{}, err
 	}
+	depSteps := stepsOf(depPkgs)
+	if missing := unconfirmed(depSteps, req.ConfirmDeps); len(missing) > 0 {
+		return plugin.PushResult{}, fmt.Errorf("pushing %s also installs %s on each node; confirm them first", req.ID, strings.Join(missing, ", "))
+	}
 	offer := fleet.PluginOffer{Deps: deps,
 		ID: req.ID, Version: st.Version, SHA256: pkg.SHA256, Size: pkg.Size, Trust: st.Trust,
 		Consent: plugin.ConsentRecord{Time: now.Unix(), Actor: req.Actor, Via: req.Via, Version: st.Version,
@@ -165,7 +172,7 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	if st.Trust == plugin.TrustUnverified {
 		offer.Consent.Permissions = req.Accepted
 	}
-	res := plugin.PushResult{}
+	res := plugin.PushResult{Deps: depSteps}
 	p.mu.Lock()
 	for _, n := range targets {
 		if p.offers[n.ID] == nil {
@@ -195,13 +202,55 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	for _, n := range targets {
 		p.sendOffer(n.ID, offer)
 	}
-	_ = p.audit.Append(req.Actor, "fleet.plugin.push", req.ID, fmt.Sprintf("version %s to %s via %s", st.Version, strings.Join(names, ","), req.Via), now.Unix())
+	detail := fmt.Sprintf("version %s to %s via %s", st.Version, strings.Join(names, ","), req.Via)
+	for _, d := range depSteps {
+		detail += fmt.Sprintf("; also installs %s %s (%s)", d.ID, d.Version, permNames(d.Permissions))
+	}
+	_ = p.audit.Append(req.Actor, "fleet.plugin.push", req.ID, detail, now.Unix())
 	return res, nil
 }
 
 type depPackage struct {
 	offer fleet.PluginOffer
 	path  string
+	step  plugin.PlanStep
+}
+
+func stepsOf(pkgs []depPackage) []plugin.PlanStep {
+	var out []plugin.PlanStep
+	for _, d := range pkgs {
+		if !slices.ContainsFunc(out, func(s plugin.PlanStep) bool { return s.ID == d.step.ID }) {
+			out = append(out, d.step)
+		}
+	}
+	return out
+}
+
+func unconfirmed(steps []plugin.PlanStep, confirmed []string) []string {
+	var missing []string
+	for _, s := range steps {
+		if !slices.Contains(confirmed, s.ID) {
+			missing = append(missing, s.ID)
+		}
+	}
+	return missing
+}
+
+// previewDeps reports the providers a push of req.ID would also install, without sending anything.
+func (p *pluginPusher) previewDeps(req plugin.PushRequest) (plugin.PushResult, error) {
+	lc := p.lifecycle()
+	if lc == nil {
+		return plugin.PushResult{}, plugin.ErrUnavailable
+	}
+	st, err := lc.Get(req.ID)
+	if err != nil {
+		return plugin.PushResult{}, err
+	}
+	var pkgs []depPackage
+	if _, err := p.providerDeps(lc, st, 0, []string{req.ID}, nil, 0, req, &pkgs); err != nil {
+		return plugin.PushResult{}, err
+	}
+	return plugin.PushResult{Deps: stepsOf(pkgs)}, nil
 }
 
 // providerDeps builds the offers for the verified providers st's mandatory requirements are bound to, nested to the resolve depth; it refuses a requirement that is unbound or bound to a community provider.
@@ -247,11 +296,12 @@ func (p *pluginPusher) providerDeps(lc plugin.Lifecycle, st plugin.Status, depth
 		if err != nil {
 			return nil, err
 		}
-		o := fleet.PluginOffer{ID: ps.ID, Version: ps.Version, SHA256: pkg.SHA256, Size: pkg.Size, Trust: ps.Trust, For: key, Deps: sub,
+		o := fleet.PluginOffer{ID: ps.ID, Version: ps.Version, SHA256: pkg.SHA256, Size: pkg.Size, Trust: ps.Trust, For: rs.Capability, Deps: sub,
 			Consent: plugin.ConsentRecord{Time: now, Actor: req.Actor, Via: req.Via, Version: ps.Version, Permissions: ps.Manifest.Permissions, Nodes: nodes,
 				Digest: plugin.ConsentDigest(ps.Manifest, ps.Manifest.Permissions)}}
 		deps = append(deps, o)
-		*out = append(*out, depPackage{offer: o, path: pkg.Path})
+		*out = append(*out, depPackage{offer: o, path: pkg.Path, step: plugin.PlanStep{ID: ps.ID, Name: ps.Manifest.Name, Version: ps.Version,
+			Trust: ps.Trust, Permissions: ps.Manifest.Permissions, For: st.ID, SHA256: pkg.SHA256}})
 	}
 	return deps, nil
 }

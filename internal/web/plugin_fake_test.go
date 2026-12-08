@@ -35,6 +35,7 @@ type fakeManager struct {
 	updated   []plugin.UpdateRequest
 	setCfg    []plugin.SetConfigRequest
 	pushed    []plugin.PushRequest
+	pushDeps  []plugin.PlanStep
 	renders   []plugin.UIRequest
 	actions   []plugin.UIActionRequest
 	slotNodes []string
@@ -210,8 +211,11 @@ func (f *fakeManager) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResul
 func (f *fakeManager) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.Preview {
+		return plugin.PushResult{Deps: f.pushDeps}, nil
+	}
 	f.pushed = append(f.pushed, r)
-	return plugin.PushResult{}, nil
+	return plugin.PushResult{Deps: f.pushDeps}, nil
 }
 
 func (f *fakeManager) NodeStates(id string) ([]plugin.NodeState, error) {

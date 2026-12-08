@@ -149,12 +149,14 @@ func pluginInstall(args []string) error {
 	}
 	var res plugin.InstallResult
 	var shown plugin.Manifest
+	var notes []string
 	err := pluginWithClient(func(m plugin.Manager) error {
-		if err := installProviders(m, ref, flags); err != nil {
+		pin, n, err := installProviders(m, ref, flags)
+		if err != nil {
 			return err
 		}
-		var err error
-		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: flags["sha256"]})
+		notes = n
+		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: pin})
 		if err == nil {
 			shown = installedManifest(m, res)
 		}
@@ -183,17 +185,27 @@ func pluginInstall(args []string) error {
 		fmt.Fprintln(stdout, "note: this plugin is UNVERIFIED; enabling it asks for explicit risk acknowledgement.")
 	}
 	fmt.Fprintf(stdout, "next: trinetra plugin enable %s\n", res.ID)
+	for _, n := range notes {
+		fmt.Fprintln(stdout, "note: "+plugin.SanitizePrintable(n))
+	}
 	return nil
 }
 
-// installProviders installs the providers a plugin needs ahead of it, after showing the plan and asking once.
-func installProviders(m plugin.Manager, ref string, flags map[string]string) error {
+// installProviders installs the providers a plugin needs ahead of it, after showing the plan and asking once; it returns the sha256 the plugin itself must match and the plan's notes.
+func installProviders(m plugin.Manager, ref string, flags map[string]string) (pin string, notes []string, err error) {
 	plan, err := m.Plan(ref)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	if len(plan.Steps) <= 1 {
-		return nil
+	if len(plan.Steps) == 0 {
+		return flags["sha256"], plan.Notes, nil
+	}
+	pin = plan.Steps[len(plan.Steps)-1].SHA256
+	if want := flags["sha256"]; want != "" && pin != "" && !strings.EqualFold(want, pin) {
+		return "", nil, fmt.Errorf("package sha256 %s does not match the expected %s", pin, want)
+	}
+	if pin == "" {
+		pin = flags["sha256"]
 	}
 	providers := plan.Steps[:len(plan.Steps)-1]
 	for _, s := range providers {
@@ -201,22 +213,32 @@ func installProviders(m plugin.Manager, ref string, flags map[string]string) err
 		if len(s.Permissions) > 0 {
 			perms = permNames(s.Permissions)
 		}
-		fmt.Fprintf(stdout, "also installs: %s %s (provides %s) — asks for: %s\n", s.Name, s.Version, strings.Join(s.Provides, ", "), perms)
+		verb := "installs"
+		if s.Installed {
+			verb = "updates"
+		}
+		fmt.Fprintf(stdout, "also %s: %s %s (provides %s) — asks for: %s\n", verb, plugin.SanitizePrintable(s.Name), plugin.SanitizePrintable(s.Version),
+			plugin.SanitizePrintable(strings.Join(s.Provides, ", ")), perms)
+		for _, d := range s.Details {
+			fmt.Fprintf(stdout, "      %s\n", plugin.SanitizePrintable(d))
+		}
 	}
-	if _, ok := flags["yes"]; !ok {
-		in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
-		if !in.yes("Install these first? [y/N] ") {
-			return errors.New("aborted; nothing installed")
+	if len(providers) > 0 {
+		if _, ok := flags["yes"]; !ok {
+			in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
+			if !in.yes("Install these first? [y/N] ") {
+				return "", nil, errors.New("aborted; nothing installed")
+			}
 		}
 	}
 	for _, s := range providers {
-		res, err := m.Install(plugin.InstallRequest{Ref: s.ID + "@" + s.Version, Actor: pluginActor(), Via: "cli", RequireVerified: true})
+		res, err := m.Install(plugin.InstallRequest{Ref: s.ID + "@" + s.Version, Actor: pluginActor(), Via: "cli", RequireVerified: true, ExpectSHA256: s.SHA256})
 		if err != nil {
-			return fmt.Errorf("installing %s: %w", s.ID, err)
+			return "", nil, fmt.Errorf("installing %s: %w", s.ID, err)
 		}
 		fmt.Fprintf(stdout, "installed %s %s (%s)\nenable it first: trinetra plugin enable %s\n", res.ID, res.Version, res.Trust, res.ID)
 	}
-	return nil
+	return pin, plan.Notes, nil
 }
 
 func pluginEnable(args []string) error {
@@ -238,6 +260,7 @@ func pluginEnable(args []string) error {
 			mf = st.Pending.Manifest
 			perms, ver, trust, pending = st.Pending.Manifest.Permissions, st.Pending.Version, st.Pending.Trust, true
 			name, publisher = st.Pending.Manifest.Name, st.Pending.Manifest.Publisher
+			printCapabilityChanges(st)
 		}
 		unverified := trust != plugin.TrustVerified && trust != plugin.TrustFirstParty
 		req := plugin.EnableRequest{ID: id, Actor: pluginActor(), Via: "cli", Pending: pending}
@@ -288,6 +311,27 @@ func pluginEnable(args []string) error {
 		fmt.Fprintf(stdout, "enabled %s %s\n", id, ver)
 		return nil
 	})
+}
+
+// printCapabilityChanges lists what a pending update changes in the plugin's capabilities, and the consent notes.
+func printCapabilityChanges(st plugin.Status) {
+	p := st.Pending
+	for _, k := range p.NewRequires {
+		fmt.Fprintf(stdout, "  adds requirement: %s\n", plugin.SanitizePrintable(k))
+	}
+	for _, k := range p.NewProvides {
+		fmt.Fprintf(stdout, "  adds provided capability: %s\n", plugin.SanitizePrintable(k))
+	}
+	for _, k := range p.RemovedProvides {
+		line := "  removes provided capability: " + plugin.SanitizePrintable(k)
+		if len(p.Affected) > 0 {
+			line += " (used by: " + plugin.SanitizePrintable(strings.Join(p.Affected, ", ")) + ")"
+		}
+		fmt.Fprintln(stdout, line)
+	}
+	for _, n := range st.ConsentNotes {
+		fmt.Fprintf(stdout, "  %s\n", plugin.SanitizePrintable(n))
+	}
 }
 
 func checkAccept(acc string, perms []plugin.Permission) error {

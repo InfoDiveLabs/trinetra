@@ -160,3 +160,17 @@ func TestFleetAdminShowsPluginStates(t *testing.T) {
 		}
 	}
 }
+
+func TestPushFormListsProviderDeps(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.pushDeps = []plugin.PlanStep{{ID: "up", Name: "Uptime", Version: "0.3.0", Permissions: []plugin.Permission{"metrics.read"}}}
+	e := masterPluginEnv(t, m)
+	body := e.get(RoleAdmin, "/integrations/demo").Body.String()
+	if !strings.Contains(body, "also installs on each node") || !strings.Contains(body, "Uptime") || !strings.Contains(body, `name="confirm_dep" value="up"`) {
+		t.Fatalf("deps not listed:\n%s", body)
+	}
+	rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"node": {"web1"}, "shown_perms": {shownPermsFor(demoStatus().Manifest)}, "confirm_dep": {"up"}})
+	if rr.Code != http.StatusSeeOther || len(m.pushed) != 1 || len(m.pushed[0].ConfirmDeps) != 1 || m.pushed[0].ConfirmDeps[0] != "up" {
+		t.Fatalf("%d %+v", rr.Code, m.pushed)
+	}
+}
