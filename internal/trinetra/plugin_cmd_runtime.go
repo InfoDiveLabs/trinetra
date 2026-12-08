@@ -17,6 +17,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 )
 
 // pluginStdin is the seam for interactive prompts.
@@ -90,6 +91,8 @@ func cmdPluginRuntime(sub string, args []string) int {
 		err = pluginStatus(args)
 	case "dev":
 		err = pluginDev(args)
+	case "lint":
+		err = pluginLint(args)
 	default:
 		fmt.Fprintln(stderr, pluginUsage)
 		return 2
@@ -538,4 +541,37 @@ func pluginDev(args []string) error {
 		}
 		return err
 	})
+}
+
+func pluginLint(args []string) error {
+	pos, flags := splitFlags(args)
+	if len(pos) != 1 {
+		return usageError{"want a plugin directory", "trinetra plugin lint [--fix] [--registry] <dir>"}
+	}
+	mode := lint.ModeAuthor
+	if _, ok := flags["registry"]; ok {
+		mode = lint.ModeRegistry
+	}
+	if _, ok := flags["fix"]; ok {
+		if err := lint.Fix(pos[0]); err != nil {
+			return err
+		}
+	}
+	fs, err := lint.Dir(pos[0], mode)
+	if err != nil {
+		return err
+	}
+	bad := lint.Errors(fs, mode)
+	for _, f := range fs {
+		level := "error"
+		if f.Warn && mode != lint.ModeRegistry {
+			level = "warning"
+		}
+		fmt.Fprintf(stderr, "%s: %s\n", level, f)
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("%d error(s)", len(bad))
+	}
+	fmt.Fprintln(stdout, "ok")
+	return nil
 }

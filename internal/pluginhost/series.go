@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,7 +104,7 @@ func (g *SeriesGate) Publish(id string, r plugin.PublishRequest) plugin.PublishR
 	var rejected, fresh []string
 	for _, name := range sortedNames(r.Metrics) {
 		v := r.Metrics[name]
-		if !plugin.MetricPattern.MatchString(name) || math.IsNaN(v) || math.IsInf(v, 0) {
+		if !plugin.MetricPattern.MatchString(name) || strings.HasPrefix(name, id+".") || math.IsNaN(v) || math.IsInf(v, 0) {
 			rejected = append(rejected, name)
 			continue
 		}

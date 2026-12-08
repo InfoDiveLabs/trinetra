@@ -238,9 +238,9 @@ func (e *env) addRegistryPackage(id, version string, signed bool, perms ...plugi
 			m.Permissions = perms
 		}
 		m.ConfigSchema = &plugin.ConfigSchema{Type: "object", Properties: map[string]*plugin.SchemaProp{
-			"url":    {Type: "string", Title: "URL"},
-			"secret": {Type: "string", Title: "Secret", Format: plugin.FormatSecret},
-			"mode":   {Type: "string", Title: "Mode", Default: json.RawMessage(`"fast"`)},
+			"url":    {Type: "string", Title: "URL", Description: "Endpoint"},
+			"secret": {Type: "string", Title: "Secret", Description: "Token", Format: plugin.FormatSecret},
+			"mode":   {Type: "string", Title: "Mode", Description: "Speed", Default: json.RawMessage(`"fast"`)},
 		}, Required: []string{"url"}}
 		m.Contributes.Files = []plugin.FileDecl{{Name: "doc.txt", Title: "Doc", ContentType: "text/plain"}}
 	})

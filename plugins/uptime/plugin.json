@@ -49,6 +49,7 @@
       "cert_warn_days": {
         "type": "integer",
         "title": "Warn when a certificate expires in fewer than (days)",
+        "description": "Raise a warning when a monitored certificate expires within this many days.",
         "x-section": "alert.rules",
         "minimum": 1,
         "maximum": 365,
@@ -57,6 +58,7 @@
       "domain_warn_days": {
         "type": "integer",
         "title": "Warn when a domain registration expires in (days) or fewer",
+        "description": "Raise a warning when a monitored domain registration expires within this many days.",
         "x-section": "alert.rules",
         "minimum": 1,
         "maximum": 365,

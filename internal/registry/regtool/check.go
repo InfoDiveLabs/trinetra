@@ -1,21 +1,46 @@
 package regtool
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
-// Check validates the plugin source tree at pluginDir: manifest, host_api range, directory name,
-// and that its non-test Go files import no internal packages.
+// Check is CheckBasic plus the registry lint rules (warnings included) and the embedded-manifest comparison.
 func Check(pluginDir string) error {
+	if err := CheckBasic(pluginDir); err != nil {
+		return err
+	}
+	fs, err := lint.Dir(pluginDir, lint.ModeRegistry)
+	if err != nil {
+		return err
+	}
+	if errs := lint.Errors(fs, lint.ModeRegistry); len(errs) > 0 {
+		msgs := make([]string, len(errs))
+		for i, f := range errs {
+			msgs[i] = f.String()
+		}
+		return fmt.Errorf("lint: %s", strings.Join(msgs, "; "))
+	}
+	return checkEmbedded(pluginDir)
+}
+
+// CheckBasic validates the plugin source tree at pluginDir: manifest, host_api range, directory name,
+// and that its non-test Go files import no internal packages.
+func CheckBasic(pluginDir string) error {
 	raw, err := os.ReadFile(filepath.Join(pluginDir, "plugin.json"))
 	if err != nil {
 		return err
@@ -68,6 +93,47 @@ func checkImports(pluginDir string) error {
 				return fmt.Errorf("%s imports %s: plugins may use the standard library and pkg/pluginsdk only", filepath.Base(f), p)
 			}
 		}
+	}
+	return nil
+}
+
+// checkEmbedded builds the plugin for the host platform and requires its `manifest` output to equal the identity of plugin.json.
+func checkEmbedded(pluginDir string) error {
+	raw, err := os.ReadFile(filepath.Join(pluginDir, "plugin.json"))
+	if err != nil {
+		return err
+	}
+	m, err := plugin.DecodeSourceManifest(raw)
+	if err != nil {
+		return err
+	}
+	want, err := m.IdentityJSON()
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "trinetra-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	bin := filepath.Join(tmp, plugin.BinaryName(m.ID))
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = pluginDir
+	build.Env = append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		return fmt.Errorf("embedded manifest: building %s: %v: %s", pluginDir, err, bytes.TrimSpace(out))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	run := exec.CommandContext(ctx, bin, "manifest")
+	run.Env = []string{}
+	var stdout bytes.Buffer
+	run.Stdout = &stdout
+	if err := run.Run(); err != nil {
+		return fmt.Errorf("embedded manifest: running `manifest`: %w", err)
+	}
+	if got := bytes.TrimSpace(stdout.Bytes()); !bytes.Equal(got, want) {
+		return fmt.Errorf("embedded manifest differs from plugin.json (embed the same file with //go:embed plugin.json)")
 	}
 	return nil
 }

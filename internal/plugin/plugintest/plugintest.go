@@ -37,7 +37,7 @@ const Manifest = `{
   "config_schema": {
     "type": "object",
     "properties": {
-      "mode": {"type": "string", "title": "Mode", "enum": ["run", "crash"], "default": "run"}
+      "mode": {"type": "string", "title": "Mode", "description": "Run or crash on purpose", "enum": ["run", "crash"], "default": "run"}
     }
   },
   "contributes": {

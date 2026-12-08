@@ -23,6 +23,7 @@
       "warn_days": {
         "type": "integer",
         "title": "Warn when a renewal is within (days)",
+        "description": "Raise a warning when a tracked renewal is due within this many days.",
         "x-section": "alert.rules",
         "minimum": 1,
         "maximum": 365,

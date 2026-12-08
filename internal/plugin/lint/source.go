@@ -1,0 +1,223 @@
+package lint
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+)
+
+// sdkMethods maps pluginsdk.Plugin method names to the host method they call.
+var sdkMethods = map[string]string{
+	"Publish":       plugin.MethodPublishSeries,
+	"Snapshot":      plugin.MethodSnapshot,
+	"FleetNodes":    plugin.MethodFleetNodes,
+	"AlertHistory":  plugin.MethodAlertHistory,
+	"Series":        plugin.MethodSeries,
+	"NodeSeries":    plugin.MethodSeries,
+	"ActiveAlerts":  plugin.MethodActiveAlerts,
+	"Containers":    plugin.MethodContainers,
+	"ContainerLogs": plugin.MethodContainerLogs,
+	"RaiseAlert":    plugin.MethodRaiseAlert,
+	"ResolveAlert":  plugin.MethodResolveAlert,
+	"Notify":        plugin.MethodNotify,
+	"ReportStatus":  plugin.MethodReportStatus,
+	"Logf":          plugin.MethodLog,
+}
+
+var gpuMarkers = []string{"/dev/nvidia", "/dev/dri", "nvidia-smi", "rocm-smi"}
+
+type scan struct {
+	fset    *token.FileSet
+	id      string
+	methods map[string]string
+	used    map[plugin.Permission]string
+	calls   map[string]string
+	local   map[string]bool
+	out     []Finding
+}
+
+func (s *scan) use(p plugin.Permission, why string) {
+	if _, ok := s.used[p]; !ok {
+		s.used[p] = why
+	}
+}
+
+func (s *scan) at(n ast.Node) string {
+	pos := s.fset.Position(n.Pos())
+	return fmt.Sprintf("%s:%d", filepath.Base(pos.Filename), pos.Line)
+}
+
+// Source scans the non-test Go files of dir for the permissions they exercise and compares them with m.
+func Source(dir string, m plugin.Manifest) ([]Finding, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(paths)
+	s := &scan{fset: token.NewFileSet(), id: m.ID, used: map[plugin.Permission]string{}, calls: map[string]string{}, local: map[string]bool{}}
+	var files []*ast.File
+	for _, p := range paths {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(s.fset, p, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv != nil {
+				s.local[fd.Name.Name] = true
+			}
+		}
+	}
+	for _, f := range files {
+		s.file(f)
+	}
+	if len(m.Contributes.Channels) > 0 {
+		s.use(plugin.PermAlertsDeliver, "contributes.channels")
+	}
+	for method, why := range s.calls {
+		for _, p := range plugin.MethodPermissions[method] {
+			s.use(p, why)
+		}
+		if err := plugin.MethodAllowedFor(method, m.HostAPI); err != nil {
+			s.out = append(s.out, Finding{Rule: "method-api", Msg: fmt.Sprintf("%s: %v", why, err)})
+		}
+	}
+	declared := map[plugin.Permission]bool{}
+	for _, p := range m.Permissions {
+		declared[p] = true
+	}
+	for _, p := range sortedKeys(s.used) {
+		if !declared[p] {
+			s.out = append(s.out, Finding{Rule: "perm-undeclared", Msg: fmt.Sprintf("%s is used (%s) but not declared in permissions", p, s.used[p])})
+		}
+	}
+	for _, p := range m.Permissions {
+		if _, ok := s.used[p]; !ok {
+			s.out = append(s.out, Finding{Rule: "perm-unused", Msg: fmt.Sprintf("%s is declared but no code uses it", p), Warn: true})
+		}
+	}
+	sort.SliceStable(s.out, func(i, j int) bool { return s.out[i].Rule < s.out[j].Rule })
+	return s.out, nil
+}
+
+func (s *scan) file(f *ast.File) {
+	imports := map[string]string{}
+	for _, im := range f.Imports {
+		p, _ := strconv.Unquote(im.Path.Value)
+		name := p[strings.LastIndex(p, "/")+1:]
+		if im.Name != nil {
+			name = im.Name.Name
+		}
+		imports[name] = p
+		switch p {
+		case "net/http", "net/smtp", "net":
+			s.use(plugin.PermNetOutbound, "imports "+p)
+		}
+	}
+	pkgOf := func(e ast.Expr) string {
+		if id, ok := e.(*ast.Ident); ok {
+			return imports[id.Name]
+		}
+		return ""
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.BasicLit:
+			if x.Kind == token.STRING {
+				v, _ := strconv.Unquote(x.Value)
+				for _, g := range gpuMarkers {
+					if strings.Contains(v, g) {
+						s.use(plugin.PermHWGPU, s.at(x)+" mentions "+g)
+					}
+				}
+			}
+		case *ast.CompositeLit:
+			if sel, ok := x.Type.(*ast.SelectorExpr); ok {
+				pkg, name := pkgOf(sel.X), sel.Sel.Name
+				if (pkg == "net/http" && (name == "Client" || name == "Transport")) || (pkg == "net" && name == "Dialer") {
+					s.use(plugin.PermNetOutbound, s.at(x)+" builds "+pkg+"."+name)
+				}
+			}
+		case *ast.CallExpr:
+			s.call(x, pkgOf)
+		}
+		return true
+	})
+}
+
+func (s *scan) call(c *ast.CallExpr, pkgOf func(ast.Expr) string) {
+	sel, ok := c.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return
+	}
+	name, pkg := sel.Sel.Name, pkgOf(sel.X)
+	switch {
+	case pkg == "net" && strings.HasPrefix(name, "Listen"), pkg == "net/http" && strings.HasPrefix(name, "ListenAndServe"):
+		s.use(plugin.PermNetListen, s.at(c)+" calls "+pkg+"."+name)
+		return
+	case strings.HasPrefix(name, "Dial"), pkg == "net/http" && name == "Get":
+		s.use(plugin.PermNetOutbound, s.at(c)+" calls "+name)
+		return
+	case pkg != "":
+		return
+	}
+	if name == "HandleDeliver" && !s.local[name] {
+		s.use(plugin.PermAlertsDeliver, s.at(c)+" calls HandleDeliver")
+		return
+	}
+	method, ok := sdkMethods[name]
+	if !ok || s.local[name] {
+		return
+	}
+	if _, seen := s.calls[method]; !seen {
+		s.calls[method] = s.at(c) + " calls " + name
+	}
+	s.keys(name, c)
+}
+
+func (s *scan) keys(name string, c *ast.CallExpr) {
+	prefix := s.id + "."
+	bad := func(lit ast.Expr) {
+		bl, ok := lit.(*ast.BasicLit)
+		if !ok || bl.Kind != token.STRING {
+			return
+		}
+		if v, _ := strconv.Unquote(bl.Value); strings.HasPrefix(v, prefix) {
+			s.out = append(s.out, Finding{Rule: "series-prefix", Msg: fmt.Sprintf("%s: %q must not start with %q; the host adds the namespace", s.at(bl), v, prefix)})
+		}
+	}
+	switch name {
+	case "RaiseAlert", "ResolveAlert":
+		if len(c.Args) > 0 {
+			bad(c.Args[0])
+		}
+	case "Publish":
+		for _, a := range c.Args {
+			ast.Inspect(a, func(n ast.Node) bool {
+				if kv, ok := n.(*ast.KeyValueExpr); ok {
+					bad(kv.Key)
+				}
+				return true
+			})
+		}
+	}
+}
+
+func sortedKeys[K ~string, V any](m map[K]V) []K {
+	out := make([]K, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
