@@ -31,7 +31,13 @@ dump_state() {
 	tail -n 80 "$work/daemon.log" 2>/dev/null
 	sudo journalctl -u trinetra --no-pager 2>/dev/null | tail -n 80
 	sudo journalctl -u 'trinetra-plugin@*' --no-pager 2>/dev/null | tail -n 60
-	for p in sandboxprobe sandboxgrants probedummy; do t plugin status $p 2>&1; done
+	if [ "$mode" = systemd ]; then
+		systemctl --version | head -n 2
+		systemctl show 'trinetra-plugin@sandboxnet.service' -p SocketBindDeny -p SocketBindAllow -p RestrictAddressFamilies -p ControlGroup 2>&1
+		sudo journalctl -b --no-pager 2>/dev/null | grep -aiE 'bpf|socket-bind|SocketBind' | tail -n 10
+		sudo bpftool cgroup show /sys/fs/cgroup/system.slice/trinetra-plugin@sandboxnet.service 2>&1 | head -n 10
+	fi
+	for p in sandboxprobe sandboxgrants probedummy sandboxnet; do t plugin status $p 2>&1; done
 	ps -eo user,pid,args | grep -E 'trinetra|sandbox' | grep -v grep
 }
 trap 'rc=$?; [ $rc -ne 0 ] && dump_state; exit $rc' EXIT
