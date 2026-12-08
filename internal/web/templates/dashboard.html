@@ -94,7 +94,7 @@
       <div class="rows">
         {{if .Alerts}}
         {{range .Alerts}}
-        <div class="row"><span class="led {{if .Acked}}warn{{else}}crit{{end}}"></span><div class="name"><b>{{.Key}}</b><div class="note">{{.Reason}}</div></div></div>
+        <div class="row"><span class="led {{if .Acked}}warn{{else}}crit{{end}}"></span><div class="name"><b>{{if .Title}}{{.Title}}{{else}}{{.Key}}{{end}}</b><div class="note">{{if .Title}}<span class="mono">{{.Key}}</span> &middot; {{end}}{{.Reason}}</div></div></div>
         {{end}}
         {{else}}
         <div class="row"><span class="led ok"></span><div class="name"><b>No active alerts</b><div class="note">everything is within threshold</div></div></div>
