@@ -5,6 +5,7 @@ package icmpecho
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -50,13 +51,25 @@ func setEchoReplyFilter(fd int, v6 bool) error {
 		mask := ^uint32(1 << typeEchoReply4)
 		return syscall.SetsockoptInt(fd, 255, 1, int(int32(mask)))
 	}
-	// ICMP6_FILTER: a set bit blocks that type, so pass only type 129.
-	var f [32]byte
+	return syscall.SetsockoptString(fd, syscall.IPPROTO_ICMPV6, 1, string(icmp6FilterBytes(icmp6EchoReplyFilter())))
+}
+
+// icmp6EchoReplyFilter is an icmp6_filter that blocks every type but echo reply; a set bit blocks.
+func icmp6EchoReplyFilter() [8]uint32 {
+	var f [8]uint32
 	for i := range f {
-		f[i] = 0xff
+		f[i] = ^uint32(0)
 	}
-	f[typeEchoReply6/8] &^= 1 << (typeEchoReply6 % 8)
-	return syscall.SetsockoptString(fd, syscall.IPPROTO_ICMPV6, 1, string(f[:]))
+	f[typeEchoReply6/32] &^= 1 << (typeEchoReply6 % 32)
+	return f
+}
+
+func icmp6FilterBytes(f [8]uint32) []byte {
+	b := make([]byte, 32)
+	for i, w := range f {
+		binary.NativeEndian.PutUint32(b[4*i:], w)
+	}
+	return b
 }
 
 func isDenied(err error) bool {

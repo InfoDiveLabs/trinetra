@@ -171,7 +171,9 @@ func Cleanup(s Spec) {
 	dir := filepath.Join(cgroupRoot, "trinetra-plugins", s.ID)
 	_ = killCgroup(dir)
 	_ = removeCgroup(dir)
-	_ = os.Remove(pidFilePath(s))
+	if p := pidFilePath(s); p != "" {
+		_ = os.Remove(p)
+	}
 	if w, ok := parentPipes.LoadAndDelete(s.ID); ok {
 		w.(*os.File).Close()
 	}

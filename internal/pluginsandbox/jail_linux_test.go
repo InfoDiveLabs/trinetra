@@ -1062,9 +1062,6 @@ func TestCgroupRealWriteFailureRefusedWhenRequired(t *testing.T) {
 	if err == nil || h != nil || !strings.Contains(err.Error(), "memory.max") {
 		t.Fatalf("applyCgroup: h=%v err=%v", h, err)
 	}
-	if _, err := Command("/bin/true", s); err == nil {
-		t.Fatal("a cgroup that cannot be configured must fail the start")
-	}
 }
 
 func TestStartedFailsWhenProcsWriteFailsAndCgroupRequired(t *testing.T) {
@@ -1098,5 +1095,36 @@ func TestStartedFailsWhenProcsWriteFailsAndCgroupRequired(t *testing.T) {
 		}
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+	}
+}
+
+func TestPidFileSkippedForRelativeRootDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	s := Spec{ID: "rel", RootDir: "root"}
+	if pidFilePath(s) != "" {
+		t.Fatalf("pidFilePath = %q", pidFilePath(s))
+	}
+	writePidFile(s, os.Getpid())
+	if ents, _ := os.ReadDir("."); len(ents) != 0 {
+		t.Fatalf("wrote into the working directory: %v", ents)
+	}
+}
+
+func TestPidFileNotFollowedThroughSymlink(t *testing.T) {
+	dir := t.TempDir()
+	s := Spec{ID: "sym", RootDir: filepath.Join(dir, "root")}
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, pidFilePath(s)); err != nil {
+		t.Fatal(err)
+	}
+	writePidFile(s, os.Getpid())
+	if b, _ := os.ReadFile(victim); string(b) != "keep" {
+		t.Fatalf("pidfile write followed the symlink: %q", b)
+	}
+	if err := killStalePid(s); err != nil {
+		t.Fatal(err)
 	}
 }

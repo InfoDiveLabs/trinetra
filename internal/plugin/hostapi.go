@@ -108,14 +108,15 @@ const (
 	MaxServeInflight  = 8
 	MaxCapSeries      = 500
 
-	MaxPingCount        = 5
-	MinPingTimeout      = 100 * time.Millisecond
-	MaxPingTimeout      = 5 * time.Second
-	MaxPingTotal        = 10 * time.Second
-	PingInterval        = 200 * time.Millisecond
-	PingEchoesPerMinute = 600
-	MaxPingInflight     = 8
-	MaxProviderError    = 512
+	MaxPingCount         = 5
+	MinPingTimeout       = 100 * time.Millisecond
+	MaxPingTimeout       = 5 * time.Second
+	MaxPingTotal         = 10 * time.Second
+	PingInterval         = 200 * time.Millisecond
+	PingEchoesPerMinute  = 600
+	PingLookupsPerMinute = 60
+	MaxPingInflight      = 8
+	MaxProviderError     = 512
 )
 
 type HelloRequest struct {

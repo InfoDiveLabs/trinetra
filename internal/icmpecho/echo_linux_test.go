@@ -4,6 +4,7 @@ package icmpecho
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
 	"os"
@@ -84,5 +85,22 @@ func TestEchoLoopbackV6(t *testing.T) {
 	}
 	if rtts[0] < 0 {
 		t.Skip("no reply from ::1 (ipv6 disabled?)")
+	}
+}
+
+func TestICMP6FilterPassesOnlyEchoReply(t *testing.T) {
+	f := icmp6EchoReplyFilter()
+	for i, w := range f {
+		want := ^uint32(0)
+		if i == typeEchoReply6/32 {
+			want &^= 1 << (typeEchoReply6 % 32)
+		}
+		if w != want {
+			t.Errorf("word %d = %#x, want %#x", i, w, want)
+		}
+	}
+	b := icmp6FilterBytes(f)
+	if len(b) != 32 || binary.NativeEndian.Uint32(b[16:]) != f[4] {
+		t.Fatalf("bytes %x", b)
 	}
 }

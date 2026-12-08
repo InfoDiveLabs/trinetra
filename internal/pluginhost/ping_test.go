@@ -284,3 +284,91 @@ func TestPingNetworkSelectsFamily(t *testing.T) {
 		t.Fatal("no ip6 address, but pinged")
 	}
 }
+
+func TestPingLookupBudgetIsSeparate(t *testing.T) {
+	r := newPingRig(t)
+	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
+	r.enable(t, "other", "^1.2", plugin.PermNetICMP)
+	r.dns = func(context.Context, string, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("192.0.2.1")}, nil
+	}
+	for i := 0; i < plugin.PingLookupsPerMinute; i++ {
+		if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "a.example"}); err != nil {
+			t.Fatalf("lookup %d: %v", i, err)
+		}
+	}
+	n := r.echoCalls()
+	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "a.example"}); err == nil || !strings.Contains(err.Error(), "lookups") || !strings.Contains(err.Error(), "rate limited") {
+		t.Fatalf("61st lookup: %v", err)
+	}
+	if r.echoCalls() != n {
+		t.Fatal("echo called for a refused lookup")
+	}
+	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "192.0.2.1", Count: 5}); err != nil {
+		t.Fatalf("literal after the lookup budget is spent: %v", err)
+	}
+	if _, err := r.h.Ping("other", plugin.PingRequest{Host: "a.example"}); err != nil {
+		t.Fatalf("second plugin: %v", err)
+	}
+	r.mu.Lock()
+	r.now = r.now.Add(61 * time.Second)
+	r.mu.Unlock()
+	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "a.example"}); err != nil {
+		t.Fatalf("after the window: %v", err)
+	}
+}
+
+func TestPingLookupsDoNotSpendEchoBudgetOnLiterals(t *testing.T) {
+	r := newPingRig(t)
+	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
+	for i := 0; i < plugin.PingEchoesPerMinute/plugin.MaxPingCount; i++ {
+		if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "192.0.2.1", Count: plugin.MaxPingCount}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.dns = func(context.Context, string, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("192.0.2.1")}, nil
+	}
+	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "a.example"}); err == nil || !strings.Contains(err.Error(), "rate limited") {
+		t.Fatalf("echo budget not enforced for names: %v", err)
+	}
+}
+
+func TestPingHostCharset(t *testing.T) {
+	r := newPingRig(t)
+	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
+	r.dns = func(context.Context, string, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("192.0.2.1")}, nil
+	}
+	for _, h := range []string{"a/b", "fe80::1%eth0", "a b", "a@b", "[::1]", "a*b", "a\\b", "a?b", "hé.example", "a,b", "a;b", "a=b"} {
+		if _, err := r.h.Ping("probe", plugin.PingRequest{Host: h}); err == nil || !strings.Contains(err.Error(), "host may contain only") {
+			t.Errorf("%q: err = %v", h, err)
+		}
+	}
+	for _, h := range []string{"a-b.example", "A_b.example.", "2001:db8::1", "10.0.0.1"} {
+		if _, err := r.h.Ping("probe", plugin.PingRequest{Host: h}); err != nil && strings.Contains(err.Error(), "host may contain only") {
+			t.Errorf("%q refused: %v", h, err)
+		}
+	}
+}
+
+func TestPingResolverErrorsAreMapped(t *testing.T) {
+	r := newPingRig(t)
+	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"not found": {&net.DNSError{Err: "no such host", Name: "x.example", Server: "10.9.8.7:53", IsNotFound: true}, "no such host"},
+		"timeout":   {&net.DNSError{Err: "i/o timeout", Name: "x.example", Server: "10.9.8.7:53", IsTimeout: true}, "timeout"},
+		"other":     {&net.DNSError{Err: "server misbehaving", Name: "x.example", Server: "10.9.8.7:53"}, "lookup failed"},
+		"plain":     {errors.New("dial udp 10.9.8.7:53: connect: refused"), "lookup failed"},
+		"deadline":  {context.DeadlineExceeded, "timeout"},
+	} {
+		r.dns = func(context.Context, string, string) ([]net.IP, error) { return nil, c.err }
+		_, err := r.h.Ping("probe", plugin.PingRequest{Host: "x.example"})
+		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "10.9.8.7") || strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "misbehaving") {
+			t.Errorf("%s: err = %v, want %q and no resolver text", name, err, c.want)
+		}
+	}
+}

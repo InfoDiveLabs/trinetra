@@ -50,7 +50,7 @@ func (l *pingLimiter) release(id string) {
 	}
 }
 
-func (l *pingLimiter) reserve(id string, n int, now time.Time) bool {
+func (l *pingLimiter) reserve(id string, n, max int, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.bursts == nil {
@@ -63,7 +63,7 @@ func (l *pingLimiter) reserve(id string, n int, now time.Time) bool {
 			total += b.n
 		}
 	}
-	if total > plugin.PingEchoesPerMinute {
+	if total > max {
 		l.bursts[id] = kept
 		return false
 	}
@@ -117,11 +117,24 @@ func checkPing(r plugin.PingRequest) (plugin.PingRequest, error) {
 		return r, fmt.Errorf("ping: host is too long (at most %d bytes)", maxPingHost)
 	}
 	for i := 0; i < len(r.Host); i++ {
-		if r.Host[i] < 0x21 || r.Host[i] > 0x7e {
-			return r, errors.New("ping: host must be printable ASCII without spaces")
+		c := r.Host[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == ':' || c == '-') {
+			return r, errors.New("ping: host may contain only letters, digits and . _ : -")
 		}
 	}
 	return r, nil
+}
+
+// lookupReason names a resolver failure without relaying the resolver's own text, which can carry its address.
+func lookupReason(err error) string {
+	var de *net.DNSError
+	switch {
+	case errors.As(err, &de) && de.IsNotFound:
+		return "no such host"
+	case errors.As(err, &de) && de.IsTimeout, errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	}
+	return "lookup failed"
 }
 
 func inFamily(ip net.IP, network string) bool {
@@ -150,10 +163,10 @@ func (h *Host) pingTarget(r plugin.PingRequest) (net.IP, error) {
 	select {
 	case res = <-ch:
 	case <-h.pingAfter(pingResolveTimeout):
-		return nil, fmt.Errorf("ping: resolving %q timed out after %s", r.Host, pingResolveTimeout)
+		return nil, fmt.Errorf("ping: resolving %q: timeout", r.Host)
 	}
 	if res.err != nil {
-		return nil, fmt.Errorf("ping: resolving %q: %w", r.Host, res.err)
+		return nil, fmt.Errorf("ping: resolving %q: %s", r.Host, lookupReason(res.err))
 	}
 	var first error
 	for _, ip := range res.ips {
@@ -196,7 +209,10 @@ func (h *Host) Ping(id string, r plugin.PingRequest) (plugin.PingResponse, error
 		return plugin.PingResponse{}, errors.New("ping: too many pings in flight")
 	}
 	defer h.ping.release(id)
-	if !h.ping.reserve(id, r.Count, h.d.Now()) {
+	if ip == nil && !h.ping.reserve(id+"\x00lookup", 1, plugin.PingLookupsPerMinute, h.d.Now()) {
+		return plugin.PingResponse{}, fmt.Errorf("ping: name lookups rate limited to %d a minute", plugin.PingLookupsPerMinute)
+	}
+	if !h.ping.reserve(id, r.Count, plugin.PingEchoesPerMinute, h.d.Now()) {
 		return plugin.PingResponse{}, fmt.Errorf("ping: rate limited to %d echoes a minute", plugin.PingEchoesPerMinute)
 	}
 	if ip == nil {

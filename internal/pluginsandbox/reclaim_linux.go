@@ -4,6 +4,7 @@ package pluginsandbox
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -148,6 +149,9 @@ func removeCgroup(dir string) error {
 }
 
 func pidFilePath(s Spec) string {
+	if !filepath.IsAbs(s.RootDir) {
+		return ""
+	}
 	return filepath.Join(filepath.Dir(s.RootDir), ".pid-"+s.ID)
 }
 
@@ -174,16 +178,34 @@ func writePidFile(s Spec, pid int) {
 	if !ok {
 		return
 	}
-	_ = os.WriteFile(pidFilePath(s), []byte(strconv.Itoa(pid)+" "+st+"\n"), 0o600)
+	path := pidFilePath(s)
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteString(strconv.Itoa(pid) + " " + st + "\n")
+	_ = f.Close()
 }
 
 // killStalePid kills the previous instance recorded in the pidfile when its pid and start time still match.
 func killStalePid(s Spec) error {
-	b, err := os.ReadFile(pidFilePath(s))
+	path := pidFilePath(s)
+	if path == "" {
+		return nil
+	}
+	defer os.Remove(path)
+	pf, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil
 	}
-	defer os.Remove(pidFilePath(s))
+	b, err := io.ReadAll(io.LimitReader(pf, 256))
+	pf.Close()
+	if err != nil {
+		return nil
+	}
 	f := strings.Fields(string(b))
 	if len(f) != 2 {
 		return nil
