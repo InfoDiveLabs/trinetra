@@ -115,7 +115,7 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 		}
 		return nil
 	}
-	fmt.Fprintln(stdout, plugin.RiskWarning(st.Manifest.Name, st.Version, st.Manifest.Publisher))
+	fmt.Fprintln(stdout, plugin.RiskWarningOn(st.Manifest.Name, st.Version, st.Manifest.Publisher, "the selected nodes"))
 	fmt.Fprintf(stdout, "\nIt will be installed and started on: %s\n\n", targets)
 	acceptSet := map[plugin.Permission]bool{}
 	for _, p := range splitList(accept) {

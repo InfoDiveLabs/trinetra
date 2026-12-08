@@ -83,8 +83,13 @@ func Missing(granted, requested []Permission) []Permission {
 
 // RiskWarning is the unverified-plugin warning shown by the CLI and web.
 func RiskWarning(name, version, publisher string) string {
+	return RiskWarningOn(name, version, publisher, "this host")
+}
+
+// RiskWarningOn is RiskWarning naming where the plugin will run.
+func RiskWarningOn(name, version, publisher, where string) string {
 	return fmt.Sprintf("WARNING: %s %s is an UNVERIFIED community plugin.\n"+
-		"It was not reviewed or signed by the Trinetra registry. It runs on this host\n"+
+		"It was not reviewed or signed by the Trinetra registry. It will run on %s\n"+
 		"with the permissions you grant below. Only continue if you trust its publisher\n"+
-		"(%s).", name, version, publisher)
+		"(%s).", name, version, where, publisher)
 }

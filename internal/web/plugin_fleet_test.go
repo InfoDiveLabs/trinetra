@@ -57,6 +57,9 @@ func TestPushUnverifiedShowsNodesAndRequiresEveryPermission(t *testing.T) {
 	if !strings.Contains(body, "UNVERIFIED") || !strings.Contains(body, `name="node" value="web2"`) || strings.Count(body, `name="accept"`) != 2 || !strings.Contains(body, `name="ack_risk"`) {
 		t.Errorf("unverified push form wrong")
 	}
+	if strings.Contains(body, "runs on this host") || !strings.Contains(body, "run on the nodes you select") {
+		t.Errorf("push warning must name the selected nodes, not this host")
+	}
 	nodes := []string{"web1"}
 	if rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"node": nodes, "accept": {"net.outbound"}, "ack_risk": {"1"}}); rr.Code != http.StatusBadRequest {
 		t.Errorf("partial accept = %d", rr.Code)

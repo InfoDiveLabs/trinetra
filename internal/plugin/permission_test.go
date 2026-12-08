@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -37,10 +38,17 @@ func TestReservedPermissionsAreNotKnown(t *testing.T) {
 
 func TestRiskWarningText(t *testing.T) {
 	want := "WARNING: Foo 1.2.3 is an UNVERIFIED community plugin.\n" +
-		"It was not reviewed or signed by the Trinetra registry. It runs on this host\n" +
+		"It was not reviewed or signed by the Trinetra registry. It will run on this host\n" +
 		"with the permissions you grant below. Only continue if you trust its publisher\n" +
 		"(Acme)."
 	if got := RiskWarning("Foo", "1.2.3", "Acme"); got != want {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRiskWarningOnNamesWhere(t *testing.T) {
+	got := RiskWarningOn("Foo", "1.2.3", "Acme", "the nodes you select below")
+	if !strings.Contains(got, "It will run on the nodes you select below") || strings.Contains(got, "this host") {
 		t.Fatalf("got %q", got)
 	}
 }

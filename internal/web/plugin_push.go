@@ -42,7 +42,7 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	sort.Strings(pv.Tags)
 	if isUnverifiedTrust(st.Trust) {
 		pv.Unverified = true
-		pv.Warning = strings.Split(plugin.RiskWarning(st.Manifest.Name, st.Manifest.Version, st.Manifest.Publisher), "\n")
+		pv.Warning = strings.Split(plugin.RiskWarningOn(st.Manifest.Name, st.Manifest.Version, st.Manifest.Publisher, "the nodes you select below"), "\n")
 	}
 	if states, err := m.NodeStates(st.ID); err == nil {
 		pv.States = states
