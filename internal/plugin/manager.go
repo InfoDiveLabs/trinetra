@@ -102,6 +102,16 @@ func DepsDigest(steps []PlanStep) string {
 type InstallPlan struct {
 	Steps []PlanStep `json:"steps"`
 	Notes []string   `json:"notes,omitempty"`
+	// Choices are the unbound requirements a user must pick a provider for after installing.
+	Choices []PlanChoice `json:"choices,omitempty"`
+}
+
+// PlanChoice is a requirement of Consumer that an installed community Provider could serve; Default is the verified provider to install instead, if any.
+type PlanChoice struct {
+	Consumer   string `json:"consumer"`
+	Capability string `json:"capability"`
+	Provider   string `json:"provider"`
+	Default    string `json:"default,omitempty"`
 }
 
 type PackageInfo struct {

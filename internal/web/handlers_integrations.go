@@ -187,7 +187,7 @@ func integrationsInstallHandler(d Deps) http.HandlerFunc {
 			redirectIntegrations(w, r, "/integrations", planErrFlash(err))
 			return
 		}
-		if len(plan.Steps) > 1 || len(plan.Notes) > 0 {
+		if len(plan.Steps) > 1 || len(plan.Choices) > 0 {
 			renderInstallPlan(w, r, d, ref, plan)
 			return
 		}

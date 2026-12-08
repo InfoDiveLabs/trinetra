@@ -24,7 +24,7 @@
     <div class="row">
       {{if $.Unverified}}<label class="chk"><input type="checkbox" name="accept" value="{{.Name}}" required> <span class="mono">{{.Name}}</span> &mdash; {{.Desc}}</label>
       {{else}}<span class="mono">{{.Name}}</span> &mdash; {{.Desc}}{{end}}
-      {{range .Details}}<div class="note mono perm-detail">{{.}}</div>{{end}}
+      {{range .DetailLines}}<div class="note mono perm-detail">{{if $.Pending}}{{if .Granted}}<span class="note">already granted</span> {{else}}<span class="badge ok">new</span> {{end}}{{end}}{{.Text}}</div>{{end}}
     </div>
     {{end}}
     {{else}}<div class="note">No special permissions are requested.</div>{{end}}

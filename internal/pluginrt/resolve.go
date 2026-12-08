@@ -31,7 +31,7 @@ func (m *Manager) Plan(ref string) (plugin.InstallPlan, error) {
 	}
 	_, installed := recs.byID[root.ID]
 	p.steps = append(p.steps, stepOf(root, v.trust, "", installed, v.pkg.SHA256))
-	return plugin.InstallPlan{Steps: p.steps, Notes: p.notes}, nil
+	return plugin.InstallPlan{Steps: p.steps, Notes: p.notes, Choices: p.choices}, nil
 }
 
 func stepOf(mf plugin.Manifest, trust plugin.Trust, forID string, installed bool, sha string) plugin.PlanStep {
@@ -52,6 +52,7 @@ type planner struct {
 	bindings []Binding
 	steps    []plugin.PlanStep
 	notes    []string
+	choices  []plugin.PlanChoice
 	minors   map[string]int // capability key -> contract minor of a provider already in the plan
 }
 
@@ -70,11 +71,14 @@ func (p *planner) resolve(mf plugin.Manifest, chain []string, depth int) error {
 			continue
 		}
 		if id, ok := p.communityProvider(mf.ID, key, ref.Minor); ok {
+			choice := plugin.PlanChoice{Consumer: mf.ID, Capability: key, Provider: id}
 			note := fmt.Sprintf("choose a provider: trinetra plugin bind %s %s %s", mf.ID, key, id)
 			if def, verified, ok := p.defaultProvider(key); ok && verified && def != id {
+				choice.Default = def
 				note += fmt.Sprintf(" (or install the verified default, %s: trinetra plugin install %s)", def, def)
 			}
 			p.notes = append(p.notes, note)
+			p.choices = append(p.choices, choice)
 			continue
 		}
 		if err := p.addDefault(mf.ID, key, ref.Minor, chain, depth); err != nil {

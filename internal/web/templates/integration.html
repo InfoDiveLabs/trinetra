@@ -28,6 +28,7 @@
       <span class="badge">{{.Plugin.StateLabel}}</span>
       <span class="badge {{.Plugin.HealthClass}}">{{.Plugin.HealthLabel}}</span>
       {{if .Plugin.UpdateAvailable}}<span class="badge ok">Update available: {{.Plugin.UpdateAvailable}}</span>{{end}}
+      {{with .Plugin.Pending}}<span class="badge warn">Update {{.Version}} awaits review</span>{{end}}
     </div>
     {{if and .Plugin.Running .Plugin.Health.Status.Message}}<div class="note mono plugin-status">{{.Plugin.Health.Status.Message}}</div>{{end}}
     {{if .Plugin.RevokedReason}}<div class="flash err">Revoked: {{.Plugin.RevokedReason}}</div>{{end}}

@@ -164,10 +164,11 @@ type planCard struct {
 
 type PlanPageData struct {
 	PageData
-	Ref    string
-	Cards  []planCard
-	Notes  []string
-	Digest string
+	Ref     string
+	Cards   []planCard
+	Choices []planChoiceView
+	Multi   bool
+	Digest  string
 }
 
 func buildPlanCards(plan plugin.InstallPlan) []planCard {
@@ -197,13 +198,33 @@ func buildPlanCards(plan plugin.InstallPlan) []planCard {
 	return cards
 }
 
+type planChoiceView struct {
+	plugin.PlanChoice
+	ConsumerName string
+	Installed    bool
+}
+
+func buildPlanChoices(plan plugin.InstallPlan) []planChoiceView {
+	out := make([]planChoiceView, len(plan.Choices))
+	for i, c := range plan.Choices {
+		out[i] = planChoiceView{PlanChoice: c, ConsumerName: c.Consumer}
+		for _, s := range plan.Steps {
+			if s.ID == c.Consumer {
+				out[i].ConsumerName, out[i].Installed = orDash(s.Name), s.Installed
+			}
+		}
+	}
+	return out
+}
+
 func renderInstallPlan(w http.ResponseWriter, r *http.Request, d Deps, ref string, plan plugin.InstallPlan) {
 	root := plan.Steps[len(plan.Steps)-1]
 	data := PlanPageData{
 		PageData: newPageData(r, d, "Install "+orDash(root.Name), "Review what this install brings"),
 		Ref:      ref,
 		Cards:    buildPlanCards(plan),
-		Notes:    plan.Notes,
+		Choices:  buildPlanChoices(plan),
+		Multi:    len(plan.Steps) > 1,
 		Digest:   plugin.DepsDigest(plan.Steps),
 	}
 	if err := renderIntegrationsPageStatus(w, "plugin_plan.html", data, http.StatusOK); err != nil {

@@ -150,7 +150,8 @@ func demoPlan() plugin.InstallPlan {
 			{ID: "uptime", Name: "Uptime", Version: "1.0.0", Trust: plugin.TrustVerified, Permissions: []plugin.Permission{plugin.PermMetricsPublish}, Provides: []string{"checks@1"}, For: "digest", SHA256: "aa11", Details: []string{"metrics.publish: only uptime_*"}},
 			{ID: "digest", Name: "Digest", Version: "2.0.0", Trust: plugin.TrustVerified, SHA256: "bb22"},
 		},
-		Notes: []string{"choose a provider: trinetra plugin bind digest checks@1 pingy"},
+		Notes:   []string{"choose a provider: trinetra plugin bind digest checks@1 pingy"},
+		Choices: []plugin.PlanChoice{{Consumer: "digest", Capability: "checks@1", Provider: "pingy", Default: "uptime"}},
 	}
 }
 
@@ -166,7 +167,8 @@ func TestCapsInstallRendersPlanForMultiStep(t *testing.T) {
 		t.Fatalf("installed before confirmation: %+v", m.installed)
 	}
 	body := rr.Body.String()
-	mustContain(t, body, `action="/integrations/install-plan"`, "also installs: Uptime (provides checks@1)", "metrics.publish", "only uptime_*", "choose a provider", `name="ref" value="digest@2.0.0"`,
+	mustNotContain(t, body, "trinetra plugin")
+	mustContain(t, body, `action="/integrations/install-plan"`, "also installs: Uptime (provides checks@1)", "metrics.publish", "only uptime_*", "Choose a provider for checks@1", "pingy", `name="ref" value="digest@2.0.0"`,
 		`name="plan_digest" value="`+plugin.DepsDigest(m.plan.Steps)+`"`, "Digest", "2.0.0")
 }
 
@@ -361,13 +363,14 @@ func TestCapsRemoveOtherErrorIsNotAGuard(t *testing.T) {
 func TestCapsInstallRendersPlanForNotesAlone(t *testing.T) {
 	m := newFakeManager()
 	m.plan = plugin.InstallPlan{Steps: []plugin.PlanStep{{ID: "digest", Name: "Digest", Version: "2.0.0", Trust: plugin.TrustVerified, SHA256: "bb22"}},
-		Notes: []string{"choose a provider: trinetra plugin bind digest checks@1 pingy"}}
+		Choices: []plugin.PlanChoice{{Consumer: "digest", Capability: "checks@1", Provider: "pingy"}}}
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/install", map[string][]string{"ref": {"digest@2.0.0"}})
 	if rr.Code != http.StatusOK || len(m.installed) != 0 {
 		t.Fatalf("%d %+v", rr.Code, m.installed)
 	}
-	mustContain(t, rr.Body.String(), "choose a provider", "/integrations/install-plan")
+	mustContain(t, rr.Body.String(), "Choose a provider for checks@1", "/integrations/install-plan")
+	mustNotContain(t, rr.Body.String(), "also installs what it needs", "trinetra plugin")
 }
 
 func TestCapsInstallPlanUpdatesInstalledProviderAndHandsOffPending(t *testing.T) {

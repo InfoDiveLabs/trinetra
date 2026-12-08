@@ -1,7 +1,8 @@
 {{define "content"}}
 <div id="plugin-plan">
-  <p class="note">Installing this plugin also installs what it needs. Each step is installed and enabled in the order shown, with the permissions listed.</p>
-  {{range .Notes}}<div class="flash" role="status">{{.}}</div>{{end}}
+  {{if .Multi}}<p class="note">Installing this plugin also installs what it needs. Each step is installed and enabled in the order shown, with the permissions listed.</p>
+  {{else}}<p class="note">This plugin is installed and enabled with the permissions listed.</p>{{end}}
+  {{range .Choices}}<div class="flash" role="status">Choose a provider for {{.Capability}}: {{.Provider}} is installed and unverified, and is not bound automatically. {{if .Installed}}Bind it on <a href="/integrations/{{.Consumer}}">{{.ConsumerName}}'s page</a>{{else}}Bind it on {{.ConsumerName}}'s page once it is installed{{end}}{{if .Default}}, or install the verified provider {{.Default}} instead{{end}}.</div>{{end}}
   <form method="post" action="/integrations/install-plan">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <input type="hidden" name="ref" value="{{.Ref}}">

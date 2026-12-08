@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -13,18 +14,41 @@ import (
 )
 
 type permLine struct {
-	Name    string
-	Desc    string
-	Details []string
+	Name        string
+	Desc        string
+	Details     []string
+	DetailLines []detailLine
+}
+
+type detailLine struct {
+	Text    string
+	Granted bool
 }
 
 func permLines(m plugin.Manifest, ps []plugin.Permission) []permLine {
 	ls := plugin.ConsentLines(m, ps)
 	out := make([]permLine, len(ls))
 	for i, l := range ls {
-		out[i] = permLine(l)
+		out[i] = permLine{Name: l.Name, Desc: l.Desc, Details: l.Details}
+		for _, dl := range l.Details {
+			out[i].DetailLines = append(out[i].DetailLines, detailLine{Text: dl})
+		}
 	}
 	return out
+}
+
+// markGranted flags the detail lines of next that cur already holds.
+func markGranted(next []permLine, cur []permLine) {
+	for i := range next {
+		for _, c := range cur {
+			if c.Name != next[i].Name {
+				continue
+			}
+			for j := range next[i].DetailLines {
+				next[i].DetailLines[j].Granted = slices.Contains(c.Details, next[i].DetailLines[j].Text)
+			}
+		}
+	}
 }
 
 // useDaemonBindGap makes consent text take the bind gap from the isolation line the daemon reports through d.Plugins; this process never probes the host, and an unreachable daemon shows the strongest note.
@@ -248,13 +272,16 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 			Digest:   plugin.ConsentDigest(mf, mf.Permissions),
 			Notes:    st.ConsentNotes,
 		}
+		if pending {
+			markGranted(data.Perms, permLines(st.Manifest, st.Manifest.Permissions))
+		}
 		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides) > 0 {
 			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected}
 		}
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true
 			data.Disallowed = !d.Cfg().PluginsAllowUnverified()
-			data.Warning = strings.Split(plugin.RiskWarning(mf.Name, mf.Version, mf.Publisher), "\n")
+			data.Warning = []string{strings.ReplaceAll(plugin.RiskWarning(mf.Name, mf.Version, mf.Publisher), "\n", " ")}
 		}
 		if err := renderIntegrationsPageStatus(w, "plugin_consent.html", data, http.StatusOK); err != nil {
 			log.Printf("web: render consent: %v", err)
