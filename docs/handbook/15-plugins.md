@@ -122,6 +122,8 @@ Two plugins are built by the Trinetra team and published in the same registry, s
 
 **prometheus** serves your host's metrics at `GET /metrics` in Prometheus text format on its own listener (default `127.0.0.1:9469`, optional bearer token), and ships a Grafana dashboard. On a fleet master it can add per-node series. Permissions: `metrics.read`, `net.listen`, `fleet.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/prometheus) for settings and the metric list.
 
+**heartbeat** lets cron jobs, scripts and backups check in over HTTP (`curl https://host:9470/ping/<token>`, with `/start`, `/fail` and `/<exit-code>` variants) and alerts when a check-in is late or reports a failure, with the last output. Checks are `<name> every=1h grace=10m` or `<name> cron="30 2 * * *" tz=Europe/Berlin` lines; the page shows ping URLs and copy-paste snippets for curl, restic, borgmatic and Proxmox backups. It runs its own listener (default `0.0.0.0:9470`) and needs a `token_secret`. Permissions: `net.listen`, `metrics.publish`, `alerts.raise`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/heartbeat).
+
 ## Pushing plugins to a fleet
 
 On a [fleet](13-fleet.md) master you can install and enable a plugin on several nodes at once. The master must already have the plugin installed.
