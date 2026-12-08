@@ -1,0 +1,169 @@
+package pluginsandbox
+
+import (
+	"os"
+	"os/exec"
+	"runtime"
+	"syscall"
+	"testing"
+)
+
+func runBPF(t *testing.T, prog []syscall.SockFilter, arch, nr, arg0 uint32) uint32 {
+	t.Helper()
+	var a uint32
+	pc := 0
+	for steps := 0; steps < 1000 && pc < len(prog); steps++ {
+		in := prog[pc]
+		pc++
+		switch in.Code {
+		case bpfLdWAbs:
+			switch in.K {
+			case offNr:
+				a = nr
+			case offArch:
+				a = arch
+			case offArg0:
+				a = arg0
+			default:
+				t.Fatalf("unexpected load offset %d", in.K)
+			}
+		case bpfJeqK:
+			if a == in.K {
+				pc += int(in.Jt)
+			} else {
+				pc += int(in.Jf)
+			}
+		case bpfJsetK:
+			if a&in.K != 0 {
+				pc += int(in.Jt)
+			} else {
+				pc += int(in.Jf)
+			}
+		case bpfRetK:
+			return in.K
+		default:
+			t.Fatalf("unexpected opcode %#x", in.Code)
+		}
+	}
+	t.Fatal("program fell off the end")
+	return 0
+}
+
+const (
+	wantEPERM  = seccompRetErrno | 1
+	wantENOSYS = seccompRetErrno | 38
+)
+
+func TestDenyFilterCoversList(t *testing.T) {
+	cases := []struct {
+		arch     string
+		audit    uint32
+		clone    uint32
+		denied   map[string]uint32
+		allowNrs []uint32
+	}{
+		{"amd64", auditArchX86_64, 56, map[string]uint32{
+			"ptrace": 101, "process_vm_readv": 310, "process_vm_writev": 311,
+			"kexec_load": 246, "kexec_file_load": 320, "init_module": 175,
+			"finit_module": 313, "delete_module": 176, "bpf": 321,
+			"perf_event_open": 298, "keyctl": 250, "add_key": 248,
+			"request_key": 249, "userfaultfd": 323, "io_uring_setup": 425,
+			"io_uring_enter": 426, "io_uring_register": 427, "mount": 165,
+			"umount2": 166, "pivot_root": 155, "swapon": 167, "swapoff": 168,
+			"reboot": 169, "setns": 308, "unshare": 272,
+		}, []uint32{0, 1, 39, 59, 231}},
+		{"arm64", auditArchAARCH64, 220, map[string]uint32{
+			"ptrace": 117, "process_vm_readv": 270, "process_vm_writev": 271,
+			"kexec_load": 104, "kexec_file_load": 294, "init_module": 105,
+			"finit_module": 273, "delete_module": 106, "bpf": 280,
+			"perf_event_open": 241, "keyctl": 219, "add_key": 217,
+			"request_key": 218, "userfaultfd": 282, "io_uring_setup": 425,
+			"io_uring_enter": 426, "io_uring_register": 427, "mount": 40,
+			"umount2": 39, "pivot_root": 41, "swapon": 224, "swapoff": 225,
+			"reboot": 142, "setns": 268, "unshare": 97,
+		}, []uint32{63, 64, 172, 221, 93}},
+	}
+	for _, c := range cases {
+		t.Run(c.arch, func(t *testing.T) {
+			prog, err := DenyFilter(c.arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			set := map[uint32]string{}
+			for name, nr := range c.denied {
+				set[nr] = name
+				if got := runBPF(t, prog, c.audit, nr, 0); got != wantEPERM {
+					t.Errorf("%s (%d): got %#x, want EPERM", name, nr, got)
+				}
+			}
+			for nr := uint32(0); nr < 600; nr++ {
+				if _, ok := set[nr]; ok || nr == c.clone || nr == 435 {
+					continue
+				}
+				if got := runBPF(t, prog, c.audit, nr, 0); got != seccompRetAllow {
+					t.Errorf("syscall %d not in list but got %#x", nr, got)
+				}
+			}
+			for _, nr := range c.allowNrs {
+				if got := runBPF(t, prog, c.audit, nr, 0); got != seccompRetAllow {
+					t.Errorf("syscall %d: got %#x, want allow", nr, got)
+				}
+			}
+			if got := runBPF(t, prog, c.audit, 435, 0); got != wantENOSYS {
+				t.Errorf("clone3: got %#x, want ENOSYS", got)
+			}
+			if got := runBPF(t, prog, c.audit, c.clone, 0x00000011); got != seccompRetAllow {
+				t.Errorf("clone without ns flags: got %#x, want allow", got)
+			}
+			for _, f := range []uint32{0x00020000, 0x02000000, 0x04000000, 0x08000000, 0x10000000, 0x20000000, 0x40000000} {
+				if got := runBPF(t, prog, c.audit, c.clone, 0x11|f); got != wantEPERM {
+					t.Errorf("clone flags %#x: got %#x, want EPERM", f, got)
+				}
+			}
+			if got := runBPF(t, prog, c.audit^1, 0, 0); got != seccompRetKillProcess {
+				t.Errorf("arch mismatch: got %#x, want kill", got)
+			}
+		})
+	}
+	if _, err := DenyFilter("riscv64"); err == nil {
+		t.Error("expected error for unsupported arch")
+	}
+}
+
+func TestSeccompBlocksUnshareInChild(t *testing.T) {
+	if os.Getenv("SECCOMP_CHILD") == "1" {
+		runtime.LockOSThread()
+		if _, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, 38, 1, 0); e != 0 {
+			os.Stderr.WriteString("no_new_privs: " + e.Error())
+			os.Exit(10)
+		}
+		if err := InstallSeccomp(); err != nil {
+			os.Stderr.WriteString(err.Error())
+			os.Exit(11)
+		}
+		if err := syscall.Unshare(syscall.CLONE_NEWUSER); err != syscall.EPERM {
+			os.Stderr.WriteString("unshare: " + errString(err))
+			os.Exit(12)
+		}
+		if _, _, e := syscall.RawSyscall(syscall.SYS_PTRACE, 0, 0, 0); e != syscall.EPERM {
+			os.Stderr.WriteString("ptrace: " + e.Error())
+			os.Exit(14)
+		}
+		if syscall.Getpid() <= 0 {
+			os.Exit(13)
+		}
+		os.Exit(0)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSeccompBlocksUnshareInChild$")
+	cmd.Env = append(os.Environ(), "SECCOMP_CHILD=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("child failed: %v: %s", err, out)
+	}
+}
+
+func errString(err error) string {
+	if err == nil {
+		return "nil"
+	}
+	return err.Error()
+}
