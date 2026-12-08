@@ -207,10 +207,40 @@ func TestPluginRuntimeUnitProcWaitReturnsOnFailed(t *testing.T) {
 	for _, c := range calls {
 		joined += strings.Join(c, " ") + "\n"
 	}
-	for _, want := range []string{"systemctl start trinetra-plugin@demo.service", "systemctl show -p ActiveState,Result trinetra-plugin@demo.service", "systemctl stop trinetra-plugin@demo.service"} {
+	for _, want := range []string{"systemctl restart trinetra-plugin@demo.service", "systemctl show -p ActiveState,Result trinetra-plugin@demo.service", "systemctl stop trinetra-plugin@demo.service"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in\n%s", want, joined)
 		}
+	}
+}
+
+func TestWritePluginUnitRefreshesStaleTemplate(t *testing.T) {
+	dir := t.TempDir()
+	prevT, prevD := pluginTemplateUnitPath, pluginDropInPath
+	t.Cleanup(func() { pluginTemplateUnitPath, pluginDropInPath = prevT, prevD })
+	pluginTemplateUnitPath = filepath.Join(dir, "trinetra-plugin@.service")
+	pluginDropInPath = func(id string) string { return filepath.Join(dir, id+".d", "50-trinetra.conf") }
+	if err := os.WriteFile(pluginTemplateUnitPath, []byte("[Unit]\nPartOf=trinetra.service\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rx := &recExec{}
+	rec, bin := pluginTestRecord(t, "binary")
+	if err := writePluginUnit(rx, rec, bin, "/run/h/host.sock", "/var/lib/t/token"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(pluginTemplateUnitPath)
+	if string(got) != pluginrt.RenderTemplateUnit() {
+		t.Fatalf("stale template kept:\n%s", got)
+	}
+	if !rx.ran("systemctl daemon-reload") {
+		t.Fatalf("no daemon-reload after rewriting the template: %v", rx.calls)
+	}
+	rx.calls = nil
+	if err := writePluginUnit(rx, rec, bin, "/run/h/host.sock", "/var/lib/t/token"); err != nil {
+		t.Fatal(err)
+	}
+	if len(rx.calls) != 0 {
+		t.Fatalf("unchanged units reloaded again: %v", rx.calls)
 	}
 }
 
@@ -241,7 +271,7 @@ func TestPluginRuntimeStartProcPicksSystemdWhenPresent(t *testing.T) {
 	if _, err := defaultPluginStartProc(rec, bin, "tok"); err != nil {
 		t.Fatal(err)
 	}
-	if !wrote || !rx.ran("systemctl start trinetra-plugin@demo.service") {
+	if !wrote || !rx.ran("systemctl restart trinetra-plugin@demo.service") {
 		t.Fatalf("wrote=%v calls=%v", wrote, rx.calls)
 	}
 }

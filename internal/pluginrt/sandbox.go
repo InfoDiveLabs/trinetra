@@ -35,7 +35,7 @@ func DropInPath(id string) string {
 func RenderTemplateUnit() string {
 	return `[Unit]
 Description=Trinetra plugin %i
-PartOf=trinetra.service
+BindsTo=trinetra.service
 After=trinetra.service
 
 [Service]

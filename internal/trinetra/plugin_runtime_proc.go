@@ -186,7 +186,7 @@ func verifyPluginBinary(rec plugin.Installed, binPath string) (string, error) {
 	return binPath, nil
 }
 
-// unitProc adapts a systemd unit to supervisedProc: Start = systemctl start, Wait = poll `systemctl show -p ActiveState,Result` every 2s until inactive/failed, Kill = systemctl stop.
+// unitProc adapts a systemd unit to supervisedProc: Start = systemctl restart (an already-active unit would hold the previous daemon's token), Wait = poll `systemctl show -p ActiveState,Result` every 2s until inactive/failed, Kill = systemctl stop.
 type unitProc struct {
 	unit  string
 	x     Exec
@@ -198,8 +198,8 @@ func pluginUnitName(id string) string { return "trinetra-plugin@" + id + ".servi
 func startUnitProc(x Exec, id string) (*unitProc, error) {
 	u := pluginUnitName(id)
 	_, _ = x.Run("systemctl", "reset-failed", u)
-	if out, err := x.Run("systemctl", "start", u); err != nil {
-		return nil, fmt.Errorf("systemctl start %s: %v: %s", u, err, strings.TrimSpace(string(out)))
+	if out, err := x.Run("systemctl", "restart", u); err != nil {
+		return nil, fmt.Errorf("systemctl restart %s: %v: %s", u, err, strings.TrimSpace(string(out)))
 	}
 	return &unitProc{unit: u, x: x, sleep: time.Sleep}, nil
 }
@@ -272,6 +272,7 @@ var currentPluginDeps *pluginDeps
 var (
 	unitWriteMu       sync.Mutex
 	writePluginUnitFn = writePluginUnit
+	pluginDropInPath  = pluginrt.DropInPath
 	pluginIsRoot      = func() bool { return os.Geteuid() == 0 }
 )
 
@@ -279,8 +280,11 @@ func writePluginUnit(x Exec, rec plugin.Installed, binPath, hostSock, tokenPath 
 	unitWriteMu.Lock()
 	defer unitWriteMu.Unlock()
 	reload := false
-	if _, err := os.Stat(pluginrt.TemplateUnitPath); err != nil {
-		if err := update.WriteFileAtomic(pluginrt.TemplateUnitPath, []byte(pluginrt.RenderTemplateUnit()), 0o644); err != nil {
+	if cur, err := os.ReadFile(pluginTemplateUnitPath); err != nil || string(cur) != pluginrt.RenderTemplateUnit() {
+		if err := os.MkdirAll(filepath.Dir(pluginTemplateUnitPath), 0o755); err != nil {
+			return err
+		}
+		if err := update.WriteFileAtomic(pluginTemplateUnitPath, []byte(pluginrt.RenderTemplateUnit()), 0o644); err != nil {
 			return err
 		}
 		reload = true
@@ -289,7 +293,7 @@ func writePluginUnit(x Exec, rec plugin.Installed, binPath, hostSock, tokenPath 
 	if body == "" {
 		return fmt.Errorf("plugin id %q is invalid", rec.ID)
 	}
-	path := pluginrt.DropInPath(rec.ID)
+	path := pluginDropInPath(rec.ID)
 	if cur, err := os.ReadFile(path); err != nil || string(cur) != body {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
