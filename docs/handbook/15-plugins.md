@@ -138,6 +138,8 @@ Three plugins are built by the Trinetra team and published in the same registry,
 
 **assets** keeps notes, costs and renewal dates for your servers and other things you pay for. It shows them next to each node's state and version, totals the monthly cost per currency without converting, and raises `renewal.<name>.due` when a renewal is close. Permissions: `fleet.read`, `alerts.raise`. Items are one per line in the `items` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/assets) for the syntax.
 
+**logwatch** raises an alert when a container's log lines match a regular expression, optionally a set number of times within a window, and resolves it after a quiet period. Permissions: `docker.read`, `logs.read`, `alerts.raise`, `metrics.publish`. Rules are one per line in the `rules` setting, for example `web-errors container=web-* match="ERROR|panic:" severity=critical`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/logwatch) for the syntax and how repeated log lines are skipped.
+
 ## Pushing plugins to a fleet
 
 On a [fleet](13-fleet.md) master you can install and enable a plugin on several nodes at once. The master must already have the plugin installed.

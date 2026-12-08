@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "id": "logwatch",
+  "name": "Logwatch",
+  "version": "0.1.0",
+  "publisher": "InfoDiveLabs",
+  "description": "Raises alerts when container logs match a pattern, optionally N times within a window.",
+  "host_api": "^1.0",
+  "permissions": ["docker.read", "logs.read", "alerts.raise", "metrics.publish"],
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "x-order": ["rules", "quiet", "poll_interval"],
+    "properties": {
+      "rules": {
+        "type": "array",
+        "title": "Rules",
+        "description": "One rule per line: <name> container=<glob> match=\"<regex>\" [count=N within=<dur>] [severity=warning|critical].",
+        "items": {"type": "string", "title": "Rule"},
+        "maxItems": 50,
+        "default": []
+      },
+      "quiet": {
+        "type": "string",
+        "format": "duration",
+        "title": "Resolve after quiet period",
+        "description": "Resolve an alert when its rule has had no match in a container for this long.",
+        "minimum": 30,
+        "default": "10m"
+      },
+      "poll_interval": {
+        "type": "string",
+        "format": "duration",
+        "title": "Poll interval",
+        "description": "How often container logs are read.",
+        "minimum": 10,
+        "default": "30s"
+      }
+    }
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "settings.form", "id": "settings", "title": "Logwatch settings", "min_role": "admin"},
+      {"slot": "nav.page", "id": "rules", "title": "Logwatch", "min_role": "viewer"}
+    ]
+  }
+}
