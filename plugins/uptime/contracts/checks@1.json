@@ -26,7 +26,7 @@
               "properties": {
                 "name": {"type": "string", "maxLength": 64},
                 "kind": {"type": "string", "maxLength": 16},
-                "target": {"type": "string"}
+                "target": {"type": "string", "maxLength": 512}
               }
             }
           }

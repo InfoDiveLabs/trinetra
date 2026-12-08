@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"sort"
@@ -85,11 +86,27 @@ type checkInfo struct {
 	Target string `json:"target"`
 }
 
+const maxListTarget = 512
+
+// publicTarget drops credentials, query and fragment from a URL target and bounds its length.
+func publicTarget(t string) string {
+	if strings.Contains(t, "://") {
+		if u, err := url.Parse(t); err == nil {
+			u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+			t = u.String()
+		}
+	}
+	if r := []rune(t); len(r) > maxListTarget {
+		t = string(r[:maxListTarget])
+	}
+	return t
+}
+
 func (a *app) listChecks() map[string]any {
 	cs, _ := a.store.Snapshot()
 	out := make([]checkInfo, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, checkInfo{Name: c.Name, Kind: string(c.Kind), Target: c.Target})
+		out = append(out, checkInfo{Name: c.Name, Kind: string(c.Kind), Target: publicTarget(c.Target)})
 	}
 	return map[string]any{"checks": out}
 }

@@ -149,7 +149,7 @@ func TestChunkedSplitsOnTooLargeAndTruncated(t *testing.T) {
 	all := hourly(from, 24*30)
 	for _, truncate := range []bool{false, true} {
 		var calls int
-		got, err := chunked(fakeRange(2*24*3600, truncate, all, &calls), from, from+30*24*3600)
+		got, _, err := chunked(fakeRange(2*24*3600, truncate, all, &calls), from, from+30*24*3600, 0)
 		if err != nil {
 			t.Fatalf("truncate=%v: %v", truncate, err)
 		}
@@ -167,11 +167,11 @@ func TestChunkedSplitsOnTooLargeAndTruncated(t *testing.T) {
 func TestChunkedFailsAtMinimumChunk(t *testing.T) {
 	for _, truncate := range []bool{false, true} {
 		var calls int
-		got, err := chunked(fakeRange(60, truncate, hourly(0, 100), &calls), 0, 30*24*3600)
+		got, _, err := chunked(fakeRange(60, truncate, hourly(0, 100), &calls), 0, 30*24*3600, 0)
 		if err == nil || got != nil {
 			t.Fatalf("truncate=%v: partial data returned: %d points, %v", truncate, len(got), err)
 		}
-		if !strings.Contains(err.Error(), "too large") {
+		if !strings.Contains(err.Error(), "below 1h") {
 			t.Fatalf("error not clear: %v", err)
 		}
 		if calls > 2*30 {
@@ -182,7 +182,7 @@ func TestChunkedFailsAtMinimumChunk(t *testing.T) {
 
 func TestChunkedPassesOtherErrors(t *testing.T) {
 	want := fmt.Errorf("%w: gone", pluginsdk.ErrUnavailable)
-	_, err := chunked(func(int64, int64) ([]pluginsdk.SeriesPoint, bool, error) { return nil, false, want }, 0, 100)
+	_, _, err := chunked(func(int64, int64) ([]pluginsdk.SeriesPoint, bool, error) { return nil, false, want }, 0, 100, 0)
 	if !errors.Is(err, pluginsdk.ErrUnavailable) {
 		t.Fatal(err)
 	}
@@ -201,5 +201,49 @@ func TestSLOTruncatedHostReportsError(t *testing.T) {
 	waitFor(t, "error row", func() bool {
 		r := tableRow(t, h, "web")
 		return r != nil && r[len(r)-1] == "error" && r[3] == "-"
+	})
+}
+
+func TestChunkedStartsAtSizeAndRemembersWhatWorked(t *testing.T) {
+	const from = 1_700_000_000
+	const day = 24 * 3600
+	all := hourly(from, 24*30)
+	var calls int
+	got, used, err := chunked(fakeRange(30*day, false, all, &calls), from, from+30*day, 7*24*time.Hour)
+	if err != nil || len(got) != len(all) || calls != 5 || used != 7*24*time.Hour {
+		t.Fatalf("%d points, %d calls, used %v, %v", len(got), calls, used, err)
+	}
+	calls = 0
+	got, used, err = chunked(fakeRange(2*day, false, all, &calls), from, from+30*day, 7*24*time.Hour)
+	if err != nil || len(got) != len(all) || used > 2*24*time.Hour || used < 24*time.Hour {
+		t.Fatalf("%d points, used %v, %v", len(got), used, err)
+	}
+	first := calls
+	calls = 0
+	if _, _, err := chunked(fakeRange(2*day, false, all, &calls), from, from+30*day, used); err != nil || calls >= first {
+		t.Fatalf("reusing %v took %d reads, first run took %d: %v", used, calls, first, err)
+	}
+}
+
+func TestSLOWaitingResolvesOpenAlerts(t *testing.T) {
+	h := pluginsdktest.New(t, "slo", perms, map[string]any{
+		"objectives": []string{`web series=checks:web target=99 window=24h`},
+	})
+	bad := make([]float64, 360)
+	h.SetCapSeries("checks@1", map[string][]pluginsdk.SeriesPoint{"check.web.up": upPoints(time.Now(), bad...)})
+	a := newApp()
+	a.every = 20 * time.Millisecond
+	h.Start(a.p)
+	t.Cleanup(a.stop)
+	waitFor(t, "burn alerts", func() bool {
+		return hasAlert(h, "slo.web.fast_burn", "critical") && hasAlert(h, "slo.web.slow_burn", "warning")
+	})
+	h.SetCapUnavailable("checks@1", "no provider installed")
+	waitFor(t, "alerts resolved while waiting", func() bool {
+		return hasResolved(h, "slo.web.fast_burn") && hasResolved(h, "slo.web.slow_burn")
+	})
+	waitFor(t, "waiting row", func() bool {
+		r := tableRow(t, h, "web")
+		return r != nil && r[len(r)-1] == statusWaiting
 	})
 }

@@ -36,6 +36,7 @@ type objState struct {
 	err     string
 	checked bool
 	waiting bool
+	chunk   time.Duration
 	short   bool
 	fast    bool
 	slow    bool
@@ -191,9 +192,31 @@ func (a *app) drop(name string, s *objState) []alertOp {
 	return ops
 }
 
-func (a *app) read(o Objective, from, to int64, res int) ([]pluginsdk.SeriesPoint, error) {
+func (a *app) release(name string, s *objState) []alertOp {
+	set := func(cur *bool) func() { return func() { a.mu.Lock(); *cur = false; a.mu.Unlock() } }
+	var ops []alertOp
+	if s.fast {
+		ops = append(ops, alertOp{resolve: true, key: fastKey(name), body: statusWaiting, apply: set(&s.fast)})
+	}
+	if s.slow {
+		ops = append(ops, alertOp{resolve: true, key: slowKey(name), body: statusWaiting, apply: set(&s.slow)})
+	}
+	return ops
+}
+
+func (a *app) read(o Objective, s *objState, from, to int64, res int) ([]pluginsdk.SeriesPoint, error) {
 	if o.Check != "" {
-		return a.checkPoints(o.Check, from, to, res)
+		var size time.Duration
+		if res == resAuto {
+			if size = s.chunk; size <= 0 {
+				size = firstChunk
+			}
+		}
+		pts, used, err := a.checkPoints(o.Check, from, to, res, size)
+		if err == nil && res == resAuto && used > 0 {
+			s.chunk = used
+		}
+		return pts, err
 	}
 	return a.p.Series(o.Series, from, to, res)
 }
@@ -203,7 +226,7 @@ func (a *app) fetch(o Objective, now time.Time, s *objState) (recent []pluginsdk
 	if o.Window < span {
 		span = o.Window
 	}
-	recent, err = a.read(o, now.Add(-span).Unix(), now.Unix(), resRaw)
+	recent, err = a.read(o, s, now.Add(-span).Unix(), now.Unix(), resRaw)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -213,7 +236,7 @@ func (a *app) fetch(o Objective, now time.Time, s *objState) (recent []pluginsdk
 	if s.long != nil && now.Sub(s.longAt) < longRefresh {
 		return recent, s.long, nil
 	}
-	long, err = a.read(o, now.Add(-o.Window).Unix(), now.Unix(), resAuto)
+	long, err = a.read(o, s, now.Add(-o.Window).Unix(), now.Unix(), resAuto)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -247,6 +270,7 @@ func (a *app) evaluate() {
 			s.err, s.short, s.verdict = "", false, Verdict{}
 			a.mu.Unlock()
 			a.p.Logf("info", "%s: %v", statusWaiting, err)
+			ops = append(ops, a.release(o.Name, s)...)
 			continue
 		}
 		if err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,5 +74,34 @@ func TestUptimeContractMatchesPublishedNames(t *testing.T) {
 		if !used[s.Pattern] {
 			t.Errorf("pattern %s is published by no check kind", s.Pattern)
 		}
+	}
+}
+
+func TestUptimeListRedactsTargets(t *testing.T) {
+	h := pluginsdktest.New(t, "uptime", perms, map[string]any{"checks": []string{"http https://user:pass@example.com/a?token=s3cret#frag name=web"}})
+	a := newApp(&Prober{})
+	a.sched.jitter = func(time.Duration) time.Duration { return time.Hour }
+	h.Start(a.p)
+	t.Cleanup(a.sched.Stop)
+	waitFor(t, "config applied", func() bool { cs, _ := a.store.Snapshot(); return len(cs) == 1 })
+	raw, err := h.CallServe("checks@1", "list", "slo", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"user", "pass", "token", "s3cret", "frag"} {
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("reply leaks %q: %s", leak, raw)
+		}
+	}
+	if !strings.Contains(string(raw), "https://example.com/a") {
+		t.Fatalf("reply %s", raw)
+	}
+}
+
+func TestContractBoundsTarget(t *testing.T) {
+	m, _ := loadContract(t).Method("list")
+	long := `{"checks":[{"name":"a","target":"` + strings.Repeat("x", 600) + `"}]}`
+	if err := m.Response.Validate([]byte(long)); err == nil {
+		t.Fatal("unbounded target accepted")
 	}
 }
