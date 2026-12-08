@@ -25,6 +25,7 @@ const (
 	isolationRecordName   = "isolation.json"
 	hintInstallSystemd    = "install systemd"
 	hintRunAsRoot         = "run as root"
+	hintAppArmorUserNS    = "AppArmor restricts unprivileged user namespaces: run `sudo trinetra apparmor-install`"
 	hintEnableUserNS      = "enable unprivileged user namespaces / AppArmor profile: run `sudo trinetra install`"
 	hintDelegateCgroup    = "the daemon enables the cgroup v2 controllers (memory, cpu, pids) at start on hosts without a systemd init; check that cgroup v2 is mounted read-write and the daemon runs as root"
 	systemdProbeTimeout   = 30 * time.Second
@@ -105,7 +106,11 @@ func selectTier(root, systemd bool, probe func(userNS bool) error) (pluginrt.Tie
 	if err == nil {
 		return pluginrt.TierNSUser, strings.Join(why, "; ")
 	}
-	why = append(why, "namespaces-user: "+err.Error()+" ("+hintEnableUserNS+")")
+	hint := hintEnableUserNS
+	if apparmorRestrictsUserNS() {
+		hint = hintAppArmorUserNS
+	}
+	why = append(why, "namespaces-user: "+err.Error()+" ("+hint+")")
 	return pluginrt.TierNone, strings.Join(why, "; ")
 }
 
@@ -173,8 +178,11 @@ func detectIsolation(x Exec, allowUnisolated, delegate bool) isolationInfo {
 			}
 		}
 		info.NoCgroup = !isolationCgroupLimits()
-		if isolationLandlockABI() < 1 {
-			notes = append(notes, "landlock: not available on this kernel; plugin files are restricted by mounts only")
+		switch abi := isolationLandlockABI(); {
+		case abi < 2:
+			notes = append(notes, "landlock unavailable (ABI < 2); plugin files are restricted by mounts only")
+		case abi < 4:
+			notes = append(notes, "no bind restriction (landlock ABI < 4)")
 		}
 	}
 	info.Reasons = strings.Join(notes, "; ")

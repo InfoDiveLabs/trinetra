@@ -131,6 +131,12 @@ func jailHelper() {
 	}
 	fmt.Printf("hostdial=%v\n", err)
 	fmt.Printf("hostwrite=%v\n", os.WriteFile(os.Getenv("JAIL_HOSTDIR")+"/x", []byte("x"), 0o644))
+	sg, _ := os.ReadFile("/proc/self/setgroups")
+	fmt.Printf("setgroups=%s\n", strings.TrimSpace(string(sg)))
+	for _, m := range []string{"uid_map", "gid_map"} {
+		b, _ := os.ReadFile("/proc/self/" + m)
+		fmt.Printf("%slines=%d\n", strings.TrimSuffix(m, "_map")+"map", len(strings.Split(strings.TrimSpace(string(b)), "\n")))
+	}
 	fmt.Printf("procwrite=%v\n", os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0o644))
 }
 

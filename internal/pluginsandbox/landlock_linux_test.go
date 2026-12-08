@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -29,6 +30,10 @@ func init() {
 
 func landlockHelper(dir string) {
 	runtime.LockOSThread()
+	if v := os.Getenv("TRINETRA_LANDLOCK_FAKE_ABI"); v != "" {
+		n, _ := strconv.Atoi(v)
+		landlockABIFn = func() int { return n }
+	}
 	if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); e != 0 {
 		fmt.Println("nnp", e)
 		return
@@ -90,6 +95,36 @@ func TestLandlockDeniesOutsidePaths(t *testing.T) {
 	}
 }
 
+func TestLandlockABI1IsTreatedAsUnavailable(t *testing.T) {
+	if LandlockABI() < 1 {
+		t.Skip("landlock is not available on this kernel")
+	}
+	dir := t.TempDir()
+	for _, d := range []string{"ro", "rw", "out"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, d, "f"), []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for abi, wantRestricted := range map[string]bool{"1": false, "2": true} {
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = []string{landlockHelperEnv + "=" + dir, "TRINETRA_LANDLOCK_FAKE_ABI=" + abi}
+		b, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("abi %s: %v: %s", abi, err, b)
+		}
+		denied := strings.Contains(string(b), "outread=open") && strings.Contains(string(b), "permission denied")
+		if abi == "2" && LandlockABI() < 2 {
+			continue
+		}
+		if denied != wantRestricted {
+			t.Fatalf("abi %s: restricted=%v want %v\n%s", abi, denied, wantRestricted, b)
+		}
+	}
+}
+
 func TestLandlockPathsMatchTheJailMounts(t *testing.T) {
 	s := Spec{BinPath: "/opt/p/bin", HostDir: "/run/h", DataDir: "/var/d", RunDir: "/run/p"}
 	ro, rw := landlockPaths(s)
@@ -141,6 +176,19 @@ func TestJailAppliesLandlock(t *testing.T) {
 			t.Fatalf("landlock not applied in tier 3: %v", got)
 		}
 	})
+}
+
+func TestUserNSJailMapsAreSingleEntryAndSetgroupsDenied(t *testing.T) {
+	needRoot(t)
+	if err := Probe(true); err != nil {
+		t.Skipf("user namespaces unavailable: %v", err)
+	}
+	s, _ := jailSpec(t)
+	s.UserNS = true
+	got := runJail(t, s)
+	if got["setgroups"] != "deny" || got["uidmaplines"] != "1" || got["gidmaplines"] != "1" {
+		t.Fatalf("namespace maps: %v", got)
+	}
 }
 
 func TestUserNSJailAsNobody(t *testing.T) {
@@ -216,6 +264,9 @@ func TestUserNSJailAsNobodyInner(t *testing.T) {
 		if strings.Trim(got[k], "0") != "" || got[k] == "" {
 			t.Errorf("%s = %q", k, got[k])
 		}
+	}
+	if got["setgroups"] != "deny" || got["uidmaplines"] != "1" || got["gidmaplines"] != "1" {
+		t.Errorf("namespace maps: %v", got)
 	}
 	if got["fds"] != "0,1,2" || got["nnp"] != "1" || got["uid"] != "1000" || got["token"] != "tok <nil>" {
 		t.Errorf("identity or token: %v", got)

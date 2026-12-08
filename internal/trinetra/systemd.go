@@ -48,6 +48,9 @@ WantedBy=multi-user.target
 `, binPath)
 }
 
+// appArmorForce lets install replace an AppArmor profile attached to another path.
+var appArmorForce bool
+
 func cmdInstall(args []string) int {
 	force := false
 	requireSigned := false
@@ -83,6 +86,7 @@ func cmdInstall(args []string) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	appArmorForce = force
 	install := func() error { return installBinaryAndUnit(self, requireSigned) }
 	var summary *migrationSummary
 	if plan != nil {
@@ -168,7 +172,7 @@ func installBinaryAndUnit(self string, requireSigned bool) error {
 	if err := linkOnPath(dst, secondaryBinPath); err != nil {
 		fmt.Fprintf(stderr, "warning: could not link %s -> %s: %v\n", secondaryBinPath, dst, err)
 	}
-	if err := installAppArmor(osExec{}, dst); err != nil {
+	if err := installAppArmor(osExec{}, dst, appArmorForce); err != nil {
 		fmt.Fprintf(stderr, "warning: %v; a non-root daemon may be unable to isolate plugins\n", err)
 	}
 	// Copy any companion plugin binaries (trinetra-ctl, trinetra-web) sitting next to the
@@ -924,7 +928,15 @@ func onOff(enabled bool) string {
 }
 
 // cmdAppArmorInstall installs the user-namespace AppArmor profile for the running binary; it is for installs without systemd and for CI.
-func cmdAppArmorInstall() int {
+func cmdAppArmorInstall(args []string) int {
+	force := false
+	for _, a := range args {
+		if a != "--force" {
+			fmt.Fprintf(stderr, "unknown flag %q\nusage: apparmor-install [--force]\n", a)
+			return 2
+		}
+		force = true
+	}
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(stderr, "apparmor-install must run as root")
 		return 1
@@ -934,7 +946,7 @@ func cmdAppArmorInstall() int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if err := installAppArmor(osExec{}, self); err != nil {
+	if err := installAppArmor(osExec{}, self, force); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

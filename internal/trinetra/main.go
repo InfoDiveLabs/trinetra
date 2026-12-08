@@ -101,7 +101,7 @@ func Main(args []string) int {
 	case "plugin-exec":
 		return cmdPluginExec(args[1:])
 	case "apparmor-install":
-		return cmdAppArmorInstall()
+		return cmdAppArmorInstall(args[1:])
 	case "cli":
 		return cmdFrontDoor("cli", "ctl", args[1:])
 	case "web":

@@ -41,8 +41,13 @@ const (
 	llReadRights = llExecute | llReadFile | llReadDir
 )
 
+// landlockABIFn reports the kernel's Landlock ABI; tests replace it.
+var landlockABIFn = kernelLandlockABI
+
 // LandlockABI returns the kernel's Landlock ABI version, or 0 when Landlock is unavailable.
-func LandlockABI() int {
+func LandlockABI() int { return landlockABIFn() }
+
+func kernelLandlockABI() int {
 	v, _, e := syscall.Syscall(sysLandlockCreateRuleset, 0, 0, landlockCreateRulesetVersion)
 	if e != 0 {
 		return 0
@@ -61,7 +66,7 @@ func landlockFSMask(abi int) uint64 {
 	return m
 }
 
-// ApplyLandlock restricts the calling thread, and what it execs, to read access below ro and full access below rw, and with denyBind set forbids TCP bind. It does nothing on a kernel without Landlock. Paths that do not exist are skipped. The caller must have set no_new_privs.
+// ApplyLandlock restricts the calling thread, and what it execs, to read access below ro and full access below rw, and with denyBind set forbids TCP bind. It does nothing on a kernel without Landlock or with ABI 1, which cannot rename across directories. Paths that do not exist are skipped. The caller must have set no_new_privs.
 func ApplyLandlock(ro, rw []string, denyBind bool) error {
 	return applyLandlock(landlockRules(ro, rw), denyBind)
 }
@@ -85,7 +90,7 @@ func landlockRules(ro, rw []string) []landlockRule {
 
 func applyLandlock(rules []landlockRule, denyBind bool) error {
 	abi := LandlockABI()
-	if abi < 1 {
+	if abi < 2 {
 		return nil
 	}
 	fsMask := landlockFSMask(abi)
@@ -144,7 +149,7 @@ func landlockAddPath(ruleset int, path string, rights uint64) error {
 	return nil
 }
 
-// jailLandlock restricts the jailed plugin to the paths the jail mounts, read-only except its data and run dirs, /tmp and the device nodes it was given, plus listing "/" itself.
+// jailLandlock restricts the jailed plugin to the paths the jail mounts, read-only except its data and run dirs, /tmp and the device nodes it was given, plus listing directories: the rule on "/" is hierarchical, so READ_DIR reaches every directory the jail has mounted. That only lists names, and the mount namespace already decides what exists.
 func jailLandlock(s Spec) error {
 	ro, rw := landlockPaths(s)
 	return applyLandlock(append(landlockRules(ro, rw), landlockRule{path: "/", rights: llReadDir}), !s.Listen)

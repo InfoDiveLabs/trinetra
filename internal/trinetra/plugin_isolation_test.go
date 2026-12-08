@@ -649,7 +649,15 @@ func TestMissingLandlockIsRecordedNotFatal(t *testing.T) {
 	isolationCgroupLimits = func() bool { return true }
 	isolationLandlockABI = func() int { return 0 }
 	i := detectIsolation(nil, false, false)
-	if i.Tier != pluginrt.TierNSRoot || !strings.Contains(i.Reasons, "landlock") {
+	if i.Tier != pluginrt.TierNSRoot || !strings.Contains(i.Reasons, "landlock unavailable (ABI < 2)") {
+		t.Fatalf("%+v", i)
+	}
+	isolationLandlockABI = func() int { return 1 }
+	if i := detectIsolation(nil, false, false); !strings.Contains(i.Reasons, "landlock unavailable (ABI < 2)") {
+		t.Fatalf("%+v", i)
+	}
+	isolationLandlockABI = func() int { return 3 }
+	if i := detectIsolation(nil, false, false); !strings.Contains(i.Reasons, "no bind restriction (landlock ABI < 4)") || strings.Contains(i.Reasons, "landlock unavailable") {
 		t.Fatalf("%+v", i)
 	}
 	isolationLandlockABI = func() int { return 4 }
@@ -673,5 +681,21 @@ func TestRootDaemonNeverPicksUserNamespaceTier(t *testing.T) {
 		if u {
 			t.Fatal("a root daemon probed the user-namespace tier")
 		}
+	}
+}
+
+func TestUserNSProbeFailureUnderAppArmorPointsAtApparmorInstall(t *testing.T) {
+	prev := apparmorRestrictsUserNS
+	t.Cleanup(func() { apparmorRestrictsUserNS = prev })
+	probe := func(bool) error { return errors.New("operation not permitted") }
+	apparmorRestrictsUserNS = func() bool { return true }
+	_, why := selectTier(false, false, probe)
+	if !strings.Contains(why, "sudo trinetra apparmor-install") {
+		t.Fatalf("%q", why)
+	}
+	apparmorRestrictsUserNS = func() bool { return false }
+	_, why = selectTier(false, false, probe)
+	if strings.Contains(why, "apparmor-install") {
+		t.Fatalf("%q", why)
 	}
 }
