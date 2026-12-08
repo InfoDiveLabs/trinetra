@@ -122,6 +122,8 @@ Two plugins are built by the Trinetra team and published in the same registry, s
 
 **prometheus** serves your host's metrics at `GET /metrics` in Prometheus text format on its own listener (default `127.0.0.1:9469`, optional bearer token), and ships a Grafana dashboard. On a fleet master it can add per-node series. Permissions: `metrics.read`, `net.listen`, `fleet.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/prometheus) for settings and the metric list.
 
+**forecast** projects when each disk, memory and ZFS pool will be full, from a robust trend over the last 7 days, and raises a warning (critical within 3 days) when one is filling up. It adds a Capacity page and a dashboard panel. Permissions: `metrics.read`, `metrics.publish`, `alerts.raise`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/forecast) for how the trend is fitted and the series it publishes.
+
 ## Pushing plugins to a fleet
 
 On a [fleet](13-fleet.md) master you can install and enable a plugin on several nodes at once. The master must already have the plugin installed.
