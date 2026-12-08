@@ -2,6 +2,7 @@ package trinetra
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ type fakePluginMgr struct {
 	updates  []plugin.UpdateResult
 	list     []plugin.Status
 	devSess  plugin.DevSession
+	devReqs  []plugin.DevRequest
 	detached []string
 }
 
@@ -43,7 +45,8 @@ func (f *fakePluginMgr) Update(plugin.UpdateRequest) ([]plugin.UpdateResult, err
 	return f.updates, nil
 }
 func (f *fakePluginMgr) List() ([]plugin.Status, error) { return f.list, nil }
-func (f *fakePluginMgr) DevAttach(plugin.DevRequest) (plugin.DevSession, error) {
+func (f *fakePluginMgr) DevAttach(r plugin.DevRequest) (plugin.DevSession, error) {
+	f.devReqs = append(f.devReqs, r)
 	return f.devSess, nil
 }
 
@@ -220,6 +223,71 @@ func TestPluginCmdUpdateShowsReconsent(t *testing.T) {
 	}
 }
 
+func writeDevManifest(t *testing.T, dir string, perms ...plugin.Permission) {
+	t.Helper()
+	b, err := json.Marshal(plugin.Manifest{Schema: 1, ID: "devplug", Name: "Dev", Version: "1.0.0", Publisher: "tester", Description: "d", HostAPI: "^1.0", Permissions: perms,
+		Binaries: []plugin.Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("a", 64), Size: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func devTTY(t *testing.T, v bool) {
+	t.Helper()
+	prev := pluginStdinIsTTY
+	pluginStdinIsTTY = func() bool { return v }
+	t.Cleanup(func() { pluginStdinIsTTY = prev })
+}
+
+func TestPluginCmdDevPromptsPerPermission(t *testing.T) {
+	dir := t.TempDir()
+	writeDevManifest(t, dir, plugin.PermMetricsRead, plugin.PermNetOutbound)
+	bin := filepath.Join(dir, "run.sh")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakePluginMgr{devSess: plugin.DevSession{ID: "devplug", Token: "tok"}}
+	devTTY(t, true)
+	code, out, errOut := runPluginCmd(t, f, "y\ny\n", "dev", dir, "--bin", bin)
+	if code != 0 {
+		t.Fatalf("%d %s", code, errOut)
+	}
+	if strings.Count(out, "[y/N]") != 2 {
+		t.Fatalf("want one prompt per permission: %q", out)
+	}
+	if len(f.devReqs) != 1 || len(f.devReqs[0].Accepted) != 2 {
+		t.Fatalf("accepted = %+v", f.devReqs)
+	}
+}
+
+func TestPluginCmdDevRefusesWithoutTTY(t *testing.T) {
+	dir := t.TempDir()
+	writeDevManifest(t, dir, plugin.PermMetricsRead)
+	f := &fakePluginMgr{devSess: plugin.DevSession{ID: "devplug", Token: "tok"}}
+	devTTY(t, false)
+	code, _, errOut := runPluginCmd(t, f, "y\n", "dev", dir)
+	if code == 0 || !strings.Contains(errOut, "terminal") {
+		t.Fatalf("code %d err %q", code, errOut)
+	}
+	if len(f.devReqs) != 0 {
+		t.Fatalf("attached without a terminal: %+v", f.devReqs)
+	}
+}
+
+func TestPluginCmdDevAbortGrantsNothing(t *testing.T) {
+	dir := t.TempDir()
+	writeDevManifest(t, dir, plugin.PermMetricsRead)
+	f := &fakePluginMgr{devSess: plugin.DevSession{ID: "devplug", Token: "tok"}}
+	devTTY(t, true)
+	code, _, _ := runPluginCmd(t, f, "n\n", "dev", dir)
+	if code == 0 || len(f.devReqs) != 0 {
+		t.Fatalf("code %d reqs %+v", code, f.devReqs)
+	}
+}
+
 func TestPluginCmdDevPrintsBanner(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "run.sh")
@@ -227,8 +295,10 @@ func TestPluginCmdDevPrintsBanner(t *testing.T) {
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeDevManifest(t, dir, plugin.PermMetricsRead)
 	f := &fakePluginMgr{devSess: plugin.DevSession{ID: "devplug", Token: "tok", HostSocket: "/h.sock", PluginSocket: "/p.sock"}}
-	code, out, errOut := runPluginCmd(t, f, "", "dev", dir, "--bin", bin)
+	devTTY(t, true)
+	code, out, errOut := runPluginCmd(t, f, "y\n", "dev", dir, "--bin", bin)
 	if code != 0 {
 		t.Fatalf("%d %s", code, errOut)
 	}

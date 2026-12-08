@@ -1,6 +1,8 @@
 package pluginrt
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -33,7 +35,7 @@ func DropInPath(id string) string {
 func RenderTemplateUnit() string {
 	return `[Unit]
 Description=Trinetra plugin %i
-PartOf=trinetra.service
+BindsTo=trinetra.service
 After=trinetra.service
 
 [Service]
@@ -69,6 +71,16 @@ RuntimeDirectoryMode=0700
 `
 }
 
+// DynamicUserName is the per-plugin systemd dynamic user; it never equals the static trinetra-plugin user (systemd would reuse that one) and stays within systemd's 31 character limit.
+func DynamicUserName(id string) string {
+	const prefix = "trinetra-plugin-"
+	if len(prefix)+len(id) <= 31 {
+		return prefix + id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return prefix + id[:6] + "-" + hex.EncodeToString(sum[:4])
+}
+
 func unitEscape(s string) string { return strings.ReplaceAll(s, "%", "%%") }
 
 // RenderDropIn sets ExecStart, credentials, env and the per-permission network policy; it returns "" for an invalid id.
@@ -83,6 +95,7 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	net := has[plugin.PermNetOutbound] || has[plugin.PermNetListen]
 	var b strings.Builder
 	b.WriteString("[Service]\n")
+	fmt.Fprintf(&b, "User=%s\n", DynamicUserName(id))
 	b.WriteString("ExecStart=\n")
 	fmt.Fprintf(&b, "ExecStart=%s\n", unitEscape(execPath))
 	fmt.Fprintf(&b, "LoadCredential=token:%s\n", unitEscape(tokenPath))
@@ -92,7 +105,7 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	fmt.Fprintf(&b, "Environment=%s=%%d/token\n", plugin.EnvTokenFile)
 	fmt.Fprintf(&b, "Environment=%s=%%S/trinetra-plugins/%s\n", plugin.EnvDataDir, id)
 	fmt.Fprintf(&b, "MemoryMax=%s\n", lim.MemoryMax)
-	fmt.Fprintf(&b, "CPUQuota=%s\n", unitEscape(lim.CPUQuota))
+	fmt.Fprintf(&b, "CPUQuota=%s\n", lim.CPUQuota)
 	fmt.Fprintf(&b, "TasksMax=%d\n", lim.TasksMax)
 	families := "AF_UNIX"
 	if net {

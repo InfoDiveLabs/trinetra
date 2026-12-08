@@ -22,6 +22,15 @@ import (
 // pluginStdin is the seam for interactive prompts.
 var pluginStdin io.Reader = os.Stdin
 
+var pluginStdinIsTTY = func() bool {
+	f, ok := pluginStdin.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
 const maxStatusLogs = 10
 
 type pluginPrompt struct {
@@ -450,8 +459,27 @@ func pluginDev(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !pluginStdinIsTTY() {
+		return errors.New("dev mode asks for each permission and needs an interactive terminal")
+	}
+	mb, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
+	if err != nil {
+		return err
+	}
+	mf, err := plugin.DecodeManifest(mb)
+	if err != nil {
+		return err
+	}
+	in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
+	var accepted []plugin.Permission
+	for _, p := range mf.Permissions {
+		if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", p, plugin.Describe(p))) {
+			return errors.New("aborted; nothing granted")
+		}
+		accepted = append(accepted, p)
+	}
 	return pluginWithClient(func(m plugin.Manager) error {
-		sess, err := m.DevAttach(plugin.DevRequest{Dir: dir, Actor: pluginActor()})
+		sess, err := m.DevAttach(plugin.DevRequest{Dir: dir, Actor: pluginActor(), Accepted: accepted})
 		if err != nil {
 			return err
 		}

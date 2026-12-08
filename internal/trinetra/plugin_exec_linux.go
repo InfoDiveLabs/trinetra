@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 
@@ -25,6 +26,8 @@ func runPluginExec(id, binPath, tokenPath string) int {
 }
 
 func pluginExecLaunch(id, binPath, tokenPath string) error {
+	runtime.LockOSThread()
+	ppid := os.Getppid()
 	if os.Geteuid() != 0 {
 		return fmt.Errorf("must run as root to drop privileges")
 	}
@@ -79,6 +82,22 @@ func pluginExecLaunch(id, binPath, tokenPath string) error {
 	if err := syscall.Setuid(uid); err != nil {
 		return err
 	}
+	if err := armPluginParentDeath(ppid); err != nil {
+		return err
+	}
 	env := pluginEnv(id, os.Getenv(plugin.EnvHostSocket), runToken, dataDir)
 	return syscall.Exec(binPath, []string{binPath}, env)
+}
+
+const prSetPdeathsig = 1
+
+// armPluginParentDeath re-arms SIGKILL-on-parent-death (setuid/setgid clear it) and fails if the original parent is already gone.
+func armPluginParentDeath(ppid int) error {
+	if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetPdeathsig, uintptr(syscall.SIGKILL), 0, 0, 0, 0); e != 0 {
+		return fmt.Errorf("PR_SET_PDEATHSIG: %w", e)
+	}
+	if os.Getppid() != ppid {
+		return fmt.Errorf("daemon exited during launch")
+	}
+	return nil
 }

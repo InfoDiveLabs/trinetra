@@ -1,6 +1,6 @@
 [Unit]
 Description=Trinetra plugin %i
-PartOf=trinetra.service
+BindsTo=trinetra.service
 After=trinetra.service
 
 [Service]

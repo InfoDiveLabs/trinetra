@@ -29,12 +29,14 @@ type e2eMaster struct {
 	// hub and onContact, when set, wire the master's stream hub and contact callback.
 	hub       *fleet.Hub
 	onContact func(id string, now time.Time, u *fleet.LiveUpdate)
+	// pluginPkgs, when set, serves pushed plugin packages.
+	pluginPkgs fleet.PluginPackageSource
 }
 
 func (m *e2eMaster) start(t *testing.T, addr string) {
 	t.Helper()
 	m.sink = newReplicaSink(filepath.Join(m.mdir, "nodes"), StoreOptions{}, nil) // fresh sink = master restart
-	fm := fleet.NewMaster(fleet.MasterConfig{CA: m.ca, Leaf: m.leaf, Registry: m.reg, Tokens: m.toks, Sink: m.sink, Releases: m.releases, Hub: m.hub, OnContact: m.onContact})
+	fm := fleet.NewMaster(fleet.MasterConfig{CA: m.ca, Leaf: m.leaf, Registry: m.reg, Tokens: m.toks, Sink: m.sink, Releases: m.releases, Hub: m.hub, OnContact: m.onContact, PluginPackages: m.pluginPkgs})
 	srv := httptest.NewUnstartedServer(fm.Handler())
 	if addr != "" {
 		var ln net.Listener

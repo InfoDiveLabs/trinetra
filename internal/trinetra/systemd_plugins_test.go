@@ -47,6 +47,20 @@ func TestPluginSystemCreatesUserGroupAndUnit(t *testing.T) {
 	}
 }
 
+func TestEnableAndRestartServicePreparesPluginSystemFirst(t *testing.T) {
+	rx := &recExec{}
+	prepared := -1
+	if err := enableAndRestartService(rx, func() { prepared = len(rx.calls) }); err != nil {
+		t.Fatal(err)
+	}
+	if prepared != 0 {
+		t.Fatalf("plugin user and group must exist before the daemon (re)starts; prepare ran after %d systemctl calls", prepared)
+	}
+	if len(rx.calls) != 3 || rx.calls[2][1] != "restart" || rx.calls[2][2] != "trinetra" {
+		t.Fatalf("calls = %v", rx.calls)
+	}
+}
+
 func TestPluginSystemSkipsUserWhenPresent(t *testing.T) {
 	rx, _ := pluginSystemSandbox(t)
 	pluginUserExists = func() bool { return true }

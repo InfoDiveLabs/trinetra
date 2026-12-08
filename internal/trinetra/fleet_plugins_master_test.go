@@ -22,6 +22,8 @@ type pluginPushedFrame struct {
 
 type pusherFixture struct {
 	p      *pluginPusher
+	mk     func() *pluginPusher
+	clock  time.Time
 	lc     *fleetFakeLifecycle
 	mu     sync.Mutex
 	frames []pluginPushedFrame
@@ -52,20 +54,24 @@ func newPusherFixture(t *testing.T, trust plugin.Trust) *pusherFixture {
 			{ID: "n4", Name: "old", Tags: []string{"prod"}, Revoked: true},
 		}
 	}
-	fx.p = newPluginPusher(func() plugin.Lifecycle { return fx.lc }, nodes,
-		func(id string, f fleet.Frame) bool {
-			fx.mu.Lock()
-			defer fx.mu.Unlock()
-			if !fx.online[id] {
-				return false
-			}
-			fx.frames = append(fx.frames, pluginPushedFrame{id, f})
-			return true
-		},
-		func(id string) bool { return fx.online[id] },
-		newAuditLog(fx.audit),
-		func(id string) map[string]string { return map[string]string{"interval": "30"} },
-		func() time.Time { return time.Unix(1_700_000_000, 0) })
+	fx.mk = func() *pluginPusher {
+		return newPluginPusher(func() plugin.Lifecycle { return fx.lc }, nodes,
+			func(id string, f fleet.Frame) bool {
+				fx.mu.Lock()
+				defer fx.mu.Unlock()
+				if !fx.online[id] {
+					return false
+				}
+				fx.frames = append(fx.frames, pluginPushedFrame{id, f})
+				return true
+			},
+			func(id string) bool { return fx.online[id] },
+			newAuditLog(fx.audit),
+			func(id string) map[string]string { return map[string]string{"interval": "30"} },
+			func() time.Time { return fx.clock })
+	}
+	fx.clock = time.Unix(1_700_000_000, 0)
+	fx.p = fx.mk()
 	fx.lc.pkgs["xp"] = plugin.PackageInfo{ID: "xp", Version: "1.0.0", Path: fx.pkg, SHA256: shaOf(fx.data), Size: int64(len(fx.data)), Trust: trust}
 	return fx
 }
@@ -256,5 +262,91 @@ func TestRevokeSentToConnectedAndReplayedOnConnect(t *testing.T) {
 	fx.p.OnConnect("n2")
 	if len(fx.framesFor("n2", fleet.FramePluginRevoke)) != 1 {
 		t.Fatal("revocation not replayed on connect")
+	}
+}
+
+func TestPendingOffersSurviveMasterRestart(t *testing.T) {
+	fx := newPusherFixture(t, plugin.TrustVerified)
+	state := filepath.Join(t.TempDir(), "plugin-offers.json")
+	if err := fx.p.persistTo(state); err != nil {
+		t.Fatal(err)
+	}
+	fx.online["n1"] = false
+	fx.online["n2"] = false
+	if _, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1", "web-2"}, Actor: "root", Via: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	fx.p.OnReport("n2", []fleet.PluginReport{{ID: "xp", Version: "1.0.0", Phase: phaseEnabled, State: plugin.StateEnabled}})
+	if st, err := os.Stat(state); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("state file: %v %v", st, err)
+	}
+
+	p2 := fx.mk()
+	if err := p2.persistTo(state); err != nil {
+		t.Fatal(err)
+	}
+	fx.online["n1"] = true
+	fx.online["n2"] = true
+	p2.OnConnect("n1")
+	p2.OnConnect("n2")
+	offers := fx.framesFor("n1", fleet.FramePluginOffer)
+	if len(offers) != 1 {
+		t.Fatalf("n1 offers after restart = %d, want 1", len(offers))
+	}
+	var o fleet.PluginOffer
+	_ = json.Unmarshal(offers[0].Data, &o)
+	if o.ID != "xp" || o.SHA256 != shaOf(fx.data) || o.Config["interval"] != "30" || o.Consent.Actor != "root" {
+		t.Fatalf("offer = %+v", o)
+	}
+	if n := len(fx.framesFor("n2", fleet.FramePluginOffer)); n != 0 {
+		t.Fatalf("n2 already completed but was re-offered %d times", n)
+	}
+	rc, size, err := p2.Open("n1", shaOf(fx.data))
+	if err != nil || size != int64(len(fx.data)) {
+		t.Fatalf("open after restart: %v %d", err, size)
+	}
+	rc.Close()
+	if states, _ := p2.NodeStates("xp"); len(states) != 2 {
+		t.Fatalf("states = %+v", states)
+	}
+}
+
+func TestPersistedOfferExpiresAndRemovesSurvive(t *testing.T) {
+	fx := newPusherFixture(t, plugin.TrustVerified)
+	state := filepath.Join(t.TempDir(), "plugin-offers.json")
+	if err := fx.p.persistTo(state); err != nil {
+		t.Fatal(err)
+	}
+	fx.online["n1"], fx.online["n3"] = false, false
+	if _, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"db-1"}, Remove: true}); err != nil {
+		t.Fatal(err)
+	}
+	fx.clock = fx.clock.Add(pluginOfferTTL + time.Minute)
+	p2 := fx.mk()
+	if err := p2.persistTo(state); err != nil {
+		t.Fatal(err)
+	}
+	fx.online["n1"], fx.online["n3"] = true, true
+	p2.OnConnect("n1")
+	p2.OnConnect("n3")
+	if n := len(fx.framesFor("n1", fleet.FramePluginOffer)); n != 0 {
+		t.Fatalf("expired offer re-sent %d times", n)
+	}
+	if n := len(fx.framesFor("n3", fleet.FramePluginRemove)); n != 1 {
+		t.Fatalf("pending remove re-sent %d times, want 1", n)
+	}
+}
+
+func TestPersistToIgnoresCorruptFile(t *testing.T) {
+	fx := newPusherFixture(t, plugin.TrustVerified)
+	state := filepath.Join(t.TempDir(), "plugin-offers.json")
+	if err := os.WriteFile(state, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.p.persistTo(state); err == nil {
+		t.Fatal("corrupt state file accepted silently")
 	}
 }

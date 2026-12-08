@@ -123,7 +123,7 @@ make plugins PLUGINS=prometheus
 trinetra plugin dev dist/plugins/prometheus
 ```
 
-Dev mode runs an already built plugin against your daemon without a signature or sandbox and prints a `DEV MODE` warning; it needs `plugin.json` with hashes filled in and the binary at `bin/<os>-<arch>/trinetra-plugin-<id>` (or pass `--bin PATH`), which `make plugins PLUGINS=prometheus` produces in `dist/plugins/prometheus`. Use `trinetra plugin dev dist/plugins/prometheus`, and rebuild and rerun after each edit. It is refused when the plugin is already installed or `plugins.allow_unverified` is off. Check state with `trinetra plugin status prometheus`, set values with `trinetra plugin set prometheus listen=0.0.0.0:9469`, and scrape it:
+Dev mode runs an already built plugin against your daemon without a signature or sandbox and prints a `DEV MODE` warning; it needs `plugin.json` with hashes filled in and the binary at `bin/<os>-<arch>/trinetra-plugin-<id>` (or pass `--bin PATH`), which `make plugins PLUGINS=prometheus` produces in `dist/plugins/prometheus`. It asks you to allow each permission in `plugin.json` (answering no to any aborts) and needs an interactive terminal; the plugin gets only what you allowed. Rebuild and rerun after each edit. It is refused when the plugin is already installed or `plugins.allow_unverified` is off. Check state with `trinetra plugin status prometheus`, set values with `trinetra plugin set prometheus listen=0.0.0.0:9469`, and scrape it:
 
 ```
 curl -s localhost:9469/metrics | head

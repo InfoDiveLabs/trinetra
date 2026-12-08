@@ -779,6 +779,39 @@ func TestDevAttachRequiresAllowUnverified(t *testing.T) {
 	}
 }
 
+func TestDevAttachGrantsOnlyAcceptedPermissions(t *testing.T) {
+	e := newEnv(t)
+	e.allow = true
+	dir := t.TempDir()
+	mf := testManifest("devplug", func(m *plugin.Manifest) {
+		m.Permissions = []plugin.Permission{plugin.PermMetricsRead, plugin.PermNetOutbound}
+	})
+	mb, _ := json.Marshal(mf)
+	_ = os.WriteFile(filepath.Join(dir, "plugin.json"), mb, 0o644)
+
+	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir, Accepted: []plugin.Permission{plugin.PermAlertsRaise}}); err == nil {
+		t.Fatal("accepted a permission the manifest does not declare")
+	}
+	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir, Accepted: []plugin.Permission{plugin.PermMetricsRead}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.host.registered["devplug"]; len(got) != 1 || got[0] != plugin.PermMetricsRead {
+		t.Fatalf("registered = %v, want only metrics.read", got)
+	}
+	if rec, _ := e.m.Inventory().Get("devplug"); len(rec.Granted) != 1 || rec.Granted[0] != plugin.PermMetricsRead {
+		t.Fatalf("granted = %v", rec.Granted)
+	}
+	if err := e.m.DevDetach("devplug"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.host.registered["devplug"]; len(got) != 0 {
+		t.Fatalf("no acceptance must grant nothing, got %v", got)
+	}
+}
+
 func TestFileServesDeclaredOnly(t *testing.T) {
 	e := newEnv(t)
 	e.installEnabled("demo")

@@ -40,6 +40,7 @@ Each plugin runs as its own process, as a systemd service with a dynamic user:
 
 - No new privileges, read-only system, no home directory, private `/tmp`, empty capability set, system call filter `@system-service`.
 - A private state directory (`TRINETRA_PLUGIN_DATA_DIR`) is the only writable location.
+- The unit is bound to `trinetra.service`: stopping, restarting or crashing the daemon stops every plugin, and the daemon starts each one again with a fresh token. Each plugin has its own dynamic user (`trinetra-plugin-<id>`).
 - Defaults: 256M memory, 50% of one CPU, 64 tasks.
 - Without `net.outbound` or `net.listen` the plugin gets Unix sockets only and all IP traffic is denied. With either, IPv4 and IPv6 are allowed.
 - Without `net.listen`, binding sockets is denied.
