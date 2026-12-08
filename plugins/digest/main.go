@@ -26,6 +26,8 @@ const (
 	historyLimit = 1000
 	resAuto      = 2
 	maxDisks     = 8
+	dataSeries   = "cpu"
+	clampSlack   = 15 * time.Minute
 )
 
 type state struct {
@@ -230,7 +232,21 @@ func (a *app) generate(now time.Time, sc Schedule) (string, error) {
 		a.p.Logf("warn", "fleet nodes: %v", err)
 	}
 	in.Disks = a.diskChanges(start, now)
+	in.DataFrom = a.dataFrom(start, now)
 	return Build(in), nil
+}
+
+// dataFrom returns when the core cpu series starts, or the zero time when it has no data in the period or cannot be read.
+func (a *app) dataFrom(start, end time.Time) time.Time {
+	pts, err := a.p.Series(dataSeries, start.Unix(), end.Unix(), resAuto)
+	if err != nil || len(pts) == 0 {
+		return time.Time{}
+	}
+	first := time.Unix(pts[0].TS, 0)
+	if first.Sub(start) <= clampSlack {
+		return time.Time{}
+	}
+	return first
 }
 
 func (a *app) diskChanges(start, end time.Time) []DiskChange {

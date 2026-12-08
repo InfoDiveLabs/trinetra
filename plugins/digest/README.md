@@ -5,7 +5,7 @@ A daily or weekly plain-text report of how your host did, sent through your noti
 Permissions:
 
 - `alerts.read`: reads alert history for the period. Everything except disk growth comes from it.
-- `metrics.read`: reads the disk usage series (`disk:<mount>`) to show how far each disk grew.
+- `metrics.read`: reads the disk usage series (`disk:<mount>`) to show how far each disk grew, and the `cpu` series to find when recording began.
 - `fleet.read`: lists the nodes on a master so the report can show availability per node. Without a fleet it only sees this host.
 - `notify.send`: sends the report. The host allows 6 messages per hour per plugin.
 
@@ -27,7 +27,7 @@ If a scheduled send fails (for example the hourly limit), it is retried every 10
 At most 4 KiB. If it would be longer, the lowest sections are dropped first, in this order from the end: containers, disk growth, longest incident, noisiest alerts. The last line says what was trimmed.
 
 - Period, in the configured zone.
-- Availability: the share of the period with no critical alert open. Overlapping critical alerts are counted once. On a master, each node is listed; a node counts only its own `fleet:node:<id>:down` alert, and the master line counts every other critical alert it raised.
+- Availability: the share of the period with no critical alert open. Overlapping critical alerts are counted once. If the host has recorded data for less than the period (the first point of the core `cpu` series is later than the period start), availability starts there and the report says "Availability since <time>". On a master, each node is listed; a node counts only its own `fleet:node:<id>:down` alert, and the master line counts every other critical alert it raised.
 - Alert counts by severity: how many alerts fired in the period.
 - The 5 noisiest alert keys, by number of fires.
 - The longest incident: a fire paired with the next recover of the same key. An alert whose recover has no fire in the period started before it and is counted from the period start; one still firing at the end is counted to the end and marked as open.
