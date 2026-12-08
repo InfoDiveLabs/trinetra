@@ -54,6 +54,7 @@ const (
 	PermFleetRead      = plugin.PermFleetRead
 	PermNetOutbound    = plugin.PermNetOutbound
 	PermNetListen      = plugin.PermNetListen
+	PermHWGPU          = plugin.PermHWGPU
 
 	RoleViewer    = plugin.RoleViewer
 	RoleResponder = plugin.RoleResponder

@@ -83,6 +83,22 @@ func DynamicUserName(id string) string {
 
 func unitEscape(s string) string { return strings.ReplaceAll(s, "%", "%%") }
 
+// gpuDeviceLines undoes the template's PrivateDevices=yes and allows only NVIDIA and DRM device nodes.
+// DevicePolicy=closed keeps /dev/null, /dev/zero, /dev/full, /dev/random and /dev/urandom reachable.
+var gpuDeviceLines = func() string {
+	var b strings.Builder
+	b.WriteString("PrivateDevices=no\nDevicePolicy=closed\n")
+	for _, g := range []string{"char-nvidia-frontend", "char-nvidia", "char-nvidia-uvm", "char-nvidia-caps", "char-drm"} {
+		fmt.Fprintf(&b, "DeviceAllow=%s rw\n", g)
+	}
+	b.WriteString("DeviceAllow=/dev/nvidiactl rw\n")
+	for i := 0; i < 16; i++ {
+		fmt.Fprintf(&b, "DeviceAllow=/dev/nvidia%d rw\n", i)
+	}
+	b.WriteString("DeviceAllow=/dev/nvidia-uvm rw\nDeviceAllow=/dev/nvidia-uvm-tools rw\n")
+	return b.String()
+}()
+
 // RenderDropIn sets ExecStart, credentials, env and the per-permission network policy; it returns "" for an invalid id.
 func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Permission, lim Limits) string {
 	if !plugin.IDPattern.MatchString(id) {
@@ -117,6 +133,9 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	}
 	if !has[plugin.PermNetListen] {
 		b.WriteString("SocketBindDeny=any\n")
+	}
+	if has[plugin.PermHWGPU] {
+		b.WriteString(gpuDeviceLines)
 	}
 	return b.String()
 }

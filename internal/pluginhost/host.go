@@ -22,6 +22,7 @@ type HostDeps struct {
 	Logs        *LogSink
 	Core        core.API
 	Fleet       func() core.FleetAPI
+	NodeAPI     func(id string) (core.API, error)
 	NodeID      string
 	CoreVersion string
 	Now         func() time.Time
@@ -243,7 +244,7 @@ func (h *Host) Snapshot(id string) (core.DashboardView, error) {
 	return v, nil
 }
 
-// Series reads a metric history; other plugins' namespaces are refused.
+// Series reads a metric history, of this node or (with fleet.read) a fleet node; other plugins' namespaces are refused.
 func (h *Host) Series(id string, r plugin.SeriesRequest) ([]core.SeriesPoint, error) {
 	if err := h.need(id, plugin.PermMetricsRead); err != nil {
 		return nil, err
@@ -255,7 +256,21 @@ func (h *Host) Series(id string, r plugin.SeriesRequest) ([]core.SeriesPoint, er
 	if res < core.ResRaw || res > core.ResAuto {
 		res = core.ResAuto
 	}
-	return h.d.Core.Series(r.Metric, r.From, r.To, res)
+	api := h.d.Core
+	if r.Node != "" && r.Node != core.SelfNodeID {
+		if err := h.need(id, plugin.PermFleetRead); err != nil {
+			return nil, err
+		}
+		if h.d.Fleet == nil || h.d.NodeAPI == nil || h.d.Fleet() == nil {
+			return nil, core.ErrNotMaster
+		}
+		n, err := h.d.NodeAPI(r.Node)
+		if err != nil {
+			return nil, err
+		}
+		api = n
+	}
+	return api.Series(r.Metric, r.From, r.To, res)
 }
 
 // ActiveAlerts lists the active alerts.
@@ -264,6 +279,37 @@ func (h *Host) ActiveAlerts(id string) ([]core.AlertRecord, error) {
 		return nil, err
 	}
 	return h.d.Core.ActiveAlerts()
+}
+
+// AlertHistory lists past alerts, newest first, from r.From to r.To (zero means open-ended).
+func (h *Host) AlertHistory(id string, r plugin.AlertHistoryRequest) ([]core.AlertRecord, error) {
+	if err := h.need(id, plugin.PermAlertsRead); err != nil {
+		return nil, err
+	}
+	limit := r.Limit
+	if limit <= 0 {
+		limit = plugin.DefaultAlertHistory
+	}
+	if limit > plugin.MaxAlertHistory {
+		limit = plugin.MaxAlertHistory
+	}
+	if r.To <= 0 {
+		return h.d.Core.AlertHistory(r.From, limit)
+	}
+	all, err := h.d.Core.AlertHistory(r.From, 0)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.AlertRecord, 0, min(len(all), limit))
+	for _, a := range all {
+		if a.Time <= r.To {
+			out = append(out, a)
+			if len(out) == limit {
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 // Containers lists containers with their live stats.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -49,6 +50,8 @@ type FakeHost struct {
 	contLogs  map[string]string
 	series    map[string][]core.SeriesPoint
 	active    []core.AlertRecord
+	nodeSer   map[string][]core.SeriesPoint
+	history   []core.AlertRecord
 	watchers  map[chan plugin.ConfigResponse]struct{}
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -226,6 +229,23 @@ func (h *FakeHost) SetSeries(metric string, pts []core.SeriesPoint) {
 		h.series = map[string][]core.SeriesPoint{}
 	}
 	h.series[metric] = pts
+	h.mu.Unlock()
+}
+
+// SetNodeSeries sets the points Plugin.Series returns for metric on fleet node.
+func (h *FakeHost) SetNodeSeries(node, metric string, pts []core.SeriesPoint) {
+	h.mu.Lock()
+	if h.nodeSer == nil {
+		h.nodeSer = map[string][]core.SeriesPoint{}
+	}
+	h.nodeSer[node+"\x00"+metric] = pts
+	h.mu.Unlock()
+}
+
+// SetAlertHistory sets the records Plugin.AlertHistory filters by From, To and Limit.
+func (h *FakeHost) SetAlertHistory(recs []core.AlertRecord) {
+	h.mu.Lock()
+	h.history = recs
 	h.mu.Unlock()
 }
 
@@ -457,7 +477,30 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
+		if r.Node != "" && r.Node != core.SelfNodeID {
+			if len(plugin.Missing(h.granted, []plugin.Permission{plugin.PermFleetRead})) > 0 {
+				return nil, fmt.Errorf("%w: series of node %s needs fleet.read", plugin.ErrPermissionDenied, r.Node)
+			}
+			return h.nodeSer[r.Node+"\x00"+r.Metric], nil
+		}
 		return h.series[r.Metric], nil
+	case plugin.MethodAlertHistory:
+		var r plugin.AlertHistoryRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		limit := r.Limit
+		if limit <= 0 {
+			limit = plugin.DefaultAlertHistory
+		}
+		limit = min(limit, plugin.MaxAlertHistory)
+		var out []core.AlertRecord
+		for _, a := range h.history {
+			if a.Time >= r.From && (r.To <= 0 || a.Time <= r.To) && len(out) < limit {
+				out = append(out, a)
+			}
+		}
+		return out, nil
 	case plugin.MethodActiveAlerts:
 		return h.active, nil
 	case plugin.MethodReportStatus:

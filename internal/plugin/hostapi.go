@@ -24,6 +24,7 @@ const (
 	MethodContainers    = "Plugin.Containers"
 	MethodContainerLogs = "Plugin.ContainerLogs"
 	MethodFleetNodes    = "Plugin.FleetNodes"
+	MethodAlertHistory  = "Plugin.AlertHistory"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -38,6 +39,7 @@ var MethodPermissions = map[string][]Permission{
 	MethodContainers:    {PermDockerRead},
 	MethodContainerLogs: {PermDockerRead, PermLogsRead},
 	MethodFleetNodes:    {PermFleetRead},
+	MethodAlertHistory:  {PermAlertsRead},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -78,6 +80,8 @@ const (
 	FleetPluginSeriesBudget  = 1000
 	MaxPublishPerCall        = 1000
 	MaxActiveAlertsPerPlugin = 200
+	DefaultAlertHistory      = 500
+	MaxAlertHistory          = 1000
 	LogRatePerSec            = 10
 	LogBurst                 = 50
 	RecentLogLines           = 50
@@ -141,6 +145,15 @@ type SeriesRequest struct {
 	From   int64  `json:"from"`
 	To     int64  `json:"to"`
 	Res    int    `json:"res"`
+	// Node reads another fleet node's replica; empty or core.SelfNodeID is this node.
+	Node string `json:"node,omitempty"`
+}
+
+// AlertHistoryRequest selects past alerts by time; Limit is capped at MaxAlertHistory and defaults to DefaultAlertHistory.
+type AlertHistoryRequest struct {
+	From  int64 `json:"from"`
+	To    int64 `json:"to,omitempty"`
+	Limit int   `json:"limit,omitempty"`
 }
 
 type ContainerLogsRequest struct {
@@ -164,6 +177,7 @@ type Host interface {
 	Containers(id string) ([]core.ContainerView, error)
 	ContainerLogs(id string, r ContainerLogsRequest) (string, error)
 	FleetNodes(id string) ([]core.NodeSummary, error)
+	AlertHistory(id string, r AlertHistoryRequest) ([]core.AlertRecord, error)
 }
 
 type ValidateConfigRequest struct {

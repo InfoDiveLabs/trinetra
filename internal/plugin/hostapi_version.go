@@ -8,7 +8,7 @@ import (
 
 const (
 	HostAPIMajor = 1
-	HostAPIMinor = 0
+	HostAPIMinor = 1
 )
 
 // ParseHostAPI parses "^MAJOR.MINOR" or "MAJOR.MINOR".

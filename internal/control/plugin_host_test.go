@@ -53,6 +53,9 @@ func (h *fakeHost) Containers(id string) ([]core.ContainerView, error) { return 
 func (h *fakeHost) ContainerLogs(id string, r plugin.ContainerLogsRequest) (string, error) {
 	return "", nil
 }
+func (h *fakeHost) AlertHistory(id string, r plugin.AlertHistoryRequest) ([]core.AlertRecord, error) {
+	return nil, nil
+}
 func (h *fakeHost) FleetNodes(id string) ([]core.NodeSummary, error) { return nil, nil }
 
 var _ plugin.Host = (*fakeHost)(nil)

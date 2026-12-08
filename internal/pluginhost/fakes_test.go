@@ -93,6 +93,9 @@ type fakeCore struct {
 	lastLines  int
 	mon        core.MonitoringView
 	alerts     []core.AlertRecord
+	history    []core.AlertRecord
+	histSince  int64
+	histLimit  int
 }
 
 func (c *fakeCore) Snapshot() (core.DashboardView, error) { return c.snap, nil }
@@ -100,6 +103,21 @@ func (c *fakeCore) Series(m string, from, to int64, res core.Resolution) ([]core
 	c.lastMetric = m
 	return []core.SeriesPoint{{TS: from}}, nil
 }
+func (c *fakeCore) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+	c.histSince, c.histLimit = since, limit
+	var out []core.AlertRecord
+	for _, a := range c.history {
+		if a.Time >= since {
+			out = append(out, a)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
 func (c *fakeCore) Monitoring() (core.MonitoringView, error)      { return c.mon, nil }
 func (c *fakeCore) ActiveAlerts() ([]core.AlertRecord, error)     { return c.alerts, nil }
 func (c *fakeCore) ContainerLogs(n string, l int) (string, error) { c.lastLines = l; return "log", nil }
+
+type fakeFleet struct{ core.FleetAPI }

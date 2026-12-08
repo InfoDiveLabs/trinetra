@@ -27,6 +27,7 @@ type ServiceDeps struct {
 	Inventory   func() plugin.Inventory
 	Core        core.API
 	Fleet       func() core.FleetAPI
+	NodeAPI     func(id string) (core.API, error)
 	NodeID      string
 	CoreVersion string
 	Submit      func(ts int64, ms map[string]float64) bool
@@ -70,7 +71,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 	caller := NewCaller(d.Inventory)
 	host := NewHost(HostDeps{
 		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Core: d.Core,
-		Fleet: d.Fleet, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
+		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
 	})
 	return &Service{Host: host, UI: NewUI(d.Inventory, caller, reg), Caller: caller, Registrar: reg, Alerts: book,
 		Series: series, Logs: logs, tokens: tokens, core: d.Core}, nil
