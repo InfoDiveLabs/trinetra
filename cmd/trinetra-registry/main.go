@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 )
@@ -27,7 +28,7 @@ commands:
   index    -packages <dir> -base-url <url> -serial <n> -lifetime 21d [-prev <index.json>] [-revoked <revoked.json>] -out index.json
   catalog  -dir <capabilities> -plugins <plugins> -serial <n> -index-serial <n> -lifetime 720h -out capabilities.json
   verify   -pubkey <b64> -kind manifest|index|capabilities -in <f> -sig <f.sig>
-  check    -dir <plugin dir>
+  check    -dir <plugin dir> [-catalog <capabilities> -plugins <plugins>]
 
 A registry package needs plugin.json.ci.sig (sign -kind manifest with the release CI key) and
 plugin.json.maint.sig (trinetra-release plugin-cosign); the index and capabilities.json are signed with the release pointer key.`
@@ -279,13 +280,23 @@ func cmdVerify(args []string, stdout, stderr io.Writer) error {
 func cmdCheck(args []string, stdout, stderr io.Writer) error {
 	fs := newFlags("check", stderr)
 	dir := fs.String("dir", "", "plugin source directory")
+	catDir := fs.String("catalog", "", "capabilities source directory to check the plugin's capabilities against")
+	plugins := fs.String("plugins", "", "plugin source directories, for the catalog's providers")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if err := need(fs, map[string]string{"dir": *dir}); err != nil {
 		return err
 	}
-	if err := regtool.Check(*dir); err != nil {
+	var cat capability.Catalog
+	if *catDir != "" {
+		c, err := regtool.DirCatalog(*catDir, *plugins)
+		if err != nil {
+			return err
+		}
+		cat = c
+	}
+	if err := regtool.CheckWith(*dir, cat); err != nil {
 		return err
 	}
 	fmt.Fprintln(stdout, "ok")

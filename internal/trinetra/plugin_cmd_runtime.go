@@ -18,6 +18,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
+	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 )
 
 // pluginStdin is the seam for interactive prompts.
@@ -125,7 +126,7 @@ func splitFlags(args []string) (pos []string, flags map[string]string) {
 			continue
 		}
 		k, v, hasV := strings.Cut(strings.TrimPrefix(a, "--"), "=")
-		if !hasV && (k == "sha256" || k == "bin") && i+1 < len(args) {
+		if !hasV && (k == "sha256" || k == "bin" || k == "catalog" || k == "plugins") && i+1 < len(args) {
 			i++
 			v = args[i]
 		}
@@ -653,7 +654,7 @@ func pluginDev(args []string) error {
 func pluginLint(args []string) error {
 	pos, flags := splitFlags(args)
 	if len(pos) != 1 {
-		return usageError{"want a plugin directory", "trinetra plugin lint [--fix] [--registry] <dir>"}
+		return usageError{"want a plugin directory", "trinetra plugin lint [--fix] [--registry] [--catalog <dir> [--plugins <dir>]] <dir>"}
 	}
 	mode := lint.ModeAuthor
 	if _, ok := flags["registry"]; ok {
@@ -664,7 +665,23 @@ func pluginLint(args []string) error {
 			return err
 		}
 	}
-	fs, err := lint.Dir(pos[0], mode)
+	var opts lint.Options
+	if dir, ok := flags["catalog"]; ok {
+		plugins := flags["plugins"]
+		if plugins == "" {
+			abs, err := filepath.Abs(pos[0])
+			if err != nil {
+				return err
+			}
+			plugins = filepath.Dir(abs)
+		}
+		cat, err := regtool.DirCatalog(dir, plugins)
+		if err != nil {
+			return err
+		}
+		opts.Catalog = cat
+	}
+	fs, err := lint.DirWith(pos[0], mode, opts)
 	if err != nil {
 		return err
 	}

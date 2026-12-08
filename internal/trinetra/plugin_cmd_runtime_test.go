@@ -424,3 +424,30 @@ func TestRemoveForceFlag(t *testing.T) {
 		t.Fatalf("disable --force: %d", code)
 	}
 }
+
+func TestPluginLintCatalogFlag(t *testing.T) {
+	root := t.TempDir()
+	plug := filepath.Join(root, "plugins", "hello")
+	if err := os.MkdirAll(plug, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "capabilities"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mf := `{"schema":1,"id":"hello","name":"Hello","version":"1.0.0","publisher":"InfoDive","description":"Says hello",
+ "host_api":"^1.2","permissions":[],"binaries":[],"requires":[{"capability":"checks@1"}],"contributes":{}}`
+	if err := os.WriteFile(filepath.Join(plug, "plugin.json"), []byte(mf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plug, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, errOut := runPluginCmd(t, &fakePluginMgr{}, "", "lint", "--catalog", filepath.Join(root, "capabilities"), plug)
+	if !strings.Contains(errOut, "cap-unknown") {
+		t.Fatalf("with catalog: %q", errOut)
+	}
+	_, _, errOut = runPluginCmd(t, &fakePluginMgr{}, "", "lint", plug)
+	if strings.Contains(errOut, "cap-unknown") {
+		t.Fatalf("without catalog: %q", errOut)
+	}
+}

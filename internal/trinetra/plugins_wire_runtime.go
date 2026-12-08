@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"runtime"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 )
@@ -60,6 +62,7 @@ func wireRuntime(d *pluginDeps) {
 		Isolation:       func() string { return describeIsolation(d) },
 		Unisolated:      func() bool { return pluginsUnisolated(d) },
 		HostPolicy:      func() pluginrt.HostPolicy { return pluginHostPolicy(d) },
+		Catalog:         func() capability.Catalog { return catalogOf(d.registry) },
 	})
 	d.lifecycle = mgr
 	d.caps = mgr
@@ -69,6 +72,21 @@ func wireRuntime(d *pluginDeps) {
 	}
 	d.starts = append(d.starts, mgr.StartEnabled)
 	d.stops = append(d.stops, mgr.StopAll)
+}
+
+// catalogOf returns the registry's capability catalog, or nil when there is no registry or it carries none.
+func catalogOf(r plugin.Registry) capability.Catalog {
+	if r == nil {
+		return nil
+	}
+	c, ok := r.(capability.Catalog)
+	if !ok {
+		return nil
+	}
+	if rv := reflect.ValueOf(r); rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return nil
+	}
+	return c
 }
 
 func pluginFetch(ctx context.Context, url string) (io.ReadCloser, error) {
