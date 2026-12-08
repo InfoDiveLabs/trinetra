@@ -670,6 +670,11 @@ approval.
 
 Everything above is what trinetra does for you on every install and update:
 
+- `curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh` downloads the release and its signed manifest, then runs the
+  `install --require-signed` below. The script itself is not signed: it is
+  fetched over HTTPS from infodivelabs.com, and you can read it first
+  (`curl -fsSLO` it, then `sudo sh install.sh`). What it installs is verified
+  either way.
 - `sudo ./trinetra install --require-signed`, run from a directory holding
   `manifest.json`, both `.sig` files and the binaries, verifies both
   signatures and every binary's hash, and refuses before copying anything
