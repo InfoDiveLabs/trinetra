@@ -592,7 +592,11 @@ func pluginStatus(args []string) error {
 		fmt.Fprintln(stdout, line)
 	}
 	for _, p := range s.Provides {
-		fmt.Fprintf(stdout, "provides: %s.%d, used by %s\n", p.Capability, p.Minor, strings.Join(p.Consumers, ", "))
+		line := fmt.Sprintf("provides: %s.%d", p.Capability, p.Minor)
+		if len(p.Consumers) > 0 {
+			line += ", used by " + strings.Join(p.Consumers, ", ")
+		}
+		fmt.Fprintln(stdout, line)
 	}
 	if len(s.Consents) > 0 {
 		fmt.Fprintln(stdout, "consents:")

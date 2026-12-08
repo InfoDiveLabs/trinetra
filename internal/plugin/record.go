@@ -117,6 +117,7 @@ type ProvideStatus struct {
 	Title      string   `json:"title,omitempty"`
 	Minor      int      `json:"minor"`
 	Official   bool     `json:"official"`
+	Compared   bool     `json:"compared,omitempty"` // a capability catalog was there to compare the contract with
 	Consumers  []string `json:"consumers,omitempty"`
 }
 

@@ -795,3 +795,24 @@ func TestExplicitBindingPinnedToBoundProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestProvideStatusSaysWhetherTheCatalogWasCompared(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("comm", capSpec{provides: "checks@1"})
+	e.mustEnable("comm")
+	compared := func() bool {
+		st, err := e.m.Get("comm")
+		if err != nil || len(st.Provides) != 1 {
+			t.Fatalf("%+v %v", st, err)
+		}
+		return st.Provides[0].Compared
+	}
+	e.m.d.Catalog = func() capability.Catalog { return nil }
+	if compared() {
+		t.Fatal("no catalog, yet the contract counts as compared")
+	}
+	e.m.d.Catalog = func() capability.Catalog { return fakeCatalog{"checks@1": {0: "ab"}} }
+	if !compared() {
+		t.Fatal("a catalog was there to compare with")
+	}
+}

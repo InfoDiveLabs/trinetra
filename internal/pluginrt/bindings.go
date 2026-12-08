@@ -610,6 +610,7 @@ func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status, recs *recor
 		if c, err := m.contractFor(rec, key); err == nil {
 			ps.Title = c.Title
 			ps.Minor, ps.Official = c.Minor, m.official(rec, key, c)
+			ps.Compared = ps.Official || m.catalog() != nil
 			used[key] = capability.Bound{Provider: rec.ID, Contract: c}
 		}
 		for _, b := range bs {

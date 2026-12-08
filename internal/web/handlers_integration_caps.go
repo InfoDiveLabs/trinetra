@@ -35,6 +35,7 @@ type provideRow struct {
 	Title      string
 	Minor      int
 	Official   bool
+	Compared   bool
 	Consumers  []string
 	Unverified bool
 }
@@ -100,7 +101,7 @@ func buildCapsView(m plugin.Manager, st plugin.Status) capsView {
 	seen := map[string]bool{}
 	for _, p := range st.Provides {
 		v.Provides = append(v.Provides, provideRow{Capability: p.Capability, Title: capTitle(p.Title, p.Capability), Minor: p.Minor,
-			Official: p.Official, Consumers: p.Consumers, Unverified: isUnverifiedTrust(st.Trust)})
+			Official: p.Official, Compared: p.Compared, Consumers: p.Consumers, Unverified: isUnverifiedTrust(st.Trust)})
 		for _, c := range p.Consumers {
 			if !seen[c] {
 				seen[c] = true
@@ -270,7 +271,7 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 			}
 		}
 		for _, s := range plan.Steps[:last] {
-			redirect, err := installAndEnableStep(m, d, r, s)
+			redirect, err := installAndEnableStep(m, d, r, s, plan.Steps[last].ID)
 			switch {
 			case errors.Is(err, errPlanChanged):
 				http.Error(w, s.ID+" "+err.Error(), http.StatusConflict)
@@ -318,7 +319,7 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 var errPlanChanged = errors.New("changed since you reviewed it; review again")
 
 // installAndEnableStep installs a provider step pinned to its reviewed sha and enables it; a non-empty redirect means an update awaits consent.
-func installAndEnableStep(m plugin.Manager, d Deps, r *http.Request, s plugin.PlanStep) (redirect string, err error) {
+func installAndEnableStep(m plugin.Manager, d Deps, r *http.Request, s plugin.PlanStep, root string) (redirect string, err error) {
 	res, err := m.Install(plugin.InstallRequest{Ref: s.ID + "@" + s.Version, Actor: auditUser(r), Via: "web", RequireVerified: true, ExpectSHA256: s.SHA256})
 	if err != nil {
 		return "", err
@@ -326,7 +327,7 @@ func installAndEnableStep(m plugin.Manager, d Deps, r *http.Request, s plugin.Pl
 	logAudit(d, r, "plugin.install", res.ID, "", res.Version)
 	switch {
 	case res.Pending:
-		return "/integrations/" + url.PathEscape(res.ID) + "/enable?pending=1", nil
+		return "/integrations/" + url.PathEscape(res.ID) + "/enable?" + url.Values{"pending": {"1"}, "paused": {root}}.Encode(), nil
 	case res.Updated:
 		return "", nil
 	}

@@ -502,3 +502,12 @@ func TestUpdatePrintsEnableToStart(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 }
+
+func TestPluginStatusProvidesWithoutConsumers(t *testing.T) {
+	st := statusWith(plugin.TrustVerified)
+	st.Provides = []plugin.ProvideStatus{{Capability: "checks@1", Minor: 0}}
+	_, out, _ := runPluginCmd(t, &fakePluginMgr{status: st}, "", "status", "demo")
+	if !strings.Contains(out, "provides: checks@1.0\n") || strings.Contains(out, "used by") {
+		t.Fatalf("%q", out)
+	}
+}

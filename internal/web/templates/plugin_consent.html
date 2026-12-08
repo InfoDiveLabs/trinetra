@@ -1,6 +1,7 @@
 {{define "content"}}
 <div id="plugin-consent" class="panel">
   <div class="head"><b>{{.Plugin.Manifest.Name}}</b> <span class="badge {{.Plugin.TrustClass}}">{{.Plugin.TrustLabel}}</span></div>
+  {{if .Paused}}<div class="flash" role="status">Installing {{.Paused}} stopped here: this provider's update needs your approval first. Approve it, then install {{.Paused}} again.</div>{{end}}
   {{if .Pending}}<p class="note">This update asks for additional permissions.</p>{{end}}
   {{with .Changes}}<div class="cap-changes" id="plugin-cap-changes">
     {{if .NewRequires}}<div class="note">Now needs: {{range $i, $k := .NewRequires}}{{if $i}}, {{end}}<span class="mono">{{$k}}</span>{{end}}</div>{{end}}

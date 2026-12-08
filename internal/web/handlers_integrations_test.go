@@ -50,8 +50,11 @@ func TestIntegrationsCatalogStaleWarning(t *testing.T) {
 	m.catalog = plugin.Catalog{Stale: true, Error: "x", Entries: []plugin.CatalogEntry{{ID: "uptime", Name: "Uptime Checks", Publisher: "Trinetra", Description: "pings", Latest: "1.0.0"}}}
 	e := newPluginEnv(t, m)
 	body := e.get(RoleAdmin, "/integrations").Body.String()
-	if !strings.Contains(body, "stale") || !strings.Contains(body, "Uptime Checks") {
+	if !strings.Contains(body, "The registry could not be refreshed: showing the last verified catalog") || !strings.Contains(body, "Uptime Checks") {
 		t.Errorf("stale warning or entry missing:\n%s", body)
+	}
+	if strings.Contains(body, "unverified catalog") {
+		t.Errorf("a cached catalog is still verified:\n%s", body)
 	}
 	m.catalog = plugin.Catalog{}
 	m.catErr = plugin.ErrNoRegistryKeys
