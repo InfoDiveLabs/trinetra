@@ -140,6 +140,8 @@ These plugins are built by the Trinetra team and published in the same registry,
 
 **channels** adds alert channels for Microsoft Teams (Workflows webhook), Matrix, PagerDuty, Opsgenie and Pushover. Add one with a channel of type `plugin:channels/<kind>` (kinds `teams`, `matrix`, `pagerduty`, `opsgenie`, `pushover`); recoveries resolve the PagerDuty incident or close the Opsgenie alert that the fire opened. Permissions: `alerts.deliver`, `net.outbound`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/channels) for where to get each token and webhook.
 
+**gpu** reads your graphics cards: NVIDIA through `nvidia-smi`, AMD through `/sys/class/drm` (utilisation, memory, temperature, power) and Intel by clock frequency only, since Intel utilisation needs perf. It adds a dashboard panel, a GPUs section on the host overview and graphs, and raises an alert when a card reaches `temp_warn` (default 85 C). Permissions: `hw.gpu` (opens only the NVIDIA and DRM device nodes), `metrics.publish`, `alerts.raise`. Needs host API 1.1. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/gpu) for how each vendor is read and the series names.
+
 ## Pushing plugins to a fleet
 
 On a [fleet](13-fleet.md) master you can install and enable a plugin on several nodes at once. The master must already have the plugin installed.

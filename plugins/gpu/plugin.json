@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "id": "gpu",
+  "name": "GPU",
+  "version": "0.1.0",
+  "publisher": "InfoDiveLabs",
+  "description": "GPU utilisation, memory, temperature and power for NVIDIA, AMD and Intel cards, with graphs and an overheating alert.",
+  "host_api": "^1.1",
+  "permissions": ["hw.gpu", "metrics.publish", "alerts.raise"],
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "x-order": ["interval", "temp_warn"],
+    "properties": {
+      "interval": {
+        "type": "string",
+        "format": "duration",
+        "title": "Poll interval",
+        "description": "How often the GPUs are read.",
+        "minimum": 5,
+        "default": "15s"
+      },
+      "temp_warn": {
+        "type": "integer",
+        "title": "Warn when a GPU reaches (degrees C)",
+        "description": "The alert resolves once the GPU is 5 degrees below this.",
+        "x-section": "alert.rules",
+        "minimum": 40,
+        "maximum": 120,
+        "default": 85
+      }
+    }
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "settings.form", "id": "settings", "title": "GPU settings", "min_role": "admin"},
+      {"slot": "alert.rules", "id": "rules", "title": "GPU alert rules", "min_role": "admin"},
+      {"slot": "dashboard.panel", "id": "overview", "title": "GPU overview", "min_role": "viewer"},
+      {"slot": "host.section", "id": "gpus", "title": "GPUs", "min_role": "viewer"}
+    ]
+  }
+}
