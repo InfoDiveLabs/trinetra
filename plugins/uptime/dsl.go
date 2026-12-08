@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"strconv"
@@ -43,6 +44,9 @@ type Check struct {
 	StartTLS string
 	// Implicit marks smtp on 465 and imap on 993, which speak TLS from the first byte.
 	Implicit bool
+	// SLO is the availability target in percent (0 = none) over SLOWindow.
+	SLO       float64
+	SLOWindow time.Duration
 }
 
 // ParseError locates a DSL problem by 1-based column.
@@ -113,7 +117,7 @@ func sanitizeName(s string) string {
 }
 
 // ParseCheck parses one DSL line:
-// <kind> <target> [name=n] [interval=d] [timeout=d] [keyword=t] [expect=code] [record=A|AAAA|CNAME|TXT] [value=v] [starttls=require|auto|off].
+// <kind> <target> [name=n] [interval=d] [timeout=d] [keyword=t] [expect=code] [record=A|AAAA|CNAME|TXT] [value=v] [starttls=require|auto|off] [slo=<percent>] [slo_window=<1d..90d>].
 func ParseCheck(line string) (Check, error) {
 	toks, err := tokenize(line)
 	if err != nil {
@@ -136,10 +140,20 @@ func ParseCheck(line string) (Check, error) {
 	if err := c.setTarget(target); err != nil {
 		return Check{}, err
 	}
+	windowCol := 0
 	for _, t := range toks[2:] {
 		if err := c.setOption(t); err != nil {
 			return Check{}, err
 		}
+		if strings.HasPrefix(t.text, "slo_window=") {
+			windowCol = t.col
+		}
+	}
+	if windowCol > 0 && c.SLO == 0 {
+		return Check{}, &ParseError{Col: windowCol, Msg: "slo_window needs slo="}
+	}
+	if c.SLO > 0 && c.SLOWindow == 0 {
+		c.SLOWindow = defaultSLOWindow
 	}
 	if c.Record == "" && c.Kind == KindDNS {
 		c.Record = "A"
@@ -301,6 +315,27 @@ func (c *Check) setOption(t token) error {
 		default:
 			return bad("record must be A, AAAA, CNAME or TXT")
 		}
+	case "slo":
+		if c.Kind == KindDomain {
+			return bad("slo does not apply to domain checks (they run every 12h)")
+		}
+		f, err := strconv.ParseFloat(val, 64)
+		if err != nil {
+			return bad("slo must be a number such as 99.9")
+		}
+		if math.IsNaN(f) || f <= 0 || f >= 100 {
+			return bad("slo must be between 0 and 100 (exclusive)")
+		}
+		c.SLO = f
+	case "slo_window":
+		d, err := ParseSLODuration(val)
+		if err != nil {
+			return bad("slo_window must be a duration such as 30d")
+		}
+		if d < minSLOWindow || d > maxSLOWindow {
+			return bad("slo_window must be 1d to 90d")
+		}
+		c.SLOWindow = d
 	case "value":
 		if err := only(KindDNS); err != nil {
 			return err
