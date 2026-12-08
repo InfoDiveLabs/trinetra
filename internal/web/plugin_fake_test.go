@@ -94,7 +94,11 @@ func (f *fakeManager) Enable(r plugin.EnableRequest) error {
 	return f.enableErr
 }
 
-func (f *fakeManager) Bind(plugin.BindRequest) error { return nil }
+func (f *fakeManager) Bind(plugin.BindRequest) error           { return nil }
+func (f *fakeManager) Plan(string) (plugin.InstallPlan, error) { return plugin.InstallPlan{}, nil }
+func (f *fakeManager) RemoveForce(string, string, string) ([]string, error) {
+	return nil, nil
+}
 
 func (f *fakeManager) Disable(id, actor, via string) error {
 	f.mu.Lock()

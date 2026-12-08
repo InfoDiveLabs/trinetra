@@ -525,6 +525,13 @@ func TestUpdateOfProviderDroppingCapabilityRebinds(t *testing.T) {
 	e.installCap("up2", verifiedProvider("up2"))
 	e.mustEnable("up2")
 	e.installCap("up1", capSpec{signed: true, version: "1.1.0"})
+	if got := e.req("slo"); got.Provider != "up1" {
+		t.Fatalf("update dropping a bound capability applied without consent: %+v", got)
+	}
+	rec, _ := e.store.Load("up1")
+	if err := e.m.Enable(plugin.EnableRequest{ID: "up1", Actor: "root", Via: "cli", Accepted: rec.Pending.Manifest.Permissions, AcknowledgedRisk: true, Pending: true}); err != nil {
+		t.Fatal(err)
+	}
 	if got := e.req("slo"); got.State != plugin.ReqBound || got.Provider != "up2" {
 		t.Fatalf("%+v", got)
 	}

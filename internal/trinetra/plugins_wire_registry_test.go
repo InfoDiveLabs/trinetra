@@ -65,5 +65,9 @@ func (listFake) PackageFile(string) (plugin.PackageInfo, error) { return plugin.
 func (listFake) DevAttach(plugin.DevRequest) (plugin.DevSession, error) {
 	return plugin.DevSession{}, nil
 }
-func (listFake) DevDetach(string) error        { return nil }
-func (listFake) Bind(plugin.BindRequest) error { return nil }
+func (listFake) DevDetach(string) error                  { return nil }
+func (listFake) Bind(plugin.BindRequest) error           { return nil }
+func (listFake) Plan(string) (plugin.InstallPlan, error) { return plugin.InstallPlan{}, nil }
+func (listFake) RemoveForce(string, string, string) ([]string, error) {
+	return nil, nil
+}

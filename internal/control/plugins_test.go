@@ -42,7 +42,15 @@ func (m *fakeManager) Install(r plugin.InstallRequest) (plugin.InstallResult, er
 func (m *fakeManager) Enable(r plugin.EnableRequest) error { m.rec("Enable", r); return nil }
 func (m *fakeManager) Disable(id, a, v string) error       { m.rec("Disable", idArgs{id, a, v}); return nil }
 func (m *fakeManager) Bind(r plugin.BindRequest) error     { m.rec("Bind", r); return nil }
-func (m *fakeManager) Remove(id, a, v string) error        { m.rec("Remove", idArgs{id, a, v}); return nil }
+func (m *fakeManager) Plan(ref string) (plugin.InstallPlan, error) {
+	m.rec("Plan", ref)
+	return plugin.InstallPlan{Steps: []plugin.PlanStep{{ID: "x"}}}, nil
+}
+func (m *fakeManager) RemoveForce(id, a, v string) ([]string, error) {
+	m.rec("RemoveForce", idArgs{id, a, v})
+	return []string{"slo"}, nil
+}
+func (m *fakeManager) Remove(id, a, v string) error { m.rec("Remove", idArgs{id, a, v}); return nil }
 func (m *fakeManager) Update(r plugin.UpdateRequest) ([]plugin.UpdateResult, error) {
 	m.rec("Update", r)
 	return nil, nil
@@ -183,6 +191,20 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 		{"Push", func() error { _, e := p.Push(push); return e }, push},
 		{"NodeStates", func() error { _, e := p.NodeStates("demo"); return e }, "demo"},
 		{"Bind", func() error { return p.Bind(bind) }, bind},
+		{"Plan", func() error {
+			pl, e := p.Plan("slo")
+			if e == nil && (len(pl.Steps) != 1 || pl.Steps[0].ID != "x") {
+				t.Errorf("Plan result %+v", pl)
+			}
+			return e
+		}, "slo"},
+		{"RemoveForce", func() error {
+			d, e := p.RemoveForce("up", "a", "cli")
+			if e == nil && (len(d) != 1 || d[0] != "slo") {
+				t.Errorf("RemoveForce result %v", d)
+			}
+			return e
+		}, idArgs{"up", "a", "cli"}},
 	}
 	if len(steps) != len(PluginsMethods) {
 		t.Fatalf("%d steps for %d methods", len(steps), len(PluginsMethods))

@@ -611,13 +611,18 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 }
 
 // needsConsent reports whether replacing enabled cur with mf at trust must wait for consent.
-func (m *Manager) needsConsent(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) bool {
+func needsConsent(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) bool {
 	downgrade := cur.Trust == plugin.TrustVerified && trust != plugin.TrustVerified
-	if cur.State != plugin.StateEnabled {
-		return false
+	return cur.State == plugin.StateEnabled && (len(PlanUpdate(cur, mf)) > 0 || downgrade)
+}
+
+// needsConsent adds the capability changes an update makes to the package-level rule.
+func (m *Manager) needsConsent(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) bool {
+	if needsConsent(cur, mf, trust) {
+		return true
 	}
 	d := m.capDelta(cur, mf)
-	return len(PlanUpdate(cur, mf)) > 0 || downgrade || len(d.newRequires) > 0 || len(d.newProvides) > 0 || len(d.affected) > 0
+	return cur.State == plugin.StateEnabled && (len(d.newRequires) > 0 || len(d.newProvides) > 0 || len(d.affected) > 0)
 }
 
 func (m *Manager) restoreManifest(id, version string, fallback plugin.Manifest) plugin.Manifest {
