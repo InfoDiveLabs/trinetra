@@ -62,8 +62,9 @@ type PackageInfo struct {
 }
 
 type DevRequest struct {
-	Dir   string `json:"dir"`
-	Actor string `json:"actor"`
+	Dir      string       `json:"dir"`
+	Actor    string       `json:"actor"`
+	Accepted []Permission `json:"accepted,omitempty"`
 }
 
 type DevSession struct {

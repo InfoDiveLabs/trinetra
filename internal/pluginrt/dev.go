@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
@@ -50,14 +51,19 @@ func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 	if _, ok := m.devSession(mf.ID); ok {
 		return plugin.DevSession{}, fmt.Errorf("plugin %s already has a dev session", mf.ID)
 	}
-	tok, err := h.Register(mf.ID, mf.Permissions, true)
+	for _, p := range req.Accepted {
+		if !slices.Contains(mf.Permissions, p) {
+			return plugin.DevSession{}, fmt.Errorf("permission %s is not declared by %s", p, mf.ID)
+		}
+	}
+	tok, err := h.Register(mf.ID, req.Accepted, true)
 	if err != nil {
 		return plugin.DevSession{}, err
 	}
 	sock := filepath.Join(os.TempDir(), "trinetra-plugin-dev-"+mf.ID+".sock")
 	now := m.now()
 	rec := plugin.Installed{ID: mf.ID, Version: mf.Version, Trust: plugin.TrustDev, Manifest: mf, State: plugin.StateEnabled,
-		Granted: mf.Permissions, Source: "dev:" + req.Dir, InstalledAt: now, UpdatedAt: now}
+		Granted: req.Accepted, Source: "dev:" + req.Dir, InstalledAt: now, UpdatedAt: now}
 	m.rmu.Lock()
 	m.dev[mf.ID] = devSession{rec: rec, token: tok, socket: sock}
 	m.rmu.Unlock()

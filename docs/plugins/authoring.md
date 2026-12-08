@@ -120,7 +120,7 @@ go vet ./plugins/prometheus/ && go test ./plugins/prometheus/
 trinetra plugin dev plugins/prometheus
 ```
 
-Dev mode builds and runs the directory against your daemon without a signature, marked as a development plugin. Edit, save, repeat. Check state with `trinetra plugin status prometheus`, set values with `trinetra plugin set prometheus listen=0.0.0.0:9469`, and scrape it:
+Dev mode runs the directory against your daemon without a signature, marked as a development plugin. It asks you to allow each permission in `plugin.json` (answering no to any aborts) and needs an interactive terminal; the plugin gets only what you allowed. Edit, save, repeat. Check state with `trinetra plugin status prometheus`, set values with `trinetra plugin set prometheus listen=0.0.0.0:9469`, and scrape it:
 
 ```
 curl -s localhost:9469/metrics | head
