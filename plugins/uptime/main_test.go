@@ -41,7 +41,7 @@ func TestManifestValid(t *testing.T) {
 	if m.ID != "uptime" {
 		t.Fatalf("id = %q", m.ID)
 	}
-	want := map[plugin.Permission]bool{plugin.PermNetOutbound: true, plugin.PermMetricsPublish: true, plugin.PermAlertsRaise: true}
+	want := map[plugin.Permission]bool{plugin.PermNetOutbound: true, plugin.PermMetricsPublish: true, plugin.PermAlertsRaise: true, plugin.PermMetricsRead: true, plugin.PermFleetRead: true}
 	if len(m.Permissions) != len(want) {
 		t.Fatalf("permissions = %v", m.Permissions)
 	}

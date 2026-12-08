@@ -33,6 +33,10 @@ type app struct {
 	rules  *Rules
 	sched  *Scheduler
 
+	now       func() time.Time
+	locMu     sync.Mutex
+	locations *Locations
+
 	mu             sync.Mutex
 	downAfter      int
 	certWarnDays   int
@@ -47,14 +51,16 @@ type app struct {
 func newApp(prober *Prober) *app {
 	a := &app{
 		p: pluginsdk.New(pluginsdk.Options{Version: version}), prober: prober,
-		store: NewStore(), rules: NewRules(), downAfter: defaultDownRuns, certWarnDays: defaultCertDays, domainWarnDays: defaultDomainDays,
+		store: NewStore(), rules: NewRules(), now: time.Now, locations: NewLocations(), downAfter: defaultDownRuns, certWarnDays: defaultCertDays, domainWarnDays: defaultDomainDays,
 	}
 	a.sched = NewScheduler(prober.Run, a.onResult)
 	a.p.OnConfig(a.apply)
 	a.p.HandleValidateConfig(validateConfig)
 	a.p.HandleSlot("checks", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
 		cs, res := a.store.Snapshot()
-		return ChecksPage(cs, res, a.notes()), nil
+		out := ChecksPage(cs, res, a.notes())
+		nodes, cells := a.locations.snapshot(a.now())
+		return append(out, LocationTables(cs, nodes, cells)...), nil
 	})
 	a.p.HandleSlot("overview", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
 		cs, res := a.store.Snapshot()
@@ -286,6 +292,7 @@ func (a *app) send(ops []Op) {
 
 func (a *app) run(ctx context.Context) error {
 	defer a.sched.Stop()
+	go a.locationLoop(ctx)
 	return a.p.Run(ctx)
 }
 
