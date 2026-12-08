@@ -48,6 +48,10 @@ func wireFleetMaster(d *pluginDeps, lifecycle func() plugin.Lifecycle) {
 		return configStrings(cfg.Values)
 	}
 	pusher := newPluginPusher(lifecycle, m.reg.List, m.hub.Push, m.hub.Connected, m.audit, configFor, d.now)
+	pusher.logf = d.logf
+	if err := pusher.persistTo(filepath.Join(fleetMasterDir(d.stateDir), "plugin-offers.json")); err != nil && d.logf != nil {
+		d.logf("plugin push: ignoring unreadable offer state: %v", err)
+	}
 	relay := &pluginRelay{hub: m.hub, rpc: m.sink.rpc, resolve: nodeResolver(m.reg.List)}
 	d.fleetOps = &pluginFleetOps{pluginPusher: pusher, pluginRelay: relay}
 	masterPlugins.p.Store(pusher)

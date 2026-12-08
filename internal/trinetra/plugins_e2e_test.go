@@ -89,6 +89,11 @@ func startE2EDaemon(t *testing.T, keys update.KeySet, cfg *config.Config) *e2eDa
 
 func startE2EDaemonAt(t *testing.T, root string, keys update.KeySet, cfg *config.Config) *e2eDaemon {
 	t.Helper()
+	return startE2EDaemonFleet(t, root, keys, cfg, nil)
+}
+
+func startE2EDaemonFleet(t *testing.T, root string, keys update.KeySet, cfg *config.Config, fp *fleetProvider) *e2eDaemon {
+	t.Helper()
 	fastSupervisor(t)
 	prevSys, prevRoot, prevSock, prevReg := hasSystemd, pluginIsRoot, pluginrt.SocketRoot, wireRegistryFn
 	prevDeps := currentPluginDeps
@@ -111,7 +116,7 @@ func startE2EDaemonAt(t *testing.T, root string, keys update.KeySet, cfg *config
 		stateDir: stateDir, libDir: filepath.Join(root, "lib"), hostDir: filepath.Join(root, "h"),
 		getCfg: func() *config.Config { return cfg }, self: api,
 		submitSeries: sink.submit, deliverAlert: sink.deliver,
-		logf: t.Logf, now: time.Now, coreVersion: "0.6.0",
+		logf: t.Logf, now: time.Now, coreVersion: "0.6.0", fleet: fp,
 	}
 	mgr, stop := startPlugins(d)
 	t.Cleanup(stop)

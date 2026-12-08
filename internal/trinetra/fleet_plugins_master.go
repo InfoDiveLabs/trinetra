@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -40,6 +41,9 @@ type pluginPusher struct {
 	removes map[string]map[string]fleet.PluginRemove
 	states  map[string]map[string]plugin.NodeState
 	revoked []plugin.Revocation
+
+	statePath string
+	logf      func(string, ...any)
 }
 
 func newPluginPusher(lifecycle func() plugin.Lifecycle, nodes func() []fleet.Node, push func(string, fleet.Frame) bool,
@@ -171,6 +175,7 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 		p.setStateLocked(req.ID, ns)
 		res.Targets = append(res.Targets, ns)
 	}
+	p.saveLocked()
 	p.mu.Unlock()
 	for _, n := range targets {
 		p.sendOffer(n.ID, offer)
@@ -199,6 +204,7 @@ func (p *pluginPusher) pushRemove(req plugin.PushRequest, targets []fleet.Node) 
 		p.setStateLocked(req.ID, ns)
 		res.Targets = append(res.Targets, ns)
 	}
+	p.saveLocked()
 	p.mu.Unlock()
 	for _, n := range targets {
 		p.sendRemove(n.ID, rm)
@@ -249,6 +255,7 @@ func (p *pluginPusher) Open(nodeID, sha string) (io.ReadSeekCloser, int64, error
 	o := p.offers[nodeID][sha]
 	if o != nil && !p.now().Before(o.expires) {
 		delete(p.offers[nodeID], sha)
+		p.saveLocked()
 		o = nil
 	}
 	p.mu.Unlock()
@@ -272,9 +279,11 @@ func (p *pluginPusher) OnConnect(nodeID string) {
 	now := p.now()
 	p.mu.Lock()
 	var offers []fleet.PluginOffer
+	expired := false
 	for sha, o := range p.offers[nodeID] {
 		if !now.Before(o.expires) {
 			delete(p.offers[nodeID], sha)
+			expired = true
 			continue
 		}
 		if ph := p.states[o.offer.ID][nodeID].Phase; ph == "" || ph == phaseOffered || ph == phaseDownloading {
@@ -288,6 +297,9 @@ func (p *pluginPusher) OnConnect(nodeID string) {
 		}
 	}
 	revoked := slices.Clone(p.revoked)
+	if expired {
+		p.saveLocked()
+	}
 	p.mu.Unlock()
 	for _, o := range offers {
 		p.sendOffer(nodeID, o)
@@ -309,14 +321,22 @@ func (p *pluginPusher) OnReport(nodeID string, reports []fleet.PluginReport) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	changed := false
 	for _, r := range reports {
 		prev, ok := p.states[r.ID][nodeID]
 		if !ok {
 			continue
 		}
-		prev.Version, prev.State, prev.Phase = r.Version, r.State, r.Phase
-		prev.Received, prev.Size, prev.Error = r.Received, r.Size, r.Error
-		p.setStateLocked(r.ID, prev)
+		next := prev
+		next.Version, next.State, next.Phase = r.Version, r.State, r.Phase
+		next.Received, next.Size, next.Error = r.Received, r.Size, r.Error
+		if next != prev {
+			p.setStateLocked(r.ID, next)
+			changed = true
+		}
+	}
+	if changed {
+		p.saveLocked()
 	}
 }
 
@@ -384,4 +404,74 @@ func configStrings(values map[string]json.RawMessage) map[string]string {
 		}
 	}
 	return out
+}
+
+type pluginOfferRecord struct {
+	Offer   fleet.PluginOffer `json:"offer"`
+	Path    string            `json:"path"`
+	Expires int64             `json:"expires"`
+}
+
+type pluginPusherFileV1 struct {
+	Offers  map[string]map[string]pluginOfferRecord  `json:"offers,omitempty"`
+	Removes map[string]map[string]fleet.PluginRemove `json:"removes,omitempty"`
+	States  map[string]map[string]plugin.NodeState   `json:"states,omitempty"`
+}
+
+// persistTo loads offers, removals and per-node push states from path and writes every later change back to it.
+func (p *pluginPusher) persistTo(path string) error {
+	b, err := os.ReadFile(path)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.statePath = path
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var f pluginPusherFileV1
+	if err := json.Unmarshal(b, &f); err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	for node, byS := range f.Offers {
+		for sha, r := range byS {
+			if p.offers[node] == nil {
+				p.offers[node] = map[string]*pluginOfferState{}
+			}
+			p.offers[node][sha] = &pluginOfferState{offer: r.Offer, path: r.Path, expires: time.Unix(r.Expires, 0)}
+		}
+	}
+	for node, byID := range f.Removes {
+		p.removes[node] = byID
+	}
+	for id, byNode := range f.States {
+		p.states[id] = byNode
+	}
+	return nil
+}
+
+func (p *pluginPusher) saveLocked() {
+	if p.statePath == "" {
+		return
+	}
+	f := pluginPusherFileV1{Offers: map[string]map[string]pluginOfferRecord{}, Removes: p.removes, States: p.states}
+	for node, byS := range p.offers {
+		for sha, o := range byS {
+			if f.Offers[node] == nil {
+				f.Offers[node] = map[string]pluginOfferRecord{}
+			}
+			f.Offers[node][sha] = pluginOfferRecord{Offer: o.offer, Path: o.path, Expires: o.expires.Unix()}
+		}
+	}
+	b, err := json.Marshal(f)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(p.statePath), 0o700)
+	}
+	if err == nil {
+		err = writeFileAtomicSynced(p.statePath, b, 0o600)
+	}
+	if err != nil && p.logf != nil {
+		p.logf("plugin push: saving %s: %v", p.statePath, err)
+	}
 }
