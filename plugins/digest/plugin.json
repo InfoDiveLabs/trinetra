@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "id": "digest",
+  "name": "Digest",
+  "version": "0.1.0",
+  "publisher": "InfoDiveLabs",
+  "description": "A daily or weekly plain-text report of availability, alerts, incidents and disk growth, sent through your notification channels.",
+  "host_api": "^1.1",
+  "permissions": ["metrics.read", "alerts.read", "notify.send", "fleet.read"],
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "x-order": ["schedule", "at", "weekday", "timezone"],
+    "properties": {
+      "schedule": {
+        "type": "string",
+        "title": "Schedule",
+        "description": "How often the report is sent.",
+        "enum": ["daily", "weekly"],
+        "default": "weekly"
+      },
+      "at": {
+        "type": "string",
+        "title": "Time of day",
+        "description": "HH:MM, 24-hour, in the time zone below.",
+        "default": "09:00"
+      },
+      "weekday": {
+        "type": "string",
+        "title": "Day of the week",
+        "description": "Used when the schedule is weekly.",
+        "enum": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        "default": "Mon"
+      },
+      "timezone": {
+        "type": "string",
+        "title": "Time zone",
+        "description": "An IANA name such as Europe/Berlin. Empty uses this host's local time zone.",
+        "default": ""
+      }
+    }
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "settings.form", "id": "settings", "title": "Digest settings", "min_role": "admin"},
+      {"slot": "nav.page", "id": "report", "title": "Digest", "min_role": "viewer"}
+    ],
+    "actions": [
+      {"id": "send-now", "label": "Send now", "min_role": "admin", "permission": "notify.send", "mutating": true,
+       "confirm": "Send the report to your notification channels now? The host allows 6 messages per hour per plugin."}
+    ]
+  }
+}
