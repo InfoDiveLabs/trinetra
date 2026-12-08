@@ -76,7 +76,7 @@
   {{if .Push}}
   <div class="panel" id="plugin-push"><div class="head"><span class="eyebrow">Push to nodes</span></div>
     <form method="post" action="/integrations/{{.Plugin.ID}}/push">
-      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="shown_perms" value="{{.Push.ShownPerms}}">
       {{if .Push.Nodes}}
       <div class="field"><span class="lb">Nodes</span>
         {{range .Push.Nodes}}<label class="chk"><input type="checkbox" name="node" value="{{.ID}}"> {{.Name}}</label> {{end}}
