@@ -70,7 +70,9 @@ func (h *fakeHost) ResolveAll(id, reason string) {
 	h.resolved = append(h.resolved, id+":"+reason)
 }
 
-func (h *fakeHost) HostSocket() string { return "/run/trinetra-plugins/host.sock" }
+func (h *fakeHost) HostSocket() string           { return "/run/trinetra-plugins/host.sock" }
+func (h *fakeHost) ResetHello(id string)         {}
+func (h *fakeHost) HelloRefusal(id string) error { return nil }
 
 func (h *fakeHost) Forget(id string) {
 	h.mu.Lock()

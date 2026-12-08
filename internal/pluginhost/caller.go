@@ -30,6 +30,7 @@ type pstate struct {
 type Caller struct {
 	inventory      func() plugin.Inventory
 	deliverTimeout time.Duration
+	helloed        func(id string) bool
 	mu             sync.Mutex
 	plugins        map[string]*pstate
 }
@@ -66,6 +67,9 @@ func (c *Caller) Call(ctx context.Context, id, method string, params, result any
 	}
 	if inv == nil {
 		return plugin.ErrNotRunning
+	}
+	if c.helloed != nil && !c.helloed(id) {
+		return fmt.Errorf("%w: %s has not completed hello", plugin.ErrNotRunning, id)
 	}
 	sock, tok, ok := inv.Endpoint(id)
 	if !ok || sock == "" {

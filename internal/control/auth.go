@@ -10,8 +10,10 @@ import (
 type Grant struct {
 	Name     string
 	PluginID string
-	Full     bool
-	Methods  map[string]bool
+	// Token is the credential the connection presented; serveConn fills it in.
+	Token   string
+	Full    bool
+	Methods map[string]bool
 }
 
 // Allows reports whether method may be called under g.

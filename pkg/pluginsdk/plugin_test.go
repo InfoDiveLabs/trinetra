@@ -378,3 +378,19 @@ func TestSDKNodeSeriesNeedsFleetRead(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestSDKHelloRefusedAsIncompatibleFailsFast(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", nil, nil)
+	h.RefuseHello("plugin_version \"1.0.0\" does not match installed \"2.0.0\": " + plugin.ErrIncompatible.Error())
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
+	env := h.Env()
+	p.SetEnv(func(k string) string { return env[k] })
+	start := time.Now()
+	err := p.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "does not match installed") {
+		t.Fatalf("err = %v", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("retried for %v", d)
+	}
+}

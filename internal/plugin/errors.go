@@ -2,6 +2,9 @@ package plugin
 
 import "errors"
 
+// ErrOldSDK marks a plugin whose Hello carries no manifest identity because it was built with an older pluginsdk.
+var ErrOldSDK = errors.New("plugin: built with an older pluginsdk")
+
 var (
 	ErrUnavailable          = errors.New("plugin: subsystem not available")
 	ErrNotFound             = errors.New("plugin: not installed")

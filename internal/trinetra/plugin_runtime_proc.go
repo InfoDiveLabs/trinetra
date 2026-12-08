@@ -1,6 +1,7 @@
 package trinetra
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -102,6 +103,13 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 		if cause != nil {
 			reason += "; last error: " + cause.Error()
 		}
+		if s.d != nil && s.d.hostReg != nil {
+			if rf := s.d.hostReg.HelloRefusal(id); errors.Is(rf, plugin.ErrOldSDK) {
+				reason = "plugin was built with an older pluginsdk; update the plugin"
+			} else if errors.Is(rf, plugin.ErrIncompatible) {
+				reason = "host refused the plugin's hello: " + rf.Error()
+			}
+		}
 		s.logf("plugin %s: %s", id, reason)
 		if s.d != nil && s.d.deliverAlert != nil {
 			s.d.deliverAlert(Alert{Key: "plugin." + id + ".crashloop", Severity: SevInfo, Kind: "fire", Source: "plugin",
@@ -118,6 +126,9 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 		Name:    "plugin-" + id,
 		Resolve: func() (string, error) { return verifyPluginBinary(rec, binPath) },
 		Start: func(path string, _ []string) (supervisedProc, error) {
+			if s.d != nil && s.d.hostReg != nil {
+				s.d.hostReg.ResetHello(id)
+			}
 			p, err := pluginStartProc(rec, path, token)
 			if err == nil {
 				run.setUp(true)

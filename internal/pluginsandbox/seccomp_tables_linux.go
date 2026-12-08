@@ -28,6 +28,15 @@ var denyAMD64 = []uint32{
 	169, // reboot
 	308, // setns
 	272, // unshare
+	161, // chroot
+	304, // open_by_handle_at
+	430, // fsopen
+	431, // fsconfig
+	432, // fsmount
+	433, // fspick
+	429, // move_mount
+	428, // open_tree
+	442, // mount_setattr
 }
 
 var denyARM64 = []uint32{
@@ -56,7 +65,24 @@ var denyARM64 = []uint32{
 	142, // reboot
 	268, // setns
 	97,  // unshare
+	51,  // chroot
+	265, // open_by_handle_at
+	430, // fsopen
+	431, // fsconfig
+	432, // fsmount
+	433, // fspick
+	429, // move_mount
+	428, // open_tree
+	442, // mount_setattr
 }
+
+// Syscalls with argument-dependent rules.
+type condNrs struct{ socket, socketpair, personality, ioctl uint32 }
+
+var (
+	condAMD64 = condNrs{socket: 41, socketpair: 53, personality: 135, ioctl: 16}
+	condARM64 = condNrs{socket: 198, socketpair: 199, personality: 92, ioctl: 29}
+)
 
 const (
 	sysCloneAMD64 = 56

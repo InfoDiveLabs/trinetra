@@ -90,6 +90,7 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 	if err := writeFrame(conn, hello{Hello: helloMagic, Version: ProtocolVersion}); err != nil {
 		return
 	}
+	grant.Token = clientHello.Token
 	capped := grant.PluginID != ""
 
 	for {
@@ -106,6 +107,13 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 		if err != nil {
 			// EOF, idle past idleTimeout, an oversized or partial final frame: end quietly.
 			return
+		}
+
+		if capped {
+			// A plugin connection lives only as long as its token is the one registered for that plugin.
+			if cur, ok := auth.Authorize(grant.Token); !ok || cur.PluginID != grant.PluginID {
+				return
+			}
 		}
 
 		if !grant.Allows(req.Method) || (capped && !plugin.IsLocalNode(req.Node)) {
