@@ -69,7 +69,7 @@ func teamsMessage(a pluginsdk.DeliverAlert) map[string]any {
 			"content": map[string]any{
 				"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
 				"type":    "AdaptiveCard",
-				"version": "1.4",
+				"version": "1.2",
 				"body":    body,
 			},
 		}},

@@ -141,7 +141,7 @@ func TestTeamsCard(t *testing.T) {
 	eq(t, "contentType", att["contentType"], "application/vnd.microsoft.card.adaptive")
 	card := att["content"].(map[string]any)
 	eq(t, "card.type", card["type"], "AdaptiveCard")
-	eq(t, "card.version", card["version"], "1.4")
+	eq(t, "card.version", card["version"], "1.2")
 	body := card["body"].([]any)
 	first := body[0].(map[string]any)
 	eq(t, "title", first["text"], "CRITICAL: Disk almost full")
