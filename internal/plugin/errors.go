@@ -43,16 +43,19 @@ func (e *wireError) Error() string { return e.msg }
 func (e *wireError) Unwrap() error { return e.target }
 
 // WireError rebuilds an error from its text, so errors.Is matches the sentinel whose text starts (or, failing that, ends) msg.
-func WireError(msg string) error {
+func WireError(msg string) error { return RebuildError(msg, Sentinels) }
+
+// RebuildError is WireError over a caller-chosen sentinel list; prefix matches win over suffix matches.
+func RebuildError(msg string, sentinels []error) error {
 	if msg == "" {
 		return nil
 	}
-	for _, s := range Sentinels {
+	for _, s := range sentinels {
 		if strings.HasPrefix(msg, s.Error()) {
 			return &wireError{msg: msg, target: s}
 		}
 	}
-	for _, s := range Sentinels {
+	for _, s := range sentinels {
 		if strings.HasSuffix(msg, s.Error()) {
 			return &wireError{msg: msg, target: s}
 		}

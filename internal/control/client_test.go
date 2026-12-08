@@ -771,3 +771,17 @@ func TestClientRereadsTokenAfterDaemonRestart(t *testing.T) {
 		t.Fatalf("after the daemon restarted with a new token: %v", err)
 	}
 }
+
+func TestWireErrRebuildsEverySentinel(t *testing.T) {
+	for _, s := range wireErrSentinels {
+		for _, msg := range []string{s.Error() + ": uptime provides checks@1 to: slo", "context: " + s.Error(), s.Error()} {
+			err := reconstructWireErr(msg)
+			if !errors.Is(err, s) || err.Error() != msg {
+				t.Errorf("%q: errors.Is(%v) = false", msg, s)
+			}
+		}
+	}
+	if err := reconstructWireErr("boom"); err == nil || err.Error() != "boom" {
+		t.Fatalf("%v", err)
+	}
+}
