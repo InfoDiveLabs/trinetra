@@ -426,6 +426,42 @@ Nothing here ever needs a repo secret on a maintainer's own machine: the CI
 key lives only in the `release` environment, the pointer key only in
 `channels`, and the maintainer key never leaves whoever holds it.
 
+### Publishing a plugin version (plugin registry)
+
+Plugins are published through the separate registry repository,
+[InfoDiveLabs/trinetra-plugins](https://github.com/InfoDiveLabs/trinetra-plugins),
+and signed with the **same release keys** -- there is no extra registry key.
+The flow mirrors a release:
+
+1. A merged pull request makes the registry's `publish.yml` build the plugin
+   and CI-sign its `plugin.json`, uploading a **draft** release `<id>-vX.Y.Z`.
+2. A maintainer co-signs the draft with the same `trinetra-release` tool:
+
+   ```bash
+   trinetra-release cosign                              # interactive menu of everything awaiting a signature
+   trinetra-release cosign --pending                    # list only, sign nothing
+   trinetra-release cosign vX.Y.Z --key maint.key --rebuild   # a Trinetra release
+   trinetra-release cosign uptime-v0.1.1 --key maint.key      # a plugin version
+   ```
+
+   With no arguments it lists Trinetra release drafts and registry plugin
+   drafts; you pick items, each shows what it will sign and asks you to retype
+   its identity, and the passphrase is asked once. Plugin targets do not
+   support `--rebuild` yet. The registry's `scripts/cosign.sh` is a wrapper
+   around this command that also starts the registry's `release.yml`.
+3. The registry's `release.yml` packages the plugin, refuses anything whose two
+   signatures do not verify against the release keys, publishes it and signs a
+   new `index.json` with the **pointer** key. `resign.yml` re-signs the index
+   every Monday (it expires after 21 days).
+
+The registry repository has its own `registry` environment, limited to `main`,
+holding the CI and pointer seeds (`TRINETRA_CI_SIGNING_KEY` and
+`TRINETRA_POINTER_SIGNING_KEY`, the same values as the `release` and
+`channels` environments above). When the release keys rotate, update those two
+secrets at the same time. Review criteria, revocation, the weekly re-sign and
+key rotation are in the registry's
+[MAINTAINING.md](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/MAINTAINING.md).
+
 ## Troubleshooting
 
 When something is not behaving, start with the built-in diagnostic before
