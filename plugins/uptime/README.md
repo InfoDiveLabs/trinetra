@@ -74,3 +74,13 @@ On a fleet master the Uptime page gets a **By location** table: one row per chec
 make plugins PLUGINS=uptime   # host platform, into dist/plugins/uptime
 PLUGIN_MATRIX=1 make plugins PLUGINS=uptime   # linux amd64/arm64/arm
 ```
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `net.outbound`: Runs the HTTP, TCP, TLS, DNS, domain, SMTP and IMAP checks against the configured targets.
+- `metrics.publish`: Publishes check status, latency and expiry series for graphs.
+- `metrics.read`: Reads check history to evaluate per-check SLO targets.
+- `fleet.read`: Lists fleet nodes so checks can show results from other locations.
+- `alerts.raise`: Raises alerts for failed checks and for certificates and domains nearing expiry.
+<!-- /trinetra:permissions -->

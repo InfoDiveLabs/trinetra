@@ -24,7 +24,7 @@ func TestManifestValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, _ := filepath.Abs(".")
-	if err := regtool.CheckBasic(dir); err != nil {
+	if err := regtool.Check(dir); err != nil {
 		t.Fatalf("regtool.Check: %v", err)
 	}
 	loose := strings.Replace(string(data), `"binaries": []`,
@@ -33,7 +33,7 @@ func TestManifestValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
-	if m.ID != "proxmox" || m.Version != "0.1.0" || m.Publisher != "InfoDiveLabs" || m.HostAPI != "^1.0" {
+	if m.ID != "proxmox" || m.Version != "0.2.0" || m.Publisher != "InfoDiveLabs" || m.HostAPI != "^1.0" {
 		t.Fatalf("manifest = %+v", m)
 	}
 	want := map[plugin.Permission]bool{plugin.PermNetOutbound: true, plugin.PermMetricsPublish: true, plugin.PermAlertsRaise: true}

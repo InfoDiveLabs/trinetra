@@ -36,3 +36,12 @@ Alerts already active when the plugin starts do not get a report. The last 50 re
 ```
 make plugins PLUGINS=correlate
 ```
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `alerts.read`: Reads active alerts to find when one fired and which alert to explain.
+- `metrics.read`: Reads metric history around an alert to find which series moved.
+- `docker.read`: Reads container state and events around an alert to show what changed.
+- `notify.send`: Sends the top-movers report through your notification channels when notifications are enabled.
+<!-- /trinetra:permissions -->

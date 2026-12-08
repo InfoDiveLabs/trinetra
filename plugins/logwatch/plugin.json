@@ -2,11 +2,19 @@
   "schema": 1,
   "id": "logwatch",
   "name": "Logwatch",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
   "description": "Raises alerts when container logs match a pattern, optionally N times within a window.",
   "host_api": "^1.0",
   "permissions": ["docker.read", "logs.read", "alerts.raise", "metrics.publish"],
+  "permission_reasons": {
+    "docker.read": "Lists running containers to decide which logs match a rule's container pattern.",
+    "logs.read": "Reads container log lines to match them against the configured patterns.",
+    "alerts.raise": "Raises an alert when a rule's pattern matches.",
+    "metrics.publish": "Publishes match counts per rule as metric series."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/logwatch",
   "binaries": [],
   "config_schema": {
     "type": "object",

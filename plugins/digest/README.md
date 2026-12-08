@@ -39,3 +39,12 @@ Alert history returns at most 1000 events; if that limit is hit the report says 
 ## Send now
 
 The Digest page shows the last report and a **Send now** button (admin, written to the audit log). It sends a report for the same period ending now. It does not count as the scheduled report. If the host refuses it, for example with `notify rate limit: 6 per hour`, the page shows the error.
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `metrics.read`: Reads metric history for availability and disk growth figures in the report.
+- `alerts.read`: Reads alert history for the alert and incident counts in the report.
+- `notify.send`: Sends the finished report through your notification channels.
+- `fleet.read`: Lists fleet nodes so the report can cover every server.
+<!-- /trinetra:permissions -->

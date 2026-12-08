@@ -54,3 +54,11 @@ A value a card does not report is not published.
 ```
 make plugins PLUGINS=gpu
 ```
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `hw.gpu`: Reads GPU devices and vendor tools (nvidia-smi, rocm-smi, /dev/dri) to get utilisation, memory, temperature and power.
+- `metrics.publish`: Publishes the GPU readings as metric series for graphs.
+- `alerts.raise`: Raises an alert when a GPU runs hotter than the configured temperature.
+<!-- /trinetra:permissions -->

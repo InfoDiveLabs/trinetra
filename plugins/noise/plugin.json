@@ -2,11 +2,16 @@
   "schema": 1,
   "id": "noise",
   "name": "Noise",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
   "description": "Finds noisy and flapping alerts from the last 7 days and suggests how to quiet them.",
   "host_api": "^1.1",
   "permissions": ["alerts.read"],
+  "permission_reasons": {
+    "alerts.read": "Reads the last 7 days of alert history to find noisy and flapping alerts."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/noise",
   "binaries": [],
   "contributes": {
     "slots": [

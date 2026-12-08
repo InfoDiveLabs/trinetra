@@ -2,11 +2,18 @@
   "schema": 1,
   "id": "slo",
   "name": "SLO",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
   "description": "Availability objectives with error budgets and multi-window burn-rate alerts.",
   "host_api": "^1.0",
   "permissions": ["metrics.read", "metrics.publish", "alerts.raise"],
+  "permission_reasons": {
+    "metrics.read": "Reads the metric history that each objective's good/bad test is evaluated on.",
+    "metrics.publish": "Publishes error-budget and burn-rate series.",
+    "alerts.raise": "Raises an alert when an error budget burns too fast."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/slo",
   "binaries": [],
   "config_schema": {
     "type": "object",

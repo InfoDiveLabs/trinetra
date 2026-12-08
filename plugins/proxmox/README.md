@@ -60,3 +60,11 @@ The Proxmox page shows notes (errors and limits), node status with CPU, memory a
 make plugins PLUGINS=proxmox
 PLUGIN_MATRIX=1 make plugins PLUGINS=proxmox
 ```
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `net.outbound`: Calls the Proxmox VE and Proxmox Backup Server HTTPS APIs.
+- `metrics.publish`: Publishes node, guest, storage and backup readings as metric series.
+- `alerts.raise`: Raises alerts for stopped guests, offline nodes, full storage and failed or missing backups.
+<!-- /trinetra:permissions -->

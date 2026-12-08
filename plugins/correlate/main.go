@@ -353,7 +353,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	dir := os.Getenv(dataDirEnv)
-	if dir == "" {
+	if dir == "" && !(len(os.Args) == 2 && os.Args[1] == "manifest") {
 		log.Fatalf("%s is not set", dataDirEnv)
 	}
 	if err := newApp(dir).run(ctx); err != nil {

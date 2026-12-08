@@ -99,7 +99,7 @@ func TestSourceMappings(t *testing.T) {
 		name, src string
 		want      []string
 	}{
-		{"listen", "package main\n\nimport \"net\"\n\nfunc f() { net.Listen(\"tcp\", \":1\") }\n", []string{"perm-undeclared", "perm-undeclared"}},
+		{"listen", "package main\n\nimport \"net\"\n\nfunc f() { net.Listen(\"tcp\", \":1\") }\n", []string{"perm-undeclared"}},
 		{"gpu", "package main\n\nvar s = \"/usr/bin/nvidia-smi\"\n", []string{"perm-undeclared"}},
 		{"sdk", mainHead + "func f() { p.Snapshot(); p.ContainerLogs(\"a\", 1) }\n", []string{"perm-undeclared", "perm-undeclared", "perm-undeclared"}},
 		{"local method not sdk", "package main\n\ntype S struct{}\n\nfunc (S) Notify() {}\n\nfunc f(s S) { s.Notify() }\n", nil},
@@ -180,4 +180,31 @@ func TestDirModes(t *testing.T) {
 	if len(Errors(fs, ModeRegistry)) != len(fs) || len(fs) < 8 {
 		t.Fatalf("%v", fs)
 	}
+}
+
+func TestSourceMethodValueCountsAsUse(t *testing.T) {
+	m := goodManifest()
+	m.Permissions = []plugin.Permission{plugin.PermNotifySend}
+	m.HostAPI = "^1.1"
+	eq(t, srcFindings(t, m, mainHead+"func f() { g := p.Notify; _ = g }\n"))
+}
+
+func TestSourceServerOnlyNetIsNotOutbound(t *testing.T) {
+	m := goodManifest()
+	m.Permissions = nil
+	src := "package main\n\nimport (\n\t\"net\"\n\t\"net/http\"\n)\n\nvar _ = http.Server{}\n\nfunc f() { _, _, _ = net.SplitHostPort(\"a:1\"); _ = net.ParseIP(\"::1\") }\n"
+	eq(t, srcFindings(t, m, src))
+}
+
+func TestSourceClientCallsAreOutbound(t *testing.T) {
+	m := goodManifest()
+	m.Permissions = nil
+	for _, body := range []string{
+		"func f() { http.Post(\"x\", \"\", nil) }",
+		"func f() { _ = http.DefaultClient }",
+		"func f() { http.NewRequest(\"GET\", \"x\", nil) }",
+	} {
+		eq(t, srcFindings(t, m, "package main\n\nimport \"net/http\"\n\n"+body+"\n"), "perm-undeclared")
+	}
+	eq(t, srcFindings(t, m, "package main\n\nimport \"net\"\n\nfunc f() { net.LookupHost(\"x\") }\n"), "perm-undeclared")
 }

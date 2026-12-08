@@ -120,7 +120,7 @@ func (s *scan) file(f *ast.File) {
 		}
 		imports[name] = p
 		switch p {
-		case "net/http", "net/smtp", "net":
+		case "net/smtp":
 			s.use(plugin.PermNetOutbound, "imports "+p)
 		}
 	}
@@ -148,11 +148,29 @@ func (s *scan) file(f *ast.File) {
 					s.use(plugin.PermNetOutbound, s.at(x)+" builds "+pkg+"."+name)
 				}
 			}
+		case *ast.SelectorExpr:
+			s.selector(x, pkgOf)
 		case *ast.CallExpr:
 			s.call(x, pkgOf)
 		}
 		return true
 	})
+}
+
+func (s *scan) selector(x *ast.SelectorExpr, pkgOf func(ast.Expr) string) {
+	name := x.Sel.Name
+	if pkgOf(x.X) == "net/http" && name == "DefaultClient" {
+		s.use(plugin.PermNetOutbound, s.at(x)+" uses http.DefaultClient")
+		return
+	}
+	if pkgOf(x.X) != "" || s.local[name] {
+		return
+	}
+	if method, ok := sdkMethods[name]; ok {
+		if _, seen := s.calls[method]; !seen {
+			s.calls[method] = s.at(x) + " references " + name
+		}
+	}
 }
 
 func (s *scan) call(c *ast.CallExpr, pkgOf func(ast.Expr) string) {
@@ -165,7 +183,8 @@ func (s *scan) call(c *ast.CallExpr, pkgOf func(ast.Expr) string) {
 	case pkg == "net" && strings.HasPrefix(name, "Listen"), pkg == "net/http" && strings.HasPrefix(name, "ListenAndServe"):
 		s.use(plugin.PermNetListen, s.at(c)+" calls "+pkg+"."+name)
 		return
-	case strings.HasPrefix(name, "Dial"), pkg == "net/http" && name == "Get":
+	case strings.HasPrefix(name, "Dial"), pkg == "net" && strings.HasPrefix(name, "Lookup"), pkg == "" && strings.HasPrefix(name, "Lookup"),
+		pkg == "net/http" && (name == "Get" || name == "Post" || name == "PostForm" || name == "Head" || strings.HasPrefix(name, "NewRequest")):
 		s.use(plugin.PermNetOutbound, s.at(c)+" calls "+name)
 		return
 	case pkg != "":

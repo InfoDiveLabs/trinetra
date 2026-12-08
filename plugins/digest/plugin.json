@@ -2,11 +2,19 @@
   "schema": 1,
   "id": "digest",
   "name": "Digest",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
   "description": "A daily or weekly plain-text report of availability, alerts, incidents and disk growth, sent through your notification channels.",
   "host_api": "^1.1",
   "permissions": ["metrics.read", "alerts.read", "notify.send", "fleet.read"],
+  "permission_reasons": {
+    "metrics.read": "Reads metric history for availability and disk growth figures in the report.",
+    "alerts.read": "Reads alert history for the alert and incident counts in the report.",
+    "notify.send": "Sends the finished report through your notification channels.",
+    "fleet.read": "Lists fleet nodes so the report can cover every server."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/digest",
   "binaries": [],
   "config_schema": {
     "type": "object",

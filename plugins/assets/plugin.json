@@ -2,11 +2,17 @@
   "schema": 1,
   "id": "assets",
   "name": "Assets",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
   "description": "Per-server notes, costs and renewal dates, with renewal alerts and a monthly cost total per currency.",
   "host_api": "^1.0",
   "permissions": ["fleet.read", "alerts.raise"],
+  "permission_reasons": {
+    "fleet.read": "Lists fleet nodes so notes, costs and renewals can be matched to a server name.",
+    "alerts.raise": "Raises a warning when a tracked renewal is due within the configured number of days."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/assets",
   "binaries": [],
   "config_schema": {
     "type": "object",

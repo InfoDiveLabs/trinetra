@@ -41,3 +41,10 @@ The Assets page has a table of all items joined with the fleet (state and versio
 ```
 make plugins PLUGINS=assets
 ```
+
+## Permissions
+
+<!-- trinetra:permissions -->
+- `fleet.read`: Lists fleet nodes so notes, costs and renewals can be matched to a server name.
+- `alerts.raise`: Raises a warning when a tracked renewal is due within the configured number of days.
+<!-- /trinetra:permissions -->

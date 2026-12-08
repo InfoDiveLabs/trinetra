@@ -2,11 +2,20 @@
   "schema": 1,
   "id": "mcp",
   "name": "MCP server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
-  "description": "Lets AI assistants such as Claude and Cursor read this host's status, alerts, metric history, fleet nodes and containers over the Model Context Protocol. Read-only, bearer-token protected.",
+  "description": "Lets AI assistants such as Claude and Cursor read this host's status, alerts, metrics, fleet nodes and containers over MCP. Read-only, bearer-token protected.",
   "host_api": "^1.1",
   "permissions": ["net.listen", "metrics.read", "alerts.read", "fleet.read", "docker.read"],
+  "permission_reasons": {
+    "net.listen": "Opens the HTTP port that serves the Model Context Protocol endpoint.",
+    "metrics.read": "Lets assistants read metric history through the MCP tools.",
+    "alerts.read": "Lets assistants read active alerts and alert history.",
+    "fleet.read": "Lets assistants list fleet nodes and their status.",
+    "docker.read": "Lets assistants list containers."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/mcp",
   "binaries": [],
   "config_schema": {
     "type": "object",
