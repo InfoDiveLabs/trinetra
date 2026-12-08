@@ -2,7 +2,7 @@ name: plugins-systemd
 on:
   pull_request:
     branches: [develop, main]
-    paths: ["internal/pluginrt/**", "internal/plugin/**", "internal/registry/**", "pkg/pluginsdk/**", "cmd/trinetra/**", "internal/trinetra/plugin*", "internal/trinetra/install*", "internal/trinetra/systemd*", ".github/workflows/plugins-systemd.yml"]
+    paths: ["internal/pluginrt/**", "internal/plugin/**", "internal/registry/**", "pkg/pluginsdk/**", "cmd/trinetra/**", "internal/trinetra/plugin*", "internal/trinetra/install*", "internal/trinetra/systemd*", "test/sandboxprobe/**", "test/sandboxprobe-grants/**", ".github/workflows/plugins-systemd.yml"]
   push:
     branches: [develop]
   workflow_dispatch:
@@ -113,6 +113,8 @@ jobs:
           chk "no plugin units after stop" '[ -z "$(systemctl list-units "trinetra-plugin@*" --state=active,activating,deactivating --no-legend)" ]'
           chk "no plugin processes after stop" '! pgrep -f "plugins/(uptime|prometheus)"'
           exit $fail
+      - name: isolation probe
+        run: test/sandboxprobe/ci.sh systemd
       - name: dump
         if: always()
         run: |
