@@ -292,6 +292,7 @@ func problemsOf(d *Data) []string {
 	}
 	if d.PBS.Configured {
 		out = append(out, collapse("PBS", []namedErr{{"datastores", d.PBS.DSErr}, {"snapshots", d.PBS.SnapErr}, {"tasks", d.PBS.TaskErr}})...)
+		out = append(out, d.PBS.NSNotes...)
 	}
 	return out
 }
@@ -372,6 +373,17 @@ func keepStale(cur, prev *Data) {
 	}
 	if cur.PBS.DSErr != nil || cur.PBS.SnapErr != nil {
 		cur.PBS.Snaps = prev.PBS.Snaps
+	} else {
+		for _, ds := range cur.PBS.Datastores {
+			if !ds.Unavailable {
+				continue
+			}
+			for _, s := range prev.PBS.Snaps {
+				if s.Store == ds.Name {
+					cur.PBS.Snaps = append(cur.PBS.Snaps, s)
+				}
+			}
+		}
 	}
 	if cur.PBS.TaskErr != nil {
 		cur.PBS.Tasks = prev.PBS.Tasks

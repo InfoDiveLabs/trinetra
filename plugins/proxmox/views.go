@@ -203,6 +203,10 @@ func backupWidgets(v *view) []pluginsdk.Widget {
 	if len(p.Datastores) > 0 {
 		rows := make([][]string, 0, len(p.Datastores))
 		for _, d := range p.Datastores {
+			if d.Unavailable {
+				rows = append(rows, []string{d.Name, "-", "-", "unavailable: " + trunc(d.Reason(), 120)})
+				continue
+			}
 			rows = append(rows, []string{d.Name, bytesText(d.Used), bytesText(d.Total), pctText(d.UsedPct)})
 		}
 		out = append(out, pluginsdk.Table("Backup datastores", []string{"Datastore", "Used", "Total", "Used %"}, rows))
@@ -219,7 +223,7 @@ func backupWidgets(v *view) []pluginsdk.Widget {
 			if ver == "" {
 				ver = "-"
 			}
-			rows = append(rows, []string{whenText(s.Time) + " UTC", s.Store, groupKey(s.Type, s.ID), s.Comment, bytesText(s.Size), ver})
+			rows = append(rows, []string{whenText(s.Time) + " UTC", s.Store, groupLabel(s.NS, s.Type, s.ID), s.Comment, bytesText(s.Size), ver})
 		}
 		out = append(out, pluginsdk.Table("Recent backups", []string{"When", "Datastore", "Guest", "Name", "Size", "Verified"}, rows))
 	}
@@ -235,7 +239,7 @@ func backupWidgets(v *view) []pluginsdk.Widget {
 		}
 		rows := make([][]string, 0, len(ft))
 		for _, t := range ft {
-			who := groupKey(t.Type, t.ID)
+			who := groupLabel(t.NS, t.Type, t.ID)
 			if t.ID == "" {
 				who = "-"
 			}

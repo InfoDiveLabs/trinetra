@@ -1,0 +1,3 @@
+{"data":[
+{"backup-id":"100","backup-time":1733636400,"backup-type":"vm","comment":"web01","files":["index.json.blob","drive-scsi0.img.fidx","qemu-server.conf.blob"],"owner":"monitor@pbs","protected":false,"size":5368709120,"verification":{"state":"ok","upid":"UPID:pbs:0000C359:0000048D:6750A38D:67553388:verify:main:root@pam:"}}
+]}

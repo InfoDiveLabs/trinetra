@@ -20,6 +20,8 @@ type Options struct {
 	Secret  string
 	// NoSystemAudit makes a PBS token see only its own tasks, as a token without Sys.Audit on /system/tasks does.
 	NoSystemAudit bool
+	// NoNamespaceList makes the PBS namespace listing answer 403, as a token without audit access on the datastore does.
+	NoNamespaceList bool
 }
 
 // Fake is one fake API server (PVE or PBS) over a mutable Data set.
@@ -199,6 +201,8 @@ func (f *Fake) servePBS(path string, q url.Values) (map[string]any, int, string,
 			items = append(items, ds.usage())
 		}
 		return map[string]any{"data": items}, http.StatusOK, "", nil
+	case strings.HasPrefix(path, "/admin/datastore/") && strings.HasSuffix(path, "/namespace"):
+		return f.namespaces(path, q)
 	case strings.HasPrefix(path, "/admin/datastore/") && strings.HasSuffix(path, "/snapshots"):
 		store := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/datastore/"), "/snapshots")
 		if errs := checkParams("pbs", "/admin/datastore/{store}/snapshots", q, map[string]string{"store": store}); len(errs) > 0 {
@@ -211,9 +215,14 @@ func (f *Fake) servePBS(path string, q url.Values) (map[string]any, int, string,
 		if !known {
 			return nil, http.StatusBadRequest, "unable to open datastore '" + store + "' - datastore '" + store + "' does not exist", nil
 		}
+		for _, ds := range d.Datastores {
+			if ds.Name == store && (ds.Error != "" || ds.Unmounted) {
+				return nil, http.StatusBadRequest, "unable to open datastore '" + store + "' - datastore is not available", nil
+			}
+		}
 		items := []any{}
 		for i, s := range d.Snapshots {
-			if s.Store != store || (q.Get("backup-type") != "" && q.Get("backup-type") != s.Type) || (q.Get("backup-id") != "" && q.Get("backup-id") != s.ID) {
+			if s.Store != store || s.NS != q.Get("ns") || (q.Get("backup-type") != "" && q.Get("backup-type") != s.Type) || (q.Get("backup-id") != "" && q.Get("backup-id") != s.ID) {
 				continue
 			}
 			items = append(items, s.item(i))
@@ -230,6 +239,52 @@ func (f *Fake) servePBS(path string, q url.Values) (map[string]any, int, string,
 		return f.tasks(q), http.StatusOK, "", nil
 	}
 	return nil, http.StatusNotFound, "no such file or directory", nil
+}
+
+func (f *Fake) namespaces(path string, q url.Values) (map[string]any, int, string, []string) {
+	store := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/datastore/"), "/namespace")
+	if errs := checkParams("pbs", "/admin/datastore/{store}/namespace", q, map[string]string{"store": store}); len(errs) > 0 {
+		return nil, http.StatusBadRequest, "", errs
+	}
+	if f.opts.NoNamespaceList {
+		return nil, http.StatusForbidden, "permission check failed", nil
+	}
+	known := false
+	for _, ds := range f.data.Datastores {
+		known = known || ds.Name == store
+	}
+	if !known {
+		return nil, http.StatusBadRequest, "unable to open datastore '" + store + "' - datastore '" + store + "' does not exist", nil
+	}
+	parent := q.Get("parent")
+	depth := int64(7)
+	if v, err := strconv.ParseInt(q.Get("max-depth"), 10, 64); err == nil {
+		depth = v
+	}
+	var matched []Namespace
+	if parent == "" {
+		matched = append(matched, Namespace{Store: store})
+	}
+	for _, n := range f.data.Namespaces {
+		rel, ok := n.NS, true
+		if parent != "" {
+			rel, ok = strings.CutPrefix(n.NS, parent+"/")
+		}
+		if n.Store != store || !ok || rel == "" || int64(strings.Count(rel, "/")+1) > depth {
+			continue
+		}
+		matched = append(matched, n)
+	}
+	sort.SliceStable(matched, func(i, j int) bool { return matched[i].NS < matched[j].NS })
+	items := []any{}
+	for _, n := range matched {
+		it := map[string]any{"ns": n.NS}
+		if n.Comment != "" {
+			it["comment"] = n.Comment
+		}
+		items = append(items, it)
+	}
+	return map[string]any{"data": items}, http.StatusOK, "", nil
 }
 
 func (f *Fake) tasks(q url.Values) map[string]any {

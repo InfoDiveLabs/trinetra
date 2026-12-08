@@ -1,5 +1,62 @@
 {
  "pbs": {
+  "/admin/datastore/{store}/namespace": {
+   "parameters": {
+    "additionalProperties": false,
+    "description": "List the namespaces of a datastore.",
+    "properties": {
+     "max-depth": {
+      "default": 7,
+      "description": "How many levels of namespaces should be operated on (0 == no recursion)",
+      "maximum": 7,
+      "minimum": 0,
+      "optional": 1,
+      "type": "integer"
+     },
+     "parent": {
+      "description": "Namespace.",
+      "maxLength": 256,
+      "optional": 1,
+      "pattern": "/^(?:(?:(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)/){0,7}(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*))?$/",
+      "type": "string"
+     },
+     "store": {
+      "description": "Datastore name.",
+      "maxLength": 32,
+      "minLength": 3,
+      "pattern": "/^(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)$/",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "permissions": {
+    "description": "Requires DATASTORE_AUDIT, DATASTORE_MODIFY or DATASTORE_BACKUP /datastore/{store}[/{parent}]",
+    "user": "all"
+   },
+   "returns": {
+    "description": "Returns the list of backup namespaces.",
+    "items": {
+     "additionalProperties": false,
+     "description": "Basic information about a backup namespace.",
+     "properties": {
+      "comment": {
+       "description": "The first line from the namespace's \"notes\"",
+       "optional": 1,
+       "type": "string"
+      },
+      "ns": {
+       "description": "Namespace.",
+       "maxLength": 256,
+       "pattern": "/^(?:(?:(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)/){0,7}(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*))?$/",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
   "/admin/datastore/{store}/snapshots": {
    "parameters": {
     "additionalProperties": false,

@@ -139,6 +139,9 @@ func TestFixturesMatchOfficialSchema(t *testing.T) {
 		{"pbs_snapshots_main.json", "pbs", "/admin/datastore/{store}/snapshots"},
 		{"pbs_snapshots_offsite.json", "pbs", "/admin/datastore/{store}/snapshots"},
 		{"pbs_tasks_errors.json", "pbs", "/nodes/{node}/tasks"},
+		{"pbs_datastore_usage_unavailable.json", "pbs", "/status/datastore-usage"},
+		{"pbs_namespaces_main.json", "pbs", "/admin/datastore/{store}/namespace"},
+		{"pbs_snapshots_main_prod.json", "pbs", "/admin/datastore/{store}/snapshots"},
 	}
 	for _, c := range cases {
 		var env struct {
