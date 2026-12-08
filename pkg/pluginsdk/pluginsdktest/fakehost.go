@@ -55,6 +55,7 @@ type FakeHost struct {
 	series    map[string][]core.SeriesPoint
 	capSeries map[string]map[string][]core.SeriesPoint
 	capUnav   map[string]string
+	capTrunc  map[string]bool
 	active    []core.AlertRecord
 	nodeSer   map[string][]core.SeriesPoint
 	history   []core.AlertRecord
@@ -260,6 +261,16 @@ func (h *FakeHost) SetCapSeries(capRef string, series map[string][]core.SeriesPo
 		h.capSeries = map[string]map[string][]core.SeriesPoint{}
 	}
 	h.capSeries[capRef] = series
+	h.mu.Unlock()
+}
+
+// SetCapTruncated makes Plugin.CapSeries for capRef report that the host dropped series.
+func (h *FakeHost) SetCapTruncated(capRef string, v bool) {
+	h.mu.Lock()
+	if h.capTrunc == nil {
+		h.capTrunc = map[string]bool{}
+	}
+	h.capTrunc[capRef] = v
 	h.mu.Unlock()
 }
 
@@ -558,7 +569,7 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		if reason, ok := h.capUnav[r.Capability]; ok {
 			return nil, fmt.Errorf("%w: %s is not available: %s", plugin.ErrUnavailable, r.Capability, reason)
 		}
-		out := plugin.CapSeriesResponse{Series: map[string][]core.SeriesPoint{}}
+		out := plugin.CapSeriesResponse{Series: map[string][]core.SeriesPoint{}, Truncated: h.capTrunc[r.Capability]}
 		for k, pts := range h.capSeries[r.Capability] {
 			if capMatch(r.Pattern, k) {
 				out.Series[k] = pts
