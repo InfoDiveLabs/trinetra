@@ -235,6 +235,9 @@ func (p *Plugin) connect(ctx context.Context, h *hostConn, req plugin.HelloReque
 			p.mu.Unlock()
 			return nil
 		}
+		if strings.Contains(err.Error(), plugin.ErrIncompatible.Error()) {
+			return fmt.Errorf("pluginsdk: hello refused: %w", err)
+		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("pluginsdk: hello: %w", err)
 		}

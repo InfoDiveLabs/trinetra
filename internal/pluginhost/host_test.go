@@ -129,7 +129,8 @@ func TestWatchConfigLatestWins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = r.h.Hello("probe", plugin.HelloRequest{HostAPI: "1.0"})
+	probe, _ := r.inv.Get("probe")
+	_, _ = r.h.Hello("probe", identityReq(t, probe.Manifest))
 	for i := 1; i <= 5; i++ {
 		r.h.Notify("probe", plugin.ConfigResponse{Revision: int64(i)})
 	}

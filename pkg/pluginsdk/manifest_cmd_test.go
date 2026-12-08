@@ -14,7 +14,7 @@ func testManifest(t *testing.T) []byte {
 	t.Helper()
 	b, err := json.Marshal(plugin.Manifest{
 		Schema: 1, ID: "demo", Name: "Demo", Version: "1.2.3", Publisher: "t", HostAPI: "^1.0",
-		Permissions: []plugin.Permission{}, Binaries: []plugin.Binary{{OS: "linux", Arch: "amd64", SHA256: string(bytes.Repeat([]byte("a"), 64)), Size: 1}},
+		Permissions: []plugin.Permission{}, Binaries: []plugin.Binary{},
 	})
 	if err != nil {
 		t.Fatal(err)

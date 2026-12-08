@@ -30,6 +30,7 @@ func dispatchPluginHost(host plugin.Host, grant Grant, method string, params jso
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
+		p.Session = grant.Token
 		v, err := host.Hello(id, p)
 		return marshalResult(v, err)
 	case plugin.MethodGetConfig:

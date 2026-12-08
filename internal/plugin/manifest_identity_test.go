@@ -2,6 +2,8 @@ package plugin
 
 import (
 	"bytes"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -23,5 +25,18 @@ func TestIdentityJSONIgnoresBinaries(t *testing.T) {
 	}
 	if a.Binaries == nil {
 		t.Fatal("IdentityJSON mutated the receiver")
+	}
+}
+
+func TestDecodeSourceManifestRejectsBinaries(t *testing.T) {
+	m := validManifest()
+	b, _ := json.Marshal(m)
+	if _, err := DecodeSourceManifest(b); err == nil || !strings.Contains(err.Error(), "binaries must be empty") {
+		t.Fatalf("%v", err)
+	}
+	m.Binaries = []Binary{}
+	b, _ = json.Marshal(m)
+	if _, err := DecodeSourceManifest(b); err != nil {
+		t.Fatal(err)
 	}
 }

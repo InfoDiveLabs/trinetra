@@ -70,6 +70,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 	series := NewSeriesGate(d.StateDir, d.Submit, d.Now)
 	logs := NewLogSink(d.Logf, d.Now)
 	caller := NewCaller(d.Inventory)
+	caller.helloed = reg.Helloed
 	var reports *Reports
 	if d.Report != nil {
 		reports = NewReports(d.Report, d.Now)
@@ -144,6 +145,12 @@ func (s *Service) Close() error {
 func (s *Service) Register(id string, granted []plugin.Permission, dev bool) (string, error) {
 	return s.Registrar.Register(id, granted, dev)
 }
+
+// ResetHello forgets id's completed hello and closes its config streams.
+func (s *Service) ResetHello(id string) { s.Host.ResetHello(id) }
+
+// HelloRefusal returns the last refusal of id's hello, or nil.
+func (s *Service) HelloRefusal(id string) error { return s.Host.HelloRefusal(id) }
 
 // Unregister revokes id's token and ends its streams and queued events.
 func (s *Service) Unregister(id string) {

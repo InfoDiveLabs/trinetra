@@ -151,7 +151,7 @@ func TestServiceRegistryFacade(t *testing.T) {
 		t.Fatal("raise without registration should be denied")
 	}
 	_, _ = s.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false)
-	s.Registrar.MarkHello("probe")
+	s.Registrar.MarkHello("probe", "")
 	if err := s.Host.RaiseAlert("probe", plugin.AlertRequest{Key: "k", Severity: "warning", Title: "t"}); err != nil {
 		t.Fatal(err)
 	}

@@ -150,11 +150,14 @@ func DecodeManifest(b []byte) (Manifest, error) {
 	return m, nil
 }
 
-// DecodeSourceManifest is DecodeManifest for a plugin.json in source form, whose binaries are not yet filled.
+// DecodeSourceManifest is DecodeManifest for a plugin.json in source form: binaries must be empty, they are filled after the build.
 func DecodeSourceManifest(b []byte) (Manifest, error) {
 	m, err := decodeStrict(b)
 	if err != nil {
 		return Manifest{}, err
+	}
+	if len(m.Binaries) != 0 {
+		return Manifest{}, errors.New("manifest: binaries must be empty in a source plugin.json")
 	}
 	probe := m
 	probe.Binaries = []Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("0", 64), Size: 1}}
@@ -441,7 +444,7 @@ func BinaryPath(goos, goarch, id string) string {
 	return "bin/" + goos + "-" + goarch + "/" + BinaryName(id)
 }
 
-// IdentityJSON is the manifest encoded without its binaries, the form hashed to bind a plugin binary to its manifest.
+// IdentityJSON is the manifest encoded without its binaries; a plugin binary prints it for `manifest`, and the registry compares it with the submitted plugin.json.
 func (m Manifest) IdentityJSON() ([]byte, error) {
 	m.Binaries = nil
 	return json.Marshal(m)
