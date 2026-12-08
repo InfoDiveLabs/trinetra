@@ -178,7 +178,7 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 		ID: req.ID, Version: st.Version, SHA256: pkg.SHA256, Size: pkg.Size, Trust: st.Trust,
 		Consent: plugin.ConsentRecord{Time: now.Unix(), Actor: req.Actor, Via: req.Via, Version: st.Version,
 			Permissions: st.Manifest.Permissions, Unverified: st.Trust == plugin.TrustUnverified, Nodes: names,
-			Digest: plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions)},
+			Digest: plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions, pkg.SHA256)},
 	}
 	if st.Trust == plugin.TrustUnverified {
 		offer.Consent.Permissions = req.Accepted
@@ -314,11 +314,11 @@ func (p *pluginPusher) providerDeps(lc plugin.Lifecycle, st plugin.Status, depth
 		}
 		o := fleet.PluginOffer{ID: ps.ID, Version: ps.Version, SHA256: pkg.SHA256, Size: pkg.Size, Trust: ps.Trust, For: rs.Capability, Deps: sub,
 			Consent: plugin.ConsentRecord{Time: now, Actor: req.Actor, Via: req.Via, Version: ps.Version, Permissions: ps.Manifest.Permissions, Nodes: nodes,
-				Digest: plugin.ConsentDigest(ps.Manifest, ps.Manifest.Permissions)}}
+				Digest: plugin.ConsentDigest(ps.Manifest, ps.Manifest.Permissions, pkg.SHA256)}}
 		deps = append(deps, o)
 		*out = append(*out, depPackage{offer: o, path: pkg.Path, step: plugin.PlanStep{ID: ps.ID, Name: ps.Manifest.Name, Version: ps.Version,
 			Trust: ps.Trust, Permissions: ps.Manifest.Permissions, For: st.ID, SHA256: pkg.SHA256, Details: scopeDetails(ps.Manifest),
-			ConsentDigest: plugin.ConsentDigest(ps.Manifest, ps.Manifest.Permissions)}})
+			ConsentDigest: plugin.ConsentDigest(ps.Manifest, ps.Manifest.Permissions, pkg.SHA256)}})
 	}
 	return deps, nil
 }

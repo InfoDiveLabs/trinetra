@@ -346,7 +346,7 @@ func enableAccepted(m plugin.Manager, d Deps, r *http.Request, id, sha string) e
 		return nil
 	}
 	perms := st.Manifest.Permissions
-	if err := m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: perms, ConsentDigest: plugin.ConsentDigest(st.Manifest, perms)}); err != nil {
+	if err := m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: perms, ConsentDigest: plugin.ConsentDigest(st.Manifest, perms, st.PackageSHA256)}); err != nil {
 		return err
 	}
 	names := make([]string, len(perms))

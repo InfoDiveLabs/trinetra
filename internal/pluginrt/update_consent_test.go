@@ -2,6 +2,7 @@ package pluginrt
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -92,5 +93,23 @@ func TestUpdateOfFailedPluginDoesNotKeepGrant(t *testing.T) {
 	rec, _ = e.store.Load("demo")
 	if rec.State == plugin.StateEnabled || len(rec.Granted) != 0 {
 		t.Fatalf("rec = %+v", rec)
+	}
+}
+
+func TestSameVersionPendingWithOtherContentIsRefused(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("demo", capSpec{perms: []plugin.Permission{plugin.PermMetricsRead}})
+	e.mustEnable("demo")
+	e.installCap("demo", capSpec{version: "1.1.0", perms: []plugin.Permission{plugin.PermMetricsRead, plugin.PermDockerRead}})
+	rec, _ := e.store.Load("demo")
+	if rec.Pending == nil {
+		t.Fatal("the update must wait for consent")
+	}
+	ref := e.addCap("demo", capSpec{version: "1.1.0", perms: []plugin.Permission{plugin.PermMetricsRead, plugin.PermDockerRead, plugin.PermAlertsRead}})
+	if _, err := e.m.Install(plugin.InstallRequest{Ref: ref, Actor: "root", Via: "cli"}); err == nil || !strings.Contains(err.Error(), "different content") {
+		t.Fatalf("a second package with the pending version must be refused: %v", err)
+	}
+	if after, _ := e.store.Load("demo"); after.Pending.PackageSHA256 != rec.Pending.PackageSHA256 {
+		t.Fatal("the pending package was replaced")
 	}
 }

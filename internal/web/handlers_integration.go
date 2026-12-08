@@ -248,6 +248,13 @@ func consentTarget(st plugin.Status, pending bool) (perms []plugin.Permission, t
 	return st.Manifest.Permissions, st.Trust, st.Manifest, true
 }
 
+func consentSHA(st plugin.Status, pending bool) string {
+	if pending && st.Pending != nil {
+		return st.Pending.PackageSHA256
+	}
+	return st.PackageSHA256
+}
+
 func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		m := pluginManager(d)
@@ -272,7 +279,7 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 			Perms:    permLines(mf, perms),
 			Pending:  pending,
 			Version:  mf.Version,
-			Digest:   plugin.ConsentDigest(mf, mf.Permissions),
+			Digest:   plugin.ConsentDigest(mf, mf.Permissions, consentSHA(st, pending)),
 			Notes:    st.ConsentNotes,
 		}
 		if pending {

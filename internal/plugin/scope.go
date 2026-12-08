@@ -384,18 +384,34 @@ func HasConsentDetails(m Manifest) bool {
 	return false
 }
 
-// ConsentDigest is the sha256 hex of the plugin id and version, and the permission names and scope details of m for perms; it excludes description text, and consent is bound to it.
-func ConsentDigest(m Manifest, perms []Permission) string {
-	return digestLines(m.ID, m.Version, ConsentLines(m, perms))
+// ConsentDigest is the sha256 hex of the plugin id, version and package sha256, the permission names and scope details of m for perms, and its requires and provides; it excludes description text, and consent is bound to it.
+func ConsentDigest(m Manifest, perms []Permission, packageSHA string) string {
+	var caps []string
+	for _, q := range m.Requires {
+		r := "requires " + q.Capability
+		if q.Optional {
+			r += " optional"
+		}
+		caps = append(caps, r)
+	}
+	for _, p := range m.Provides {
+		caps = append(caps, "provides "+p)
+	}
+	sort.Strings(caps)
+	caps = append(caps, "package "+strings.ToLower(packageSHA))
+	return digestLines(m.ID, m.Version, ConsentLines(m, perms), caps...)
 }
 
-func digestLines(id, version string, lines []ConsentLine) string {
+func digestLines(id, version string, lines []ConsentLine, extra ...string) string {
 	lines = slices.Clone(lines)
 	sort.Slice(lines, func(i, j int) bool { return lines[i].Name < lines[j].Name })
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00%s\x00", id, version)
 	for _, l := range lines {
 		fmt.Fprintf(h, "%s\x00%s\x00", l.Name, strings.Join(l.Details, "\x01"))
+	}
+	for _, e := range extra {
+		fmt.Fprintf(h, "\x02%s\x00", e)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

@@ -297,7 +297,7 @@ func (m *Manager) restoreConsumers(ids []string, removed, actor, via string) {
 		}
 		perms := rec.Manifest.Permissions
 		err = m.enableLocked(plugin.EnableRequest{ID: c, Actor: actor, Via: via, Accepted: perms, AcknowledgedRisk: !isVerified(rec.Trust),
-			ConsentDigest: plugin.ConsentDigest(rec.Manifest, perms)})
+			ConsentDigest: plugin.ConsentDigest(rec.Manifest, perms, rec.PackageSHA256)})
 		if err != nil {
 			m.audit(actor, via, "plugin.failed", c, rec.Version, fmt.Sprintf("could not restore after failed removal of %s: %v", removed, err))
 			continue

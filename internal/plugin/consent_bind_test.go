@@ -15,13 +15,13 @@ func TestConsentNotesBindGap(t *testing.T) {
 	gap := ""
 	HostBindGap = func() string { return gap }
 	plain := ConsentLines(m, perms)[0].Desc
-	digest := ConsentDigest(m, perms)
+	digest := ConsentDigest(m, perms, "")
 	gap = "udp"
 	udp := ConsentLines(m, perms)[0].Desc
 	if !strings.Contains(udp, "restricts TCP listening only, so the plugin may also receive UDP traffic on a port it chooses") || strings.Contains(plain, "receive") {
 		t.Fatalf("plain %q udp %q", plain, udp)
 	}
-	if ConsentDigest(m, perms) != digest {
+	if ConsentDigest(m, perms, "") != digest {
 		t.Fatalf("the udp note changed the consent digest")
 	}
 	gap = "all"
@@ -29,7 +29,7 @@ func TestConsentNotesBindGap(t *testing.T) {
 	if !strings.Contains(all, "does not restrict listening, so the plugin may also receive connections on network ports") {
 		t.Fatalf("all %q", all)
 	}
-	if ConsentDigest(m, perms) != digest {
+	if ConsentDigest(m, perms, "") != digest {
 		t.Fatalf("the note changed the consent digest")
 	}
 	if l := ConsentLines(m, []Permission{PermNetListen})[0]; strings.Contains(l.Desc, "may also receive") {

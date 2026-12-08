@@ -118,7 +118,7 @@ func TestConsentFormCarriesDigestToEnable(t *testing.T) {
 	st := scopedStatus(plugin.TrustVerified)
 	m := newFakeManager(st)
 	e := newPluginEnv(t, m)
-	want := plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions)
+	want := plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions, st.PackageSHA256)
 	body := e.get(RoleAdmin, "/integrations/demo/enable").Body.String()
 	if !strings.Contains(body, `name="consent_digest" value="`+want+`"`) {
 		t.Fatalf("consent form lacks the digest:\n%s", body)

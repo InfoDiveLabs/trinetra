@@ -205,15 +205,15 @@ func TestLogPatternPrintableASCIIOnly(t *testing.T) {
 func TestConsentDigest(t *testing.T) {
 	a := scoped([]Permission{PermLogsFiles, PermMetricsRead}, []string{"/var/log/nginx/*.log"}, nil)
 	b := scoped([]Permission{PermMetricsRead, PermLogsFiles}, []string{"/var/log/nginx/*.log"}, nil)
-	d := ConsentDigest(a, a.Permissions)
-	if len(d) != 64 || d != ConsentDigest(b, b.Permissions) {
+	d := ConsentDigest(a, a.Permissions, "")
+	if len(d) != 64 || d != ConsentDigest(b, b.Permissions, "") {
 		t.Fatalf("digest %q not stable across permission order", d)
 	}
 	c := a
 	c.LogFiles = []string{"/var/log/nginx/*.log", "/var/log/mysql/*.log"}
 	r := scoped([]Permission{PermResourcesRaise}, nil, &Resources{Memory: "1G"})
 	r2 := scoped([]Permission{PermResourcesRaise}, nil, &Resources{Memory: "1G", Tasks: 100})
-	if ConsentDigest(c, c.Permissions) == d || ConsentDigest(r, r.Permissions) == ConsentDigest(r2, r2.Permissions) {
+	if ConsentDigest(c, c.Permissions, "") == d || ConsentDigest(r, r.Permissions, "") == ConsentDigest(r2, r2.Permissions, "") {
 		t.Fatal("digest ignores scope")
 	}
 	if !HasConsentDetails(a) || HasConsentDetails(validManifest()) {
@@ -236,7 +236,34 @@ func TestConsentDigestIgnoresDescriptions(t *testing.T) {
 func TestConsentDigestGolden(t *testing.T) {
 	m := scoped([]Permission{PermNetICMP, PermLogsFiles}, []string{"/var/log/nginx/*.log"}, nil)
 	m.ID, m.Version = "probe", "1.2.3"
-	if got := ConsentDigest(m, m.Permissions); got != "f8f306037a148d40f3286bc677939d8c8e3dd3748f505d4de65aeab3b8a822f4" {
+	if got := ConsentDigest(m, m.Permissions, ""); got != "c9da38d4f63afc6220c779b40b211f97f4ca903eab2016f611a3ff9aa0082c76" {
 		t.Fatalf("digest = %s", got)
+	}
+}
+
+func TestConsentDigestCoversCapabilitiesAndPackage(t *testing.T) {
+	m := validManifest()
+	sha := strings.Repeat("a", 64)
+	d := ConsentDigest(m, m.Permissions, sha)
+	if ConsentDigest(m, m.Permissions, strings.ToUpper(sha)) != d {
+		t.Fatal("hex case changed the digest")
+	}
+	if ConsentDigest(m, m.Permissions, strings.Repeat("b", 64)) == d {
+		t.Fatal("digest ignores the package sha256")
+	}
+	r := m
+	r.Requires = []Requirement{{Capability: "checks@1"}}
+	if ConsentDigest(r, r.Permissions, sha) == d {
+		t.Fatal("digest ignores requires")
+	}
+	o := r
+	o.Requires = []Requirement{{Capability: "checks@1", Optional: true}}
+	if ConsentDigest(o, o.Permissions, sha) == ConsentDigest(r, r.Permissions, sha) {
+		t.Fatal("digest ignores whether a requirement is optional")
+	}
+	p := m
+	p.Provides = []string{"checks@1"}
+	if ConsentDigest(p, p.Permissions, sha) == d {
+		t.Fatal("digest ignores provides")
 	}
 }

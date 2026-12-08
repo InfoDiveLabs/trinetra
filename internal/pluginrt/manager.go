@@ -527,7 +527,8 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 		return res, err
 	}
 	known := err == nil
-	if known && cur.Version == mf.Version && cur.PackageSHA256 != v.pkg.SHA256 && m.needsConsent(cur, mf, v.trust) {
+	pendingDiffers := known && cur.Pending != nil && cur.Pending.Version == mf.Version && cur.Pending.PackageSHA256 != v.pkg.SHA256
+	if known && (pendingDiffers || cur.Version == mf.Version && cur.PackageSHA256 != v.pkg.SHA256) && m.needsConsent(cur, mf, v.trust) {
 		return res, fmt.Errorf("plugin %s %s is installed with different content and this package needs new consent; give it a new version", mf.ID, mf.Version)
 	}
 	if _, err := m.d.Store.Install(v.pkg, mf.Version); err != nil {
