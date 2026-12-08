@@ -82,3 +82,12 @@ func TestHostPolicyFromConfig(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestHostPolicyProtectsDaemonDirs(t *testing.T) {
+	d := &pluginDeps{stateDir: "/s/state", libDir: "/s/lib", hostDir: "/s/host"}
+	for _, got := range []pluginrt.HostPolicy{pluginHostPolicy(d), pluginHostPolicy(&pluginDeps{stateDir: "/s/state", libDir: "/s/lib", hostDir: "/s/host", getCfg: func() *config.Config { return &config.Config{} }})} {
+		if len(got.ProtectedDirs) != 3 || got.ProtectedDirs[0] != "/s/state" || got.ProtectedDirs[1] != "/s/lib" || got.ProtectedDirs[2] != "/s/host" {
+			t.Fatalf("%+v", got.ProtectedDirs)
+		}
+	}
+}

@@ -33,6 +33,11 @@ var sdkMethods = map[string]string{
 	"CapSeries":     plugin.MethodCapSeries,
 	"Call":          plugin.MethodCallCapability,
 	"Ping":          plugin.MethodPing,
+
+	"LogFiles":          plugin.MethodLogFiles,
+	"ReadLogFile":       plugin.MethodReadLogFile,
+	"FollowLogFile":     plugin.MethodReadLogFile,
+	"FollowLogFileWith": plugin.MethodReadLogFile,
 }
 
 var gpuMarkers = []string{"/dev/nvidia", "/dev/dri", "nvidia-smi", "rocm-smi"}
@@ -45,6 +50,8 @@ type scan struct {
 	calls   map[string]string
 	local   map[string]bool
 	uses    []capUse
+	logArgs map[string]bool
+	hostLog map[ast.Node]bool
 	out     []Finding
 }
 
@@ -57,6 +64,49 @@ func (s *scan) use(p plugin.Permission, why string) {
 func isICMPNetwork(v string) bool {
 	return strings.HasPrefix(v, "ip4:icmp") || strings.HasPrefix(v, "ip6:icmp") || strings.HasPrefix(v, "ip6:ipv6-icmp") || v == "ip4:1" || v == "ip6:58"
 }
+
+func isHostLogCall(name string) bool {
+	return name == "LogFiles" || name == "ReadLogFile" || name == "FollowLogFile" || name == "FollowLogFileWith"
+}
+
+func logPathExprs(n ast.Node) []ast.Expr {
+	switch x := n.(type) {
+	case *ast.CallExpr:
+		if sel, ok := x.Fun.(*ast.SelectorExpr); ok && isHostLogCall(sel.Sel.Name) && len(x.Args) > 0 {
+			if sel.Sel.Name == "FollowLogFile" || sel.Sel.Name == "FollowLogFileWith" {
+				return x.Args[1:min(2, len(x.Args))]
+			}
+			return x.Args[:1]
+		}
+	case *ast.CompositeLit:
+		if sel, ok := x.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "ReadLogFileRequest" {
+			var out []ast.Expr
+			for _, e := range x.Elts {
+				if kv, ok := e.(*ast.KeyValueExpr); ok {
+					if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "Path" {
+						out = append(out, kv.Value)
+					}
+				}
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+// logArgNames records the identifiers handed to the host log methods, so a constant naming a log path is not reported as a direct open.
+func (s *scan) logArgNames(f *ast.File) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		for _, e := range logPathExprs(n) {
+			if id, ok := e.(*ast.Ident); ok {
+				s.logArgs[id.Name] = true
+			}
+		}
+		return true
+	})
+}
+
+func isLogPath(v string) bool { return v == "/var/log" || strings.HasPrefix(v, "/var/log/") }
 
 func (s *scan) direct(pos token.Pos, why string) {
 	p := s.fset.Position(pos)
@@ -80,7 +130,7 @@ func source(dir string, m plugin.Manifest, contracts map[string]capability.Contr
 		return nil, err
 	}
 	sort.Strings(paths)
-	s := &scan{fset: token.NewFileSet(), id: m.ID, used: map[plugin.Permission]string{}, calls: map[string]string{}, local: map[string]bool{}}
+	s := &scan{fset: token.NewFileSet(), id: m.ID, used: map[plugin.Permission]string{}, calls: map[string]string{}, local: map[string]bool{}, logArgs: map[string]bool{}, hostLog: map[ast.Node]bool{}}
 	var files []*ast.File
 	for _, p := range paths {
 		if strings.HasSuffix(p, "_test.go") {
@@ -96,6 +146,9 @@ func source(dir string, m plugin.Manifest, contracts map[string]capability.Contr
 				s.local[fd.Name.Name] = true
 			}
 		}
+	}
+	for _, f := range files {
+		s.logArgNames(f)
 	}
 	for _, f := range files {
 		s.file(f)
@@ -162,10 +215,24 @@ func (s *scan) file(f *ast.File) {
 		return ""
 	}
 	ast.Inspect(f, func(n ast.Node) bool {
+		for _, e := range logPathExprs(n) {
+			s.hostLog[e] = true
+		}
 		switch x := n.(type) {
+		case *ast.ValueSpec:
+			for i, nm := range x.Names {
+				if s.logArgs[nm.Name] && i < len(x.Values) {
+					s.hostLog[x.Values[i]] = true
+				}
+			}
 		case *ast.BasicLit:
 			if x.Kind == token.STRING {
 				v, _ := strconv.Unquote(x.Value)
+				if isLogPath(v) && !s.hostLog[x] {
+					p := s.fset.Position(x.Pos())
+					s.out = append(s.out, Finding{Rule: "logfiles-direct", Warn: true,
+						Msg: fmt.Sprintf("%s:%d names %s; the jail hides the host's log directories, so read host logs through Plugin.ReadLogFile with logs.files instead", filepath.Base(p.Filename), p.Line, v)})
+				}
 				if isICMPNetwork(v) {
 					s.direct(x.Pos(), "uses the network "+strconv.Quote(v))
 				}

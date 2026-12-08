@@ -30,6 +30,8 @@ const (
 	MethodCapSeries      = "Plugin.CapSeries"
 	MethodCallCapability = "Plugin.CallCapability"
 	MethodPing           = "Plugin.Ping"
+	MethodLogFiles       = "Plugin.LogFiles"
+	MethodReadLogFile    = "Plugin.ReadLogFile"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -48,6 +50,8 @@ var MethodPermissions = map[string][]Permission{
 	MethodNotify:        {PermNotifySend},
 	MethodCapSeries:     nil,
 	MethodPing:          {PermNetICMP},
+	MethodLogFiles:      {PermLogsFiles},
+	MethodReadLogFile:   {PermLogsFiles},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -117,6 +121,13 @@ const (
 	PingLookupsPerMinute = 60
 	MaxPingInflight      = 8
 	MaxProviderError     = 512
+
+	DefaultLogRead    = 64 << 10
+	MaxLogRead        = 256 << 10
+	MaxLogFilesListed = 256
+	LogBytesPerMinute = 64 << 20
+	LogCallsPerMinute = 600
+	MaxLogInflight    = 2
 )
 
 type HelloRequest struct {
@@ -234,6 +245,36 @@ type PingResponse struct {
 	RTTMicros []int64 `json:"rtt_micros"`
 }
 
+// LogFileInfo is one host log file a plugin may read; ID is an opaque file identity that changes when the file is rotated by rename.
+type LogFileInfo struct {
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mtime"`
+	ID      string `json:"id"`
+}
+
+// LogFilesResponse lists the files matching the granted patterns, sorted by path; Truncated is set when more matched than fit.
+type LogFilesResponse struct {
+	Files     []LogFileInfo `json:"files"`
+	Truncated bool          `json:"truncated,omitempty"`
+}
+
+// ReadLogFileRequest reads up to Max bytes (default DefaultLogRead, capped at MaxLogRead) of Path from Offset; a negative Offset counts from the end.
+type ReadLogFileRequest struct {
+	Path   string `json:"path"`
+	Offset int64  `json:"offset"`
+	Max    int    `json:"max,omitempty"`
+}
+
+// ReadLogFileResponse is the data read, the absolute offset it starts at, the file's current size and id, and whether the data reaches the end.
+type ReadLogFileResponse struct {
+	Data   []byte `json:"data"`
+	Offset int64  `json:"offset"`
+	Size   int64  `json:"size"`
+	ID     string `json:"id"`
+	EOF    bool   `json:"eof"`
+}
+
 // Host serves Plugin.* for the authenticated plugin id; the control layer has already applied the method allowlist.
 type Host interface {
 	Hello(id string, req HelloRequest) (HelloResponse, error)
@@ -254,6 +295,8 @@ type Host interface {
 	NotifyChannels(id string, r NotifyRequest) error
 	CapSeries(id string, r CapSeriesRequest) (CapSeriesResponse, error)
 	Ping(id string, r PingRequest) (PingResponse, error)
+	LogFiles(id string) (LogFilesResponse, error)
+	ReadLogFile(id string, r ReadLogFileRequest) (ReadLogFileResponse, error)
 }
 
 type ValidateConfigRequest struct {

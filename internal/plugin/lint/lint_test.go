@@ -318,3 +318,51 @@ func TestICMPDirectWarns(t *testing.T) {
 	}
 	eq(t, srcFindings(t, m, "package main\n\nvar n = \"tcp\"\n"))
 }
+
+func TestLogMethodsMapToLogsFiles(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.2"
+	m.Permissions = nil
+	m.LogFiles = nil
+	for _, call := range []string{
+		"p.LogFiles()", "p.ReadLogFile(plugin.ReadLogFileRequest{})", "p.FollowLogFile(nil, \"/x\", nil)", "p.FollowLogFileWith(nil, \"/x\", pluginsdk.LogFollowOptions{}, nil)",
+	} {
+		eq(t, srcFindings(t, m, mainHead+"func f() { "+call+" }\n"), "perm-undeclared")
+	}
+	m.Permissions = []plugin.Permission{plugin.PermLogsFiles}
+	m.LogFiles = []string{"/var/log/nginx/*.log"}
+	eq(t, srcFindings(t, m, mainHead+"func f() { p.FollowLogFile(nil, \"/var/log/nginx/access.log\", nil) }\n"))
+	fs := srcFindings(t, m, mainHead+"func f() {}\n")
+	eq(t, fs, "perm-unused")
+	m.HostAPI = "^1.1"
+	eq(t, srcFindings(t, m, mainHead+"func f() { p.LogFiles() }\n"), "method-api")
+}
+
+func TestLogfilesDirectWarns(t *testing.T) {
+	m := goodManifest()
+	m.Permissions = nil
+	for _, src := range []string{
+		"package main\n\nvar f = \"/var/log/nginx/access.log\"\n",
+		"package main\n\nvar f = \"/var/log\"\n",
+		"package main\n\nvar f = \"/var/log/\"\n",
+		"package main\n\nimport \"os\"\n\nfunc f() { os.Open(\"/var/log/syslog\") }\n",
+	} {
+		fs := srcFindings(t, m, src)
+		eq(t, fs, "logfiles-direct")
+		if !fs[0].Warn || !strings.Contains(fs[0].Msg, "logs.files") {
+			t.Errorf("%q: %+v", src, fs)
+		}
+	}
+	eq(t, srcFindings(t, m, "package main\n\nvar f = \"/var/logs/x\"\n"))
+	eq(t, srcFindings(t, m, "package main\n\nvar f = \"/srv/var/log/x\"\n"))
+}
+
+func TestLogfilesDirectSkipsPathsGivenToHostMethods(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.2"
+	m.Permissions = []plugin.Permission{plugin.PermLogsFiles}
+	m.LogFiles = []string{"/var/log/nginx/*.log"}
+	eq(t, srcFindings(t, m, mainHead+"const logPath = \"/var/log/nginx/access.log\"\n\nfunc f() { p.FollowLogFile(nil, logPath, nil) }\n"))
+	eq(t, srcFindings(t, m, mainHead+"func f() { p.ReadLogFile(plugin.ReadLogFileRequest{Path: \"/var/log/nginx/access.log\"}) }\n"))
+	eq(t, srcFindings(t, m, mainHead+"const other = \"/var/log/nginx/error.log\"\n\nfunc f() { p.LogFiles() }\n"), "logfiles-direct")
+}

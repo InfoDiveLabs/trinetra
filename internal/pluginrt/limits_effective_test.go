@@ -2,6 +2,7 @@ package pluginrt
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
@@ -57,5 +58,51 @@ func TestConfigDefaultsMatchPluginDefaults(t *testing.T) {
 	if c.PluginsMaxMemory() != plugin.DefaultCeiling.Memory || c.PluginsMaxCPU() != plugin.DefaultCeiling.CPU || c.PluginsMaxTasks() != plugin.DefaultCeiling.Tasks ||
 		c.PluginsLogRoots()[0] != plugin.DefaultLogRoot {
 		t.Fatalf("config defaults drifted from plugin defaults: %+v", c.Plugins)
+	}
+}
+
+func TestCheckHostPolicyLogRoots(t *testing.T) {
+	logs := func(p ...string) plugin.Scope { return plugin.Scope{LogFiles: p} }
+	if err := CheckHostPolicy(logs("/var/log/nginx/*.log"), HostPolicy{}); err != nil {
+		t.Fatalf("default root: %v", err)
+	}
+	err := CheckHostPolicy(logs("/srv/app/logs/*.log"), HostPolicy{})
+	if !errors.Is(err, ErrHostPolicy) || !strings.Contains(err.Error(), "plugins.log_roots") {
+		t.Fatalf("outside: %v", err)
+	}
+	if err := CheckHostPolicy(logs("/srv/app/logs/*.log"), HostPolicy{LogRoots: []string{"/srv/app/logs"}}); err != nil {
+		t.Fatalf("added root: %v", err)
+	}
+	if err := CheckHostPolicy(logs("/var/log/nginx/*.log"), HostPolicy{LogRoots: []string{"/srv/app/logs"}}); !errors.Is(err, ErrHostPolicy) {
+		t.Fatalf("root removed: %v", err)
+	}
+	err = CheckHostPolicy(logs("/var/log/audit/*.log"), HostPolicy{})
+	if !errors.Is(err, ErrHostPolicy) || !strings.Contains(err.Error(), "denied") {
+		t.Fatalf("denied dir: %v", err)
+	}
+	both := plugin.Scope{LogFiles: []string{"/srv/x/*.log"}, Resources: &plugin.Resources{Memory: "2G"}}
+	if err := CheckHostPolicy(both, HostPolicy{}); !errors.Is(err, ErrHostPolicy) {
+		t.Fatalf("both: %v", err)
+	}
+}
+
+func TestCheckHostPolicyRefusesRootsOverlappingDaemonDirs(t *testing.T) {
+	logs := plugin.Scope{LogFiles: []string{"/srv/app/logs/*.log"}}
+	for _, root := range []string{"/srv/app/logs", "/srv/app", "/srv/app/logs/deep"} {
+		p := HostPolicy{LogRoots: []string{root}, ProtectedDirs: []string{"/srv/app/logs", "", "/other/dir"}}
+		if root == "/srv/app/logs/deep" {
+			logs = plugin.Scope{LogFiles: []string{"/srv/app/logs/deep/*.log"}}
+		}
+		err := CheckHostPolicy(logs, p)
+		if !errors.Is(err, ErrHostPolicy) || !strings.Contains(err.Error(), "plugins.log_roots") {
+			t.Errorf("%s: %v", root, err)
+		}
+	}
+	ok := HostPolicy{LogRoots: []string{"/srv/app/logs"}, ProtectedDirs: []string{"/srv/application", "/var/lib/trinetra"}}
+	if err := CheckHostPolicy(plugin.Scope{LogFiles: []string{"/srv/app/logs/*.log"}}, ok); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckHostPolicy(plugin.Scope{}, HostPolicy{LogRoots: []string{"/srv/app/logs"}, ProtectedDirs: []string{"/srv/app/logs"}}); err != nil {
+		t.Fatalf("a plugin without log files is not affected: %v", err)
 	}
 }

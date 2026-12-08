@@ -313,3 +313,40 @@ func TestStartEnabledRetriesAfterCeilingRaised(t *testing.T) {
 		t.Fatalf("not retried: %s %q starts %d", rec.State, rec.Reason, len(e.sup.starts)-before)
 	}
 }
+
+func TestInstallRefusedOutsideLogRoots(t *testing.T) {
+	e := newEnv(t)
+	e.addScopedPackage("demo", "1.0.0", logsManifest("/srv/app/logs/*.log"))
+	_, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"})
+	if !errors.Is(err, ErrHostPolicy) || !strings.Contains(err.Error(), "plugins.log_roots") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := e.store.Load("demo"); err == nil {
+		t.Fatal("refused install was stored")
+	}
+	e.m.d.HostPolicy = func() HostPolicy { return HostPolicy{LogRoots: []string{"/srv/app/logs"}} }
+	if _, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartRefusedWhenLogRootRemoved(t *testing.T) {
+	e := newEnv(t)
+	e.m.d.HostPolicy = func() HostPolicy { return HostPolicy{LogRoots: []string{"/srv/app/logs"}} }
+	e.installScoped("demo", logsManifest("/srv/app/logs/*.log"))
+	e.m.d.HostPolicy = nil
+	startsBefore := len(e.sup.starts)
+	e.m.StartEnabled()
+	rec, _ := e.store.Load("demo")
+	if rec.State != plugin.StateFailed || !strings.HasPrefix(rec.Reason, PolicyReasonPrefix) || !strings.Contains(rec.Reason, "plugins.log_roots") {
+		t.Fatalf("rec = %s %q", rec.State, rec.Reason)
+	}
+	if len(e.sup.starts) != startsBefore {
+		t.Fatal("a process was started")
+	}
+	e.m.d.HostPolicy = func() HostPolicy { return HostPolicy{LogRoots: []string{"/srv/app/logs"}} }
+	e.m.StartEnabled()
+	if rec, _ := e.store.Load("demo"); rec.State != plugin.StateEnabled || len(e.sup.starts) != startsBefore+1 {
+		t.Fatalf("not retried: %s %q", rec.State, rec.Reason)
+	}
+}
