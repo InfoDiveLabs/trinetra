@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,9 +40,13 @@ const (
 type isolationInfo struct {
 	Tier     pluginrt.Tier
 	NoCgroup bool
-	// NoBindRestriction is set when Landlock TCP bind denial is unavailable or not enforced by the kernel.
+	// NoBindRestriction is set when nothing stops a plugin without net.listen from binding ports.
 	NoBindRestriction bool
-	Reasons           string
+	// NoUDPBindRestriction is set when only TCP binds are denied (Landlock) and UDP binds stay open.
+	NoUDPBindRestriction bool
+	// BindFilter is set when the bpf(2) bind and protocol filter passed its dry run and is attached to plugin cgroups.
+	BindFilter bool
+	Reasons    string
 }
 
 // String renders the tier for status output, e.g. "namespaces-root (no cgroup limits)".
@@ -57,6 +62,8 @@ func (i isolationInfo) String() string {
 		}
 		if i.NoBindRestriction {
 			gaps = append(gaps, "no bind restriction")
+		} else if i.NoUDPBindRestriction {
+			gaps = append(gaps, "no UDP bind restriction")
 		}
 		if len(gaps) > 0 {
 			s += " (" + strings.Join(gaps, ", ") + ")"
@@ -87,14 +94,17 @@ func (h *isolationHolder) put(i isolationInfo) {
 var pluginIsolation = &isolationHolder{}
 
 var (
-	isolationProbeNS       = pluginsandbox.Probe
-	isolationProbeSystemd  = probeSystemdUnit
-	isolationCgroupLimits  = pluginsandbox.CgroupLimitsAvailable
-	isolationLandlockABI   = pluginsandbox.LandlockABI
-	isolationBindEnforced  = pluginsandbox.LandlockBindEnforced
-	isolationSystemdBPF    = systemdHasBPFFramework
-	delegatePluginCgroupFn = pluginsandbox.DelegateCgroup
-	systemdIsPID1          = func() bool {
+	isolationProbeNS      = pluginsandbox.Probe
+	isolationProbeSystemd = probeSystemdUnit
+	isolationCgroupLimits = pluginsandbox.CgroupLimitsAvailable
+	isolationLandlockABI  = pluginsandbox.LandlockABI
+	isolationBindEnforced = pluginsandbox.LandlockBindEnforced
+	isolationSystemdBPF   = systemdHasBPFFramework
+
+	isolationBindFilterNS      = pluginsandbox.BindFilterAvailable
+	isolationBindFilterSystemd = probeSystemdBindFilter
+	delegatePluginCgroupFn     = pluginsandbox.DelegateCgroup
+	systemdIsPID1              = func() bool {
 		b, err := os.ReadFile("/proc/1/comm")
 		return err == nil && strings.TrimSpace(string(b)) == "systemd"
 	}
@@ -147,8 +157,10 @@ func detectIsolation(x Exec, allowUnisolated, delegate bool) isolationInfo {
 	root := pluginIsRoot()
 	var notes []string
 	systemd := false
+	var dropped []string
 	if root && hasSystemd() {
-		dropped, err := isolationProbeSystemd(x)
+		var err error
+		dropped, err = isolationProbeSystemd(x)
 		if err != nil {
 			notes = append(notes, "systemd: transient unit probe failed: "+err.Error())
 		} else {
@@ -186,9 +198,16 @@ func detectIsolation(x Exec, allowUnisolated, delegate bool) isolationInfo {
 		notes = append(notes, why)
 	}
 	info := isolationInfo{Tier: tier}
-	if tier == pluginrt.TierSystemd && !isolationSystemdBPF(x) {
-		info.NoBindRestriction = true
-		notes = append(notes, "no bind restriction (this systemd is built without BPF_FRAMEWORK, so SocketBindDeny is not enforced)")
+	if tier == pluginrt.TierSystemd {
+		if err := isolationBindFilterSystemd(x, dropped); err != nil {
+			notes = append(notes, "bind filter unavailable: "+err.Error())
+			if !isolationSystemdBPF(x) {
+				info.NoBindRestriction = true
+				notes = append(notes, "no bind restriction (this systemd is built without BPF_FRAMEWORK, so SocketBindDeny is not enforced)")
+			}
+		} else {
+			info.BindFilter = true
+		}
 	}
 	if tier == pluginrt.TierNSRoot || tier == pluginrt.TierNSUser {
 		if delegate && tier == pluginrt.TierNSRoot && !systemdIsPID1() {
@@ -197,16 +216,31 @@ func detectIsolation(x Exec, allowUnisolated, delegate bool) isolationInfo {
 			}
 		}
 		info.NoCgroup = !isolationCgroupLimits()
+		if tier == pluginrt.TierNSRoot {
+			self, err := os.Executable()
+			if err == nil {
+				err = isolationBindFilterNS(self)
+			}
+			if err != nil {
+				notes = append(notes, "bind filter unavailable: "+err.Error())
+			} else {
+				info.BindFilter = true
+			}
+		}
 		abi := isolationLandlockABI()
-		info.NoBindRestriction = abi < 4
 		switch {
 		case abi < 2:
 			notes = append(notes, "landlock unavailable (ABI < 2); plugin files are restricted by mounts only")
-		case abi < 4:
+		case abi < 4 && !info.BindFilter:
 			notes = append(notes, "no bind restriction (landlock ABI < 4)")
-		case !isolationBindEnforced():
-			notes = append(notes, fmt.Sprintf("no bind restriction (landlock ABI %d, but TCP bind denial is not enforced by this kernel)", abi))
-			info.NoBindRestriction = true
+		}
+		if !info.BindFilter {
+			tcpDenied := abi >= 4
+			if tcpDenied && !isolationBindEnforced() {
+				tcpDenied = false
+				notes = append(notes, fmt.Sprintf("no bind restriction (landlock ABI %d, but TCP bind denial is not enforced by this kernel)", abi))
+			}
+			info.NoBindRestriction, info.NoUDPBindRestriction = !tcpDenied, tcpDenied
 		}
 	}
 	info.Reasons = strings.Join(notes, "; ")
@@ -394,6 +428,13 @@ func doctorIsolation(x Exec, c *config.Config) (string, []string) {
 	if info.Reasons != "" {
 		notes = append(notes, strings.Split(info.Reasons, "; ")...)
 	}
+	if info.NoUDPBindRestriction {
+		if info.Tier == pluginrt.TierNSUser {
+			notes = append(notes, "no UDP bind restriction: the bind filter needs a root daemon; run trinetra as root or under systemd")
+		} else {
+			notes = append(notes, "no UDP bind restriction: plugins with net.outbound can bind UDP ports; TCP binds are denied by Landlock")
+		}
+	}
 	if info.NoCgroup {
 		notes = append(notes, "cgroup limits unavailable, plugins are limited by rlimits only: "+hintDelegateCgroup)
 	}
@@ -441,15 +482,46 @@ func systemdHasBPFFramework(x Exec) bool {
 	return err == nil && strings.Contains(string(out), "+BPF_FRAMEWORK")
 }
 
-var hostBindOnce sync.Once
-var hostBindUnrestricted bool
-
-func init() {
-	plugin.HostBindUnrestricted = func() bool {
-		if i, ok := pluginIsolation.get(); ok {
-			return i.NoBindRestriction
-		}
-		hostBindOnce.Do(func() { hostBindUnrestricted = detectIsolation(osExec{}, false, false).NoBindRestriction })
-		return hostBindUnrestricted
+// daemonBindGap is the daemon's HostBindGap: the gap of the tier it runs plugins under, "all" while that is unknown.
+func daemonBindGap() string {
+	i, ok := pluginIsolation.get()
+	switch {
+	case !ok || i.Tier == pluginrt.TierNone || i.NoBindRestriction:
+		return "all"
+	case i.NoUDPBindRestriction:
+		return "udp"
 	}
+	return ""
+}
+
+// requireBindFilter reports whether a jailed start must fail unless the bind filter attaches: the tier line claims it and the grant lacks net.listen.
+func requireBindFilter(info isolationInfo, userNS bool, granted []plugin.Permission) bool {
+	return info.BindFilter && !userNS && !slices.Contains(granted, plugin.PermNetListen)
+}
+
+// probeSystemdBindFilter runs the dry-run check in a transient unit with the template's hardening and the same privileged ExecStartPre the plugin units use.
+func probeSystemdBindFilter(x Exec, dropped []string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	pre, ok := pluginrt.BindFilterExecStartPre(self, true)
+	if !ok {
+		return fmt.Errorf("the executable path %q cannot be used in a unit file", self)
+	}
+	var rnd [6]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return err
+	}
+	args := []string{"--unit", systemdProbeUnitStem + hex.EncodeToString(rnd[:]), "--wait", "--collect", "--quiet"}
+	for _, p := range pluginrt.ProbeUnitProperties() {
+		if k, _, _ := strings.Cut(p, "="); !slices.Contains(dropped, k) {
+			args = append(args, "-p", p)
+		}
+	}
+	args = append(args, "-p", fmt.Sprintf("RuntimeMaxSec=%d", int(systemdProbeTimeout/time.Second)), "-p", "ExecStartPre="+pre, self, "plugin-exec", "--bind-verify")
+	if out, err := x.Run("systemd-run", args...); err != nil {
+		return fmt.Errorf("systemd-run: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }

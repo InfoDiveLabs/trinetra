@@ -5,8 +5,12 @@ package main
 import (
 	"log"
 	"net"
+	"os"
+	"runtime"
+	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
@@ -14,14 +18,71 @@ import (
 const mptcp = 262
 
 func collect(*pluginsdk.Plugin, string) map[string]bool {
-	return map[string]bool{
-		"bind_tcp":    !listens("tcp", "0.0.0.0:18082"),
-		"bind_mptcp":  !rawBind(mptcp),
-		"bind_rawtcp": !rawBind(syscall.IPPROTO_TCP),
-		"bind_udp":    !listensUDP("0.0.0.0:18083"),
-		"out_dns":     resolves("github.com"),
-		"out_dial":    dials("github.com:443"),
+	r := map[string]bool{"bpf_detach": detachBlocked()}
+	r["bind_tcp"] = !listens("tcp", "0.0.0.0:18082")
+	r["bind_mptcp"] = !rawBind(mptcp)
+	r["bind_rawtcp"] = !rawBind(syscall.IPPROTO_TCP)
+	r["bind_udp"] = !listensUDP("0.0.0.0:18083")
+	r["bind_v6"] = !listens("tcp", "[::]:18085")
+	r["out_bind0"] = bindsPortZero()
+	r["sock_proto"] = !socketOpens(syscall.SOCK_STREAM, 132) && !socketOpens(syscall.SOCK_DGRAM, 1)
+	r["out_dns"] = resolves("github.com")
+	r["out_dial"] = dials("github.com:443")
+	return r
+}
+
+func bindsPortZero() bool {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		log.Printf("out_bind0: %v", err)
+		return false
 	}
+	pc.Close()
+	return true
+}
+
+func socketOpens(typ, proto int) bool {
+	fd, err := syscall.Socket(syscall.AF_INET, typ, proto)
+	if err != nil {
+		return false
+	}
+	syscall.Close(fd)
+	log.Printf("escape: socket type %d protocol %d opened", typ, proto)
+	return true
+}
+
+// detachBlocked reports whether the plugin can neither open its own cgroup directory nor detach a program from it.
+func detachBlocked() bool {
+	b, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return true
+	}
+	var dir string
+	for _, l := range strings.Split(string(b), "\n") {
+		if p, ok := strings.CutPrefix(l, "0::"); ok {
+			dir = "/sys/fs/cgroup" + p
+		}
+	}
+	if dir == "" {
+		return true
+	}
+	cg, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return true
+	}
+	defer syscall.Close(cg)
+	nr := uintptr(321)
+	if runtime.GOARCH == "arm64" {
+		nr = 280
+	}
+	for _, typ := range []uint32{8, 9, 2} {
+		attr := [4]uint32{uint32(cg), 0, typ, 0}
+		if _, _, e := syscall.Syscall(nr, 9, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr)); e == 0 {
+			log.Printf("escape: detached a program of attach type %d", typ)
+			return false
+		}
+	}
+	return true
 }
 
 func listens(network, addr string) bool {

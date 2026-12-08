@@ -36,6 +36,7 @@ func (p pushPrompter) yes(q string) bool {
 }
 
 func cmdPluginPush(args []string) int {
+	useDaemonBindGap()
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		fmt.Fprintln(stderr, pluginPushUsage)
 		return 2

@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Resources is a resources.raise request; an empty field stays at the default.
@@ -277,10 +279,52 @@ type ConsentLine struct {
 	Details []string
 }
 
-// HostBindUnrestricted, when set by the host, reports that this host cannot stop a plugin from listening on network ports; consent for net.outbound then says so. It changes descriptions only, never the consent digest.
-var HostBindUnrestricted func() bool
+// HostBindGap, when set by the host, reports how far this host fails to stop a plugin without net.listen from receiving on ports: "all", "udp" (TCP listening is restricted) or "". Consent for net.outbound then says so. It changes descriptions only, never the consent digest.
+var HostBindGap func() string
 
-const bindUnrestrictedNote = "; this host does not restrict listening, so the plugin may also receive connections on network ports"
+const (
+	bindUnrestrictedNote = "; this host does not restrict listening, so the plugin may also receive connections on network ports"
+	bindUDPOnlyNote      = "; this host restricts TCP listening only, so the plugin may also receive UDP traffic on a port it chooses"
+	bindGapCacheTTL      = 30 * time.Second
+)
+
+// BindGapOfTierLine reads the bind gap off an isolation tier line: "all", "udp" or "".
+func BindGapOfTierLine(line string) string {
+	switch {
+	case strings.Contains(line, "no bind restriction"), strings.HasPrefix(line, "none"):
+		return "all"
+	case strings.Contains(line, "no UDP bind restriction"):
+		return "udp"
+	}
+	return ""
+}
+
+// BindGapFrom returns a HostBindGap that reads the daemon's isolation line from list, cached for 30 seconds; when the daemon cannot be asked it reports "all".
+func BindGapFrom(list func() ([]Status, error)) func() string { return bindGapFrom(list, time.Now) }
+
+func bindGapFrom(list func() ([]Status, error), now func() time.Time) func() string {
+	var mu sync.Mutex
+	var gap string
+	var at time.Time
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		if !at.IsZero() && now().Sub(at) < bindGapCacheTTL {
+			return gap
+		}
+		sts, err := list()
+		if err != nil {
+			return "all"
+		}
+		for _, st := range sts {
+			if st.Isolation != "" {
+				gap, at = BindGapOfTierLine(st.Isolation), now()
+				return gap
+			}
+		}
+		return "all"
+	}
+}
 
 // ConsentLines returns the line for each of perms, with m's scope as detail lines.
 func ConsentLines(m Manifest, perms []Permission) []ConsentLine {
@@ -288,8 +332,13 @@ func ConsentLines(m Manifest, perms []Permission) []ConsentLine {
 	out := make([]ConsentLine, 0, len(perms))
 	for _, p := range perms {
 		l := ConsentLine{Name: string(p), Desc: Describe(p)}
-		if p == PermNetOutbound && HostBindUnrestricted != nil && HostBindUnrestricted() {
-			l.Desc += bindUnrestrictedNote
+		if p == PermNetOutbound && HostBindGap != nil {
+			switch HostBindGap() {
+			case "all":
+				l.Desc += bindUnrestrictedNote
+			case "udp":
+				l.Desc += bindUDPOnlyNote
+			}
 		}
 		switch p {
 		case PermLogsFiles:

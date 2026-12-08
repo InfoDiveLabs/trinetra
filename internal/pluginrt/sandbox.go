@@ -126,8 +126,22 @@ var gpuDeviceLines = func() string {
 	return b.String()
 }()
 
-// RenderDropIn sets ExecStart, credentials, env, the per-permission network policy and hides the log roots from every plugin; it returns "" for an invalid id.
-func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Permission, lim Limits, logRoots []string) string {
+// BindFilterExecStartPre is the privileged ExecStartPre line that attaches the bind filter (the protocol program alone when bind is false); it reports false when unit files cannot carry self.
+func BindFilterExecStartPre(self string, bind bool) (string, bool) {
+	p, ok := unitPath(self)
+	if !ok {
+		return "", false
+	}
+	flag := "--bind-filter"
+	if !bind {
+		flag = "--sock-filter"
+	}
+	return "+" + p + " plugin-exec " + flag, true
+}
+
+// RenderDropIn sets ExecStart, credentials, env, the per-permission network policy and hides the log roots from every plugin; it returns "" for an invalid id or, with filterSelf set, a filterSelf that unit files cannot carry.
+// A non-empty filterSelf replaces SocketBindDeny with an ExecStartPre that attaches the bind filter.
+func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Permission, lim Limits, logRoots []string, filterSelf string) string {
 	if !plugin.IDPattern.MatchString(id) {
 		return ""
 	}
@@ -141,6 +155,13 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	fmt.Fprintf(&b, "User=%s\n", DynamicUserName(id))
 	b.WriteString("ExecStart=\n")
 	fmt.Fprintf(&b, "ExecStart=%s\n", unitEscape(execPath))
+	if filterSelf != "" {
+		line, ok := BindFilterExecStartPre(filterSelf, !has[plugin.PermNetListen])
+		if !ok {
+			return ""
+		}
+		b.WriteString("ExecStartPre=\nExecStartPre=" + line + "\n")
+	}
 	fmt.Fprintf(&b, "LoadCredential=token:%s\n", unitEscape(tokenPath))
 	fmt.Fprintf(&b, "Environment=%s=%s\n", plugin.EnvPluginID, id)
 	fmt.Fprintf(&b, "Environment=%s=%s\n", plugin.EnvHostSocket, unitEscape(hostSocket))
@@ -158,7 +179,7 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	if !net {
 		b.WriteString("IPAddressDeny=any\n")
 	}
-	if !has[plugin.PermNetListen] {
+	if filterSelf == "" && !has[plugin.PermNetListen] {
 		b.WriteString("SocketBindDeny=any\n")
 	}
 	for _, r := range logRoots {

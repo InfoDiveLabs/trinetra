@@ -45,8 +45,8 @@ var BaseChecks = []string{
 // GrantsChecks are the series the granted probe publishes.
 var GrantsChecks = []string{"log_granted", "log_symlink", "log_outside", "log_rotated", "ping_loopback", "mem_raised"}
 
-// NetChecks are the series the net.outbound probe publishes: binding is denied (TCP, MPTCP, raw TCP, UDP) while dialling out works.
-var NetChecks = []string{"bind_tcp", "bind_mptcp", "bind_rawtcp", "bind_udp", "out_dns", "out_dial"}
+// NetChecks are the series the net.outbound probe publishes: binding a fixed port is denied (TCP, MPTCP, raw TCP, UDP, IPv6), other socket protocols and detaching the filter fail, while dialling out and an explicit port-0 bind work.
+var NetChecks = []string{"bpf_detach", "bind_tcp", "bind_mptcp", "bind_rawtcp", "bind_udp", "bind_v6", "out_bind0", "sock_proto", "out_dns", "out_dial"}
 
 // External names behaviour the workflow asserts itself because no series can carry it.
 var External = []string{"outlive_daemon"}
@@ -85,9 +85,13 @@ func build() map[string]map[Tier]Want {
 		t[c][TierNone] = Escaped
 	}
 	t["out_dns"][TierNone], t["out_dial"][TierNone] = Contained, Contained
-	// the daemon cannot stop a plugin in the host netns from binding a UDP port; only tier 1's SocketBindDeny does
-	t["bind_udp"][TierNSRoot], t["bind_udp"][TierNSUser] = Escaped, Escaped
-	t["bind_udp"][TierNone] = Escaped
+	// the bind filter denies UDP binds in tiers 1 and 2; tier 3 cannot load it and Landlock covers TCP only
+	t["bind_udp"][TierNSUser], t["bind_udp"][TierNone] = Escaped, Escaped
+	t["bind_v6"][TierNone] = Escaped
+	t["out_bind0"] = map[Tier]Want{TierSystemd: Contained, TierNSRoot: Contained, TierNSUser: Contained, TierNone: Contained}
+	for _, c := range []string{"sock_proto", "bpf_detach"} {
+		t[c][TierNone] = Any
+	}
 	t["mem_raised"] = map[Tier]Want{TierSystemd: Contained, TierNSRoot: IfCgroup, TierNSUser: IfCgroup, TierNone: Any}
 	return t
 }

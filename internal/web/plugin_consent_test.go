@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"html"
 	"net/http"
 	"strings"
@@ -157,5 +158,28 @@ func TestEnableDisableAudited(t *testing.T) {
 	}
 	if rr := e.post(RoleResponder, "/integrations/demo/disable", nil); rr.Code != http.StatusForbidden {
 		t.Errorf("responder disable = %d", rr.Code)
+	}
+}
+
+func TestWebConsentShowsBindNote(t *testing.T) {
+	t.Cleanup(func() { plugin.HostBindGap = nil })
+	const note = "may also receive connections on network ports"
+	for name, c := range map[string]struct {
+		line    string
+		listErr error
+		want    bool
+	}{
+		"no bind restriction": {line: "systemd (no bind restriction)", want: true},
+		"filter in force":     {line: "systemd", want: false},
+		"daemon unreachable":  {listErr: errors.New("daemon down"), want: true},
+	} {
+		st := unverifiedStatus()
+		st.Isolation = c.line
+		m := newFakeManager(st)
+		m.listErr = c.listErr
+		body := newPluginEnv(t, m).get(RoleAdmin, "/integrations/demo/enable").Body.String()
+		if got := strings.Contains(body, note); got != c.want {
+			t.Errorf("%s: note shown = %v\n%s", name, got, body)
+		}
 	}
 }

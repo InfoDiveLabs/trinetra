@@ -74,6 +74,7 @@ func permNames(ps []plugin.Permission) string {
 
 // cmdPluginRuntime handles install|enable|disable|remove|update|set|list|status|dev.
 func cmdPluginRuntime(sub string, args []string) int {
+	useDaemonBindGap()
 	var err error
 	switch sub {
 	case "install":
@@ -769,4 +770,15 @@ func printConsentDetails(l plugin.ConsentLine) {
 	for _, d := range l.Details {
 		fmt.Fprintf(stdout, "      %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(d))
 	}
+}
+
+// useDaemonBindGap makes consent text take the bind gap from the isolation line the daemon reports; it never probes this host.
+func useDaemonBindGap() {
+	plugin.HostBindGap = plugin.BindGapFrom(func() (sts []plugin.Status, err error) {
+		err = pluginWithClient(func(m plugin.Manager) (e error) {
+			sts, e = m.List()
+			return e
+		})
+		return sts, err
+	})
 }

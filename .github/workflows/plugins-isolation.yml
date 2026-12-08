@@ -63,5 +63,8 @@ jobs:
           go build -o trinetra-web ./cmd/trinetra-web
       - name: unit tests of the expectations
         run: go test ./test/sandboxprobe/...
+      - name: bind filter unit tests (root)
+        if: matrix.mode == 'systemd' || matrix.mode == 'ns-root'
+        run: sudo env "PATH=$PATH" TRINETRA_REQUIRE_BPF=1 go test ./internal/pluginsandbox/ -run 'BindFilter|SockFilter|BPFAttr' -count=1 -v
       - name: probe ${{ matrix.mode }}
         run: test/sandboxprobe/ci.sh ${{ matrix.mode }}

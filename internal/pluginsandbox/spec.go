@@ -26,6 +26,8 @@ type Spec struct {
 	CgroupApplied            bool
 	// RequireCgroup makes a cgroup that is present but cannot be configured fail the start; it is set for raised limits.
 	RequireCgroup bool
+	// RequireBindFilter makes a failure to attach the bind filter fail the start.
+	RequireBindFilter bool
 }
 
 func decodeSpec() (Spec, error) {

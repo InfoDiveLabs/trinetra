@@ -11,6 +11,7 @@ import (
 
 // newHandler builds the full ServeMux Start binds an http.Server around.
 func newHandler(d Deps) http.Handler {
+	useDaemonBindGap(d)
 	assetsSub, err := fs.Sub(assetsFS, "assets")
 	if err != nil {
 		// assetsFS is a compile-time //go:embed of a directory that exists in this package

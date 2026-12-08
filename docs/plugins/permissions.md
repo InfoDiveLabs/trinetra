@@ -116,7 +116,8 @@ Each plugin runs as its own process, as a systemd service with a dynamic user:
 - The unit is bound to `trinetra.service`: stopping, restarting or crashing the daemon stops every plugin, and the daemon starts each one again with a fresh token. Each plugin has its own dynamic user (`trinetra-plugin-<id>`).
 - Defaults: 256M memory, 50% of one CPU, 64 tasks (raised only by `resources.raise`).
 - Without `net.outbound` or `net.listen` the plugin gets Unix sockets only and all IP traffic is denied. With either, IPv4 and IPv6 are allowed.
-- Without `net.listen`, binding sockets is denied.
+- Without `net.listen`, a plugin cannot bind a port of its choosing. The daemon attaches a filter it loads with `bpf(2)` to the unit's cgroup before the plugin starts; a start fails if the filter cannot be attached. Binds to port 0 still work, so a plugin can send and receive UDP on a port the kernel picks (an ephemeral port); that residual cannot be closed without a network namespace. Where the filter cannot be loaded, `SocketBindDeny=any` is the fallback, and the tier line says `no bind restriction` when systemd cannot enforce it.
+- Every plugin in this tier can open only TCP and UDP inet sockets: no SCTP, MPTCP, UDP-Lite or ping sockets (the same rule tier 2 applies with seccomp).
 - Every `plugins.log_roots` directory is hidden (`InaccessiblePaths`), so a direct open of `/var/log` fails. The host serves `logs.files` instead.
 - With `hw.gpu` the unit sets `PrivateDevices=no` and `DevicePolicy=closed`, and allows only the NVIDIA and DRM device nodes (read-write) on top of the standard pseudo devices. Without it the plugin sees a private `/dev`.
 
@@ -127,6 +128,7 @@ The launcher re-executes `trinetra plugin-exec` and builds a minimal root on a t
 - Read-only: `/usr` and the library directories, certificate and resolver files, and the plugin's own binary. Read-write: only its data and run directories and a size-capped `/tmp` (64 MB). A fresh `/proc`, and a minimal `/dev`, with the NVIDIA and DRM nodes only for `hw.gpu`. No `/home`, `/root`, `/var`, Trinetra state or other plugins' directories. Log roots are never mounted.
 - A separate network namespace unless the plugin holds `net.outbound` or `net.listen`, so a plugin without them has no network at all (it can still ping through the host with `net.icmp`). With either permission it shares the host network, the same as tier 1.
 - A seccomp deny list (Landlock as well where the kernel has it): no `ptrace`, `bpf`, `mount`, `setns`, `unshare`, `io_uring`, module loading and similar, and only `AF_UNIX`, `AF_INET` and `AF_INET6` sockets.
+- Without `net.listen`, tier 2 attaches the same bind filter to the plugin's cgroup before the process is born into it, so UDP binds to a fixed port are denied as well as TCP. A start that cannot attach it fails ("bind restriction could not be applied"). Tier 3 cannot load it (loading needs `CAP_BPF` and `CAP_NET_ADMIN`): Landlock denies TCP binds there, UDP binds stay open and the tier line says `no UDP bind restriction`.
 - Resources go in a cgroup v2 group `trinetra-plugins/<id>` with swap disabled, removed on exit. Without a writable cgroup the limits fall back to rlimits and the tier line says so.
 - Tier 2 gives each plugin its own user and group id, allocated from 64900 to 65499 and kept in the plugin's record, so plugins cannot read each other's tokens or data. Tier 3 has no per-plugin host user; plugins are kept apart by the mount and PID namespaces instead.
 

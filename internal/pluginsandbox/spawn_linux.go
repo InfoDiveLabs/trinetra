@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -86,6 +87,19 @@ func command(self string, s Spec, mode launchMode) (*exec.Cmd, error) {
 		attr.UseCgroupFD = true
 		attr.CgroupFD = int(cg.f.Fd())
 		s.CgroupApplied = true
+	}
+	if mode == launchJail && !s.Listen && !s.UserNS {
+		switch {
+		case cg != nil && cg.f != nil:
+			if err := attachBindFilter(cg.dir); err != nil && s.RequireBindFilter {
+				cg.release()
+				_ = removeCgroup(cg.dir)
+				return nil, fmt.Errorf("bind restriction could not be applied: %w", err)
+			}
+		case s.RequireBindFilter:
+			cg.release()
+			return nil, errors.New("bind restriction could not be applied: no plugin cgroup")
+		}
 	}
 	raw, err := json.Marshal(s)
 	if err != nil {

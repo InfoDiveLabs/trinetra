@@ -30,6 +30,7 @@ func wireRuntime(d *pluginDeps) {
 	pluginAudit = store.AppendAudit
 	info := detectIsolation(pluginExecutor, pluginsAllowUnisolated(d), true)
 	pluginIsolation.put(info)
+	plugin.HostBindGap = daemonBindGap
 	logf("plugins: isolation %s", describeIsolation(d))
 	if info.Reasons != "" {
 		logf("plugins: isolation: %s", info.Reasons)
