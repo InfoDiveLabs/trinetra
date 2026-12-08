@@ -27,6 +27,9 @@ const (
 	maxReportEvents = 20
 	shownReports    = 8
 	dataDirEnv      = "TRINETRA_PLUGIN_DATA_DIR"
+	notifyGap       = time.Minute
+	notifyPerHour   = 6
+	maxNotifyQueue  = 50
 )
 
 type pendingAlert struct {
@@ -48,6 +51,11 @@ type app struct {
 	stamps   []time.Time
 	problems map[string]string
 	lastMsg  string
+
+	notifyOn   bool
+	notifyQ    []Report
+	notifySent []time.Time
+	send       func(title, body, severity string) error
 }
 
 func newApp(dir string) *app {
@@ -55,6 +63,8 @@ func newApp(dir string) *app {
 		p: pluginsdk.New(pluginsdk.Options{Version: version}), now: time.Now,
 		seen: map[string]bool{}, problems: map[string]string{},
 	}
+	a.send = a.p.Notify
+	a.p.OnConfig(func(c pluginsdk.Config) { a.setNotify(c.Bool("notify")) })
 	rs, err := OpenReports(dir)
 	a.reports = rs
 	if err != nil {
@@ -213,6 +223,7 @@ func (a *app) poll() {
 		a.observeContainers(cs, now.Unix())
 	}
 	a.process(now)
+	a.flushNotify(now)
 	a.reportStatus()
 }
 
@@ -278,6 +289,12 @@ func (a *app) process(now time.Time) {
 		}
 		a.mu.Lock()
 		a.pending = append(a.pending[:idx], a.pending[idx+1:]...)
+		if a.notifyOn {
+			if len(a.notifyQ) >= maxNotifyQueue {
+				a.notifyQ = a.notifyQ[1:]
+			}
+			a.notifyQ = append(a.notifyQ, rep)
+		}
 		a.mu.Unlock()
 	}
 }
