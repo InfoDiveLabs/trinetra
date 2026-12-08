@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 
@@ -11,10 +12,11 @@ import (
 )
 
 type fakeHost struct {
-	mu      sync.Mutex
-	logs    []plugin.LogEntry
-	ids     []string
-	configs []plugin.ConfigResponse
+	capPoints int
+	mu        sync.Mutex
+	logs      []plugin.LogEntry
+	ids       []string
+	configs   []plugin.ConfigResponse
 }
 
 func (h *fakeHost) Hello(id string, r plugin.HelloRequest) (plugin.HelloResponse, error) {
@@ -58,6 +60,9 @@ func (h *fakeHost) AlertHistory(id string, r plugin.AlertHistoryRequest) ([]core
 }
 func (h *fakeHost) FleetNodes(id string) ([]core.NodeSummary, error)       { return nil, nil }
 func (h *fakeHost) NotifyChannels(id string, r plugin.NotifyRequest) error { return nil }
+func (h *fakeHost) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSeriesResponse, error) {
+	return plugin.CapSeriesResponse{Series: map[string][]core.SeriesPoint{"s": make([]core.SeriesPoint, h.capPoints)}}, nil
+}
 
 var _ plugin.Host = (*fakeHost)(nil)
 
@@ -102,5 +107,23 @@ func TestWatchConfigStreams(t *testing.T) {
 		if f.ID != plugin.StreamID || json.Unmarshal(f.Result, &c) != nil || c.Revision != want {
 			t.Fatalf("frame %+v cfg %+v", f, c)
 		}
+	}
+}
+
+func TestOversizedPluginReplyBecomesError(t *testing.T) {
+	h := &fakeHost{capPoints: 40000}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: plugin.AllowedMethods(nil)})
+	env, ok := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	if !ok {
+		t.Fatal("rejected")
+	}
+	r := env.call(t, 1, plugin.MethodCapSeries, plugin.CapSeriesRequest{Capability: "checks@1", Pattern: "x"}, "")
+	if r.OK || !strings.Contains(r.Error, plugin.ErrTooLarge.Error()) || reconstructWireErr(r.Error) == nil {
+		t.Fatalf("%+v", r.OK)
+	}
+	h.capPoints = 1
+	if r := env.call(t, 2, plugin.MethodCapSeries, plugin.CapSeriesRequest{}, ""); !r.OK {
+		t.Fatalf("connection unusable after refusal: %s", r.Error)
 	}
 }

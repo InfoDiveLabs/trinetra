@@ -6,6 +6,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
 const (
@@ -31,6 +32,7 @@ type pluginDeps struct {
 	registry  plugin.Registry
 	lifecycle plugin.Lifecycle
 	inventory plugin.Inventory
+	caps      capability.Resolver
 	hostReg   plugin.HostRegistry
 	ui        plugin.UI
 	fleetOps  plugin.FleetOps

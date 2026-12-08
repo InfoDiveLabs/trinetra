@@ -14,6 +14,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
 const (
@@ -26,6 +27,7 @@ type ServiceDeps struct {
 	StateDir    string
 	Inventory   func() plugin.Inventory
 	Core        core.API
+	Caps        capability.Resolver
 	Fleet       func() core.FleetAPI
 	NodeAPI     func(id string) (core.API, error)
 	NodeID      string
@@ -76,7 +78,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		reports = NewReports(d.Report, d.Now)
 	}
 	host := NewHost(HostDeps{
-		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core,
+		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core, Caps: d.Caps,
 		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
 	})
 	return &Service{Host: host, UI: NewUI(d.Inventory, caller, reg), Caller: caller, Registrar: reg, Alerts: book,

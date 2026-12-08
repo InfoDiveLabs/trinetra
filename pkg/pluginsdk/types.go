@@ -45,6 +45,15 @@ type (
 	AlertRecord      = core.AlertRecord
 )
 
+// Errors the host's calls return; match them with errors.Is.
+var (
+	ErrUnavailable      = plugin.ErrUnavailable
+	ErrPermissionDenied = plugin.ErrPermissionDenied
+	ErrProvider         = plugin.ErrProvider
+	ErrRateLimited      = plugin.ErrRateLimited
+	ErrDeadline         = plugin.ErrDeadline
+)
+
 const (
 	PermMetricsRead    = plugin.PermMetricsRead
 	PermMetricsPublish = plugin.PermMetricsPublish

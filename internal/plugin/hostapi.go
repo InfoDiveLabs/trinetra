@@ -45,6 +45,7 @@ var MethodPermissions = map[string][]Permission{
 	MethodFleetNodes:    {PermFleetRead},
 	MethodAlertHistory:  {PermAlertsRead},
 	MethodNotify:        {PermNotifySend},
+	MethodCapSeries:     nil,
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -191,6 +192,21 @@ type ContainerLogsRequest struct {
 	Lines int    `json:"lines"`
 }
 
+// CapSeriesRequest reads the series of the provider bound to Capability that match Pattern, on this node.
+type CapSeriesRequest struct {
+	Capability string `json:"capability"`
+	Pattern    string `json:"pattern"`
+	From       int64  `json:"from"`
+	To         int64  `json:"to"`
+	Res        int    `json:"res"`
+}
+
+// CapSeriesResponse holds the matching series keyed by contract name; Truncated is set when more matched than fit.
+type CapSeriesResponse struct {
+	Series    map[string][]core.SeriesPoint `json:"series"`
+	Truncated bool                          `json:"truncated,omitempty"`
+}
+
 // Host serves Plugin.* for the authenticated plugin id; the control layer has already applied the method allowlist.
 type Host interface {
 	Hello(id string, req HelloRequest) (HelloResponse, error)
@@ -209,6 +225,7 @@ type Host interface {
 	FleetNodes(id string) ([]core.NodeSummary, error)
 	AlertHistory(id string, r AlertHistoryRequest) ([]core.AlertRecord, error)
 	NotifyChannels(id string, r NotifyRequest) error
+	CapSeries(id string, r CapSeriesRequest) (CapSeriesResponse, error)
 }
 
 type ValidateConfigRequest struct {

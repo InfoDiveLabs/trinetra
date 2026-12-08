@@ -61,6 +61,7 @@ func wireRuntime(d *pluginDeps) {
 		Unisolated:      func() bool { return pluginsUnisolated(d) },
 	})
 	d.lifecycle = mgr
+	d.caps = mgr
 	d.inventory = mgr.Inventory()
 	if d.registry != nil {
 		d.starts = append(d.starts, func() { d.registry.OnRevoke(mgr.ApplyRevocations) })

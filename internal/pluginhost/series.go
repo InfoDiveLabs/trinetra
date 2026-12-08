@@ -136,6 +136,19 @@ func (g *SeriesGate) Publish(id string, r plugin.PublishRequest) plugin.PublishR
 	return resp
 }
 
+// Names returns the sorted names id has published.
+func (g *SeriesGate) Names(id string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	k := g.load(id)
+	names := make([]string, 0, len(k))
+	for n := range k {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Count returns how many distinct series id has published.
 func (g *SeriesGate) Count(id string) int {
 	g.mu.Lock()
