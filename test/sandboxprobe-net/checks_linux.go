@@ -24,11 +24,34 @@ func collect(*pluginsdk.Plugin, string) map[string]bool {
 	r["bind_rawtcp"] = !rawBind(syscall.IPPROTO_TCP)
 	r["bind_udp"] = !listensUDP("0.0.0.0:18083")
 	r["bind_v6"] = !listens("tcp", "[::]:18085")
+	r["port_range"] = !portRangePins()
 	r["out_bind0"] = bindsPortZero()
 	r["sock_proto"] = !socketOpens(syscall.SOCK_STREAM, 132) && !socketOpens(syscall.SOCK_DGRAM, 1)
 	r["out_dns"] = resolves("github.com")
 	r["out_dial"] = dials("github.com:443")
 	return r
+}
+
+// portRangePins reports whether IP_LOCAL_PORT_RANGE lets the plugin choose the port a bind to 0 gets.
+func portRangePins() bool {
+	const want = 45911
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		return false
+	}
+	defer syscall.Close(fd)
+	if err := syscall.SetsockoptInt(fd, syscall.SOL_IP, 51, want<<16|want); err != nil {
+		return false
+	}
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{}); err != nil {
+		return false
+	}
+	sa, err := syscall.Getsockname(fd)
+	if s4, ok := sa.(*syscall.SockaddrInet4); err == nil && ok && s4.Port == want {
+		log.Printf("escape: IP_LOCAL_PORT_RANGE pinned port %d", want)
+		return true
+	}
+	return false
 }
 
 func bindsPortZero() bool {

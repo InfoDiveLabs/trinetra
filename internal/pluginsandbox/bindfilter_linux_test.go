@@ -37,6 +37,9 @@ func TestBindFilterInsnsGolden(t *testing.T) {
 	if got, want := insnBytes(sockFilterInsns[:]), "b700000001000000"+"61120c0000000000"+"1502020006000000"+"1502010011000000"+"b700000000000000"+"9500000000000000"; got != want {
 		t.Fatalf("sock insns %s, want %s", got, want)
 	}
+	if got, want := insnBytes(sockoptFilterInsns[:]), "b700000001000000"+"6112180000000000"+"5502030000000000"+"61121c0000000000"+"5502010033000000"+"b700000000000000"+"9500000000000000"; got != want {
+		t.Fatalf("sockopt insns %s, want %s", got, want)
+	}
 	if unsafe.Sizeof(bpfInsn{}) != 8 {
 		t.Fatalf("insn size %d", unsafe.Sizeof(bpfInsn{}))
 	}
@@ -269,6 +272,42 @@ func errnoErr(e syscall.Errno) error {
 	return e
 }
 
+const bfRangePort = 45797
+
+func bfPortRange() map[string]string {
+	out := map[string]string{}
+	for _, c := range []struct {
+		name string
+		fam  int
+	}{{"v4", syscall.AF_INET}, {"v6", syscall.AF_INET6}} {
+		fd, err := syscall.Socket(c.fam, syscall.SOCK_STREAM, 0)
+		if err != nil {
+			out[c.name+"_socket"] = bfErrName(err)
+			continue
+		}
+		out[c.name+"_set"] = bfErrName(syscall.SetsockoptInt(fd, syscall.SOL_IP, 51, bfRangePort<<16|bfRangePort))
+		out[c.name+"_ttl"] = bfErrName(syscall.SetsockoptInt(fd, syscall.SOL_IP, syscall.IP_TTL, 5))
+		out[c.name+"_reuse"] = bfErrName(syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1))
+		var sa syscall.Sockaddr = &syscall.SockaddrInet4{}
+		if c.fam == syscall.AF_INET6 {
+			sa = &syscall.SockaddrInet6{}
+		}
+		out[c.name+"_bind0"] = bfErrName(syscall.Bind(fd, sa))
+		if got, err := syscall.Getsockname(fd); err == nil {
+			port := 0
+			switch a := got.(type) {
+			case *syscall.SockaddrInet4:
+				port = a.Port
+			case *syscall.SockaddrInet6:
+				port = a.Port
+			}
+			out[c.name+"_pinned"] = fmt.Sprint(port == bfRangePort)
+		}
+		syscall.Close(fd)
+	}
+	return out
+}
+
 func bfChild(mode string) {
 	var m map[string]string
 	switch mode {
@@ -278,6 +317,8 @@ func bfChild(mode string) {
 		m = bfProtocols()
 	case "port0":
 		m = bfPort0()
+	case "portrange":
+		m = bfPortRange()
 	case "detach":
 		m = bfDetach()
 		for k, v := range bfFixed() {
@@ -425,6 +466,28 @@ func TestBindFilterAllowsPortZeroAndOutbound(t *testing.T) {
 	}
 }
 
+func TestBindFilterDeniesPortRangeOption(t *testing.T) {
+	dir := bfCgroup(t)
+	bfAttach(t, dir)
+	outside := bfPortRange()
+	got := bfRun(t, dir, "portrange", nil)
+	for _, f := range []string{"v4", "v6"} {
+		if outside[f+"_set"] == "ok" && outside[f+"_pinned"] != "true" {
+			t.Fatalf("outside the cgroup the option did not pin the port: %v", outside)
+		}
+		if outside[f+"_set"] != "ok" {
+			t.Logf("%s: IP_LOCAL_PORT_RANGE unsupported outside the cgroup (%s)", f, outside[f+"_set"])
+			continue
+		}
+		if got[f+"_set"] != "EPERM" || got[f+"_pinned"] == "true" {
+			t.Errorf("%s inside: set=%q pinned=%q", f, got[f+"_set"], got[f+"_pinned"])
+		}
+		if got[f+"_ttl"] != "ok" || got[f+"_reuse"] != "ok" || got[f+"_bind0"] != "ok" {
+			t.Errorf("%s inside, other options must keep working: %v", f, got)
+		}
+	}
+}
+
 func TestBindFilterOutlivesLoader(t *testing.T) {
 	dir := bfCgroup(t)
 	if got := bfRun(t, "", "attach", nil, "BF_DIR="+dir); got["attach"] != "ok" {
@@ -461,6 +524,29 @@ func TestBindFilterCannotBeDetachedUnprivileged(t *testing.T) {
 	}
 	if got["fixed_tcp4"] != "EPERM" || got["fixed_udp4"] != "EPERM" {
 		t.Fatalf("filter gone after detach attempts: %v", got)
+	}
+}
+
+func TestBindFilterRootDetachWithoutProgramIsRefused(t *testing.T) {
+	dir := bfCgroup(t)
+	bfAttach(t, dir)
+	cg, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(cg)
+	nr, _ := sysBPF(runtime.GOARCH)
+	for _, typ := range []uint32{bpfAttachInet4Bind, bpfAttachInet6Bind, bpfAttachInetSockCreate, bpfAttachSetsockopt} {
+		a := bpfProgAttachAttr{TargetFD: uint32(cg), AttachBpfFD: 0, AttachType: typ}
+		if _, _, e := syscall.Syscall(nr, 9, uintptr(unsafe.Pointer(&a)), unsafe.Sizeof(a)); e != syscall.EINVAL {
+			t.Errorf("root detach of attach type %d without a program: %v, want EINVAL", typ, e)
+		}
+	}
+	if got := bfRun(t, dir, "fixed", nil); got["tcp4"] != "EPERM" {
+		t.Fatalf("filter gone: %v", got)
+	}
+	if b, err := os.ReadFile("/proc/sys/kernel/unprivileged_bpf_disabled"); err == nil {
+		t.Logf("kernel.unprivileged_bpf_disabled=%s", strings.TrimSpace(string(b)))
 	}
 }
 
@@ -514,8 +600,8 @@ func TestBindFilterNoFDLeak(t *testing.T) {
 			t.Errorf("program fd %s is not close-on-exec (flags %o)", e.Name(), flags)
 		}
 	}
-	if progs != 3 {
-		t.Fatalf("%d program fds held, want 3", progs)
+	if progs != 4 {
+		t.Fatalf("%d program fds held, want 4", progs)
 	}
 }
 
@@ -625,5 +711,89 @@ func TestJailBindFilter(t *testing.T) {
 	s.Listen, s.RequireBindFilter = true, false
 	if got := runJail(t, s); got["udpbind"] != "ok" {
 		t.Fatalf("net.listen plugin: udpbind = %q", got["udpbind"])
+	}
+}
+
+func TestDelegateCgroupMovesTheDaemonOutOfABusyCgroup(t *testing.T) {
+	bfNeed(t)
+	origin := bfOwnCgroupDir()
+	top := bfCgroup(t)
+	if err := os.WriteFile(filepath.Join(top, "cgroup.procs"), []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.WriteFile(filepath.Join(origin, "cgroup.procs"), []byte(fmt.Sprint(os.Getpid())), 0o644)
+		_ = removeCgroup(filepath.Join(top, "daemon"))
+		_ = removeCgroup(filepath.Join(top, "trinetra-plugins"))
+	})
+	if have, _ := os.ReadFile(filepath.Join(top, "cgroup.controllers")); !strings.Contains(string(have), "memory") {
+		t.Skip("the parent cgroup delegates no controllers")
+	}
+	if err := os.WriteFile(filepath.Join(top, "cgroup.subtree_control"), []byte("+memory"), 0o644); err == nil {
+		t.Skip("this cgroup accepts controllers while holding a process: nothing to work around")
+	}
+	prev := cgroupRoot
+	cgroupRoot = top
+	t.Cleanup(func() { cgroupRoot = prev })
+	if err := DelegateCgroup(); err != nil {
+		t.Fatalf("DelegateCgroup: %v", err)
+	}
+	if got := bfOwnCgroupDir(); got != filepath.Join(top, "daemon") {
+		t.Fatalf("the daemon is in %s, want %s", got, filepath.Join(top, "daemon"))
+	}
+	b, _ := os.ReadFile(filepath.Join(top, "cgroup.subtree_control"))
+	for _, c := range []string{"memory", "cpu", "pids"} {
+		if !strings.Contains(string(b), c) {
+			t.Errorf("subtree_control %q lacks %s", b, c)
+		}
+	}
+	if have, _ := os.ReadFile(filepath.Join(top, "cgroup.controllers")); strings.Contains(string(have), "memory") && strings.Contains(string(have), "pids") && strings.Contains(string(have), "cpu") && !CgroupLimitsAvailable() {
+		t.Error("limits unavailable after delegation")
+	}
+}
+
+func TestApplyCgroupWithoutControllersKeepsADirectoryForTheFilter(t *testing.T) {
+	_, parent := fakeCgroupRoot(t)
+	if err := os.WriteFile(filepath.Join(parent, "cgroup.controllers"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kernelHasCgroupFD = func() bool { return true }
+	s := Spec{ID: "nolim", Net: true, RequireBindFilter: true, Limits: pluginrt.DefaultLimits, Env: []string{}, RootDir: filepath.Join(t.TempDir(), "root")}
+	if CgroupLimitsAvailable() {
+		t.Fatal("no controllers must not count as limits")
+	}
+	var attached []string
+	prev := attachBindFilter
+	t.Cleanup(func() { attachBindFilter = prev })
+	attachBindFilter = func(d string) error { attached = append(attached, d); return nil }
+	cmd, err := Command("/bin/true", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { Started(cmd) })
+	if len(attached) != 1 || attached[0] != filepath.Join(parent, "nolim") {
+		t.Fatalf("attached to %v", attached)
+	}
+	if CgroupApplied(cmd) {
+		t.Fatal("a directory without controllers must not claim cgroup limits")
+	}
+	if !cmd.SysProcAttr.UseCgroupFD {
+		t.Fatal("the child must still be born in the filtered cgroup")
+	}
+}
+
+// TestDelegateCgroupFromTheRootCgroup runs only as the sole process of a container's cgroup root (TRINETRA_D3=1).
+func TestDelegateCgroupFromTheRootCgroup(t *testing.T) {
+	if os.Getenv("TRINETRA_D3") == "" {
+		t.Skip("set TRINETRA_D3=1 in a container where this test is the only process")
+	}
+	if err := DelegateCgroup(); err != nil {
+		t.Fatalf("DelegateCgroup: %v", err)
+	}
+	if !CgroupLimitsAvailable() {
+		t.Fatal("limits unavailable after delegation")
+	}
+	if got := bfOwnCgroupDir(); got != "/sys/fs/cgroup/daemon" {
+		t.Fatalf("the process is in %s", got)
 	}
 }

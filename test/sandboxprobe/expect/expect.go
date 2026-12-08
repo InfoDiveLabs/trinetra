@@ -46,7 +46,7 @@ var BaseChecks = []string{
 var GrantsChecks = []string{"log_granted", "log_symlink", "log_outside", "log_rotated", "ping_loopback", "mem_raised"}
 
 // NetChecks are the series the net.outbound probe publishes: binding a fixed port is denied (TCP, MPTCP, raw TCP, UDP, IPv6), other socket protocols and detaching the filter fail, while dialling out and an explicit port-0 bind work.
-var NetChecks = []string{"bpf_detach", "bind_tcp", "bind_mptcp", "bind_rawtcp", "bind_udp", "bind_v6", "out_bind0", "sock_proto", "out_dns", "out_dial"}
+var NetChecks = []string{"bpf_detach", "bind_tcp", "bind_mptcp", "bind_rawtcp", "bind_udp", "bind_v6", "port_range", "out_bind0", "sock_proto", "out_dns", "out_dial"}
 
 // External names behaviour the workflow asserts itself because no series can carry it.
 var External = []string{"outlive_daemon"}
@@ -89,7 +89,7 @@ func build() map[string]map[Tier]Want {
 	t["bind_udp"][TierNSUser], t["bind_udp"][TierNone] = Escaped, Escaped
 	t["bind_v6"][TierNone] = Escaped
 	t["out_bind0"] = map[Tier]Want{TierSystemd: Contained, TierNSRoot: Contained, TierNSUser: Contained, TierNone: Contained}
-	for _, c := range []string{"sock_proto", "bpf_detach"} {
+	for _, c := range []string{"sock_proto", "bpf_detach", "port_range"} {
 		t[c][TierNone] = Any
 	}
 	t["mem_raised"] = map[Tier]Want{TierSystemd: Contained, TierNSRoot: IfCgroup, TierNSUser: IfCgroup, TierNone: Any}

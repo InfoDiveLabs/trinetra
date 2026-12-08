@@ -39,7 +39,7 @@ delivery outcomes in alert history.
   or UDP port in the systemd and root-namespace tiers, including on systemd
   builds without BPF support (Ubuntu 22.04 and 24.04, Debian 12), where
   `SocketBindDeny` enforced nothing. The daemon loads the filter itself with
-  `bpf(2)`; explicit port-0 binds keep working. Tier-1 plugins can open only
+  `bpf(2)`; explicit port-0 binds keep working, and choosing the ephemeral port with `IP_LOCAL_PORT_RANGE` is refused. Tier-1 plugins can open only
   TCP and UDP inet sockets (no SCTP, MPTCP or ping sockets), as in tier 2. A
   non-root daemon cannot load it and says `no UDP bind restriction`.
 - **Four isolation tiers.** Plugins run in the strongest isolation the host

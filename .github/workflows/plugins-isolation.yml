@@ -55,7 +55,8 @@ jobs:
           id
           cat /proc/1/comm
           stat -fc %T /sys/fs/cgroup
-          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone 2>&1 || true
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone kernel.unprivileged_bpf_disabled net.ipv4.ip_local_port_range 2>&1 || true
+          systemctl --version | head -n 1
       - name: build
         run: |
           go build -o trinetra ./cmd/trinetra

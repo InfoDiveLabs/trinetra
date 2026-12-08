@@ -27,10 +27,12 @@ const (
 	bpfCmdProgAttach = 8
 
 	bpfProgTypeCgroupSock     = 9
+	bpfProgTypeCgroupSockopt  = 25
 	bpfProgTypeCgroupSockAddr = 18
 	bpfAttachInet4Bind        = 8
 	bpfAttachInet6Bind        = 9
 	bpfAttachInetSockCreate   = 2
+	bpfAttachSetsockopt       = 22
 	bpfFAllowMulti            = 2
 
 	bindVerifyPort = "18090"
@@ -58,6 +60,17 @@ var sockFilterInsns = [6]bpfInsn{
 	{0x61, 0x12, 12, 0},
 	{0x15, 0x02, 2, 6},
 	{0x15, 0x02, 1, 17},
+	{0xb7, 0x00, 0, 0},
+	{0x95, 0x00, 0, 0},
+}
+
+// sockoptFilterInsns denies setsockopt(SOL_IP, IP_LOCAL_PORT_RANGE), which would let a socket pick the port a bind to 0 or a listen gets.
+var sockoptFilterInsns = [7]bpfInsn{
+	{0xb7, 0x00, 0, 1},
+	{0x61, 0x12, 24, 0},
+	{0x55, 0x02, 3, 0},
+	{0x61, 0x12, 28, 0},
+	{0x55, 0x02, 1, 51},
 	{0xb7, 0x00, 0, 0},
 	{0x95, 0x00, 0, 0},
 }
@@ -132,7 +145,7 @@ func bpfLoad(name string, progType, attachType uint32, insns unsafe.Pointer, n i
 	return -1, err
 }
 
-type bindFilterProgs struct{ bind4, bind6, sock int }
+type bindFilterProgs struct{ bind4, bind6, sockopt, sock int }
 
 var (
 	bindFilterMu    sync.Mutex
@@ -145,6 +158,7 @@ func loadBindFilterProgs() (*bindFilterProgs, error) {
 	if bindFilterCache != nil {
 		return bindFilterCache, nil
 	}
+	defer raiseMemlock()()
 	var p bindFilterProgs
 	var opened []int
 	fail := func(step string, err error) (*bindFilterProgs, error) {
@@ -162,6 +176,7 @@ func loadBindFilterProgs() (*bindFilterProgs, error) {
 	}{
 		{"bind4", "trinetra_bind4", bpfProgTypeCgroupSockAddr, bpfAttachInet4Bind, unsafe.Pointer(&bindFilterInsns[0]), len(bindFilterInsns), &p.bind4},
 		{"bind6", "trinetra_bind6", bpfProgTypeCgroupSockAddr, bpfAttachInet6Bind, unsafe.Pointer(&bindFilterInsns[0]), len(bindFilterInsns), &p.bind6},
+		{"sockopt", "trinetra_sopt", bpfProgTypeCgroupSockopt, bpfAttachSetsockopt, unsafe.Pointer(&sockoptFilterInsns[0]), len(sockoptFilterInsns), &p.sockopt},
 		{"sock", "trinetra_sock", bpfProgTypeCgroupSock, bpfAttachInetSockCreate, unsafe.Pointer(&sockFilterInsns[0]), len(sockFilterInsns), &p.sock},
 	} {
 		fd, err := bpfLoad(d.name, d.typ, d.at, d.insns, d.n)
@@ -174,6 +189,23 @@ func loadBindFilterProgs() (*bindFilterProgs, error) {
 	}
 	bindFilterCache = &p
 	return bindFilterCache, nil
+}
+
+const rlimitMemlock = 8
+
+// raiseMemlock lifts RLIMIT_MEMLOCK as far as it can, because kernels before 5.11 charge program memory to it, and returns the call that restores it.
+func raiseMemlock() func() {
+	var old syscall.Rlimit
+	if syscall.Getrlimit(rlimitMemlock, &old) != nil {
+		return func() {}
+	}
+	inf := ^uint64(0)
+	if syscall.Setrlimit(rlimitMemlock, &syscall.Rlimit{Cur: inf, Max: inf}) != nil {
+		if syscall.Setrlimit(rlimitMemlock, &syscall.Rlimit{Cur: old.Max, Max: old.Max}) != nil {
+			return func() {}
+		}
+	}
+	return func() { _ = syscall.Setrlimit(rlimitMemlock, &old) }
 }
 
 func bpfAttach(cgFD, progFD int, attachType uint32) error {
@@ -198,6 +230,9 @@ func attachFilters(cgroupDir string, bind bool) error {
 		}
 		if err := bpfAttach(cg, p.bind6, bpfAttachInet6Bind); err != nil {
 			return fmt.Errorf("bpf attach (bind6): %w", err)
+		}
+		if err := bpfAttach(cg, p.sockopt, bpfAttachSetsockopt); err != nil {
+			return fmt.Errorf("bpf attach (sockopt): %w", err)
 		}
 	}
 	if err := bpfAttach(cg, p.sock, bpfAttachInetSockCreate); err != nil {
@@ -246,10 +281,6 @@ func BindFilterSelf(bind bool) error {
 	}
 	if !bindFilterCgroupOK(cg) {
 		return fmt.Errorf("bind filter: refusing to attach to cgroup %q: not a trinetra plugin unit", cg)
-	}
-	inf := ^uint64(0)
-	if err := syscall.Setrlimit(8, &syscall.Rlimit{Cur: inf, Max: inf}); err != nil {
-		return fmt.Errorf("raise RLIMIT_MEMLOCK: %w", err)
 	}
 	return attachFilters("/sys/fs/cgroup"+cg, bind)
 }

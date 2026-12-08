@@ -86,7 +86,7 @@ func command(self string, s Spec, mode launchMode) (*exec.Cmd, error) {
 	if cg != nil && cg.f != nil {
 		attr.UseCgroupFD = true
 		attr.CgroupFD = int(cg.f.Fd())
-		s.CgroupApplied = true
+		s.CgroupApplied = cg.limited
 	}
 	if mode == launchJail && !s.Listen && !s.UserNS {
 		switch {
@@ -196,6 +196,8 @@ func Cleanup(s Spec) {
 type cgroupHandle struct {
 	dir string
 	f   *os.File
+	// limited is set when the memory, cpu and pids limits are configured; without it the directory only carries the bind filter.
+	limited bool
 }
 
 func (h *cgroupHandle) release() {
@@ -233,7 +235,7 @@ func cpuMax(quota string) (string, error) {
 	return fmt.Sprintf("%d %d", pct*period/100, period), nil
 }
 
-// applyCgroup creates the plugin's limited cgroup under trinetra-plugins; it returns nil (rlimit fallback) when the controllers are not delegated there, and an error when a delegated cgroup could not be configured.
+// applyCgroup creates the plugin's cgroup under trinetra-plugins with its limits; when the controllers are not delegated there it creates the directory alone for the bind filter (limited false), or returns nil (rlimit fallback) where the child cannot be born into it, and an error when a delegated cgroup could not be configured.
 func applyCgroup(s Spec) (*cgroupHandle, error) {
 	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
 		return nil, nil
@@ -254,32 +256,40 @@ func applyCgroup(s Spec) (*cgroupHandle, error) {
 	if err != nil {
 		return nil, err
 	}
+	limited := true
 	for _, c := range []string{"memory", "cpu", "pids"} {
 		if !strings.Contains(" "+strings.TrimSpace(string(have))+" ", " "+c+" ") {
-			return nil, nil
+			limited = false
 		}
 	}
-	_ = os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +cpu +pids"), 0o644)
+	if !limited && !kernelHasCgroupFD() {
+		return nil, nil
+	}
+	if limited {
+		_ = os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +cpu +pids"), 0o644)
+	}
 	dir := filepath.Join(parent, s.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	for _, kv := range [][2]string{{"memory.max", strconv.FormatInt(int64(mem)<<20, 10)}, {"cpu.max", cpu}, {"pids.max", strconv.Itoa(s.Limits.TasksMax)}} {
-		if err := os.WriteFile(filepath.Join(dir, kv[0]), []byte(kv[1]), 0o644); err != nil {
-			_ = os.Remove(dir)
-			return nil, err
+	if limited {
+		for _, kv := range [][2]string{{"memory.max", strconv.FormatInt(int64(mem)<<20, 10)}, {"cpu.max", cpu}, {"pids.max", strconv.Itoa(s.Limits.TasksMax)}} {
+			if err := os.WriteFile(filepath.Join(dir, kv[0]), []byte(kv[1]), 0o644); err != nil {
+				_ = os.Remove(dir)
+				return nil, err
+			}
 		}
+		_ = os.WriteFile(filepath.Join(dir, "memory.swap.max"), []byte("0"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "memory.oom.group"), []byte("1"), 0o644)
 	}
-	_ = os.WriteFile(filepath.Join(dir, "memory.swap.max"), []byte("0"), 0o644)
-	_ = os.WriteFile(filepath.Join(dir, "memory.oom.group"), []byte("1"), 0o644)
 	if !kernelHasCgroupFD() {
-		return &cgroupHandle{dir: dir}, nil
+		return &cgroupHandle{dir: dir, limited: limited}, nil
 	}
 	f, err := os.Open(dir)
 	if err != nil {
 		return nil, err
 	}
-	return &cgroupHandle{dir: dir, f: f}, nil
+	return &cgroupHandle{dir: dir, f: f, limited: limited}, nil
 }
 
 // Probe reports whether this host can build the jail, by running a throwaway launch that stops before exec.
