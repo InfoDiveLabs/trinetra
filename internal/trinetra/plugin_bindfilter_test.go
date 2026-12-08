@@ -86,6 +86,27 @@ func TestSpecRequiresBindFilter(t *testing.T) {
 	}
 }
 
+func TestSpecRequiresCgroup(t *testing.T) {
+	raised := pluginrt.Limits{MemoryMax: "512M", CPUQuota: pluginrt.DefaultLimits.CPUQuota, TasksMax: pluginrt.DefaultLimits.TasksMax}
+	for _, c := range []struct {
+		info isolationInfo
+		lim  pluginrt.Limits
+		want bool
+	}{
+		{isolationInfo{Tier: pluginrt.TierNSRoot}, pluginrt.DefaultLimits, true},
+		{isolationInfo{Tier: pluginrt.TierNSRoot, NoCgroup: true}, pluginrt.DefaultLimits, false},
+		{isolationInfo{Tier: pluginrt.TierNSRoot, NoCgroup: true}, raised, true},
+		{isolationInfo{Tier: pluginrt.TierNSUser}, pluginrt.DefaultLimits, true},
+		{isolationInfo{Tier: pluginrt.TierNSUser, NoCgroup: true}, pluginrt.DefaultLimits, false},
+		{isolationInfo{Tier: pluginrt.TierNone}, pluginrt.DefaultLimits, false},
+		{isolationInfo{Tier: pluginrt.TierNone}, raised, true},
+	} {
+		if got := requireCgroup(c.info, c.lim); got != c.want {
+			t.Errorf("%+v %+v: %v", c.info, c.lim, got)
+		}
+	}
+}
+
 func TestDaemonUnitStoppingMatchesRestartJobs(t *testing.T) {
 	for line, want := range map[string]bool{
 		"123 trinetra.service restart waiting":          true,

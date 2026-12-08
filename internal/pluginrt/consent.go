@@ -10,12 +10,12 @@ import (
 
 // CheckEnable validates req against rec and returns the consent to record.
 func CheckEnable(rec plugin.Installed, req plugin.EnableRequest, allowUnverified bool, now int64) (plugin.ConsentRecord, error) {
-	version, trust, perms, mf := rec.Version, rec.Trust, rec.Manifest.Permissions, rec.Manifest
+	version, trust, perms, mf, sha := rec.Version, rec.Trust, rec.Manifest.Permissions, rec.Manifest, rec.PackageSHA256
 	if req.Pending {
 		if rec.Pending == nil {
 			return plugin.ConsentRecord{}, fmt.Errorf("plugin %s has no pending update", rec.ID)
 		}
-		version, trust, perms, mf = rec.Pending.Version, rec.Pending.Trust, rec.Pending.Manifest.Permissions, rec.Pending.Manifest
+		version, trust, perms, mf, sha = rec.Pending.Version, rec.Pending.Trust, rec.Pending.Manifest.Permissions, rec.Pending.Manifest, rec.Pending.PackageSHA256
 	}
 	unverified := trust != plugin.TrustVerified && trust != plugin.TrustFirstParty
 	if unverified {
@@ -33,7 +33,7 @@ func CheckEnable(rec plugin.Installed, req plugin.EnableRequest, allowUnverified
 		}
 		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s requires %s", plugin.ErrConsentRequired, rec.ID, strings.Join(names, ", "))
 	}
-	if want := plugin.ConsentDigest(mf, mf.Permissions); req.ConsentDigest != want && (req.ConsentDigest != "" || plugin.HasConsentDetails(mf)) {
+	if want := plugin.ConsentDigest(mf, mf.Permissions, sha); req.ConsentDigest != want && (req.ConsentDigest != "" || plugin.HasConsentDetails(mf)) {
 		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s changed or was not shown with its scope; review the permissions again (consent digest %s)", plugin.ErrConsentRequired, rec.ID, want)
 	}
 	granted := append([]plugin.Permission(nil), perms...)

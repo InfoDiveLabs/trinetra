@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
@@ -30,7 +31,7 @@ const (
 // pluginSupervisor implements pluginrt.Supervisor with one companion per plugin.
 type pluginSupervisor struct {
 	d        *pluginDeps
-	onFailed func(id, reason string)
+	onFailed func(id, reason string, current func() bool)
 	mu       sync.Mutex
 	runs     map[string]*pluginRun
 }
@@ -66,7 +67,7 @@ func (r *pluginRun) alive() bool {
 
 var _ pluginrt.Supervisor = (*pluginSupervisor)(nil)
 
-func newPluginSupervisor(d *pluginDeps, onFailed func(id, reason string)) *pluginSupervisor {
+func newPluginSupervisor(d *pluginDeps, onFailed func(id, reason string, current func() bool)) *pluginSupervisor {
 	return &pluginSupervisor{d: d, onFailed: onFailed, runs: map[string]*pluginRun{}}
 }
 
@@ -121,9 +122,7 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 				Body:  reason,
 				Time:  s.clock()().Unix()})
 		}
-		if s.onFailed != nil {
-			go s.onFailed(id, reason)
-		}
+		s.failRun(id, run, reason)
 		return false
 	}
 	spec := companionSpec{
@@ -147,17 +146,13 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 			}
 			if errors.Is(err, pluginrt.ErrHostPolicy) {
 				s.logf("plugin %s: %v", id, err)
-				if s.onFailed != nil {
-					go s.onFailed(id, pluginrt.PolicyReasonPrefix+err.Error())
-				}
+				s.failRun(id, run, pluginrt.PolicyReasonPrefix+err.Error())
 				return false
 			}
 			if errors.Is(err, pluginrt.ErrNoIsolation) {
 				reason := noIsolationReason(s.d)
 				s.logf("plugin %s: %s", id, reason)
-				if s.onFailed != nil {
-					go s.onFailed(id, reason)
-				}
+				s.failRun(id, run, reason)
 				return false
 			}
 			return crashed(err)
@@ -169,6 +164,18 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 	s.mu.Unlock()
 	go superviseCompanion(spec, run.stopCh, run.done)
 	return nil
+}
+
+// failRun reports run's failure; the callback can ask whether run is still the plugin's current run.
+func (s *pluginSupervisor) failRun(id string, run *pluginRun, reason string) {
+	if s.onFailed == nil {
+		return
+	}
+	go s.onFailed(id, reason, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.runs[id] == run
+	})
 }
 
 // Stop stops the plugin and waits for its supervisor to exit.
@@ -507,12 +514,16 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 	return &execProc{cmd: cmd}, nil
 }
 
+// pluginWaitDelay bounds how long Wait waits for the output pipes after the plugin exits, since a grandchild may still hold them.
+var pluginWaitDelay = 5 * time.Second
+
 // wirePluginOutput sends the plugin's stdout and stderr through the rate-limited line logger and returns the flush to call once the process has exited.
 func wirePluginOutput(cmd *exec.Cmd, id string, logf func(string, ...any)) func() {
 	prefix := "plugin " + id + ": "
 	lim := &logLimiter{now: time.Now}
 	cmd.Stdout = &lineLogger{logf: logf, prefix: prefix, lim: lim}
 	cmd.Stderr = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+	cmd.WaitDelay = pluginWaitDelay
 	return func() { lim.flush(logf, prefix) }
 }
 
@@ -542,11 +553,12 @@ func unisolatedSpec(rec plugin.Installed, binPath, hostSock, tokenPath string) (
 	}
 	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
 	dataDir := filepath.Join(pluginDataRoot, rec.ID)
+	lim := pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope)
 	return pluginsandbox.Spec{
 		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"),
 		HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
 		UID: uid, GID: gid, SupGID: gid,
-		Limits: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), RequireCgroup: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope) != pluginrt.DefaultLimits,
+		Limits: lim, RequireCgroup: requireCgroup(isolationInfo{Tier: pluginrt.TierNone}, lim),
 		Env: pluginEnv(rec.ID, hostSock, filepath.Join(runDir, plugin.TokenFileName), dataDir),
 	}, nil
 }
@@ -574,6 +586,13 @@ type jailProc struct {
 	execProc
 	spec  pluginsandbox.Spec
 	flush func()
+}
+
+// Kill kills the plugin's cgroup and process group before the launcher, so nothing it spawned keeps its output open.
+func (p *jailProc) Kill() error {
+	pluginsandbox.KillCgroup(p.spec)
+	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	return p.cmd.Process.Kill()
 }
 
 func (p *jailProc) Wait() error {
@@ -708,12 +727,13 @@ func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string, user
 	if currentPluginDeps != nil {
 		libDir = currentPluginDeps.libDir
 	}
+	info, lim := currentIsolation(currentPluginDeps), pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope)
 	s := pluginsandbox.Spec{
 		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"), LibDir: libDir, HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
 		UID: uid, GID: gid, SupGID: supGID, UserNS: userNS,
 		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
-		Limits: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), RequireCgroup: pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope) != pluginrt.DefaultLimits,
-		RequireBindFilter: requireBindFilter(currentIsolation(currentPluginDeps), userNS, rec.Granted),
+		Limits: lim, RequireCgroup: requireCgroup(info, lim),
+		RequireBindFilter: requireBindFilter(info, userNS, rec.Granted),
 		Env:               pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
 	}
 	if err := pluginsandbox.PrepareDirs(s); err != nil {

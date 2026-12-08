@@ -442,6 +442,84 @@ func owner(t *testing.T, p string) int {
 	return int(fi.Sys().(*syscall.Stat_t).Uid)
 }
 
+// dynamicUserTree lays out what systemd DynamicUser leaves behind: <varlib>/trinetra-plugins/jt -> ../private/trinetra-plugins/jt.
+func dynamicUserTree(t *testing.T, target string) (Spec, string, string) {
+	t.Helper()
+	s, _ := jailSpec(t)
+	varlib := t.TempDir()
+	real := filepath.Join(varlib, "private", "trinetra-plugins", "jt")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(varlib, "private"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(real, "state.json")
+	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{file, real} {
+		if err := os.Chown(p, 61200, 61200); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.DataDir = filepath.Join(varlib, "trinetra-plugins", "jt")
+	if err := os.MkdirAll(filepath.Dir(s.DataDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, s.DataDir); err != nil {
+		t.Fatal(err)
+	}
+	return s, real, varlib
+}
+
+func TestPrepareDirsReclaimsDynamicUserStateDir(t *testing.T) {
+	needRoot(t)
+	s, real, _ := dynamicUserTree(t, "../private/trinetra-plugins/jt")
+	if err := PrepareDirs(s); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(s.DataDir)
+	if err != nil || !fi.IsDir() {
+		t.Fatalf("data dir is not a real directory: %v %v", fi, err)
+	}
+	if owner(t, s.DataDir) != s.UID || owner(t, filepath.Join(s.DataDir, "state.json")) != s.UID {
+		t.Fatal("the reclaimed tree was not given to the plugin uid")
+	}
+	if _, err := os.Lstat(real); !os.IsNotExist(err) {
+		t.Fatalf("the private copy is still there: %v", err)
+	}
+}
+
+func TestPrepareDirsRefusesOtherStateDirSymlinks(t *testing.T) {
+	needRoot(t)
+	elsewhere := t.TempDir()
+	for name, target := range map[string]string{"outside private": elsewhere, "other id": "../private/trinetra-plugins/other"} {
+		t.Run(name, func(t *testing.T) {
+			s, real, _ := dynamicUserTree(t, target)
+			if err := os.MkdirAll(filepath.Join(filepath.Dir(real), "other"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := PrepareDirs(s); err == nil {
+				t.Fatal("a symlink that is not systemd's own must be refused")
+			}
+			if fi, err := os.Lstat(s.DataDir); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("the symlink was replaced: %v %v", fi, err)
+			}
+		})
+	}
+	s, real, varlib := dynamicUserTree(t, "../private/trinetra-plugins/jt")
+	if err := os.Chown(filepath.Join(varlib, "private"), 1000, 1000); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareDirs(s); err == nil {
+		t.Fatal("a private dir not owned by root must be refused")
+	}
+	if _, err := os.Lstat(real); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestJailMigrationNeverFollowsSymlinks(t *testing.T) {
 	needRoot(t)
 	s, base := legacyTree(t)
@@ -1077,6 +1155,27 @@ func TestCgroupRealWriteFailureRefusedWhenRequired(t *testing.T) {
 	}
 }
 
+func TestUnwritableCgroupRootMeansNoCgroup(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a non-root user: root ignores directory permissions")
+	}
+	root, parent := fakeCgroupRoot(t)
+	if err := os.RemoveAll(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+	s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RootDir: filepath.Join(t.TempDir(), "root"), RequireCgroup: true}
+	if h, err := applyCgroup(s); err != nil || h != nil {
+		t.Fatalf("applyCgroup: h=%v err=%v", h, err)
+	}
+	if _, err := Command("/bin/true", s); err != nil {
+		t.Fatalf("raised limits run under rlimits where the cgroup tree is not writable: %v", err)
+	}
+}
+
 func TestStartedFailsWhenProcsWriteFailsAndCgroupRequired(t *testing.T) {
 	for _, require := range []bool{true, false} {
 		fakeCgroupRoot(t)
@@ -1139,5 +1238,20 @@ func TestPidFileNotFollowedThroughSymlink(t *testing.T) {
 	}
 	if err := killStalePid(s); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoveStaleProbeCgroups(t *testing.T) {
+	_, parent := fakeCgroupRoot(t)
+	for _, d := range []string{"probe-0a1b2c3d", "probe-zz", "uptime"} {
+		if err := os.Mkdir(filepath.Join(parent, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	RemoveStaleProbeCgroups()
+	for d, want := range map[string]bool{"probe-0a1b2c3d": false, "probe-zz": true, "uptime": true} {
+		if _, err := os.Stat(filepath.Join(parent, d)); (err == nil) != want {
+			t.Errorf("%s present=%v, want %v", d, err == nil, want)
+		}
 	}
 }

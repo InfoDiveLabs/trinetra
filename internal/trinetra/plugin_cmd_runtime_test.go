@@ -484,3 +484,30 @@ func TestEnablePendingPrintsCapabilityChanges(t *testing.T) {
 		t.Fatal("unsanitised note")
 	}
 }
+
+func TestEnablePendingPrintsRebinds(t *testing.T) {
+	st := statusWith(plugin.TrustUnverified, plugin.PermMetricsRead)
+	st.Pending = &plugin.PendingUpdate{Version: "2.0.0", Trust: plugin.TrustUnverified, Manifest: st.Manifest, Rebind: []string{"slo"}}
+	f := &fakePluginMgr{status: st}
+	_, out, _ := runPluginCmd(t, f, "y\ny\ny\n", "enable", "demo")
+	if !strings.Contains(out, "needs a new bind after this update: slo") {
+		t.Fatalf("%q", out)
+	}
+}
+
+func TestUpdatePrintsEnableToStart(t *testing.T) {
+	f := &fakePluginMgr{updates: []plugin.UpdateResult{{ID: "demo", From: "1.0.0", To: "1.1.0", NeedsEnable: true}}}
+	_, out, _ := runPluginCmd(t, f, "", "update", "demo")
+	if !strings.Contains(out, "demo 1.0.0 -> 1.1.0: updated; enable to start: trinetra plugin enable demo") {
+		t.Fatalf("%q", out)
+	}
+}
+
+func TestPluginStatusProvidesWithoutConsumers(t *testing.T) {
+	st := statusWith(plugin.TrustVerified)
+	st.Provides = []plugin.ProvideStatus{{Capability: "checks@1", Minor: 0}}
+	_, out, _ := runPluginCmd(t, &fakePluginMgr{status: st}, "", "status", "demo")
+	if !strings.Contains(out, "provides: checks@1.0\n") || strings.Contains(out, "used by") {
+		t.Fatalf("%q", out)
+	}
+}

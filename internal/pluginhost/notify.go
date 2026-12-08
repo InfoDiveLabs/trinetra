@@ -23,6 +23,12 @@ type Reports struct {
 	sent    map[string][]time.Time
 }
 
+func (r *Reports) forget(id string) {
+	r.mu.Lock()
+	delete(r.sent, id)
+	r.mu.Unlock()
+}
+
 // NewReports returns Reports delivering through deliver.
 func NewReports(deliver func(AlertOut), now func() time.Time) *Reports {
 	if now == nil {

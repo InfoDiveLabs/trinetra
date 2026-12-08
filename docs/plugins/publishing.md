@@ -24,6 +24,7 @@ Nothing reaches the verified catalog without a maintainer signature.
 
 ```bash
 trinetra-registry check -dir plugins/<id>      # manifest, registry lint rules (warnings are errors) and the embedded manifest
+trinetra-registry check -dir plugins/<id> -catalog capabilities   # required when the plugin provides or requires a capability
 trinetra plugin lint plugins/<id>              # the same rules with warnings shown as warnings
 scripts/build-all.sh /tmp/build <id>           # vet, test, build and hash, like CI
 sudo trinetra plugin dev /tmp/build/<id>       # run it on a local daemon

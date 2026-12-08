@@ -945,3 +945,41 @@ func TestStartEnabledRetriesPluginsRefusedForLackOfIsolation(t *testing.T) {
 		t.Fatalf("a crash-looping plugin was restarted: %s", rec.State)
 	}
 }
+
+func TestUpdateOfStoppedPluginSaysEnableToStart(t *testing.T) {
+	for _, state := range []plugin.State{plugin.StateInstalled, plugin.StateFailed} {
+		t.Run(string(state), func(t *testing.T) {
+			e := newEnv(t)
+			e.installEnabled("demo")
+			rec, _ := e.store.Load("demo")
+			rec.State = state
+			if err := e.store.Save(rec); err != nil {
+				t.Fatal(err)
+			}
+			e.addRegistryPackage("demo", "1.1.0", true)
+			res, err := e.m.Update(plugin.UpdateRequest{ID: "demo", Actor: "root", Via: "cli"})
+			if err != nil || len(res) != 1 || res[0].Error != "" || !res[0].NeedsEnable {
+				t.Fatalf("%+v %v", res, err)
+			}
+		})
+	}
+	e := newEnv(t)
+	e.installEnabled("demo")
+	e.addRegistryPackage("demo", "1.1.0", true)
+	if res, err := e.m.Update(plugin.UpdateRequest{ID: "demo", Actor: "root", Via: "cli"}); err != nil || res[0].NeedsEnable {
+		t.Fatalf("an enabled plugin keeps running: %+v %v", res, err)
+	}
+}
+
+func TestMarkFailedIfIgnoresStaleRuns(t *testing.T) {
+	e := newEnv(t)
+	e.installEnabled("demo")
+	e.m.MarkFailedIf("demo", "crash loop", func() bool { return false })
+	if rec, _ := e.store.Load("demo"); rec.State != plugin.StateEnabled {
+		t.Fatalf("a stale run failed the plugin: %s", rec.State)
+	}
+	e.m.MarkFailedIf("demo", "crash loop", func() bool { return true })
+	if rec, _ := e.store.Load("demo"); rec.State != plugin.StateFailed {
+		t.Fatalf("state %s", rec.State)
+	}
+}

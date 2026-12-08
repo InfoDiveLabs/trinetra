@@ -43,7 +43,7 @@
   {{if .NotConfigured}}
   <div class="panel"><div class="note">The catalog is empty: registry not configured in this build. You can still install from an https:// URL below.</div></div>
   {{else}}
-    {{if .CatalogStale}}<div class="flash err" role="status">The catalog is stale. Refresh it before installing from the registry.</div>{{end}}
+    {{if .CatalogStale}}<div class="flash err" role="status">The registry could not be refreshed: showing the last verified catalog. Installing from the registry waits until a refresh succeeds.</div>{{end}}
     {{if .CatalogNote}}<div class="flash err" role="status">{{.CatalogNote}}</div>{{end}}
     {{if .Available}}
     <div class="grid g-2 plugin-cards">

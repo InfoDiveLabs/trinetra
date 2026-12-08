@@ -10,6 +10,10 @@ on:
       - "internal/trinetra/plugin*"
       - "pkg/pluginsdk/**"
       - "test/sandboxprobe*/**"
+      - "internal/plugin/**"
+      - "internal/config/**"
+      - "go.mod"
+      - "go.sum"
       - ".github/workflows/plugins-isolation.yml"
   push:
     branches: [develop, "smoke/**"]
@@ -21,6 +25,10 @@ on:
       - "internal/trinetra/plugin*"
       - "pkg/pluginsdk/**"
       - "test/sandboxprobe*/**"
+      - "internal/plugin/**"
+      - "internal/config/**"
+      - "go.mod"
+      - "go.sum"
       - ".github/workflows/plugins-isolation.yml"
   workflow_dispatch:
 permissions:

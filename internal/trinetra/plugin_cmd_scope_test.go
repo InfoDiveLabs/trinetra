@@ -50,7 +50,7 @@ func scopedCLIStatus() plugin.Status {
 
 func TestCLIAcceptNeedsConsentDigestWhenScoped(t *testing.T) {
 	f := &fakePluginMgr{status: scopedCLIStatus()}
-	digest := plugin.ConsentDigest(f.status.Manifest, f.status.Manifest.Permissions)
+	digest := plugin.ConsentDigest(f.status.Manifest, f.status.Manifest.Permissions, f.status.PackageSHA256)
 	code, out, errOut := runPluginCmd(t, f, "", "enable", "demo", "--accept=logs.files")
 	if code != 1 || !strings.Contains(errOut, "--consent") || !strings.Contains(out+errOut, digest) || len(f.enabled) != 0 {
 		t.Fatalf("accept by name only: %d out=%q err=%q", code, out, errOut)
@@ -67,7 +67,7 @@ func TestCLIAcceptNeedsConsentDigestWhenScoped(t *testing.T) {
 func TestCLIInstallPrintsConsentDigestWhenScoped(t *testing.T) {
 	f := &fakePluginMgr{status: scopedCLIStatus()}
 	code, out, _ := runPluginCmd(t, f, "", "install", "demo")
-	want := plugin.ConsentDigest(f.status.Manifest, f.status.Manifest.Permissions)
+	want := plugin.ConsentDigest(f.status.Manifest, f.status.Manifest.Permissions, f.status.PackageSHA256)
 	if code != 0 || !strings.Contains(out, "consent digest: "+want) {
 		t.Fatalf("%d %q", code, out)
 	}

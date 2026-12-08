@@ -68,7 +68,9 @@ func TestCapsUsesTooOldOffersOnlyNewEnoughProviders(t *testing.T) {
 
 func TestCapsUnverifiedProviderNoticeOnBothPages(t *testing.T) {
 	c := capConsumer(plugin.RequirementStatus{Capability: "checks@1", Title: "Service checks", Provider: "pingy", Unverified: true, State: plugin.ReqBound})
-	e := newPluginEnv(t, newFakeManager(c, capProvider("pingy", "Pingy", plugin.TrustUnverified, "digest")))
+	p := capProvider("pingy", "Pingy", plugin.TrustUnverified, "digest")
+	p.Provides[0].Compared = true
+	e := newPluginEnv(t, newFakeManager(c, p))
 	const want = "uses an unverified plugin for Service checks"
 	mustContain(t, e.get(RoleAdmin, "/integrations/digest").Body.String(), want)
 	pb := e.get(RoleAdmin, "/integrations/pingy").Body.String()
@@ -380,7 +382,7 @@ func TestCapsInstallPlanUpdatesInstalledProviderAndHandsOffPending(t *testing.T)
 	m.pending = map[string]bool{"uptime": true}
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/install-plan", planForm(m))
-	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/integrations/uptime/enable?pending=1" {
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/integrations/uptime/enable?paused=digest&pending=1" {
 		t.Fatalf("%d %s", rr.Code, rr.Header().Get("Location"))
 	}
 	if len(m.installed) != 1 || m.installed[0].Ref != "uptime@1.0.0" || m.installed[0].ExpectSHA256 != "aa11" || !m.installed[0].RequireVerified {
@@ -415,4 +417,53 @@ func TestCapsBindOptionsOnlyEnabledProviders(t *testing.T) {
 	body := e.get(RoleAdmin, "/integrations/digest").Body.String()
 	mustContain(t, body, `<option value="uptime"`)
 	mustNotContain(t, body, `<option value="sleepy"`)
+}
+
+func TestCapsPendingUpdateListsRebinds(t *testing.T) {
+	st := capProvider("comm", "Comm", plugin.TrustUnverified)
+	st.Pending = &plugin.PendingUpdate{Version: "1.1.0", Manifest: plugin.Manifest{ID: "comm", Name: "Comm", Version: "1.1.0"},
+		Trust: plugin.TrustUnverified, Rebind: []string{"slo"}}
+	e := newPluginEnv(t, newFakeManager(st))
+	body := e.get(RoleAdmin, "/integrations/comm/enable?pending=1").Body.String()
+	mustContain(t, body, "Needs a new bind after this update", "slo")
+}
+
+func TestCapsRemoveGuardSpeaksWeb(t *testing.T) {
+	m := newFakeManager(capProvider("uptime", "Uptime", plugin.TrustVerified, "digest", "old", "report"))
+	m.removeErr = fmt.Errorf("%w: uptime provides checks@1 to: digest; inv@1 to: report; uninstall them first or use --force", plugin.ErrRemoveGuard)
+	e := newPluginEnv(t, m)
+	rr := e.post(RoleAdmin, "/integrations/uptime/remove", nil)
+	body := rr.Body.String()
+	mustContain(t, body, "uptime provides checks@1 to: digest; inv@1 to: report", "Remove and disable digest, report")
+	mustNotContain(t, body, "--force", "disable digest, old")
+}
+
+func TestCapsPausedPlanExplainsOnConsentPage(t *testing.T) {
+	st := capProvider("uptime", "Uptime", plugin.TrustVerified)
+	st.Pending = &plugin.PendingUpdate{Version: "1.1.0", Manifest: plugin.Manifest{ID: "uptime", Name: "Uptime", Version: "1.1.0"}, Trust: plugin.TrustVerified}
+	e := newPluginEnv(t, newFakeManager(st))
+	body := e.get(RoleAdmin, "/integrations/uptime/enable?pending=1&paused=digest").Body.String()
+	mustContain(t, body, "Installing digest stopped here", "install digest again")
+	mustNotContain(t, e.get(RoleAdmin, "/integrations/uptime/enable?pending=1").Body.String(), "stopped here")
+}
+
+func TestCapsPlanWordsAnUpdatedProvider(t *testing.T) {
+	m := newFakeManager()
+	m.plan = demoPlan()
+	m.plan.Steps[0].Installed = true
+	e := newPluginEnv(t, m)
+	body := e.post(RoleAdmin, "/integrations/install", map[string][]string{"ref": {"digest@2.0.0"}}).Body.String()
+	mustContain(t, body, "already installed: updated in place, and stays enabled or disabled as it is")
+	mustNotContain(t, body, "Each step is installed and enabled")
+}
+
+func TestCapsProvidesWithoutCatalogSaysNotCompared(t *testing.T) {
+	st := capProvider("comm", "Comm", plugin.TrustUnverified)
+	e := newPluginEnv(t, newFakeManager(st))
+	body := e.get(RoleAdmin, "/integrations/comm").Body.String()
+	mustContain(t, body, "not compared with the registry: its capability catalog is not available")
+	mustNotContain(t, body, "contract differs from the registry")
+	st.Provides[0].Compared = true
+	e = newPluginEnv(t, newFakeManager(st))
+	mustContain(t, e.get(RoleAdmin, "/integrations/comm").Body.String(), "contract differs from the registry")
 }

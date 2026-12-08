@@ -155,11 +155,18 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 			return
 		}
 
+		ctx, last := context.Background(), false
+		if req.Method == plugin.MethodCallCapability {
+			var cancel context.CancelFunc
+			ctx, cancel = hangupContext(conn, r)
+			defer cancel()
+			last = true
+		}
 		var result json.RawMessage
 		var callErr error
 		switch {
 		case strings.HasPrefix(req.Method, "Plugin."):
-			result, callErr = dispatchPluginHost(host, grant, req.Method, req.Params)
+			result, callErr = dispatchPluginHost(ctx, host, grant, req.Method, req.Params)
 		case strings.HasPrefix(req.Method, "Plugins."):
 			result, callErr = dispatchPlugins(api, req.Method, req.Params)
 		case strings.HasPrefix(req.Method, "Fleet."):
@@ -195,6 +202,9 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 			if write(conn, resp) != nil {
 				return
 			}
+		}
+		if last {
+			return
 		}
 	}
 }

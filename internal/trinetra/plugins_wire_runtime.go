@@ -28,6 +28,7 @@ func wireRuntime(d *pluginDeps) {
 	}
 	currentPluginDeps = d
 	pluginAudit = store.AppendAudit
+	pluginsandbox.RemoveStaleProbeCgroups()
 	info := detectIsolation(pluginExecutor, pluginsAllowUnisolated(d), true)
 	pluginIsolation.put(info)
 	plugin.HostBindGap = daemonBindGap
@@ -37,9 +38,9 @@ func wireRuntime(d *pluginDeps) {
 	}
 	recordIsolation(d, info)
 	var mgr *pluginrt.Manager
-	sup := newPluginSupervisor(d, func(id, reason string) {
+	sup := newPluginSupervisor(d, func(id, reason string, current func() bool) {
 		if mgr != nil {
-			mgr.MarkFailed(id, reason)
+			mgr.MarkFailedIf(id, reason, current)
 		}
 	})
 	allow := func() bool { return d.getCfg == nil || d.getCfg().PluginsAllowUnverified() }

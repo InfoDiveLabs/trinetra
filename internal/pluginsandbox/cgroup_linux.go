@@ -32,7 +32,7 @@ func CgroupLimitsAvailable() bool {
 	return h.limited
 }
 
-// moveSelfToLeaf moves this process (every thread) into <root>/daemon when it runs directly in the root cgroup, because cgroup v2 refuses controllers for a cgroup that holds processes.
+// moveSelfToLeaf moves this process (every thread) into <root>/trinetra-daemon when it runs directly in the root cgroup, because cgroup v2 refuses controllers for a cgroup that holds processes.
 func moveSelfToLeaf() error {
 	b, err := os.ReadFile("/proc/self/cgroup")
 	if err != nil {
@@ -47,11 +47,27 @@ func moveSelfToLeaf() error {
 	if own != filepath.Clean(cgroupRoot) {
 		return fmt.Errorf("the daemon runs in %q, not in the cgroup root", own)
 	}
-	leaf := filepath.Join(cgroupRoot, "daemon")
+	leaf := filepath.Join(cgroupRoot, "trinetra-daemon")
 	if err := os.MkdirAll(leaf, 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(leaf, "cgroup.procs"), []byte(strconv.Itoa(os.Getpid())), 0o644)
+}
+
+// RemoveStaleProbeCgroups removes the empty probe-<hex> cgroups a limits probe left when its process died.
+func RemoveStaleProbeCgroups() {
+	parent := filepath.Join(cgroupRoot, "trinetra-plugins")
+	ents, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		h, ok := strings.CutPrefix(e.Name(), "probe-")
+		if _, herr := hex.DecodeString(h); !ok || !e.IsDir() || len(h) != 8 || herr != nil {
+			continue
+		}
+		_ = os.Remove(filepath.Join(parent, e.Name()))
+	}
 }
 
 // DelegateCgroup creates the trinetra-plugins cgroup and enables the memory, cpu and pids controllers for it, so plugins get real limits; it returns every step that failed and does nothing when cgroup v2 is not mounted.

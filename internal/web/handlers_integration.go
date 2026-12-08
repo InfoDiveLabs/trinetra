@@ -63,12 +63,13 @@ func useDaemonBindGap(d Deps) {
 }
 
 type integrationPageOpts struct {
-	Overlay  map[string]string
-	Errs     plugin.FieldErrors
-	Section  plugin.Slot
-	Flash    string
-	FlashErr bool
-	Force    bool
+	Overlay   map[string]string
+	Errs      plugin.FieldErrors
+	Section   plugin.Slot
+	Flash     string
+	FlashErr  bool
+	Force     bool
+	ForceWhom []string
 }
 
 type IntegrationPageData struct {
@@ -87,6 +88,7 @@ type IntegrationPageData struct {
 	Push         *pushView
 	Caps         capsView
 	ForceRemove  bool
+	ForceWhom    []string
 }
 
 func renderPluginErr(w http.ResponseWriter, r *http.Request, d Deps, err error) {
@@ -128,6 +130,8 @@ func resolveIntegrationFlash(r *http.Request) (string, bool) {
 		return "Plugin enabled.", false
 	case "disabled":
 		return "Plugin disabled.", false
+	case "updated-enable":
+		return "Updated; the plugin is not enabled, so enable it to start it.", false
 	case "enable-error":
 		return "The plugin could not be enabled. See the daemon log for details.", true
 	case "pushed":
@@ -187,7 +191,7 @@ func renderIntegrationDetail(w http.ResponseWriter, r *http.Request, d Deps, id 
 	data.HasPending = st.Pending != nil
 	data.Push = buildPushView(r, d, m, st)
 	data.Caps = buildCapsView(m, st)
-	data.ForceRemove = opts.Force
+	data.ForceRemove, data.ForceWhom = opts.Force, opts.ForceWhom
 	if err := renderIntegrationsPageStatus(w, "integration.html", data, status); err != nil {
 		log.Printf("web: render integration: %v", err)
 	}
@@ -211,6 +215,7 @@ type ConsentPageData struct {
 	Digest     string
 	Notes      []string
 	Changes    *pendingChanges
+	Paused     string
 }
 
 type pendingChanges struct {
@@ -218,6 +223,7 @@ type pendingChanges struct {
 	NewProvides     []string
 	RemovedProvides []string
 	Affected        []string
+	Rebind          []string
 }
 
 func isUnverifiedTrust(t plugin.Trust) bool {
@@ -245,6 +251,13 @@ func consentTarget(st plugin.Status, pending bool) (perms []plugin.Permission, t
 	return st.Manifest.Permissions, st.Trust, st.Manifest, true
 }
 
+func consentSHA(st plugin.Status, pending bool) string {
+	if pending && st.Pending != nil {
+		return st.Pending.PackageSHA256
+	}
+	return st.PackageSHA256
+}
+
 func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		m := pluginManager(d)
@@ -269,14 +282,17 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 			Perms:    permLines(mf, perms),
 			Pending:  pending,
 			Version:  mf.Version,
-			Digest:   plugin.ConsentDigest(mf, mf.Permissions),
+			Digest:   plugin.ConsentDigest(mf, mf.Permissions, consentSHA(st, pending)),
 			Notes:    st.ConsentNotes,
 		}
 		if pending {
 			markGranted(data.Perms, permLines(st.Manifest, st.Manifest.Permissions))
+			if p := r.URL.Query().Get("paused"); plugin.IDPattern.MatchString(p) {
+				data.Paused = p
+			}
 		}
-		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides) > 0 {
-			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected}
+		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides)+len(p.Rebind) > 0 {
+			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected, Rebind: p.Rebind}
 		}
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true
@@ -388,6 +404,24 @@ func integrationDisableHandler(d Deps) http.HandlerFunc {
 	}
 }
 
+// removeGuardText rewords the Manager's removal guard for the web and returns the consumers it names.
+func removeGuardText(err error) (string, []string) {
+	msg := strings.TrimPrefix(err.Error(), plugin.ErrRemoveGuard.Error()+": ")
+	msg, _ = strings.CutSuffix(msg, "; uninstall them first or use --force")
+	var consumers []string
+	for _, part := range strings.Split(msg, "; ") {
+		if _, list, ok := strings.Cut(part, " to: "); ok {
+			for _, c := range strings.Split(list, ", ") {
+				if c != "" && !slices.Contains(consumers, c) {
+					consumers = append(consumers, c)
+				}
+			}
+		}
+	}
+	sort.Strings(consumers)
+	return msg + ". Uninstall them first, or remove it anyway and disable them.", consumers
+}
+
 func integrationRemoveHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -408,10 +442,12 @@ func integrationRemoveHandler(d Deps) http.HandlerFunc {
 		}
 		if err := m.Remove(id, auditUser(r), "web"); err != nil {
 			if errors.Is(err, plugin.ErrRemoveGuard) {
+				msg, consumers := removeGuardText(err)
 				renderIntegrationDetail(w, r, d, id, integrationPageOpts{
-					Flash:    strings.TrimPrefix(err.Error(), plugin.ErrRemoveGuard.Error()+": "),
-					FlashErr: true,
-					Force:    true,
+					Flash:     msg,
+					FlashErr:  true,
+					Force:     true,
+					ForceWhom: consumers,
 				}, http.StatusConflict)
 				return
 			}

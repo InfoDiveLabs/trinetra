@@ -38,7 +38,7 @@ func (e *env) installScoped(id string, mut func(*plugin.Manifest)) {
 		e.t.Fatal(err)
 	}
 	rec, _ := e.store.Load(id)
-	req := plugin.EnableRequest{ID: id, Actor: "root", Via: "cli", Accepted: res.Permissions, ConsentDigest: plugin.ConsentDigest(rec.Manifest, rec.Manifest.Permissions)}
+	req := plugin.EnableRequest{ID: id, Actor: "root", Via: "cli", Accepted: res.Permissions, ConsentDigest: plugin.ConsentDigest(rec.Manifest, rec.Manifest.Permissions, rec.PackageSHA256)}
 	if err := e.m.Enable(req); err != nil {
 		e.t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestEnableRecordsScope(t *testing.T) {
 		Manifest: testManifest("demo"),
 		Pending:  &plugin.PendingUpdate{Version: "2.0.0", Trust: plugin.TrustVerified, Manifest: testManifest("demo", mut)}}
 	c, err := CheckEnable(pend, plugin.EnableRequest{Pending: true, Accepted: []plugin.Permission{plugin.PermLogsFiles, plugin.PermResourcesRaise},
-		ConsentDigest: plugin.ConsentDigest(pend.Pending.Manifest, pend.Pending.Manifest.Permissions)}, true, 1)
+		ConsentDigest: plugin.ConsentDigest(pend.Pending.Manifest, pend.Pending.Manifest.Permissions, pend.Pending.PackageSHA256)}, true, 1)
 	if err != nil || !reflect.DeepEqual(c.Scope, want) {
 		t.Fatalf("pending consent = %+v %v", c, err)
 	}
@@ -129,7 +129,7 @@ func TestEnablePendingRecordsPendingScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec0, _ := e.store.Load("demo")
-	dig := plugin.ConsentDigest(rec0.Pending.Manifest, rec0.Pending.Manifest.Permissions)
+	dig := plugin.ConsentDigest(rec0.Pending.Manifest, rec0.Pending.Manifest.Permissions, rec0.Pending.PackageSHA256)
 	if err := e.m.Enable(plugin.EnableRequest{ID: "demo", Pending: true, Accepted: []plugin.Permission{plugin.PermMetricsRead, plugin.PermLogsFiles}, ConsentDigest: dig}); err != nil {
 		t.Fatal(err)
 	}
@@ -261,25 +261,21 @@ func TestEnableBindsConsentToScopeShown(t *testing.T) {
 	if err := e.m.Enable(req); !errors.Is(err, plugin.ErrConsentRequired) || !strings.Contains(err.Error(), "review") {
 		t.Fatalf("by name only: %v", err)
 	}
-	req.ConsentDigest = plugin.ConsentDigest(rec.Manifest, rec.Manifest.Permissions)
+	req.ConsentDigest = plugin.ConsentDigest(rec.Manifest, rec.Manifest.Permissions, rec.PackageSHA256)
 	if err := e.m.Enable(req); !errors.Is(err, plugin.ErrConsentRequired) {
 		t.Fatalf("digest of the running manifest: %v", err)
 	}
-	// the same version is staged again with a wider pattern after the digest was shown
-	shown := plugin.ConsentDigest(rec.Pending.Manifest, rec.Pending.Manifest.Permissions)
+	// the same version cannot be staged again with other content after the digest was shown
+	shown := plugin.ConsentDigest(rec.Pending.Manifest, rec.Pending.Manifest.Permissions, rec.Pending.PackageSHA256)
 	e.addScopedPackage("demo", "1.0.1", logsManifest("/var/log/*.log", "/var/log/mysql/*.log"))
-	if _, err := e.m.Update(plugin.UpdateRequest{ID: "demo"}); err != nil {
-		t.Fatal(err)
-	}
-	req.ConsentDigest = shown
-	if err := e.m.Enable(req); !errors.Is(err, plugin.ErrConsentRequired) {
-		t.Fatalf("stale digest after a re-stage: %v", err)
+	if res, err := e.m.Update(plugin.UpdateRequest{ID: "demo"}); err != nil || len(res) != 1 || !strings.Contains(res[0].Error, "different content") {
+		t.Fatalf("re-stage: %+v %v", res, err)
 	}
 	rec, _ = e.store.Load("demo")
-	if rec.Version != "1.0.0" {
-		t.Fatalf("a refused consent applied the update: %s", rec.Version)
+	if rec.Version != "1.0.0" || rec.Pending == nil || plugin.ConsentDigest(rec.Pending.Manifest, rec.Pending.Manifest.Permissions, rec.Pending.PackageSHA256) != shown {
+		t.Fatalf("the reviewed pending update was replaced: %+v", rec.Pending)
 	}
-	req.ConsentDigest = plugin.ConsentDigest(rec.Pending.Manifest, rec.Pending.Manifest.Permissions)
+	req.ConsentDigest = shown
 	if err := e.m.Enable(req); err != nil {
 		t.Fatalf("matching digest: %v", err)
 	}

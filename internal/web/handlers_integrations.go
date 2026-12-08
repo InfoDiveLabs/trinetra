@@ -237,12 +237,20 @@ func integrationsUpdateHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		logAudit(d, r, "plugin.update", id, "", "")
+		flash := "updated"
 		for _, u := range res {
-			if len(u.NeedsConsent) > 0 {
+			if len(u.NeedsConsent) > 0 || u.Pending {
 				http.Redirect(w, r, "/integrations/"+url.PathEscape(id)+"/enable?pending=1", http.StatusSeeOther)
 				return
 			}
+			if u.NeedsEnable && u.Error == "" {
+				flash = "updated-enable"
+			}
 		}
-		redirectIntegrations(w, r, "/integrations", "updated")
+		target := "/integrations"
+		if flash == "updated-enable" {
+			target += "/" + url.PathEscape(id)
+		}
+		redirectIntegrations(w, r, target, flash)
 	}
 }

@@ -337,9 +337,15 @@ func (m *Manager) ApplyRevocations(rv []plugin.Revocation) {
 }
 
 // MarkFailed sets state failed with reason (breaker trip).
-func (m *Manager) MarkFailed(id, reason string) {
+func (m *Manager) MarkFailed(id, reason string) { m.MarkFailedIf(id, reason, nil) }
+
+// MarkFailedIf is MarkFailed for the run current reports on; a nil current, or one still true under the lock, marks the plugin failed.
+func (m *Manager) MarkFailedIf(id, reason string, current func() bool) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
+	if current != nil && !current() {
+		return
+	}
 	rec, err := m.d.Store.Load(id)
 	if err != nil || rec.State != plugin.StateEnabled {
 		return
@@ -527,7 +533,8 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 		return res, err
 	}
 	known := err == nil
-	if known && cur.Version == mf.Version && cur.PackageSHA256 != v.pkg.SHA256 && m.needsConsent(cur, mf, v.trust) {
+	pendingDiffers := known && cur.Pending != nil && cur.Pending.Version == mf.Version && cur.Pending.PackageSHA256 != v.pkg.SHA256
+	if known && (pendingDiffers || cur.Version == mf.Version && cur.PackageSHA256 != v.pkg.SHA256) && m.needsConsent(cur, mf, v.trust) {
 		return res, fmt.Errorf("plugin %s %s is installed with different content and this package needs new consent; give it a new version", mf.ID, mf.Version)
 	}
 	if _, err := m.d.Store.Install(v.pkg, mf.Version); err != nil {
@@ -571,9 +578,9 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	res.Updated = true
 	newPerms := PlanUpdate(cur, mf)
 	if m.needsConsent(cur, mf, v.trust) {
-		d := m.capDelta(cur, mf)
+		d := m.capDelta(cur, mf, v.trust)
 		cur.Pending = &plugin.PendingUpdate{Version: mf.Version, Manifest: mf, PackageSHA256: v.pkg.SHA256, Trust: v.trust, NewPermissions: newPerms,
-			NewRequires: d.newRequires, NewProvides: d.newProvides, RemovedProvides: d.removed, Affected: d.affected}
+			NewRequires: d.newRequires, NewProvides: d.newProvides, RemovedProvides: d.removed, Affected: d.affected, Rebind: d.rebind}
 		if err := m.d.Store.Save(cur); err != nil {
 			return false, err
 		}
@@ -607,6 +614,7 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	_ = m.d.Store.PruneVersions(cur.ID, cur.Version)
 	m.resolveBindingsLocked(req.Actor, req.Via)
 	m.audit(req.Actor, req.Via, "plugin.update", cur.ID, mf.Version, "from "+old)
+	res.Enabled = wasEnabled
 	return false, nil
 }
 
@@ -621,8 +629,11 @@ func (m *Manager) needsConsent(cur plugin.Installed, mf plugin.Manifest, trust p
 	if needsConsent(cur, mf, trust) {
 		return true
 	}
-	d := m.capDelta(cur, mf)
-	return cur.State == plugin.StateEnabled && (len(d.newRequires) > 0 || len(d.newProvides) > 0 || len(d.affected) > 0)
+	d := m.capDelta(cur, mf, trust)
+	if len(d.affected) > 0 || len(d.rebind) > 0 {
+		return true
+	}
+	return cur.State == plugin.StateEnabled && (len(d.newRequires) > 0 || len(d.newProvides) > 0)
 }
 
 func (m *Manager) restoreManifest(id, version string, fallback plugin.Manifest) plugin.Manifest {
@@ -793,7 +804,9 @@ func (m *Manager) Update(req plugin.UpdateRequest) ([]plugin.UpdateResult, error
 		if err != nil {
 			ur.Error = err.Error()
 		} else if !ir.Updated {
-			ur.NeedsConsent = ir.NewPermissions
+			ur.NeedsConsent, ur.Pending = ir.NewPermissions, ir.Pending
+		} else {
+			ur.NeedsEnable = !ir.Enabled
 		}
 		out = append(out, ur)
 	}

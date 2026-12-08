@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -180,6 +181,9 @@ func CgroupApplied(cmd *exec.Cmd) bool {
 	return ok && s.CgroupApplied
 }
 
+// KillCgroup kills every process in the plugin's cgroup.
+func KillCgroup(s Spec) { _ = killCgroup(filepath.Join(cgroupRoot, "trinetra-plugins", s.ID)) }
+
 // Cleanup ends any process left in the plugin's cgroup and removes the cgroup, pidfile and launch pipe once the plugin has exited.
 func Cleanup(s Spec) {
 	dir := filepath.Join(cgroupRoot, "trinetra-plugins", s.ID)
@@ -235,7 +239,7 @@ func cpuMax(quota string) (string, error) {
 	return fmt.Sprintf("%d %d", pct*period/100, period), nil
 }
 
-// applyCgroup creates the plugin's cgroup under trinetra-plugins with its limits; when the controllers are not delegated there it creates the directory alone for the bind filter (limited false), or returns nil (rlimit fallback) where the child cannot be born into it, and an error when a delegated cgroup could not be configured.
+// applyCgroup creates the plugin's cgroup under trinetra-plugins with its limits; when the controllers are not delegated there it creates the directory alone for the bind filter (limited false), or returns nil (rlimit fallback) where the child cannot be born into it or the cgroup tree is not writable, and an error when a delegated cgroup could not be configured.
 func applyCgroup(s Spec) (*cgroupHandle, error) {
 	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
 		return nil, nil
@@ -250,6 +254,9 @@ func applyCgroup(s Spec) (*cgroupHandle, error) {
 	}
 	parent := filepath.Join(cgroupRoot, "trinetra-plugins")
 	if err := os.MkdirAll(parent, 0o755); err != nil {
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	have, err := os.ReadFile(filepath.Join(parent, "cgroup.controllers"))

@@ -93,13 +93,19 @@ func (p *planner) satisfiedBy(consumer, key string, floor int) (string, bool) {
 		return "", true
 	}
 	if b, ok := findBinding(p.bindings, consumer, key); ok && b.Manual {
-		if prov, ok := p.recs.byID[b.Provider]; ok && p.provides(prov, key, floor) {
+		if prov, ok := p.recs.byID[b.Provider]; ok && prov.State == plugin.StateEnabled && p.provides(prov, key, floor) {
 			return prov.ID, true
+		}
+	}
+	for _, rec := range p.recs.list {
+		if rec.ID != consumer && isVerified(rec.Trust) && rec.State == plugin.StateEnabled && p.provides(rec, key, floor) {
+			return rec.ID, true
 		}
 	}
 	for _, rec := range p.recs.list {
 		if rec.ID != consumer && isVerified(rec.Trust) && rec.State != plugin.StateRevoked && rec.State != plugin.StateIncompatible &&
 			p.provides(rec, key, floor) {
+			p.notes = append(p.notes, fmt.Sprintf("%s is provided by %s, which is not enabled: trinetra plugin enable %s", key, rec.ID, rec.ID))
 			return rec.ID, true
 		}
 	}
@@ -297,7 +303,7 @@ func (m *Manager) restoreConsumers(ids []string, removed, actor, via string) {
 		}
 		perms := rec.Manifest.Permissions
 		err = m.enableLocked(plugin.EnableRequest{ID: c, Actor: actor, Via: via, Accepted: perms, AcknowledgedRisk: !isVerified(rec.Trust),
-			ConsentDigest: plugin.ConsentDigest(rec.Manifest, perms)})
+			ConsentDigest: plugin.ConsentDigest(rec.Manifest, perms, rec.PackageSHA256)})
 		if err != nil {
 			m.audit(actor, via, "plugin.failed", c, rec.Version, fmt.Sprintf("could not restore after failed removal of %s: %v", removed, err))
 			continue
@@ -306,10 +312,10 @@ func (m *Manager) restoreConsumers(ids []string, removed, actor, via string) {
 	}
 }
 
-type capChanges struct{ newRequires, newProvides, removed, affected []string }
+type capChanges struct{ newRequires, newProvides, removed, affected, rebind []string }
 
-// capDelta compares the capabilities mf declares with cur's: requirements and provided capabilities it adds or tightens, provided ones it drops, and the consumers bound to those.
-func (m *Manager) capDelta(cur plugin.Installed, mf plugin.Manifest) capChanges {
+// capDelta compares the capabilities mf declares with cur's: requirements and provided capabilities it adds or tightens, provided ones it drops, the consumers bound to those, and the explicit bindings it ends.
+func (m *Manager) capDelta(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) capChanges {
 	var d capChanges
 	for _, q := range mf.Requires {
 		ref, err := plugin.ParseCapRef(q.Capability)
@@ -339,5 +345,18 @@ func (m *Manager) capDelta(cur plugin.Installed, mf plugin.Manifest) capChanges 
 		}
 	}
 	sort.Strings(d.affected)
+	if trust != plugin.TrustVerified {
+		reads := readPerms(mf.Permissions)
+		for _, b := range bs {
+			if b.Provider != cur.ID || !b.Manual || !b.BoundUnofficial || b.ContractHash == "" || !slices.Contains(mf.Provides, b.Capability) {
+				continue
+			}
+			wider := slices.ContainsFunc(reads, func(p plugin.Permission) bool { return !slices.Contains(b.ProviderReads, p) })
+			if (mf.Contracts[b.Capability] != b.ContractHash || wider) && !slices.Contains(d.rebind, b.Consumer) {
+				d.rebind = append(d.rebind, b.Consumer)
+			}
+		}
+		sort.Strings(d.rebind)
+	}
 	return d
 }

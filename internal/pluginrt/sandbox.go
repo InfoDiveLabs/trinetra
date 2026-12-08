@@ -169,6 +169,7 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	fmt.Fprintf(&b, "Environment=%s=/run/credentials/%%n/token\n", plugin.EnvTokenFile)
 	fmt.Fprintf(&b, "Environment=%s=%%S/trinetra-plugins/%s\n", plugin.EnvDataDir, id)
 	fmt.Fprintf(&b, "MemoryMax=%s\n", lim.MemoryMax)
+	b.WriteString("MemorySwapMax=0\n")
 	fmt.Fprintf(&b, "CPUQuota=%s\n", lim.CPUQuota)
 	fmt.Fprintf(&b, "TasksMax=%d\n", lim.TasksMax)
 	families := "AF_UNIX"

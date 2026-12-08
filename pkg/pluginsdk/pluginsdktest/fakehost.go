@@ -733,8 +733,10 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
-		if h.pingFn != nil {
-			return h.pingFn(r)
+		if fn := h.pingFn; fn != nil {
+			h.mu.Unlock()
+			defer h.mu.Lock()
+			return fn(r)
 		}
 		n := max(r.Count, 1)
 		out := plugin.PingResponse{Addr: r.Host, Sent: n, Received: n, RTTMicros: make([]int64, n)}

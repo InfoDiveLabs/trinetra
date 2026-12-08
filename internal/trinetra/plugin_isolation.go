@@ -436,7 +436,7 @@ func doctorIsolation(x Exec, c *config.Config) (string, []string) {
 		}
 	}
 	if info.NoCgroup {
-		notes = append(notes, "cgroup limits unavailable, plugins are limited by rlimits only: "+hintDelegateCgroup)
+		notes = append(notes, "cgroup limits unavailable, plugins are limited by rlimits only: "+cgroupHint(info))
 	}
 	if info.Tier == pluginrt.TierNone && !c.Plugins.AllowUnisolated {
 		notes = append(notes, "plugins will not start; set plugins.allow_unisolated=true to run them without isolation")
@@ -497,6 +497,20 @@ func daemonBindGap() string {
 // requireBindFilter reports whether a jailed start must fail unless the bind filter attaches: the tier line claims it and the grant lacks net.listen.
 func requireBindFilter(info isolationInfo, userNS bool, granted []plugin.Permission) bool {
 	return info.BindFilter && !userNS && !slices.Contains(granted, plugin.PermNetListen)
+}
+
+// cgroupHint says how to get cgroup limits back; under a systemd init the daemon never delegates, so the way is the systemd tier.
+func cgroupHint(info isolationInfo) string {
+	if info.Tier == pluginrt.TierNSRoot && systemdIsPID1() {
+		return "systemd owns this host's cgroup tree, so plugins get limits in the systemd tier: fix the systemd probe failure above"
+	}
+	return hintDelegateCgroup
+}
+
+// requireCgroup reports whether a start must fail without the plugin cgroup: raised limits need it, and so does a namespace tier whose status promises cgroup limits.
+func requireCgroup(info isolationInfo, lim pluginrt.Limits) bool {
+	ns := info.Tier == pluginrt.TierNSRoot || info.Tier == pluginrt.TierNSUser
+	return lim != pluginrt.DefaultLimits || (ns && !info.NoCgroup)
 }
 
 // probeSystemdBindFilter runs the dry-run check in a transient unit with the template's hardening and the same privileged ExecStartPre the plugin units use.

@@ -292,7 +292,7 @@ func TestNoIsolationIsNotACrash(t *testing.T) {
 	sink := &alertSink{}
 	failed := make(chan string, 4)
 	d := &pluginDeps{deliverAlert: sink.add, getCfg: currentPluginDeps.getCfg}
-	sup := newPluginSupervisor(d, func(id, reason string) { failed <- id + ": " + reason })
+	sup := newPluginSupervisor(d, func(id, reason string, _ func() bool) { failed <- id + ": " + reason })
 	if err := sup.Start(rec, bin, "tok"); err != nil {
 		t.Fatal(err)
 	}
@@ -775,5 +775,23 @@ func TestSystemdBPFProbeFailsClosed(t *testing.T) {
 	x := fakeExec{fn: func(string, ...string) ([]byte, error) { return nil, errors.New("no systemctl") }}
 	if systemdHasBPFFramework(x) {
 		t.Error("an erroring systemctl must not be assumed to enforce")
+	}
+}
+
+func TestCgroupHintOnSystemdHost(t *testing.T) {
+	prev := systemdIsPID1
+	t.Cleanup(func() { systemdIsPID1 = prev })
+	info := isolationInfo{Tier: pluginrt.TierNSRoot, NoCgroup: true}
+	systemdIsPID1 = func() bool { return true }
+	if h := cgroupHint(info); h == hintDelegateCgroup || !strings.Contains(h, "systemd tier") {
+		t.Fatalf("%q", h)
+	}
+	systemdIsPID1 = func() bool { return false }
+	if h := cgroupHint(info); h != hintDelegateCgroup {
+		t.Fatalf("%q", h)
+	}
+	systemdIsPID1 = func() bool { return true }
+	if h := cgroupHint(isolationInfo{Tier: pluginrt.TierNSUser, NoCgroup: true}); h != hintDelegateCgroup {
+		t.Fatalf("%q", h)
 	}
 }
