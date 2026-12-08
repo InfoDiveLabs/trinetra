@@ -120,6 +120,8 @@ Some plugins are built by the Trinetra team and published in the same registry, 
 
 These plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
 
+These plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
+
 Three plugins are built by the Trinetra team and published in the same registry, signed the same way as any other.
 
 **uptime** adds HTTP(S), TCP, TLS-certificate-expiry, DNS, domain-expiry (RDAP), SMTP and IMAP checks, each with a graph, and alerts when a check fails several runs in a row, or a certificate or domain registration is about to expire. Domain checks send the domain name to rdap.org and run at most every 12 hours. Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. Checks are one per line in the `checks` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/uptime) for the syntax and series.
@@ -139,6 +141,8 @@ Three plugins are built by the Trinetra team and published in the same registry,
 **assets** keeps notes, costs and renewal dates for your servers and other things you pay for. It shows them next to each node's state and version, totals the monthly cost per currency without converting, and raises `renewal.<name>.due` when a renewal is close. Permissions: `fleet.read`, `alerts.raise`. Items are one per line in the `items` setting. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/assets) for the syntax.
 
 **logwatch** raises an alert when a container's log lines match a regular expression, optionally a set number of times within a window, and resolves it after a quiet period. Permissions: `docker.read`, `logs.read`, `alerts.raise`, `metrics.publish`. Rules are one per line in the `rules` setting, for example `web-errors container=web-* match="ERROR|panic:" severity=critical`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/logwatch) for the syntax and how repeated log lines are skipped.
+
+**proxmox** monitors Proxmox VE (and optionally Proxmox Backup Server) with read-only API tokens: a Proxmox page with node status, guests, storage and recent backups, a dashboard panel, CPU and memory graphs, and alerts for stopped guests, offline nodes, full storage, and failed or stale backups. Works with Proxmox's self-signed certificates (paste the CA or turn off verification). Permissions: `net.outbound`, `metrics.publish`, `alerts.raise`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/proxmox) for the token roles, settings and alert list.
 
 ## Pushing plugins to a fleet
 

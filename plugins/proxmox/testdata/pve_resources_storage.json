@@ -1,0 +1,7 @@
+{"data":[
+{"id":"storage/pve1/local","type":"storage","storage":"local","node":"pve1","status":"available","plugintype":"dir","content":"iso,vztmpl,backup","shared":0,"disk":9663676416,"maxdisk":102005473280},
+{"id":"storage/pve1/local-lvm","type":"storage","storage":"local-lvm","node":"pve1","status":"available","plugintype":"lvmthin","content":"rootdir,images","shared":0,"disk":64424509440,"maxdisk":214748364800},
+{"id":"storage/pve2/local","type":"storage","storage":"local","node":"pve2","status":"available","plugintype":"dir","content":"iso,vztmpl,backup","shared":0,"disk":5368709120,"maxdisk":51002736640},
+{"id":"storage/pve1/nfs-media","type":"storage","storage":"nfs-media","node":"pve1","status":"available","plugintype":"nfs","content":"backup","shared":1,"disk":966367641600,"maxdisk":1099511627776},
+{"id":"storage/pve2/nfs-media","type":"storage","storage":"nfs-media","node":"pve2","status":"available","plugintype":"nfs","content":"backup","shared":1,"disk":966367641600,"maxdisk":1099511627776}
+]}
