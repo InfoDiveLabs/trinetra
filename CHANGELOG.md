@@ -8,6 +8,42 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+## [0.7.0-beta.2] - 2026-12-08
+
+Beta of the plugin system. Install it on a beta-channel host
+(`sudo trinetra config set update.channel beta`) to try it before 0.7.0.
+
+### Added
+
+- **Plugins.** Trinetra can now run installable plugins: separate programs
+  that add checks, metrics, exporters or pages without changing the core.
+  Each plugin runs as its own sandboxed systemd service under a per-plugin
+  dynamic user, gets only the permissions you approve when enabling it, and
+  talks to the daemon over a local socket with its own token. A crashed
+  plugin is restarted; after 5 crashes in 10 minutes it is marked failed and
+  an alert is raised. Plugins stop with the daemon.
+  Managed with `trinetra plugin` and the new **Integrations** page. See the
+  [handbook](docs/handbook/15-plugins.md).
+- **Signed plugin registry.** Plugins come from
+  [InfoDiveLabs/trinetra-plugins](https://github.com/InfoDiveLabs/trinetra-plugins).
+  A plugin is shown as verified only when its manifest carries both the CI
+  and the maintainer signature, checked against the release keys compiled
+  into your build; the catalog index is signed with the pointer key, expires
+  after 21 days and can revoke versions. Unverified local plugins need
+  `plugins.allow_unverified`.
+- **First plugins.** `uptime` (HTTP(S), TCP, TLS-expiry and DNS checks with
+  latency graphs and alerts) and `prometheus` (a `/metrics` endpoint for this host and, on a
+  fleet master, every node, with a Grafana dashboard).
+- **Fleet plugin push.** A fleet master can offer a plugin to its children;
+  each child verifies the signatures and records consent before installing.
+  Pending offers survive a master restart.
+- **Plugin SDK.** `pkg/pluginsdk` and the [author docs](docs/plugins/README.md)
+  for writing plugins; `trinetra plugin dev` runs a local build after asking
+  you to allow each permission.
+- **Maintainer co-sign.** `trinetra-release cosign` now co-signs registry
+  plugin drafts as well as releases (`<id>-vX.Y.Z`), and with `--key` alone
+  shows a menu of every draft awaiting a signature.
+
 ## [0.7.0-beta.1] - 2026-12-08
 
 Beta of staged fleet rollouts. Install it on a beta-channel host
@@ -710,7 +746,8 @@ and management tooling move out of process.
 - Initial release: the stdlib-only `serverwatch` daemon with core metric
   collection, threshold and anomaly detection, and Telegram alerting.
 
-[Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.7.0-beta.1...HEAD
+[Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.7.0-beta.2...HEAD
+[0.7.0-beta.2]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.2
 [0.7.0-beta.1]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.1
 [0.6.0]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.6.0
 [0.6.0-beta.3]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.6.0-beta.3
