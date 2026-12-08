@@ -11,13 +11,17 @@ import (
 	"strings"
 )
 
-// num decodes a JSON number or numeric string; Proxmox is not consistent about which it sends.
+// num decodes a JSON number, numeric string or boolean; Proxmox is not consistent about which it sends.
 type num float64
 
 func (n *num) UnmarshalJSON(b []byte) error {
 	s := strings.Trim(string(b), `"`)
-	if s == "" || s == "null" {
+	switch s {
+	case "", "null", "false":
 		*n = 0
+		return nil
+	case "true":
+		*n = 1
 		return nil
 	}
 	f, err := strconv.ParseFloat(s, 64)
