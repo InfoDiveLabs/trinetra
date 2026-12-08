@@ -290,6 +290,27 @@ func TestContainerDrawerUsesQueryEncoding(t *testing.T) {
 	}
 }
 
+func TestContainerActionsMountInDrawerHeader(t *testing.T) {
+	b, err := os.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, "swPluginContainerSlots(head,body,d.name)") {
+		t.Error("drawer must pass the header to swPluginContainerSlots")
+	}
+	if !strings.Contains(s, "function swPluginContainerSlots(head,body,name)") || !strings.Contains(s, "['container.action',head]") {
+		t.Error("container.action host must be appended to the drawer header")
+	}
+	css, err := os.ReadFile("assets/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), ".drawer .dh-actions") {
+		t.Error("header actions row has no styles")
+	}
+}
+
 func TestSlotEndpointListsPlaceholdersForContainerSlots(t *testing.T) {
 	m := newFakeManager(demoStatus())
 	m.offers = []plugin.SlotOffer{offer("demo", plugin.SlotContainerSection, "cs", plugin.RoleViewer)}

@@ -281,7 +281,7 @@
     body.appendChild(pauseNote);
     if(logBtn) mountLogViewer(body,logBtn,d.name||'');
 
-    if(kind==='container'&&d.name) swPluginContainerSlots(body,d.name);
+    if(kind==='container'&&d.name) swPluginContainerSlots(head,body,d.name);
 
     drawer.innerHTML='';
     drawer.appendChild(head); drawer.appendChild(body);
@@ -1751,12 +1751,12 @@
   // client work is mounting uPlot charts from the data-* attributes of
   // .plugin-slot [data-plugin-chart] and attaching container-drawer slots.
   var PLUGIN_RANGE_SECONDS={'1h':3600,'6h':21600,'24h':86400,'7d':604800};
-  function swPluginContainerSlots(body,name){
-    ['container.section','container.action'].forEach(function(slot){
-      var host=mkEl('div','plugin-slot-host');
-      host.setAttribute('hx-get',nodeURL('/plugins/slot?slot='+encodeURIComponent(slot)+'&container='+encodeURIComponent(name)));
+  function swPluginContainerSlots(head,body,name){
+    [['container.section',body],['container.action',head]].forEach(function(p){
+      var host=mkEl('div',p[1]===head?'plugin-slot-host dh-actions':'plugin-slot-host');
+      host.setAttribute('hx-get',nodeURL('/plugins/slot?slot='+encodeURIComponent(p[0])+'&container='+encodeURIComponent(name)));
       host.setAttribute('hx-trigger','load');
-      body.appendChild(host);
+      p[1].appendChild(host);
     });
   }
   function swPluginMerge(responses){
