@@ -530,3 +530,115 @@ func TestServiceHealthCountsServeFailures(t *testing.T) {
 		t.Fatalf("%+v", h)
 	}
 }
+
+type countingCaps struct {
+	capability.Resolver
+	n atomic.Int32
+}
+
+func (c *countingCaps) Resolve(consumer, ref string) (capability.Bound, error) {
+	c.n.Add(1)
+	return c.Resolver.Resolve(consumer, ref)
+}
+
+type countingCatalog struct {
+	fakeCatalog
+	n atomic.Int32
+}
+
+func (c *countingCatalog) Contract(key string, minor int) (capability.Contract, string, bool) {
+	c.n.Add(1)
+	return c.fakeCatalog.Contract(key, minor)
+}
+
+func TestRefusedCallDoesNoContractRead(t *testing.T) {
+	r := newCallRig(t)
+	cc := &countingCaps{Resolver: r.caps}
+	r.h.d.Caps = cc
+	cat := &countingCatalog{fakeCatalog: fakeCatalog{by: map[int]capability.Contract{2: callContractAt(t, 2)}}}
+	r.h.d.Catalog = func() capability.Catalog { return cat }
+	for i := 0; i < plugin.CapCallsPerMinute; i++ {
+		if _, err := r.call("cons", "list", `{"q":"x"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resolves := cc.n.Load()
+	for _, m := range []string{"list", "newlist", "nope"} {
+		if _, err := r.call("cons", m, `{"q":"x"}`); !errors.Is(err, plugin.ErrRateLimited) {
+			t.Fatalf("%s: %v", m, err)
+		}
+	}
+	if _, err := r.get("cons", "check.<name>.up"); !errors.Is(err, plugin.ErrRateLimited) {
+		t.Fatal(err)
+	}
+	if cc.n.Load() != resolves || cat.n.Load() != 0 {
+		t.Fatalf("resolves %d -> %d, catalog reads %d", resolves, cc.n.Load(), cat.n.Load())
+	}
+	if _, rej := r.h.ServeStats("checker"); rej != 4 {
+		t.Fatalf("ServeRejected %d", rej)
+	}
+}
+
+func TestLimitKeyedByRequiredCapabilityOnly(t *testing.T) {
+	r := newCallRig(t)
+	p, _ := r.inv.Get("cons")
+	p.Manifest.Requires = []plugin.Requirement{{Capability: "checks@1"}}
+	r.inv.add(p)
+	for i := 0; i < 1000; i++ {
+		_, _ = r.h.CallCapability(context.Background(), "cons", plugin.CapCallRequest{Capability: fmt.Sprintf("junk@%d", i+2), Method: "list", Request: json.RawMessage(`{}`)})
+	}
+	r.h.capCalls.mu.Lock()
+	n := len(r.h.capCalls.pairs)
+	r.h.capCalls.mu.Unlock()
+	if n > 1 {
+		t.Fatalf("%d buckets from capabilities the consumer does not require", n)
+	}
+}
+
+func TestForgetCallsKeepsInflightCounts(t *testing.T) {
+	r := newCallRig(t)
+	release := make(chan struct{})
+	var started atomic.Int32
+	r.serve = func(context.Context, string, plugin.ServeRequest) (json.RawMessage, error) {
+		started.Add(1)
+		select {
+		case <-release:
+		case <-time.After(2 * time.Second):
+		}
+		return json.RawMessage(`{"n":1}`), nil
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < plugin.MaxCapInflight; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = r.call("cons", "list", `{"q":"x"}`)
+		}()
+	}
+	for started.Load() < plugin.MaxCapInflight {
+		time.Sleep(time.Millisecond)
+	}
+	r.h.ForgetCalls("checker")
+	if _, err := r.call("cons", "list", `{"q":"x"}`); !errors.Is(err, plugin.ErrRateLimited) {
+		t.Fatalf("forget freed in-flight slots: %v", err)
+	}
+	r.h.ForgetCalls("checker")
+	close(release)
+	wg.Wait()
+	r.h.capCalls.mu.Lock()
+	n := len(r.h.capCalls.pairs)
+	r.h.capCalls.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d buckets kept after drain", n)
+	}
+}
+
+func TestProviderDeadlineTextIsDeadline(t *testing.T) {
+	r := newCallRig(t)
+	r.serve = func(context.Context, string, plugin.ServeRequest) (json.RawMessage, error) {
+		return nil, &remoteError{msg: plugin.ErrDeadline.Error() + ": handler exceeded 9.5s"}
+	}
+	if _, err := r.call("cons", "list", `{"q":"x"}`); !errors.Is(err, plugin.ErrDeadline) {
+		t.Fatalf("%v", err)
+	}
+}

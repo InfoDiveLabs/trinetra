@@ -55,13 +55,20 @@ func contractVisible(c capability.Contract, name string) bool {
 
 // CapSeries reads the bound provider's series that its contract declares, under their contract names; only this node is read.
 func (h *Host) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSeriesResponse, error) {
+	if err := h.need(id, plugin.MethodCapSeries); err != nil {
+		return plugin.CapSeriesResponse{}, err
+	}
+	pair, tracked := h.limitPair(id, r.Capability)
+	if tracked && !h.capCalls.take(pair, h.d.Now(), false) {
+		h.capCalls.refuse(pair)
+		return plugin.CapSeriesResponse{}, rateLimitedErr(pair.key)
+	}
 	b, err := h.needCap(id, plugin.MethodCapSeries, r.Capability)
 	if err != nil {
 		return plugin.CapSeriesResponse{}, err
 	}
-	if !h.capCalls.take(capPair{id, b.Provider}, h.d.Now(), false) {
-		h.capCalls.count(b.Provider, true)
-		return plugin.CapSeriesResponse{}, rateLimitedErr(b.Contract.Capability)
+	if tracked {
+		h.capCalls.note(pair, b.Provider)
 	}
 	match, err := b.Contract.Select(r.Pattern)
 	if err != nil {

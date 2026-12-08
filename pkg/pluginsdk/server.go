@@ -19,6 +19,8 @@ const (
 	serverIdleTimeout  = 2 * time.Minute
 )
 
+var serveTimeout = plugin.CapCallTimeout - 500*time.Millisecond
+
 type connSet struct {
 	mu sync.Mutex
 	m  map[net.Conn]struct{}
@@ -197,10 +199,13 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 		if f == nil {
 			return nil, errors.New("method not served")
 		}
-		cctx, cancel := context.WithTimeout(ctx, plugin.CapCallTimeout)
+		cctx, cancel := context.WithTimeout(ctx, serveTimeout)
 		defer cancel()
 		out, err := f(cctx, sr.CallerID, sr.Request)
 		if err != nil {
+			if cctx.Err() == context.DeadlineExceeded {
+				return nil, fmt.Errorf("%w: the handler ran past %v", plugin.ErrDeadline, serveTimeout)
+			}
 			return nil, err
 		}
 		b, err := json.Marshal(out)

@@ -122,3 +122,19 @@ func TestServeHandlerErrorAndPanic(t *testing.T) {
 		t.Fatal("plugin stopped serving after a panic")
 	}
 }
+
+func TestServeHandlerTimeoutIsDeadline(t *testing.T) {
+	if want := plugin.CapCallTimeout - 500*time.Millisecond; pluginsdk.ServeTimeout() != want {
+		t.Fatalf("serve timeout %v, want %v", pluginsdk.ServeTimeout(), want)
+	}
+	defer pluginsdk.SetServeTimeout(100 * time.Millisecond)()
+	h, p := startPlugin(t)
+	p.Serve("checks@1", "slow", func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	_, err := h.CallServe("checks@1", "slow", "c", struct{}{})
+	if err == nil || !strings.HasPrefix(err.Error(), plugin.ErrDeadline.Error()) {
+		t.Fatalf("%v", err)
+	}
+}

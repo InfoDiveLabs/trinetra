@@ -15,12 +15,15 @@ import (
 
 const catalogProbe = 64
 
-type capPair struct{ consumer, provider string }
+// capPair is a consumer and the capability key it requires; each key has one bound provider.
+type capPair struct{ consumer, key string }
 
 type capBucket struct {
 	tokens   float64
 	at       time.Time
 	inflight int
+	provider string
+	gone     bool
 }
 
 type capLimiter struct {
@@ -42,6 +45,7 @@ func (l *capLimiter) take(p capPair, now time.Time, slot bool) bool {
 		b = &capBucket{tokens: plugin.CapCallsPerMinute, at: now}
 		l.pairs[p] = b
 	}
+	b.gone = false
 	if now.After(b.at) {
 		b.tokens = min(plugin.CapCallsPerMinute, b.tokens+now.Sub(b.at).Seconds()*plugin.CapCallsPerMinute/60)
 		b.at = now
@@ -60,7 +64,30 @@ func (l *capLimiter) release(p capPair) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if b := l.pairs[p]; b != nil && b.inflight > 0 {
-		b.inflight--
+		if b.inflight--; b.inflight == 0 && b.gone {
+			delete(l.pairs, p)
+		}
+	}
+}
+
+func (l *capLimiter) note(p capPair, provider string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b := l.pairs[p]; b != nil {
+		b.provider = provider
+	}
+}
+
+// refuse counts a limit refusal on the provider last seen behind p.
+func (l *capLimiter) refuse(p capPair) {
+	l.mu.Lock()
+	provider := ""
+	if b := l.pairs[p]; b != nil {
+		provider = b.provider
+	}
+	l.mu.Unlock()
+	if provider != "" {
+		l.count(provider, true)
 	}
 }
 
@@ -89,13 +116,37 @@ func (h *Host) ForgetCalls(id string) {
 	l := &h.capCalls
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for p := range l.pairs {
-		if p.consumer == id || p.provider == id {
+	for p, b := range l.pairs {
+		if p.consumer != id && b.provider != id {
+			continue
+		}
+		if b.inflight > 0 {
+			b.gone = true
+		} else {
 			delete(l.pairs, p)
 		}
 	}
 	delete(l.errs, id)
 	delete(l.rejected, id)
+}
+
+// limitPair returns the limiter key for ref when id's manifest requires it; nothing is keyed by text a consumer made up.
+func (h *Host) limitPair(id, ref string) (capPair, bool) {
+	r, err := plugin.ParseCapRef(ref)
+	inv := h.inventory()
+	if err != nil || inv == nil {
+		return capPair{}, false
+	}
+	p, ok := inv.Get(id)
+	if !ok {
+		return capPair{}, false
+	}
+	for _, q := range p.Manifest.Requires {
+		if qr, err := plugin.ParseCapRef(q.Capability); err == nil && qr.Key() == r.Key() {
+			return capPair{id, r.Key()}, true
+		}
+	}
+	return capPair{}, false
 }
 
 func rateLimitedErr(key string) error {
@@ -142,7 +193,7 @@ func cutProviderError(s string) string {
 func (h *Host) serveError(provider string, err error) error {
 	var re *remoteError
 	switch {
-	case errors.Is(err, plugin.ErrDeadline):
+	case errors.Is(err, plugin.ErrDeadline), errors.As(err, &re) && strings.HasPrefix(re.msg, plugin.ErrDeadline.Error()):
 		h.capCalls.count(provider, false)
 		return fmt.Errorf("%w: the provider did not answer within %v", plugin.ErrDeadline, plugin.CapCallTimeout)
 	case errors.Is(err, plugin.ErrBusy):
@@ -161,9 +212,23 @@ func (h *Host) serveError(provider string, err error) error {
 
 // CallCapability relays a contracted method call from id to its bound provider, checking the request and the response against the contract.
 func (h *Host) CallCapability(ctx context.Context, id string, r plugin.CapCallRequest) (plugin.CapCallResponse, error) {
+	if err := h.need(id, plugin.MethodCallCapability); err != nil {
+		return plugin.CapCallResponse{}, err
+	}
+	pair, tracked := h.limitPair(id, r.Capability)
+	if tracked {
+		if !h.capCalls.take(pair, h.d.Now(), true) {
+			h.capCalls.refuse(pair)
+			return plugin.CapCallResponse{}, rateLimitedErr(pair.key)
+		}
+		defer h.capCalls.release(pair)
+	}
 	b, err := h.needCap(id, plugin.MethodCallCapability, r.Capability)
 	if err != nil {
 		return plugin.CapCallResponse{}, err
+	}
+	if tracked {
+		h.capCalls.note(pair, b.Provider)
 	}
 	key := b.Contract.Capability
 	decl, ok := b.Contract.Method(r.Method)
@@ -188,12 +253,6 @@ func (h *Host) CallCapability(ctx context.Context, id string, r plugin.CapCallRe
 	if h.d.Serve == nil {
 		return plugin.CapCallResponse{}, plugin.ErrUnavailable
 	}
-	pair := capPair{id, b.Provider}
-	if !h.capCalls.take(pair, h.d.Now(), true) {
-		h.capCalls.count(b.Provider, true)
-		return plugin.CapCallResponse{}, rateLimitedErr(key)
-	}
-	defer h.capCalls.release(pair)
 	resp, err := h.d.Serve(ctx, b.Provider, plugin.ServeRequest{Capability: key, Method: decl.Method, CallerID: id, Request: r.Request})
 	if err != nil {
 		return plugin.CapCallResponse{}, h.serveError(b.Provider, err)
