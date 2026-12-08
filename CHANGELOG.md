@@ -9,7 +9,9 @@ branch; stable releases are tagged on `main`.
 ## [Unreleased]
 
 Plugins, batch 2: isolation on every host, host log files, ping and resource
-requests, and plugins that build on each other.
+requests, and plugins that build on each other. Also new: ZFS pool
+monitoring, more first-party plugins, plugin alert channels and per-channel
+delivery outcomes in alert history.
 
 ### Upgrading
 
@@ -70,6 +72,31 @@ requests, and plugins that build on each other.
   capabilities); `--fix` writes the README permissions block. Plugins embed
   their `plugin.json`, and `<binary> manifest` prints it. Manifests gain
   `permission_reasons`, shown on the consent screens.
+- **ZFS pools.** When `zpool` is installed, each pool gets a health check, a
+  capacity check, a data-errors alert and a scrub-age warning
+  (`collect.zfs`, `collect.zfs_scrub_max_days`), with a pools table on the host
+  page and a `zpool:` line in `trinetra doctor`.
+- **Plugin alert channels.** A plugin with `alerts.deliver` can add channel
+  types (`plugin:<id>/<kind>`), listed by `trinetra channel types` and the web
+  Notifications page. The new `channels` plugin adds Microsoft Teams, Matrix,
+  PagerDuty, Opsgenie and Pushover; PagerDuty and Opsgenie alerts resolve when
+  the alert recovers.
+- **`notify.send` permission.** A plugin can send a one-off report (such as a
+  digest) through your notification channels, at most 6 an hour; it appears in
+  alert history as a report and is never an active alert.
+- **Delivery outcomes in alert history.** `trinetra alerts` and the history
+  page show, per channel, whether each notification was delivered, with
+  retries. Outcomes are kept in a separate `alertlog-deliveries.jsonl`.
+- **Channel health.** The `channels` plugin reports `ok` once started and `degraded`
+  with the last delivery error until the next success.
+- **More first-party plugins.** `forecast` (capacity forecasting), `correlate`
+  (what changed when an alert fired), `heartbeat` (cron and backup check-ins),
+  `mcp` (read-only assistant access), `slo` (error budgets and burn-rate
+  alerts), `assets` (costs and renewals), `digest` (daily or weekly report),
+  `logwatch` (alerts on container log patterns), `proxmox` (Proxmox VE and
+  Backup Server, including PBS namespaces and unavailable datastores), `gpu`
+  (NVIDIA, AMD and Intel) and `noise` (suggests fixes for alerts that cry
+  wolf).
 - **First-party plugins.** `uptime` 0.4.0 provides `checks@1`; `slo` 0.3.0 can
   track an uptime check with `series=checks:<name>`. Both need host API ^1.2.
 
@@ -77,6 +104,15 @@ requests, and plugins that build on each other.
 
 - **`trinetra plugin install` now asks before installing required providers;
   scripts pass `--yes`.**
+- **uptime** gains domain-expiry (RDAP), SMTP and IMAP checks, per-check
+  availability objectives (`slo=`, `slo_window=`) with burn-rate alerts,
+  per-location results on a fleet master and a `down_everywhere` alert.
+- The web channel form now offers every built-in type (including Discord and
+  Gotify) and shows the selected type's settings; plugin panels on the
+  dashboard pack stat tiles in a grid; plugin chart legends show values on
+  hover.
+- History charts at automatic resolution fall back to raw samples when the
+  rollup does not cover the range.
 - Each plugin now gets its own user and group id where the host allows it, so
   plugins cannot read each other's tokens or data. The host also refuses any
   plugin call until the plugin has identified itself and matches its installed

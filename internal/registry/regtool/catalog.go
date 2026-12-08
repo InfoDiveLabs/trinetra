@@ -186,7 +186,7 @@ func providersByCapability(pluginsDir string) (map[string][]string, error) {
 
 type dirCatalog struct{ c registry.CapCatalog }
 
-// DirCatalog reads a capabilities source tree as an unsigned capability.Catalog; no default provider counts as verified.
+// DirCatalog reads a capabilities source tree as an unsigned capability.Catalog; a default provider counts as verified when its source is one of the plugins in pluginsDir, since those are what the registry publishes.
 func DirCatalog(dir, pluginsDir string) (capability.Catalog, error) {
 	c, _, err := BuildCatalog(CatalogOptions{Dir: dir, PluginsDir: pluginsDir, Serial: 1, Lifetime: time.Hour, Now: time.Now()})
 	if err != nil {
@@ -217,7 +217,7 @@ func (d dirCatalog) Contract(key string, minor int) (capability.Contract, string
 
 func (d dirCatalog) DefaultProvider(key string) (string, bool, bool) {
 	e, ok := d.entry(key)
-	return e.DefaultProvider, false, ok
+	return e.DefaultProvider, ok && slices.Contains(e.Providers, e.DefaultProvider), ok
 }
 
 func (d dirCatalog) Providers(key string) []string {

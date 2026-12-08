@@ -107,10 +107,10 @@ The plugin embeds its own `plugin.json`, and the SDK takes the id, version and `
 `logs.files` plugins read host logs through the daemon. Declare the patterns in `log_files`, then list and read:
 
 ```go
-files, err := p.LogFiles() // files.Files: Path, Size, ModTime and ID of each match; files.Truncated
+files, err := p.LogFiles() // pluginsdk.LogFilesResponse: Files ([]pluginsdk.LogFileInfo: Path, Size, ModTime, ID) and Truncated
 ```
 
-`ReadLogFile` takes a request with `Path`, `Offset` and `Max` (default 64 KiB, at most 256 KiB; a negative offset counts from the end) and returns `Data`, the `Offset` it starts at, the file's `Size` and `ID`, and `EOF`. To tail a file, use the follower instead of writing the rotation logic yourself:
+`ReadLogFile` takes a `pluginsdk.ReadLogFileRequest` with `Path`, `Offset` and `Max` (default 64 KiB, at most 256 KiB; a negative offset counts from the end) and returns a `pluginsdk.ReadLogFileResponse` with `Data`, the `Offset` it starts at, the file's `Size` and `ID`, and `EOF`. To tail a file, use the follower instead of writing the rotation logic yourself:
 
 ```go
 err := p.FollowLogFile(ctx, "/var/log/nginx/access.log", func(chunk []byte) error {
@@ -129,7 +129,7 @@ Paths and patterns are fixed in the manifest so the consent screen can show them
 
 ### Ping
 
-`p.Ping` takes a request with `Host`, `Network` (`""`, `"ip4"` or `"ip6"`), `Count` and `TimeoutMS` and returns `Addr`, `Sent`, `Received` and `RTTMicros`.
+`p.Ping` takes a `pluginsdk.PingRequest` with `Host`, `Network` (`""`, `"ip4"` or `"ip6"`), `Count` and `TimeoutMS` and returns a `pluginsdk.PingResponse` with `Addr`, `Sent`, `Received` and `RTTMicros`.
 
 A plugin that needs only ping asks for `net.icmp` alone. Raw ICMP sockets do not work in the sandbox (`icmp-direct` warns).
 

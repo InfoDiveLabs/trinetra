@@ -33,6 +33,6 @@ These commands, and how to get `trinetra-registry`, are described in CONTRIBUTIN
 
 ## Capabilities
 
-A plugin that provides a capability ships its contract in `contracts/`. The registry checks that the contract equals the catalog's entry (or, for a new capability, adds it to `capabilities/` after review), that a new minor only adds to the previous one, and that a verified plugin's mandatory requirements have a verified default provider. See [Capabilities](capabilities.md#proposing-a-capability) and run `trinetra plugin lint --catalog <registry>/capabilities plugins/<id>` to check the contract against a local checkout first.
+A plugin that provides a capability ships its contract in `contracts/`. The registry checks that the contract equals the catalog's entry (or, for a new capability, adds it to `capabilities/` after review), that a new minor only adds to the previous one, and that a verified plugin's mandatory requirements have a verified default provider. See [Capabilities](capabilities.md#proposing-a-capability) and run `trinetra plugin lint --registry --catalog <registry>/capabilities plugins/<id>` from a local checkout of the registry to check it first.
 
 See also: the [manifest reference](manifest-reference.md) for every `plugin.json` rule and [permissions](permissions.md) for what each permission grants.
