@@ -25,6 +25,7 @@ const (
 	isolationRecordName   = "isolation.json"
 	hintInstallSystemd    = "install systemd"
 	hintRunAsRoot         = "run as root"
+	hintAppArmorUserNS    = "AppArmor restricts unprivileged user namespaces: run `sudo trinetra apparmor-install`"
 	hintEnableUserNS      = "enable unprivileged user namespaces / AppArmor profile: run `sudo trinetra install`"
 	hintDelegateCgroup    = "the daemon enables the cgroup v2 controllers (memory, cpu, pids) at start on hosts without a systemd init; check that cgroup v2 is mounted read-write and the daemon runs as root"
 	systemdProbeTimeout   = 30 * time.Second
@@ -76,6 +77,7 @@ var (
 	isolationProbeNS       = pluginsandbox.Probe
 	isolationProbeSystemd  = probeSystemdUnit
 	isolationCgroupLimits  = pluginsandbox.CgroupLimitsAvailable
+	isolationLandlockABI   = pluginsandbox.LandlockABI
 	delegatePluginCgroupFn = pluginsandbox.DelegateCgroup
 	systemdIsPID1          = func() bool {
 		b, err := os.ReadFile("/proc/1/comm")
@@ -104,7 +106,11 @@ func selectTier(root, systemd bool, probe func(userNS bool) error) (pluginrt.Tie
 	if err == nil {
 		return pluginrt.TierNSUser, strings.Join(why, "; ")
 	}
-	why = append(why, "namespaces-user: "+err.Error()+" ("+hintEnableUserNS+")")
+	hint := hintEnableUserNS
+	if apparmorRestrictsUserNS() {
+		hint = hintAppArmorUserNS
+	}
+	why = append(why, "namespaces-user: "+err.Error()+" ("+hint+")")
 	return pluginrt.TierNone, strings.Join(why, "; ")
 }
 
@@ -172,12 +178,18 @@ func detectIsolation(x Exec, allowUnisolated, delegate bool) isolationInfo {
 			}
 		}
 		info.NoCgroup = !isolationCgroupLimits()
+		switch abi := isolationLandlockABI(); {
+		case abi < 2:
+			notes = append(notes, "landlock unavailable (ABI < 2); plugin files are restricted by mounts only")
+		case abi < 4:
+			notes = append(notes, "no bind restriction (landlock ABI < 4)")
+		}
 	}
 	info.Reasons = strings.Join(notes, "; ")
 	return info
 }
 
-var unknownPropertyRe = regexp.MustCompile(`(?i)unknown (?:assignment|property|setting|key|lvalue)|invalid argument|not supported|failed to set property`)
+var unknownPropertyRe = regexp.MustCompile(`(?i)\bunknown (?:assignment|property)\b`)
 
 // probeSystemdUnit starts a transient unit with the hardened template's properties and requires it to run to success. When this host's systemd rejects a property as unknown it retries without it and returns the dropped names; any other failure is an error.
 func probeSystemdUnit(x Exec) ([]string, error) {

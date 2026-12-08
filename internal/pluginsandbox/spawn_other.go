@@ -35,3 +35,6 @@ func CgroupLimitsAvailable() bool { return false }
 
 // DelegateCgroup is a no-op off linux.
 func DelegateCgroup() error { return nil }
+
+// LandlockABI is always 0 off linux.
+func LandlockABI() int { return 0 }

@@ -4,6 +4,7 @@ package pluginsandbox
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -130,6 +131,13 @@ func jailHelper() {
 	}
 	fmt.Printf("hostdial=%v\n", err)
 	fmt.Printf("hostwrite=%v\n", os.WriteFile(os.Getenv("JAIL_HOSTDIR")+"/x", []byte("x"), 0o644))
+	sg, _ := os.ReadFile("/proc/self/setgroups")
+	fmt.Printf("setgroups=%s\n", strings.TrimSpace(string(sg)))
+	for _, m := range []string{"uid_map", "gid_map"} {
+		b, _ := os.ReadFile("/proc/self/" + m)
+		fmt.Printf("%slines=%d\n", strings.TrimSuffix(m, "_map")+"map", len(strings.Split(strings.TrimSpace(string(b)), "\n")))
+	}
+	fmt.Printf("procwrite=%v\n", os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0o644))
 }
 
 func needRoot(t *testing.T) {
@@ -930,5 +938,61 @@ func TestProbeTimesOutAndReturnsAnError(t *testing.T) {
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Fatal("probe did not return promptly")
+	}
+}
+
+func TestDowngradeToWeakChownsTheWholeTree(t *testing.T) {
+	needRoot(t)
+	s, _ := jailSpec(t)
+	prev := legacyUID
+	legacyUID = func() (int, bool) { return 64000, true }
+	t.Cleanup(func() { legacyUID = prev })
+	s.UID, s.GID, s.SupGID = 990, 991, 991
+	sub := filepath.Join(s.DataDir, "a", "b")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(sub, "f")
+	if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(s.DataDir, "link")
+	if err := os.Symlink(filepath.Join(filepath.Dir(s.DataDir), "token"), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{f, sub, filepath.Dir(sub), link, s.DataDir} {
+		if err := os.Lchown(p, 64950, 64950); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := PrepareDirs(s); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{s.DataDir, filepath.Dir(sub), sub, f, link} {
+		if owner(t, p) != 990 {
+			t.Errorf("%s still owned by %d", p, owner(t, p))
+		}
+	}
+	if owner(t, filepath.Join(filepath.Dir(s.DataDir), "token")) != 0 {
+		t.Fatal("a symlink in the tree was followed")
+	}
+}
+
+func TestUnisolatedRefusesRootIdentity(t *testing.T) {
+	needRoot(t)
+	for _, id := range [][3]int{{0, 990, 990}, {990, 0, 990}, {990, 990, 0}} {
+		s, _ := jailSpec(t)
+		s.UID, s.GID, s.SupGID = id[0], id[1], id[2]
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(SpecEnv, string(raw))
+		if err := EnterUnisolated(); err == nil || !strings.Contains(err.Error(), "root") {
+			t.Fatalf("ids %v: err = %v", id, err)
+		}
+		if _, err := os.Stat(filepath.Join(s.RunDir, unisolatedTokenName)); err == nil {
+			t.Fatalf("ids %v: token staged before the refusal", id)
+		}
 	}
 }
