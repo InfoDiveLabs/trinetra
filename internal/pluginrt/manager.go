@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
@@ -60,6 +61,8 @@ type Deps struct {
 	Logf            func(string, ...any)
 	// AllocateUID picks a per-plugin sandbox uid on hosts that jail plugins by namespace; nil or a zero result means none is needed.
 	AllocateUID func(used func(uid int) bool) (int, error)
+	// Catalog returns the cached capability catalog; nil or a nil result means none is cached.
+	Catalog func() capability.Catalog
 }
 
 // Manager implements plugin.Lifecycle; Inventory() is its read view.
@@ -69,10 +72,14 @@ type Manager struct {
 	rmu    sync.RWMutex
 	tokens map[string]string
 	dev    map[string]devSession
+
+	bmu      sync.RWMutex
+	bindings []Binding
 }
 
 var (
-	_ plugin.Lifecycle = (*Manager)(nil)
+	_ plugin.Lifecycle    = (*Manager)(nil)
+	_ capability.Resolver = (*Manager)(nil)
 )
 
 // NewManager returns a Manager over d.
@@ -99,7 +106,13 @@ func NewManager(d Deps) *Manager {
 		d.Host = func() plugin.HostRegistry { return nil }
 	}
 	d.Store.SetPlatform(d.GOOS, d.GOARCH)
-	return &Manager{d: d, tokens: map[string]string{}, dev: map[string]devSession{}}
+	m := &Manager{d: d, tokens: map[string]string{}, dev: map[string]devSession{}}
+	bs, err := d.Store.LoadBindings()
+	if err != nil {
+		d.Logf("plugins: bindings ignored: %v", err)
+	}
+	m.bindings = bs
+	return m
 }
 
 func (m *Manager) reg() plugin.Registry {
@@ -227,10 +240,14 @@ func (m *Manager) StartEnabled() {
 		m.d.Logf("plugins: list: %v", err)
 		return
 	}
+	m.resolveBindingsLocked("system", "system")
+	var enabled []plugin.Installed
 	for _, rec := range recs {
-		if rec.State != plugin.StateEnabled {
-			continue
+		if rec.State == plugin.StateEnabled {
+			enabled = append(enabled, rec)
 		}
+	}
+	for _, rec := range startOrder(enabled, m.bindingsSnapshot()) {
 		if err := plugin.HostAPICompatible(rec.Manifest.HostAPI); err != nil {
 			m.setStateLocked(rec, plugin.StateIncompatible, err.Error(), "plugin.failed")
 			continue
@@ -499,6 +516,7 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 			return res, err
 		}
 		m.audit(req.Actor, req.Via, "plugin.install", rec.ID, rec.Version, string(v.trust)+" "+v.source)
+		m.resolveBindingsLocked(req.Actor, req.Via)
 	} else {
 		pending, err = m.swapLocked(req, cur, v, &res)
 		if err != nil {
@@ -559,6 +577,7 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 		return false, err
 	}
 	_ = m.d.Store.PruneVersions(cur.ID, cur.Version)
+	m.resolveBindingsLocked(req.Actor, req.Via)
 	m.audit(req.Actor, req.Via, "plugin.update", cur.ID, mf.Version, "from "+old)
 	return false, nil
 }
@@ -620,6 +639,14 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 			return fmt.Errorf("%w: %s", plugin.ErrRevoked, reason)
 		}
 	}
+	var override *plugin.Installed
+	if req.Pending {
+		override = &next
+	}
+	m.resolveWith(req.Actor, req.Via, override)
+	if err := m.checkRequires(next); err != nil {
+		return err
+	}
 	next.Granted = consent.Permissions
 	next.Consents = append(append([]plugin.ConsentRecord(nil), rec.Consents...), consent)
 	next.State, next.Reason, next.UpdatedAt = plugin.StateEnabled, "", m.now()
@@ -633,6 +660,7 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 	}
 	m.audit(req.Actor, req.Via, "plugin.consent", next.ID, next.Version, permList(consent.Permissions))
 	m.audit(req.Actor, req.Via, "plugin.enable", next.ID, next.Version, "")
+	m.resolveBindingsLocked(req.Actor, req.Via)
 	if req.Pending && old != next.Version {
 		_ = m.d.Store.PruneVersions(next.ID, next.Version)
 		m.audit(req.Actor, req.Via, "plugin.update", next.ID, next.Version, "from "+old)
@@ -652,7 +680,11 @@ func permList(ps []plugin.Permission) string {
 func (m *Manager) Disable(id, actor, via string) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	return m.disableLocked(id, actor, via)
+	if err := m.disableLocked(id, actor, via); err != nil {
+		return err
+	}
+	m.resolveBindingsLocked(actor, via)
+	return nil
 }
 
 func (m *Manager) disableLocked(id, actor, via string) error {
@@ -693,6 +725,7 @@ func (m *Manager) Remove(id, actor, via string) error {
 		f.Forget(id)
 	}
 	m.audit(actor, via, "plugin.remove", id, rec.Version, "")
+	m.resolveBindingsLocked(actor, via)
 	return nil
 }
 
@@ -939,6 +972,7 @@ func (m *Manager) Get(id string) (plugin.Status, error) {
 
 func (m *Manager) status(rec plugin.Installed) plugin.Status {
 	st := plugin.Status{Installed: rec}
+	m.capStatus(rec, &st)
 	st.Running, st.Restarts = m.running(rec.ID)
 	if h := m.host(); h != nil {
 		st.Health = h.Health(rec.ID)

@@ -1,0 +1,507 @@
+package pluginrt
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/internal/update"
+)
+
+const bindingsFileName = "bindings.json"
+
+// Binding records which provider satisfies a consumer's requirement; Capability is the name@major key.
+type Binding struct {
+	Consumer   string `json:"consumer"`
+	Capability string `json:"capability"`
+	Provider   string `json:"provider"`
+	Manual     bool   `json:"manual,omitempty"`
+	At         int64  `json:"at"`
+}
+
+type bindingsFile struct {
+	Bindings []Binding `json:"bindings"`
+}
+
+// LoadBindings reads <stateDir>/plugins/bindings.json, dropping malformed entries; a missing file is empty.
+func (s *Store) LoadBindings() ([]Binding, error) {
+	b, err := os.ReadFile(filepath.Join(s.root(), bindingsFileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f bindingsFile
+	if err := json.Unmarshal(b, &f); err != nil {
+		return nil, fmt.Errorf("plugins: corrupt %s: %w", bindingsFileName, err)
+	}
+	var out []Binding
+	for _, bd := range f.Bindings {
+		if _, err := plugin.ParseCapKey(bd.Capability); err != nil ||
+			!plugin.IDPattern.MatchString(bd.Consumer) || !plugin.IDPattern.MatchString(bd.Provider) {
+			continue
+		}
+		out = append(out, bd)
+	}
+	sortBindings(out)
+	return out, nil
+}
+
+// SaveBindings writes the bindings atomically (0600).
+func (s *Store) SaveBindings(bs []Binding) error {
+	if bs == nil {
+		bs = []Binding{}
+	}
+	b, err := json.MarshalIndent(bindingsFile{Bindings: bs}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return update.WriteFileAtomic(filepath.Join(s.root(), bindingsFileName), b, 0o600)
+}
+
+func sortBindings(bs []Binding) {
+	sort.Slice(bs, func(i, j int) bool {
+		if bs[i].Consumer != bs[j].Consumer {
+			return bs[i].Consumer < bs[j].Consumer
+		}
+		return bs[i].Capability < bs[j].Capability
+	})
+}
+
+func (m *Manager) bindingsSnapshot() []Binding {
+	m.bmu.RLock()
+	defer m.bmu.RUnlock()
+	return m.bindings
+}
+
+func findBinding(bs []Binding, consumer, key string) (Binding, bool) {
+	for _, b := range bs {
+		if b.Consumer == consumer && b.Capability == key {
+			return b, true
+		}
+	}
+	return Binding{}, false
+}
+
+func isVerified(t plugin.Trust) bool { return t == plugin.TrustVerified || t == plugin.TrustFirstParty }
+
+// requirementOf returns the minor floor and optionality of rec's requirement for key.
+func requirementOf(man plugin.Manifest, key string) (floor int, optional, ok bool) {
+	for _, q := range man.Requires {
+		if r, err := plugin.ParseCapRef(q.Capability); err == nil && r.Key() == key {
+			return r.Minor, q.Optional, true
+		}
+	}
+	return 0, false, false
+}
+
+// records is every installed and dev plugin, sorted by id, with override standing in for its stored record.
+type records struct {
+	list []plugin.Installed
+	byID map[string]plugin.Installed
+}
+
+func (m *Manager) records(override *plugin.Installed) (records, error) {
+	recs, err := m.d.Store.List()
+	if err != nil {
+		return records{}, err
+	}
+	m.rmu.RLock()
+	for _, s := range m.dev {
+		recs = append(recs, s.rec)
+	}
+	m.rmu.RUnlock()
+	if override != nil {
+		replaced := false
+		for i := range recs {
+			if recs[i].ID == override.ID {
+				recs[i], replaced = *override, true
+			}
+		}
+		if !replaced {
+			recs = append(recs, *override)
+		}
+	}
+	sort.Slice(recs, func(i, j int) bool { return recs[i].ID < recs[j].ID })
+	r := records{list: recs, byID: make(map[string]plugin.Installed, len(recs))}
+	for _, rec := range recs {
+		r.byID[rec.ID] = rec
+	}
+	return r, nil
+}
+
+// contractFor loads rec's contract for key and checks it against the hash its manifest pins.
+func (m *Manager) contractFor(rec plugin.Installed, key string) (capability.Contract, error) {
+	if s, ok := m.devSession(rec.ID); ok {
+		if c, ok := s.contracts[key]; ok {
+			return c, nil
+		}
+		return capability.Contract{}, fmt.Errorf("plugin %s does not provide %s", rec.ID, key)
+	}
+	if !slices.Contains(rec.Manifest.Provides, key) {
+		return capability.Contract{}, fmt.Errorf("plugin %s does not provide %s", rec.ID, key)
+	}
+	b, err := m.d.Store.ReadFile(rec.ID, rec.Version, "contracts/"+key+".json", capability.MaxContractBytes)
+	if err != nil {
+		return capability.Contract{}, fmt.Errorf("plugin %s: contract for %s: %w", rec.ID, key, err)
+	}
+	c, err := capability.ParseContract(b)
+	if err != nil {
+		return capability.Contract{}, fmt.Errorf("plugin %s: %w", rec.ID, err)
+	}
+	if want := rec.Manifest.Contracts[key]; c.Capability != key || want == "" || c.Hash() != want {
+		return capability.Contract{}, fmt.Errorf("plugin %s: contract for %s does not match the hash pinned by the manifest", rec.ID, key)
+	}
+	return c, nil
+}
+
+func (m *Manager) catalog() capability.Catalog {
+	if m.d.Catalog == nil {
+		return nil
+	}
+	return m.d.Catalog()
+}
+
+// official reports whether rec's contract c counts as the registry's: signed by a verified provider or equal to the catalog entry.
+func (m *Manager) official(rec plugin.Installed, key string, c capability.Contract) bool {
+	switch {
+	case isVerified(rec.Trust):
+		return true
+	case rec.Trust == plugin.TrustDev:
+		return false
+	}
+	cat := m.catalog()
+	if cat == nil {
+		return false
+	}
+	_, h, ok := cat.Contract(key, c.Minor)
+	return ok && h == c.Hash()
+}
+
+// candidates lists enabled providers of key (other than consumer) whose contract is intact and at least floor.
+func (m *Manager) candidates(r records, consumer, key string, floor int, verifiedOnly bool) []string {
+	var out []string
+	for _, p := range r.list {
+		if p.ID == consumer || p.State != plugin.StateEnabled || (verifiedOnly && !isVerified(p.Trust)) {
+			continue
+		}
+		if c, err := m.contractFor(p, key); err == nil && c.Minor >= floor {
+			out = append(out, p.ID)
+		}
+	}
+	return out
+}
+
+// unboundState explains why consumer's requirement for key has no usable binding.
+func (m *Manager) unboundState(r records, consumer, key string, floor int) (state, reason string) {
+	if len(m.candidates(r, consumer, key, floor, false)) > 0 {
+		return plugin.ReqChoose, key + " is not available: choose a provider"
+	}
+	for _, p := range r.list {
+		if p.ID == consumer || !slices.Contains(p.Manifest.Provides, key) {
+			continue
+		}
+		if p.State != plugin.StateEnabled {
+			return plugin.ReqUnbound, fmt.Sprintf("provider %s is disabled", p.ID)
+		}
+		c, err := m.contractFor(p, key)
+		if err != nil {
+			return plugin.ReqUnbound, err.Error()
+		}
+		return plugin.ReqUnbound, tooOld(key, c.Minor, floor)
+	}
+	return plugin.ReqUnbound, key + " is not available: no provider installed"
+}
+
+func tooOld(key string, have, floor int) string {
+	major := 0
+	if r, err := plugin.ParseCapKey(key); err == nil {
+		major = r.Major
+	}
+	return fmt.Sprintf("provider implements %s.%d, method needs %d.%d", key, have, major, floor)
+}
+
+// resolveBindingsLocked binds, rebinds and unbinds requirements as providers come and go; opMu must be held.
+func (m *Manager) resolveBindingsLocked(actor, via string) { m.resolveWith(actor, via, nil) }
+
+func (m *Manager) resolveWith(actor, via string, override *plugin.Installed) {
+	r, err := m.records(override)
+	if err != nil {
+		m.d.Logf("plugins: bindings: %v", err)
+		return
+	}
+	old := m.bindingsSnapshot()
+	type note struct{ action, consumer, detail string }
+	var next []Binding
+	var notes []note
+	seen := map[[2]string]bool{}
+	for _, c := range r.list {
+		for _, q := range c.Manifest.Requires {
+			ref, err := plugin.ParseCapRef(q.Capability)
+			if err != nil {
+				continue
+			}
+			key := ref.Key()
+			seen[[2]string{c.ID, key}] = true
+			cur, has := findBinding(old, c.ID, key)
+			if has {
+				if p, ok := r.byID[cur.Provider]; ok && slices.Contains(p.Manifest.Provides, key) {
+					next = append(next, cur)
+					continue
+				}
+			}
+			if ids := m.candidates(r, c.ID, key, ref.Minor, true); len(ids) == 1 {
+				next = append(next, Binding{Consumer: c.ID, Capability: key, Provider: ids[0], At: m.now()})
+				switch {
+				case has:
+					notes = append(notes, note{"plugin.rebind", c.ID, fmt.Sprintf("%s: %s -> %s", key, cur.Provider, ids[0])})
+				default:
+					notes = append(notes, note{"plugin.bind", c.ID, fmt.Sprintf("%s -> %s (auto)", key, ids[0])})
+				}
+			} else if has {
+				notes = append(notes, note{"plugin.unbind", c.ID, fmt.Sprintf("%s: %s is gone", key, cur.Provider)})
+			}
+		}
+	}
+	for _, b := range old {
+		if !seen[[2]string{b.Consumer, b.Capability}] {
+			notes = append(notes, note{"plugin.unbind", b.Consumer, fmt.Sprintf("%s: no longer required", b.Capability)})
+		}
+	}
+	sortBindings(next)
+	if slices.Equal(old, next) {
+		return
+	}
+	if err := m.d.Store.SaveBindings(next); err != nil {
+		m.d.Logf("plugins: save bindings: %v", err)
+		return
+	}
+	m.bmu.Lock()
+	m.bindings = next
+	m.bmu.Unlock()
+	for _, n := range notes {
+		ver := ""
+		if rec, ok := r.byID[n.consumer]; ok {
+			ver = rec.Version
+		}
+		m.audit(actor, via, n.action, n.consumer, ver, n.detail)
+	}
+}
+
+// Bind implements plugin.Lifecycle.
+func (m *Manager) Bind(req plugin.BindRequest) error {
+	ref, err := plugin.ParseCapKey(req.Capability)
+	if err != nil {
+		return err
+	}
+	key := ref.Key()
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	if req.Consumer == req.Provider {
+		return fmt.Errorf("plugin %s cannot provide to itself", req.Consumer)
+	}
+	cons, ok := m.installed(req.Consumer)
+	if !ok {
+		return fmt.Errorf("%w: %s", plugin.ErrNotFound, req.Consumer)
+	}
+	floor, _, ok := requirementOf(cons.Manifest, key)
+	if !ok {
+		return fmt.Errorf("plugin %s does not require %s", req.Consumer, key)
+	}
+	prov, ok := m.installed(req.Provider)
+	if !ok {
+		return fmt.Errorf("%w: %s", plugin.ErrNotFound, req.Provider)
+	}
+	if prov.State != plugin.StateEnabled {
+		return fmt.Errorf("%w: provider %s is disabled", plugin.ErrUnavailable, prov.ID)
+	}
+	c, err := m.contractFor(prov, key)
+	if err != nil {
+		return err
+	}
+	if c.Minor < floor {
+		return fmt.Errorf("%w: %s", plugin.ErrUnavailable, tooOld(key, c.Minor, floor))
+	}
+	old := m.bindingsSnapshot()
+	next := make([]Binding, 0, len(old)+1)
+	for _, b := range old {
+		if b.Consumer != req.Consumer || b.Capability != key {
+			next = append(next, b)
+		}
+	}
+	next = append(next, Binding{Consumer: req.Consumer, Capability: key, Provider: req.Provider, Manual: true, At: m.now()})
+	sortBindings(next)
+	if err := m.d.Store.SaveBindings(next); err != nil {
+		return err
+	}
+	m.bmu.Lock()
+	m.bindings = next
+	m.bmu.Unlock()
+	m.audit(req.Actor, req.Via, "plugin.bind", req.Consumer, cons.Version, fmt.Sprintf("%s -> %s (manual)", key, req.Provider))
+	return nil
+}
+
+// Resolve implements capability.Resolver.
+func (m *Manager) Resolve(consumer, ref string) (capability.Bound, error) {
+	r, err := plugin.ParseCapRef(ref)
+	if err != nil {
+		return capability.Bound{}, err
+	}
+	key := r.Key()
+	cons, ok := m.installed(consumer)
+	if !ok {
+		return capability.Bound{}, fmt.Errorf("%w: %s", plugin.ErrNotFound, consumer)
+	}
+	floor, _, ok := requirementOf(cons.Manifest, key)
+	if !ok {
+		return capability.Bound{}, fmt.Errorf("%w: %s does not require %s", plugin.ErrPermissionDenied, consumer, key)
+	}
+	floor = max(floor, r.Minor)
+	unavailable := func(format string, a ...any) (capability.Bound, error) {
+		return capability.Bound{}, fmt.Errorf("%w: %s", plugin.ErrUnavailable, fmt.Sprintf(format, a...))
+	}
+	b, bound := findBinding(m.bindingsSnapshot(), consumer, key)
+	prov, have := m.installed(b.Provider)
+	if !bound || !have {
+		recs, err := m.records(nil)
+		if err != nil {
+			return capability.Bound{}, err
+		}
+		_, reason := m.unboundState(recs, consumer, key, floor)
+		return unavailable("%s", reason)
+	}
+	if prov.State != plugin.StateEnabled {
+		return unavailable("provider %s is disabled", prov.ID)
+	}
+	if _, dev := m.devSession(prov.ID); !dev {
+		if running, _ := m.running(prov.ID); !running {
+			return unavailable("provider %s is not running", prov.ID)
+		}
+	}
+	c, err := m.contractFor(prov, key)
+	if err != nil {
+		return unavailable("%v", err)
+	}
+	if c.Minor < floor {
+		return unavailable("%s", tooOld(key, c.Minor, floor))
+	}
+	return capability.Bound{Provider: prov.ID, Contract: c, Official: m.official(prov, key, c),
+		ProviderGranted: slices.Clone(prov.Granted)}, nil
+}
+
+// checkRequires refuses to enable rec while a mandatory requirement has no binding.
+func (m *Manager) checkRequires(rec plugin.Installed) error {
+	r, err := m.records(&rec)
+	if err != nil {
+		return err
+	}
+	bs := m.bindingsSnapshot()
+	for _, q := range rec.Manifest.Requires {
+		ref, err := plugin.ParseCapRef(q.Capability)
+		if err != nil || q.Optional {
+			continue
+		}
+		if _, ok := findBinding(bs, rec.ID, ref.Key()); ok {
+			continue
+		}
+		_, reason := m.unboundState(r, rec.ID, ref.Key(), ref.Minor)
+		return fmt.Errorf("%w: %s needs %s: %s", plugin.ErrUnavailable, rec.ID, q.Capability, reason)
+	}
+	return nil
+}
+
+// capStatus fills the Requires and Provides views of a plugin's status.
+func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status) {
+	if len(rec.Manifest.Requires) == 0 && len(rec.Manifest.Provides) == 0 {
+		return
+	}
+	bs := m.bindingsSnapshot()
+	var recs records
+	if len(rec.Manifest.Requires) > 0 {
+		recs, _ = m.records(nil)
+	}
+	for _, q := range rec.Manifest.Requires {
+		ref, err := plugin.ParseCapRef(q.Capability)
+		if err != nil {
+			continue
+		}
+		key := ref.Key()
+		rs := plugin.RequirementStatus{Capability: q.Capability, Optional: q.Optional}
+		b, bound := findBinding(bs, rec.ID, key)
+		prov, have := m.installed(b.Provider)
+		if !bound || !have {
+			rs.State, _ = m.unboundState(recs, rec.ID, key, ref.Minor)
+			st.Requires = append(st.Requires, rs)
+			continue
+		}
+		rs.Provider, rs.Unverified = prov.ID, !isVerified(prov.Trust)
+		switch c, err := m.contractFor(prov, key); {
+		case prov.State != plugin.StateEnabled:
+			rs.State = plugin.ReqProviderDisabled
+		case err != nil:
+			rs.State = plugin.ReqUnbound
+		case c.Minor < ref.Minor:
+			rs.State = plugin.ReqTooOld
+		default:
+			rs.State = plugin.ReqBound
+		}
+		st.Requires = append(st.Requires, rs)
+	}
+	for _, key := range rec.Manifest.Provides {
+		ps := plugin.ProvideStatus{Capability: key}
+		if c, err := m.contractFor(rec, key); err == nil {
+			ps.Minor, ps.Official = c.Minor, m.official(rec, key, c)
+		}
+		for _, b := range bs {
+			if b.Provider == rec.ID && b.Capability == key {
+				ps.Consumers = append(ps.Consumers, b.Consumer)
+			}
+		}
+		st.Provides = append(st.Provides, ps)
+	}
+}
+
+// startOrder sorts recs by id, then moves each provider ahead of the consumers bound to it; cycles fall back to id order.
+func startOrder(recs []plugin.Installed, bs []Binding) []plugin.Installed {
+	rest := slices.Clone(recs)
+	sort.Slice(rest, func(i, j int) bool { return rest[i].ID < rest[j].ID })
+	present := map[string]bool{}
+	for _, r := range rest {
+		present[r.ID] = true
+	}
+	deps := map[string]map[string]bool{}
+	for _, b := range bs {
+		if b.Consumer != b.Provider && present[b.Consumer] && present[b.Provider] {
+			if deps[b.Consumer] == nil {
+				deps[b.Consumer] = map[string]bool{}
+			}
+			deps[b.Consumer][b.Provider] = true
+		}
+	}
+	done := map[string]bool{}
+	out := make([]plugin.Installed, 0, len(rest))
+	for len(rest) > 0 {
+		pick := 0
+		for i, r := range rest {
+			ready := true
+			for d := range deps[r.ID] {
+				ready = ready && done[d]
+			}
+			if ready {
+				pick = i
+				break
+			}
+		}
+		done[rest[pick].ID] = true
+		out = append(out, rest[pick])
+		rest = slices.Delete(rest, pick, pick+1)
+	}
+	return out
+}

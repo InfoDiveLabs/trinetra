@@ -79,20 +79,48 @@ type Health struct {
 	RecentLogs     []LogEntry   `json:"recent_logs,omitempty"`
 }
 
+// Requirement states in RequirementStatus.State.
+const (
+	ReqBound            = "bound"
+	ReqUnbound          = "unbound"
+	ReqChoose           = "choose"
+	ReqProviderDisabled = "provider-disabled"
+	ReqTooOld           = "too-old"
+)
+
+// RequirementStatus is the binding state of one capability a plugin requires.
+type RequirementStatus struct {
+	Capability string `json:"capability"`
+	Optional   bool   `json:"optional,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	Unverified bool   `json:"unverified,omitempty"`
+	State      string `json:"state"`
+}
+
+// ProvideStatus describes one capability a plugin provides and who consumes it.
+type ProvideStatus struct {
+	Capability string   `json:"capability"`
+	Minor      int      `json:"minor"`
+	Official   bool     `json:"official"`
+	Consumers  []string `json:"consumers,omitempty"`
+}
+
 type Status struct {
 	Installed
-	Running         bool   `json:"running"`
-	Restarts        int    `json:"restarts"`
-	Health          Health `json:"health"`
-	UpdateAvailable string `json:"update_available,omitempty"`
-	RevokedReason   string `json:"revoked_reason,omitempty"`
+	Requires        []RequirementStatus `json:"requires,omitempty"`
+	Provides        []ProvideStatus     `json:"provides,omitempty"`
+	Running         bool                `json:"running"`
+	Restarts        int                 `json:"restarts"`
+	Health          Health              `json:"health"`
+	UpdateAvailable string              `json:"update_available,omitempty"`
+	RevokedReason   string              `json:"revoked_reason,omitempty"`
 }
 
 type AuditEntry struct {
 	TS      int64  `json:"ts"`
 	Actor   string `json:"actor"`
 	Via     string `json:"via"`
-	Action  string `json:"action"` // plugin.install|enable|consent|disable|remove|update|config|revoked|failed|push
+	Action  string `json:"action"` // plugin.install|enable|consent|disable|remove|update|config|revoked|failed|push|bind|rebind|unbind
 	Plugin  string `json:"plugin"`
 	Version string `json:"version,omitempty"`
 	Detail  string `json:"detail,omitempty"`

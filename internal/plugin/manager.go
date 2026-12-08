@@ -52,6 +52,15 @@ type SetConfigRequest struct {
 	Via    string            `json:"via"`
 }
 
+// BindRequest binds Consumer's requirement for Capability (name@major) to Provider.
+type BindRequest struct {
+	Consumer   string `json:"consumer"`
+	Capability string `json:"capability"`
+	Provider   string `json:"provider"`
+	Actor      string `json:"actor"`
+	Via        string `json:"via"`
+}
+
 type PackageInfo struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
@@ -172,6 +181,7 @@ type Lifecycle interface {
 	PackageFile(id string) (PackageInfo, error)
 	DevAttach(DevRequest) (DevSession, error)
 	DevDetach(id string) error
+	Bind(BindRequest) error
 }
 
 // UI renders slots and runs actions on this node (hostapi track).
