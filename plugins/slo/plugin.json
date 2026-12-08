@@ -15,7 +15,7 @@
       "objectives": {
         "type": "array",
         "title": "Objectives",
-        "description": "One objective per line: <name> series=<metric> good=\"<op> <value>\" target=<percent> window=<duration>. Operators: < <= > >= == !=. Example: web series=plugin.uptime.check.web.up good=\"== 1\" target=99.9 window=30d",
+        "description": "One objective per line: <name> series=<metric> good=\"<op> <value>\" target=<percent> window=<duration>. Operators: < <= > >= == !=. Example: web series=cpu good=\"< 90\" target=99 window=7d. Core series only; another plugin's series cannot be read yet",
         "items": {"type": "string", "title": "Objective"},
         "maxItems": 50,
         "default": []

@@ -2,11 +2,12 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
-const emptyHint = "No objectives configured. Add lines in the plugin settings, for example: web series=plugin.uptime.check.web.up good=\"== 1\" target=99.9 window=30d"
+const emptyHint = "No objectives configured. Add lines in the plugin settings, for example: web series=cpu good=\"< 90\" target=99 window=7d"
 
 // ObjectivesPage renders the nav page: notes, an objectives table and a budget chart.
 func ObjectivesPage(objs []Objective, st map[string]ObjState, notes []string) []pluginsdk.Widget {
@@ -22,6 +23,7 @@ func ObjectivesPage(objs []Objective, st map[string]ObjState, notes []string) []
 	}
 	rows := make([][]string, 0, len(objs))
 	var series []pluginsdk.SeriesRef
+	var errLines []string
 	for _, o := range objs {
 		s := st[o.Name]
 		row := []string{o.Name, o.Series, fmt.Sprintf("%g%% over %s", o.Target, windowText(o.Window)), "-", "-", "-", "-", stateText(s)}
@@ -37,20 +39,25 @@ func ObjectivesPage(objs []Objective, st map[string]ObjState, notes []string) []
 				row[6] = fmt.Sprintf("%.2f", v.Burn6h)
 			}
 		}
+		if s.Err != "" {
+			errLines = append(errLines, o.Name+": "+s.Err)
+		}
 		rows = append(rows, row)
 		if len(series) < pluginsdk.MaxSeriesPerChart {
 			series = append(series, pluginsdk.Series(fmt.Sprintf(budgetSeriesFmt, o.Name), o.Name))
 		}
 	}
-	return append(out,
-		pluginsdk.Table("Objectives", []string{"Name", "Series", "Target", "Good", "Budget left", "Burn 1h", "Burn 6h", "State"}, rows),
-		pluginsdk.Timeseries("Error budget remaining", "%", series...))
+	out = append(out, pluginsdk.Table("Objectives", []string{"Name", "Series", "Target", "Good", "Budget left", "Burn 1h", "Burn 6h", "State"}, rows))
+	if len(errLines) > 0 {
+		out = append(out, pluginsdk.Text("Series errors", strings.Join(errLines, "\n")))
+	}
+	return append(out, pluginsdk.Timeseries("Error budget remaining", "%", series...))
 }
 
 func stateText(s ObjState) string {
 	switch {
 	case s.Err != "":
-		return "error: " + s.Err
+		return "error"
 	case !s.Checked:
 		return "waiting for first run"
 	case !s.Verdict.HasBudget:
