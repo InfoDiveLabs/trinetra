@@ -59,6 +59,20 @@ func toolDefs() []toolDef {
 			Description: "Docker containers on this host with state, CPU and memory use.",
 			InputSchema: noArgs, Annotations: readOnly,
 		},
+		{
+			Name: "alert_history", Title: "Alert history",
+			Description: "Past alerts on this host, newest first. Defaults to the most recent 100 across all time.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"from":  map[string]any{"type": []string{"integer", "string"}, "description": "Start as Unix seconds or an RFC 3339 time. Default: no lower bound."},
+					"to":    map[string]any{"type": []string{"integer", "string"}, "description": "End as Unix seconds or an RFC 3339 time. Default: now."},
+					"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": maxHistoryLimit, "description": "Most alerts to return. Default 100."},
+				},
+				"additionalProperties": false,
+			},
+			Annotations: readOnly,
+		},
 	}
 }
 
@@ -83,6 +97,8 @@ func (s *server) callTool(params json.RawMessage) (map[string]any, *rpcError) {
 		out, err = s.src.Containers()
 	case "query_series":
 		out, err = s.querySeries(p.Arguments)
+	case "alert_history":
+		out, err = s.alertHistory(p.Arguments)
 	default:
 		return nil, &rpcError{Code: codeInvalidParams, Message: "Unknown tool: " + p.Name}
 	}
@@ -137,6 +153,44 @@ func (s *server) querySeries(raw json.RawMessage) (any, error) {
 		return nil, errors.New("from must not be after to")
 	}
 	return s.src.Series(a.Metric, from, to, res)
+}
+
+const (
+	defaultHistoryLimit = 100
+	maxHistoryLimit     = 1000
+)
+
+func (s *server) alertHistory(raw json.RawMessage) (any, error) {
+	var a struct {
+		From  json.RawMessage `json:"from"`
+		To    json.RawMessage `json:"to"`
+		Limit json.RawMessage `json:"limit"`
+	}
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return nil, errors.New("invalid arguments: expected an object with from, to and limit")
+		}
+	}
+	to, err := parseTime(a.To, 0)
+	if err != nil {
+		return nil, fmt.Errorf("to: %w", err)
+	}
+	from, err := parseTime(a.From, 0)
+	if err != nil {
+		return nil, fmt.Errorf("from: %w", err)
+	}
+	if to != 0 && from > to {
+		return nil, errors.New("from must not be after to")
+	}
+	limit := defaultHistoryLimit
+	if l := strings.TrimSpace(string(a.Limit)); l != "" && l != "null" {
+		f, err := strconv.ParseFloat(l, 64)
+		if err != nil || f != float64(int(f)) || f < 1 || f > maxHistoryLimit {
+			return nil, fmt.Errorf("limit must be an integer from 1 to %d", maxHistoryLimit)
+		}
+		limit = int(f)
+	}
+	return s.src.AlertHistory(from, to, limit)
 }
 
 func parseTime(raw json.RawMessage, def int64) (int64, error) {

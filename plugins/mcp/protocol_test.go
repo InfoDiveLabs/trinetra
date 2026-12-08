@@ -71,9 +71,14 @@ func (c *client) rpc(id int, method, params string) rpcReply {
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 type stub struct {
-	view   core.DashboardView
-	series []core.SeriesPoint
-	err    error
+	view    core.DashboardView
+	series  []core.SeriesPoint
+	hist    []core.AlertRecord
+	err     error
+	gotHist struct {
+		from, to int64
+		limit    int
+	}
 	gotReq struct {
 		metric   string
 		from, to int64
@@ -85,6 +90,10 @@ func (s *stub) Snapshot() (core.DashboardView, error)     { return s.view, s.err
 func (s *stub) FleetNodes() ([]core.NodeSummary, error)   { return nil, s.err }
 func (s *stub) ActiveAlerts() ([]core.AlertRecord, error) { return nil, s.err }
 func (s *stub) Containers() ([]core.ContainerView, error) { return nil, s.err }
+func (s *stub) AlertHistory(from, to int64, limit int) ([]core.AlertRecord, error) {
+	s.gotHist.from, s.gotHist.to, s.gotHist.limit = from, to, limit
+	return s.hist, s.err
+}
 func (s *stub) Series(m string, from, to int64, res int) ([]core.SeriesPoint, error) {
 	s.gotReq.metric, s.gotReq.from, s.gotReq.to, s.gotReq.res = m, from, to, res
 	return s.series, s.err
@@ -335,7 +344,7 @@ func TestToolsListAndUnknownMethod(t *testing.T) {
 			t.Errorf("tool %s incomplete: %+v", tl.Name, tl)
 		}
 	}
-	if strings.Join(names, ",") != "get_status,list_alerts,query_series,list_nodes,list_containers" {
+	if strings.Join(names, ",") != "get_status,list_alerts,query_series,list_nodes,list_containers,alert_history" {
 		t.Errorf("tools %v", names)
 	}
 	r = c.rpc(2, "resources/list", `{}`)
@@ -463,5 +472,48 @@ func TestModernRevision(t *testing.T) {
 	code, b = c.post(`{"jsonrpc":"2.0","id":6,"method":"nope","params":{`+meta+`}}`, hdr("nope", ""))
 	if code != 404 || !strings.Contains(string(b), "-32601") {
 		t.Errorf("unknown modern method: %d %s", code, b)
+	}
+}
+
+func TestAlertHistoryArguments(t *testing.T) {
+	s := &stub{hist: []core.AlertRecord{{Key: "cpu.high", Time: 5}}}
+	c := newTestServer(t, s)
+	r := c.rpc(1, "tools/call", `{"name":"alert_history","arguments":{"from":"2024-01-01T00:00:00Z","to":1704070800,"limit":7}}`)
+	if r.Error != nil || !strings.Contains(string(r.Result), "cpu.high") || strings.Contains(string(r.Result), `"isError":true`) {
+		t.Fatalf("%+v", r)
+	}
+	if s.gotHist.from != 1704067200 || s.gotHist.to != 1704070800 || s.gotHist.limit != 7 {
+		t.Fatalf("%+v", s.gotHist)
+	}
+	c.rpc(2, "tools/call", `{"name":"alert_history"}`)
+	if s.gotHist.from != 0 || s.gotHist.to != 0 || s.gotHist.limit != 100 {
+		t.Fatalf("defaults %+v", s.gotHist)
+	}
+}
+
+func TestAlertHistoryBadArguments(t *testing.T) {
+	s := &stub{}
+	c := newTestServer(t, s)
+	for _, args := range []string{`{"limit":0}`, `{"limit":-1}`, `{"limit":1001}`, `{"limit":"x"}`, `{"limit":1.5}`, `{"from":10,"to":5}`, `{"from":"yesterday"}`, `{"to":-3}`, `[1]`} {
+		s.gotHist.limit = -1
+		r := c.rpc(1, "tools/call", `{"name":"alert_history","arguments":`+args+`}`)
+		if r.Error != nil || !strings.Contains(string(r.Result), `"isError":true`) {
+			t.Errorf("args %s: %+v", args, r)
+		}
+		if s.gotHist.limit != -1 {
+			t.Errorf("args %s reached the host", args)
+		}
+	}
+}
+
+func TestAlertHistoryResponseCapped(t *testing.T) {
+	recs := make([]core.AlertRecord, 1000)
+	for i := range recs {
+		recs[i] = core.AlertRecord{Key: "k", Title: strings.Repeat("x", 2000), Time: int64(i)}
+	}
+	c := newTestServer(t, &stub{hist: recs})
+	code, b := c.post(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"alert_history","arguments":{"limit":1000}}}`, nil)
+	if code != 200 || len(b) > maxResponse || !strings.Contains(string(b), "truncated") {
+		t.Fatalf("status %d size %d", code, len(b))
 	}
 }
