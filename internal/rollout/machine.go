@@ -116,7 +116,12 @@ func (e *env) name(id string) string {
 
 func (e *env) windowOpen() bool { return e.s.Window.Open(e.now) }
 
-func (e *env) canStart() bool { return !e.r.Paused && e.windowOpen() }
+func (e *env) mayOffer(retried bool) bool {
+	if !e.windowOpen() {
+		return false
+	}
+	return !e.r.Paused || retried && e.r.PauseReason == PauseFailure
+}
 
 func (e *env) run() {
 	if e.r.Phase == PhaseWaiting && !e.begin() {
@@ -139,7 +144,7 @@ func (e *env) run() {
 			e.complete()
 		}
 	}
-	if !e.canStart() {
+	if !e.windowOpen() {
 		return
 	}
 	switch phase {
@@ -148,9 +153,13 @@ func (e *env) run() {
 	case PhaseCanary:
 		e.offerGroup(0)
 	case PhaseBatches:
-		e.offerGroup(e.currentGroup())
+		if !e.r.Paused {
+			e.offerGroup(e.currentGroup())
+		}
 	case PhaseCatchup:
-		e.catchup()
+		if !e.r.Paused {
+			e.catchup()
+		}
 	}
 }
 
@@ -200,9 +209,11 @@ func (e *env) groups() [][]string {
 	return append(g, e.r.Batches...)
 }
 
-func (e *env) groupDone(g []string) bool {
+func (e *env) groupDone(i int, g []string) bool {
+	canary := i == 0 && len(e.r.Canary) > 0
 	for _, id := range g {
-		if rec := e.r.Nodes[id]; rec != nil && !terminalNode(rec.State) {
+		rec := e.r.Nodes[id]
+		if rec != nil && (!terminalNode(rec.State) || canary && rec.State == NodeDeferred) {
 			return false
 		}
 	}
@@ -211,7 +222,7 @@ func (e *env) groupDone(g []string) bool {
 
 func (e *env) currentGroup() int {
 	for i, g := range e.groups() {
-		if !e.groupDone(g) {
+		if !e.groupDone(i, g) {
 			return i
 		}
 	}
@@ -434,6 +445,10 @@ func (e *env) trackOffered(id string, rec *NodeRecord, n *NodeInput, rep *NodeRe
 		e.toApplying(rec)
 		return
 	}
+	if e.newResult(rep, rec.BaseAt) != nil {
+		e.toApplying(rec)
+		return
+	}
 	if o := e.offerFor(rep); o != nil && o.At != rec.HandledOfferAt {
 		switch o.State {
 		case OfferAccepted, OfferDone:
@@ -458,12 +473,7 @@ func (e *env) trackOffered(id string, rec *NodeRecord, n *NodeInput, rep *NodeRe
 	switch {
 	case e.timedOut(rec):
 		e.fail(id, rec, "timed out waiting for the node to accept the update", ClassTransport, false)
-	case !e.reachable(n):
-		rec.State = NodeDeferred
-		rec.Reason = "offline when offered"
-		e.audit(EventDeferred, id, rec.Reason)
-		e.emit(Action{Kind: ActCancel, NodeID: id})
-	case rec.RetryAt > 0 && e.nowU >= rec.RetryAt && e.canStart():
+	case e.reachable(n) && rec.RetryAt > 0 && e.nowU >= rec.RetryAt && e.mayOffer(rec.Retried):
 		e.sendOffer(id, rec, rep)
 	}
 }
@@ -535,7 +545,7 @@ func (e *env) trackSoak(id string, rec *NodeRecord, n *NodeInput, rep *NodeRepor
 
 func (e *env) startSelf() {
 	s := e.r.Self
-	if s == nil || s.State != NodePending {
+	if s == nil || s.State != NodePending || !e.mayOffer(s.Retried) {
 		return
 	}
 	if !e.in.Cached {
@@ -587,9 +597,13 @@ func (e *env) offerGroup(i int) {
 		}
 	}
 	started := false
+	canaryStage := i == 0 && len(e.r.Canary) > 0
 	for _, id := range g {
 		rec := e.r.Nodes[id]
-		if rec == nil || rec.State != NodePending {
+		if rec == nil || !(rec.State == NodePending || canaryStage && rec.State == NodeDeferred) {
+			continue
+		}
+		if rec.State == NodePending && !e.mayOffer(rec.Retried) {
 			continue
 		}
 		n := e.byID[id]
@@ -599,14 +613,31 @@ func (e *env) offerGroup(i int) {
 			continue
 		}
 		if reason := Eligibility(e.in.Release, *n, e.in.Holds); reason != SkipNone {
+			if reason == SkipBad && rec.Retried {
+				rec.State, rec.Reason, rec.DoneAt = NodeFailed, "the node marked this version bad when it rolled it back; it cannot be offered again", e.nowU
+				e.r.Failures++
+				e.audit(EventFailed, id, rec.Reason)
+				continue
+			}
 			rec.State, rec.Skip, rec.Reason = NodeSkipped, reason, string(reason)
 			e.audit(EventSkipped, id, rec.Reason)
 			continue
 		}
 		if !e.reachable(n) {
-			rec.State, rec.Reason = NodeDeferred, "offline at batch start"
-			e.audit(EventDeferred, id, rec.Reason)
+			if rec.State == NodePending {
+				rec.State, rec.Reason = NodeDeferred, "offline at batch start"
+				if canaryStage {
+					rec.Reason = "offline: the rollout waits for this canary; hold it to go on without it, or abort"
+				}
+				e.audit(EventDeferred, id, rec.Reason)
+			}
 			continue
+		}
+		if rec.State == NodeDeferred {
+			if !e.mayOffer(rec.Retried) {
+				continue
+			}
+			rec.State, rec.Reason, rec.OfferedAt = NodePending, "", 0
 		}
 		if label := e.batchLabel(i); fresh && !started && label != "" {
 			e.audit(EventPhase, "", label)

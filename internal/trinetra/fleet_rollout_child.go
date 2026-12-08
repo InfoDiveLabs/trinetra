@@ -210,7 +210,7 @@ func (a *rolloutAgent) offer(d fleet.UpdateOfferData) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if cur := a.rec; cur != nil && cur.RolloutID == rec.RolloutID && cur.Version == rec.Version && (cur.State == "accepted" || cur.State == "done") {
+	if cur := a.rec; cur != nil && cur.RolloutID == rec.RolloutID && cur.Version == rec.Version && (cur.State == "accepted" || cur.State == "done" && !a.rolledBackSince(cur)) {
 		return
 	}
 	switch {
@@ -234,6 +234,17 @@ func (a *rolloutAgent) offer(d fleet.UpdateOfferData) {
 	a.cancel = cancel
 	a.set(rec, "accepted", "", "")
 	go a.run(ctx, cancel, done, rec, c)
+}
+
+// rolledBackSince reports whether the guard rolled back the update an offer led to, after the
+// offer arrived, so the same offer may be applied again.
+func (a *rolloutAgent) rolledBackSince(cur *agentRecord) bool {
+	st, err := update.LoadState(a.d.paths.dir())
+	if err != nil || st.Last == nil {
+		return false
+	}
+	l := st.Last
+	return l.Outcome == "rolled_back" && l.Origin == "fleet:"+cur.RolloutID && l.At >= cur.ReceivedAt
 }
 
 func (a *rolloutAgent) updaterFor(c *config.Config, rolloutID string) updater {

@@ -29,11 +29,12 @@
       <div class="update-state"><strong>{{.Version}} <span class="note">({{.Channel}}{{if .Auto}}, automatic{{end}})</span></strong>
         <span class="note">Phase <span class="mono">{{.Phase}}</span>{{if eq .Phase "catchup"}} &middot; rollout complete, nodes that were offline or join later are still offered it{{end}}{{if .Paused}} &middot; <span class="badge crit">paused: {{.PauseReason}}</span>{{if .PausedBy}} by {{.PausedBy}}{{end}}{{end}}{{if .Failures}} &middot; {{.Failures}} failure{{if ne .Failures 1}}s{{end}}{{end}}{{if not .Cached}} &middot; release not cached yet{{end}} &middot; started by {{if .CreatedBy}}{{.CreatedBy}}{{else}}-{{end}}</span></div>
       <div class="meter" style="margin:12px 0"><div class="bar{{if .Paused}} warn{{end}}"><i style="width:{{$.Progress}}%"></i></div><span class="pct">{{.Healthy}}/{{.Total}}</span></div>
+      {{if .ResumeBlocked}}<div class="flash err" role="status" id="resume-blocked"><strong>Resume blocked.</strong> {{.ResumeBlocked}}</div>{{end}}
       {{if $editable}}
       <div class="toolbar">
-        {{if .Paused}}
+        {{if and .Paused (not .ResumeBlocked)}}
         <form method="post" action="/fleet/updates/resume"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button class="btn primary" type="submit">Resume</button></form>
-        {{else}}
+        {{else if not .Paused}}
         <form method="post" action="/fleet/updates/pause" class="toolbar" style="margin:0"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <input type="text" name="reason" placeholder="reason (optional)" maxlength="200" style="width:240px"><button class="btn" type="submit">Pause</button></form>
         {{end}}

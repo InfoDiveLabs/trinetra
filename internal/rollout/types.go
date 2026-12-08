@@ -96,6 +96,8 @@ type NodeRecord struct {
 	BaseAt int64 `json:"base_at,omitempty"`
 	// HandledOfferAt is the child's offer report already acted on.
 	HandledOfferAt int64 `json:"handled_offer_at,omitempty"`
+	// Retried marks a canary node an operator retried; it is offered even while paused for failure.
+	Retried bool `json:"retried,omitempty"`
 }
 
 // SelfRecord is the master's own stage of a rollout.
@@ -107,6 +109,7 @@ type SelfRecord struct {
 	SoakSince int64      `json:"soak_since,omitempty"`
 	DoneAt    int64      `json:"done_at,omitempty"`
 	BaseAt    int64      `json:"base_at,omitempty"`
+	Retried   bool       `json:"retried,omitempty"`
 }
 
 // SelfStage is the planner's decision about the master's own stage.

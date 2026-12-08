@@ -261,3 +261,24 @@ func TestFleetRolloutCmdDispatchedFromFleet(t *testing.T) {
 		t.Fatal("usage does not mention fleet rollout")
 	}
 }
+
+func TestFleetRolloutCmdResumeRefusalExitsNonZeroWithTheReason(t *testing.T) {
+	f := &fakeRolloutCLI{view: sampleUpdatesView(), err: errors.New(blockedMsg)}
+	code, out, errs := runRolloutCLI(t, f, "resume")
+	if code == 0 || !strings.Contains(errs, blockedMsg) || strings.Contains(out, "resumed") {
+		t.Fatalf("exit %d out=%q err=%q", code, out, errs)
+	}
+}
+
+func TestFleetRolloutCmdStatusShowsWhyResumeIsBlocked(t *testing.T) {
+	v := sampleUpdatesView()
+	v.Active.ResumeBlocked = blockedMsg
+	code, out, errs := runRolloutCLI(t, &fakeRolloutCLI{view: v}, "status")
+	if code != 0 || !strings.Contains(out, "Resume blocked: "+blockedMsg) {
+		t.Fatalf("exit %d out=%s err=%s", code, out, errs)
+	}
+	v.Active.ResumeBlocked = ""
+	if _, out, _ := runRolloutCLI(t, &fakeRolloutCLI{view: v}, "status"); strings.Contains(out, "Resume blocked") {
+		t.Fatalf("no reason, no line:\n%s", out)
+	}
+}

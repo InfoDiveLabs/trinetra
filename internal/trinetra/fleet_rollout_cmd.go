@@ -465,6 +465,9 @@ func printUpdatesView(w io.Writer, v core.FleetUpdatesView) {
 			state += ", paused (" + a.PauseReason + ")"
 		}
 		fmt.Fprintf(w, "\nActive rollout %s: %s (%s) %s, %d/%d healthy, %d failure(s)\n", a.ID, a.Version, a.Channel, state, a.Healthy, a.Total, a.Failures)
+		if a.ResumeBlocked != "" {
+			fmt.Fprintf(w, "Resume blocked: %s\n", a.ResumeBlocked)
+		}
 	} else if v.Available != "" {
 		fmt.Fprintf(w, "\nNo active rollout. Available: %s (%s).\n", v.Available, v.AvailableCh)
 	} else {

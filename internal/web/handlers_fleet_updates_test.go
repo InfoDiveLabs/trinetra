@@ -377,3 +377,46 @@ func TestFleetUpdatesPageExplainsTheCatchupPhase(t *testing.T) {
 		t.Error("a canary rollout is shown as complete")
 	}
 }
+
+const resumeBlockedText = "canary web-1 failed: retry it (trinetra fleet rollout retry web-1) and resume once it passes, or abort"
+
+func TestFleetUpdatesResumeBlockedHidesResumeAndShowsTheReason(t *testing.T) {
+	v := updatesView()
+	v.Active.ResumeBlocked = resumeBlockedText
+	d, _ := rolloutDeps(t, v)
+	body := fleetGetAsRole(t, d, RoleAdmin, "/fleet/updates").Body.String()
+	if strings.Contains(body, `action="/fleet/updates/resume"`) {
+		t.Error("Resume offered while it is blocked")
+	}
+	if !strings.Contains(body, "Resume blocked") || !strings.Contains(body, "canary web-1 failed") {
+		t.Errorf("reason not shown:\n%s", body)
+	}
+	for _, want := range []string{`action="/fleet/updates/retry"`, `action="/fleet/updates/abort"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	d, _ = rolloutDeps(t, updatesView())
+	body = fleetGetAsRole(t, d, RoleAdmin, "/fleet/updates").Body.String()
+	if !strings.Contains(body, `action="/fleet/updates/resume"`) || strings.Contains(body, "Resume blocked") {
+		t.Error("an unblocked pause keeps its Resume button")
+	}
+}
+
+func TestFleetUpdatesViewerSeesWhyResumeIsBlocked(t *testing.T) {
+	v := updatesView()
+	v.Active.ResumeBlocked = resumeBlockedText
+	d, _ := rolloutDeps(t, v)
+	if body := fleetGetAsViewer(t, d, "/fleet/updates").Body.String(); !strings.Contains(body, "canary web-1 failed") {
+		t.Error("viewer does not see the reason")
+	}
+}
+
+func TestFleetUpdatesResumeRefusalRendersInlineAs400(t *testing.T) {
+	d, ro := rolloutDeps(t, updatesView())
+	ro.err = rolloutTestErr(resumeBlockedText)
+	rr := fleetAdminPost(t, d, "/fleet/updates/resume", url.Values{})
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "canary web-1 failed: retry it (trinetra fleet rollout retry web-1)") {
+		t.Fatalf("status %d body %s", rr.Code, rr.Body.String())
+	}
+}

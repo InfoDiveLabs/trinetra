@@ -447,8 +447,12 @@ func (e *rolloutEngine) Pause(reason, actor string) error {
 // Resume clears a pause.
 func (e *rolloutEngine) Resume(actor string) error {
 	return e.operate(actor, func(r rollout.Rollout, now time.Time) (rollout.Rollout, []rollout.Action, error) {
-		n, a := rollout.Resume(r, actor, now)
-		return n, a, nil
+		n, a, err := rollout.Resume(r, actor, now)
+		var blocked *rollout.ResumeBlockedError
+		if errors.As(err, &blocked) {
+			err = errors.New(blocked.Message(e.nodeName))
+		}
+		return n, a, err
 	})
 }
 

@@ -281,6 +281,9 @@ func (e *rolloutEngine) View() core.FleetUpdatesView {
 	if st.Active != nil {
 		v.Active = new(core.RolloutView)
 		*v.Active = rolloutView(*st.Active, in.Cached)
+		if b := rollout.ResumeBlock(*st.Active); b != nil && st.Active.Paused {
+			v.Active.ResumeBlocked = b.Message(e.nodeName)
+		}
 	} else if v.Available != "" {
 		rel = rollout.ReleaseInfo{Version: v.Available, Channel: v.AvailableCh}
 		if cache != nil && cache.Has(v.Available, arches) {

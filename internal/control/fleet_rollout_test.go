@@ -116,3 +116,13 @@ func TestFleetRolloutUnsupportedFleetAPI(t *testing.T) {
 		t.Fatalf("err = %v, want ErrRolloutUnsupported", err)
 	}
 }
+
+func TestFleetRolloutResumeRefusalKeepsItsTextOverTheWire(t *testing.T) {
+	msg := "canary alpha failed: retry it (trinetra fleet rollout retry alpha) and resume once it passes, or abort"
+	f := &rolloutFake{fleetFake: &fleetFake{fakeAPI: &fakeAPI{}}, err: errors.New(msg)}
+	c, _ := Dial(startTestServer(t, f, "tok"), "tok")
+	defer c.Close()
+	if err := c.Fleet().(core.RolloutAPI).ResumeRollout("cli"); err == nil || err.Error() != msg {
+		t.Fatalf("err = %v", err)
+	}
+}
