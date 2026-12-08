@@ -85,3 +85,24 @@ func TestCheckHostPolicyLogRoots(t *testing.T) {
 		t.Fatalf("both: %v", err)
 	}
 }
+
+func TestCheckHostPolicyRefusesRootsOverlappingDaemonDirs(t *testing.T) {
+	logs := plugin.Scope{LogFiles: []string{"/srv/app/logs/*.log"}}
+	for _, root := range []string{"/srv/app/logs", "/srv/app", "/srv/app/logs/deep"} {
+		p := HostPolicy{LogRoots: []string{root}, ProtectedDirs: []string{"/srv/app/logs", "", "/other/dir"}}
+		if root == "/srv/app/logs/deep" {
+			logs = plugin.Scope{LogFiles: []string{"/srv/app/logs/deep/*.log"}}
+		}
+		err := CheckHostPolicy(logs, p)
+		if !errors.Is(err, ErrHostPolicy) || !strings.Contains(err.Error(), "plugins.log_roots") {
+			t.Errorf("%s: %v", root, err)
+		}
+	}
+	ok := HostPolicy{LogRoots: []string{"/srv/app/logs"}, ProtectedDirs: []string{"/srv/application", "/var/lib/trinetra"}}
+	if err := CheckHostPolicy(plugin.Scope{LogFiles: []string{"/srv/app/logs/*.log"}}, ok); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckHostPolicy(plugin.Scope{}, HostPolicy{LogRoots: []string{"/srv/app/logs"}, ProtectedDirs: []string{"/srv/app/logs"}}); err != nil {
+		t.Fatalf("a plugin without log files is not affected: %v", err)
+	}
+}

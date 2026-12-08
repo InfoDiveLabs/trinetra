@@ -29,6 +29,8 @@ type follower struct {
 	ctx  context.Context
 	poll time.Duration
 	cur  time.Duration
+
+	listFn func() (plugin.LogFilesResponse, error)
 }
 
 func (f *follower) sleep(d time.Duration) error {
@@ -77,7 +79,14 @@ func (f *follower) read(req plugin.ReadLogFileRequest) (plugin.ReadLogFileRespon
 
 func (f *follower) list() (plugin.LogFilesResponse, error) {
 	for {
-		l, err := f.p.LogFiles()
+		listFn := f.listFn
+		if listFn == nil {
+			listFn = f.p.LogFiles
+		}
+		l, err := listFn()
+		if err == nil {
+			f.cur = 0
+		}
 		if throttled(err) {
 			if err := f.backoff(); err != nil {
 				return l, err

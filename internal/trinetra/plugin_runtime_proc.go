@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
@@ -309,16 +310,23 @@ func defaultPluginStartProc(rec plugin.Installed, binPath, token string) (superv
 
 // pluginHostPolicy is the admin's plugin limits from the config, or the defaults.
 func pluginHostPolicy(d *pluginDeps) pluginrt.HostPolicy {
-	if d == nil || d.getCfg == nil {
+	if d == nil {
 		return pluginrt.DefaultHostPolicy
 	}
-	c := d.getCfg()
+	protected := []string{d.stateDir, d.libDir, d.hostDir}
+	var c *config.Config
+	if d.getCfg != nil {
+		c = d.getCfg()
+	}
 	if c == nil {
-		return pluginrt.DefaultHostPolicy
+		p := pluginrt.DefaultHostPolicy
+		p.ProtectedDirs = protected
+		return p
 	}
 	return pluginrt.HostPolicy{
-		Ceiling:  pluginrt.Limits{MemoryMax: c.PluginsMaxMemory(), CPUQuota: c.PluginsMaxCPU(), TasksMax: c.PluginsMaxTasks()},
-		LogRoots: c.PluginsLogRoots(),
+		ProtectedDirs: protected,
+		Ceiling:       pluginrt.Limits{MemoryMax: c.PluginsMaxMemory(), CPUQuota: c.PluginsMaxCPU(), TasksMax: c.PluginsMaxTasks()},
+		LogRoots:      c.PluginsLogRoots(),
 	}
 }
 

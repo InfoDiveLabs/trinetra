@@ -3,6 +3,7 @@ package pluginrt
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/hostlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -12,6 +13,8 @@ import (
 type HostPolicy struct {
 	Ceiling  Limits
 	LogRoots []string
+	// ProtectedDirs are the daemon's own state, library and host directories; a log root may not overlap them.
+	ProtectedDirs []string
 }
 
 // DefaultHostPolicy applies when the admin configured nothing.
@@ -41,6 +44,13 @@ func CheckHostPolicy(s plugin.Scope, p HostPolicy) error {
 		roots = DefaultHostPolicy.LogRoots
 	}
 	for _, pat := range s.LogFiles {
+		for _, root := range roots {
+			for _, d := range p.ProtectedDirs {
+				if d != "" && (within(root, d) || within(d, root)) {
+					return &PolicyError{Msg: fmt.Sprintf("plugins.log_roots entry %s overlaps %s, which Trinetra itself uses", root, d)}
+				}
+			}
+		}
 		if err := hostlog.PatternAllowed(pat, roots); err != nil {
 			return &PolicyError{Msg: err.Error()}
 		}
@@ -117,3 +127,5 @@ func grantedScope(perms []plugin.Permission, mf plugin.Manifest) plugin.Scope {
 	}
 	return m.Scope()
 }
+
+func within(dir, path string) bool { return path == dir || strings.HasPrefix(path, dir+"/") }

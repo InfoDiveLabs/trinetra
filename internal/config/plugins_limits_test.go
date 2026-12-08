@@ -58,6 +58,8 @@ func TestConfigPluginLimitsRefused(t *testing.T) {
 		{"plugins.log_roots", "/srv/a\x7fb", "plugins.log_roots"},
 		{"plugins.log_roots", "/var/lib/trinetra/x", "plugins.log_roots"},
 		{"plugins.log_roots", "/var/lib/trinetra", "plugins.log_roots"},
+		{"plugins.log_roots", "/var/lib/trinetra-plugins", "plugins.log_roots"},
+		{"plugins.log_roots", "/var/lib/trinetra-plugins/x", "plugins.log_roots"},
 		{"plugins.log_roots", "/var/lib", "plugins.log_roots"},
 		{"plugins.log_roots", "/var/lib/private/x", "plugins.log_roots"},
 		{"plugins.log_roots", "/run/trinetra", "plugins.log_roots"},

@@ -315,7 +315,7 @@ func parsePluginLogRoots(val string) ([]string, error) {
 			}
 		}
 		for _, d := range pluginProtectedDirs {
-			if r == d || strings.HasPrefix(r, d+"/") || strings.HasPrefix(d, r+"/") {
+			if strings.HasPrefix(r, d) || strings.HasPrefix(d, r+"/") {
 				return nil, fmt.Errorf("plugins.log_roots %q invalid: it holds or lies inside %s, which plugins must never read", r, d)
 			}
 		}
