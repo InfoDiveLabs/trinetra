@@ -294,6 +294,13 @@ func (p *Plugin) CapSeries(capRef, pattern string, from, to int64, res int) (ser
 	return out.Series, out.Truncated, err
 }
 
+// Ping asks the daemon to ping r.Host and returns one round-trip time per echo in microseconds, -1 for a lost one; it needs net.icmp and host_api ^1.2.
+func (p *Plugin) Ping(r plugin.PingRequest) (plugin.PingResponse, error) {
+	var out plugin.PingResponse
+	err := p.hostCall(plugin.MethodPing, r, &out)
+	return out, err
+}
+
 // NodeSeries is Series for another fleet node's replicated history; it needs metrics.read and fleet.read and works on a master.
 func (p *Plugin) NodeSeries(node, metric string, from, to int64, res int) ([]core.SeriesPoint, error) {
 	var out []core.SeriesPoint

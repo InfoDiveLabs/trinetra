@@ -38,8 +38,8 @@ func TestAllowedMethods(t *testing.T) {
 func TestEveryHostMethodHasPermissionEntry(t *testing.T) {
 	consts := []string{MethodHello, MethodGetConfig, MethodWatchConfig, MethodReportStatus, MethodLog, MethodPublishSeries,
 		MethodRaiseAlert, MethodResolveAlert, MethodSnapshot, MethodSeries, MethodActiveAlerts, MethodContainers,
-		MethodContainerLogs, MethodFleetNodes, MethodAlertHistory, MethodNotify, MethodCapSeries}
-	if len(consts) != 17 || len(MethodPermissions) != 17 {
+		MethodContainerLogs, MethodFleetNodes, MethodAlertHistory, MethodNotify, MethodCapSeries, MethodPing}
+	if len(consts) != 18 || len(MethodPermissions) != 18 {
 		t.Fatalf("consts=%d map=%d", len(consts), len(MethodPermissions))
 	}
 	for _, c := range consts {

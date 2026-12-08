@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -163,6 +164,9 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 	prevIso := doctorIsolationFn
 	doctorIsolationFn = func(Exec, *config.Config) (string, []string) { return "", nil }
 	t.Cleanup(func() { doctorIsolationFn = prevIso })
+	prevPing := doctorPingFn
+	doctorPingFn = func() string { return "" }
+	t.Cleanup(func() { doctorPingFn = prevPing })
 	dir := t.TempDir()
 	cfgPath = filepath.Join(dir, "config.json")
 	stateDir = filepath.Join(dir, "state")
@@ -260,5 +264,27 @@ func TestDoctorFileAPINilStoreDegrades(t *testing.T) {
 	}
 	if rep.StoreStats != "unavailable" {
 		t.Errorf("StoreStats = %q, want %q", rep.StoreStats, "unavailable")
+	}
+}
+
+func TestDoctorPrintsPluginPing(t *testing.T) {
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", PluginPing: "datagram"})
+	if !strings.Contains(buf.String(), "plugin ping: datagram\n") {
+		t.Fatalf("%s", buf.String())
+	}
+	buf.Reset()
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable"})
+	if strings.Contains(buf.String(), "plugin ping") {
+		t.Fatalf("%s", buf.String())
+	}
+}
+
+func TestDoctorPingReportsNotPermittedHint(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	if got := doctorPing(); got == "" {
+		t.Fatal("empty on linux")
 	}
 }

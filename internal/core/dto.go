@@ -302,6 +302,8 @@ type DoctorReport struct {
 	// Isolation is the tier plugins run under on this host; IsolationNotes lists why stronger tiers were skipped and how to fix it.
 	Isolation      string   `json:"isolation,omitempty"`
 	IsolationNotes []string `json:"isolation_notes,omitempty"`
+	// PluginPing is how the daemon sends plugin pings: "datagram", "raw (root)" or why it cannot.
+	PluginPing string `json:"plugin_ping,omitempty"`
 }
 
 // Event is one live daemon event pushed to a core.API.Subscribe stream.

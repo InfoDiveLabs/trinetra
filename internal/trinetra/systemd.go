@@ -861,6 +861,7 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 		SmartAttrsOn:      c.SmartAttrsEnabled(),
 	}
 	rep.Isolation, rep.IsolationNotes = doctorIsolationFn(x, c)
+	rep.PluginPing = doctorPingFn()
 
 	if store == nil {
 		rep.StoreStats = "unavailable"
@@ -912,6 +913,9 @@ func renderDoctorReport(w io.Writer, rep core.DoctorReport) {
 		for _, n := range rep.IsolationNotes {
 			fmt.Fprintf(w, "  %s\n", n)
 		}
+	}
+	if rep.PluginPing != "" {
+		fmt.Fprintf(w, "plugin ping: %s\n", rep.PluginPing)
 	}
 	fmt.Fprintf(w, "time-series: %s\n", rep.StoreStats)
 	if rep.StoreWarning != "" {

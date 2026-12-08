@@ -56,6 +56,7 @@ type FakeHost struct {
 	capSeries map[string]map[string][]core.SeriesPoint
 	capUnav   map[string]string
 	capTrunc  map[string]bool
+	pingFn    func(plugin.PingRequest) (plugin.PingResponse, error)
 	active    []core.AlertRecord
 	nodeSer   map[string][]core.SeriesPoint
 	history   []core.AlertRecord
@@ -251,6 +252,13 @@ func (h *FakeHost) SetSeries(metric string, pts []core.SeriesPoint) {
 		h.series = map[string][]core.SeriesPoint{}
 	}
 	h.series[metric] = pts
+	h.mu.Unlock()
+}
+
+// SetPing sets the function that answers Plugin.Ping, which must not call the fake host; without one the fake host answers every echo with 1 ms.
+func (h *FakeHost) SetPing(fn func(plugin.PingRequest) (plugin.PingResponse, error)) {
+	h.mu.Lock()
+	h.pingFn = fn
 	h.mu.Unlock()
 }
 
@@ -574,6 +582,20 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			if capMatch(r.Pattern, k) {
 				out.Series[k] = pts
 			}
+		}
+		return out, nil
+	case plugin.MethodPing:
+		var r plugin.PingRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if h.pingFn != nil {
+			return h.pingFn(r)
+		}
+		n := max(r.Count, 1)
+		out := plugin.PingResponse{Addr: r.Host, Sent: n, Received: n, RTTMicros: make([]int64, n)}
+		for i := range out.RTTMicros {
+			out.RTTMicros[i] = 1000
 		}
 		return out, nil
 	case plugin.MethodAlertHistory:

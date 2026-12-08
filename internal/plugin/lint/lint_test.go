@@ -285,3 +285,36 @@ func TestReadmeBlockListsScope(t *testing.T) {
 	fs, _ := readmeFindings(dir, m)
 	eq(t, fs)
 }
+
+func TestPingMapsToNetICMP(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.2"
+	m.Permissions = nil
+	eq(t, srcFindings(t, m, mainHead+"func f() { p.Ping(plugin.PingRequest{Host: \"a\"}) }\n"), "perm-undeclared")
+	m.Permissions = []plugin.Permission{plugin.PermNetICMP}
+	eq(t, srcFindings(t, m, mainHead+"func f() { p.Ping(plugin.PingRequest{Host: \"a\"}) }\n"))
+	fs := srcFindings(t, m, mainHead+"func f() {}\n")
+	eq(t, fs, "perm-unused")
+	if !fs[0].Warn {
+		t.Fatal("not a warning")
+	}
+}
+
+func TestICMPDirectWarns(t *testing.T) {
+	m := goodManifest()
+	m.Permissions = nil
+	for _, src := range []string{
+		"package main\n\nvar n = \"ip4:icmp\"\n",
+		"package main\n\nvar n = \"ip6:ipv6-icmp\"\n",
+		"package main\n\nimport \"syscall\"\n\nvar p = syscall.IPPROTO_ICMP\n",
+		"package main\n\nimport \"syscall\"\n\nvar t = syscall.SOCK_RAW\n",
+		"package main\n\nimport _ \"golang.org/x/net/icmp\"\n",
+	} {
+		fs := srcFindings(t, m, src)
+		eq(t, fs, "icmp-direct")
+		if !fs[0].Warn || !strings.Contains(fs[0].Msg, "Plugin.Ping") {
+			t.Errorf("%q: %+v", src, fs)
+		}
+	}
+	eq(t, srcFindings(t, m, "package main\n\nvar n = \"tcp\"\n"))
+}

@@ -64,6 +64,10 @@ func (h *fakeHost) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSe
 	return plugin.CapSeriesResponse{Series: map[string][]core.SeriesPoint{"s": make([]core.SeriesPoint, h.capPoints)}}, nil
 }
 
+func (h *fakeHost) Ping(id string, r plugin.PingRequest) (plugin.PingResponse, error) {
+	return plugin.PingResponse{Addr: r.Host, Sent: 1, Received: 1, RTTMicros: []int64{250}}, nil
+}
+
 var _ plugin.Host = (*fakeHost)(nil)
 
 func TestPluginHostRoutesWithAuthenticatedID(t *testing.T) {
@@ -125,5 +129,22 @@ func TestOversizedPluginReplyBecomesError(t *testing.T) {
 	h.capPoints = 1
 	if r := env.call(t, 2, plugin.MethodCapSeries, plugin.CapSeriesRequest{}, ""); !r.OK {
 		t.Fatalf("connection unusable after refusal: %s", r.Error)
+	}
+}
+
+func TestPingDispatchIsGatedByNetICMP(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("without", Grant{PluginID: "alpha", Methods: plugin.AllowedMethods(nil)})
+	tk.Set("with", Grant{PluginID: "beta", Methods: plugin.AllowedMethods([]plugin.Permission{plugin.PermNetICMP})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "without")
+	if r := env.call(t, 1, plugin.MethodPing, plugin.PingRequest{Host: "127.0.0.1"}, ""); r.OK {
+		t.Fatal("Ping dispatched without net.icmp")
+	}
+	env, _ = dialAuth(t, &fakeAPI{}, h, tk, "with")
+	r := env.call(t, 1, plugin.MethodPing, plugin.PingRequest{Host: "127.0.0.1"}, "")
+	var resp plugin.PingResponse
+	if !r.OK || json.Unmarshal(r.Result, &resp) != nil || resp.Addr != "127.0.0.1" || len(resp.RTTMicros) != 1 {
+		t.Fatalf("%+v", r)
 	}
 }

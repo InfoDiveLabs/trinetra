@@ -110,6 +110,13 @@ func dispatchPluginHost(host plugin.Host, grant Grant, method string, params jso
 		}
 		v, err := host.CapSeries(id, p)
 		return marshalResult(v, err)
+	case plugin.MethodPing:
+		var p plugin.PingRequest
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		v, err := host.Ping(id, p)
+		return marshalResult(v, err)
 	case plugin.MethodFleetNodes:
 		v, err := host.FleetNodes(id)
 		return marshalResult(v, err)

@@ -133,8 +133,8 @@ func specOf(cmd *exec.Cmd) (Spec, bool) {
 	return Spec{}, false
 }
 
-// Started releases the descriptors the parent no longer needs after cmd.Start. On kernels without CLONE_INTO_CGROUP it moves the process into its cgroup, and without cgroup limits it records the pid for stale-instance cleanup. Call it whether or not Start succeeded.
-func Started(cmd *exec.Cmd) {
+// Started releases the descriptors the parent no longer needs after cmd.Start. On kernels without CLONE_INTO_CGROUP it moves the process into its cgroup; when that fails and the spec requires the cgroup, it kills the process and returns an error. Without cgroup limits it records the pid for stale-instance cleanup. Call it whether or not Start succeeded.
+func Started(cmd *exec.Cmd) error {
 	if len(cmd.ExtraFiles) > 0 && cmd.ExtraFiles[0] != nil {
 		cmd.ExtraFiles[0].Close()
 	}
@@ -142,13 +142,22 @@ func Started(cmd *exec.Cmd) {
 	if ok && !s.CgroupApplied && cmd.Process != nil {
 		writePidFile(s, cmd.Process.Pid)
 	}
+	var err error
 	if v, ok := cgroupFDs.LoadAndDelete(cmd); ok {
 		h := v.(*cgroupHandle)
 		if h.f == nil && cmd.Process != nil {
-			_ = os.WriteFile(filepath.Join(h.dir, "cgroup.procs"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
+			if werr := writeCgroupProcs(h.dir, cmd.Process.Pid); werr != nil && s.RequireCgroup {
+				_ = cmd.Process.Kill()
+				err = fmt.Errorf("resource limits could not be applied: %w", werr)
+			}
 		}
 		h.release()
 	}
+	return err
+}
+
+var writeCgroupProcs = func(dir string, pid int) error {
+	return os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644)
 }
 
 // CgroupApplied reports whether cmd, built by Command, runs under cgroup limits; false means it falls back to rlimits.
@@ -162,7 +171,9 @@ func Cleanup(s Spec) {
 	dir := filepath.Join(cgroupRoot, "trinetra-plugins", s.ID)
 	_ = killCgroup(dir)
 	_ = removeCgroup(dir)
-	_ = os.Remove(pidFilePath(s))
+	if p := pidFilePath(s); p != "" {
+		_ = os.Remove(p)
+	}
 	if w, ok := parentPipes.LoadAndDelete(s.ID); ok {
 		w.(*os.File).Close()
 	}
@@ -294,7 +305,9 @@ func Probe(userNS bool) error {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err = cmd.Start()
-	Started(cmd)
+	if serr := Started(cmd); err == nil {
+		err = serr
+	}
 	if err == nil {
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()

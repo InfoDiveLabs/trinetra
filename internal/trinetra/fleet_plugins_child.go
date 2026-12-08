@@ -260,7 +260,7 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 		}
 	}
 	if !res.Enabled {
-		err := lc.Enable(plugin.EnableRequest{ID: o.ID, Actor: "fleet", Via: c.via(), Accepted: consent.Permissions, AcknowledgedRisk: consent.Unverified})
+		err := lc.Enable(plugin.EnableRequest{ID: o.ID, Actor: "fleet", Via: c.via(), Accepted: consent.Permissions, AcknowledgedRisk: consent.Unverified, ConsentDigest: consent.Digest})
 		if err != nil {
 			fail(err)
 			return
