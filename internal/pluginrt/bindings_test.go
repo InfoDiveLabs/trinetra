@@ -1,6 +1,7 @@
 package pluginrt
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -25,6 +26,7 @@ type capSpec struct {
 	signed   bool
 	version  string
 	src      string
+	perms    []plugin.Permission
 }
 
 // addCap stages a package; signed ones are served by the registry, others are written to a file whose path is returned.
@@ -40,6 +42,9 @@ func (e *env) addCap(id string, s capSpec) string {
 		m.Version = s.version
 		m.HostAPI = "^1.2"
 		m.Requires = s.requires
+		if s.perms != nil {
+			m.Permissions = s.perms
+		}
 		if s.provides != "" {
 			m.Provides = []string{s.provides}
 			m.Contracts = map[string]string{s.provides: contractHash(e.t, s.src)}
@@ -512,17 +517,6 @@ func TestBindingsPersistAcrossReopen(t *testing.T) {
 	}
 }
 
-func TestCorruptBindingsFileIsIgnored(t *testing.T) {
-	e := newEnv(t)
-	if err := os.WriteFile(filepath.Join(e.store.root(), "bindings.json"), []byte("{nope"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	m2 := NewManager(e.m.d)
-	if len(m2.bindingsSnapshot()) != 0 {
-		t.Fatal("corrupt file produced bindings")
-	}
-}
-
 func TestUpdateOfProviderDroppingCapabilityRebinds(t *testing.T) {
 	e := newEnv(t)
 	e.installCap("up1", verifiedProvider("up1"))
@@ -536,5 +530,193 @@ func TestUpdateOfProviderDroppingCapabilityRebinds(t *testing.T) {
 	}
 	if !slices.Contains(e.auditActions(), "plugin.rebind") {
 		t.Fatal(e.auditActions())
+	}
+}
+
+func (e *env) auditDetails(action string) []string {
+	b, _ := os.ReadFile(filepath.Join(e.store.root(), plugin.AuditFileName))
+	var out []string
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var a plugin.AuditEntry
+		if json.Unmarshal([]byte(l), &a) == nil && a.Action == action {
+			out = append(out, a.Detail)
+		}
+	}
+	return out
+}
+
+func TestFailedPendingEnableKeepsBindings(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("up1", verifiedProvider("up1"))
+	e.mustEnable("up1")
+	e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	e.installCap("up2", verifiedProvider("up2"))
+	e.mustEnable("up2")
+	e.installCap("slo2", capSpec{requires: reqChecks(""), signed: true})
+	if err := e.m.Bind(plugin.BindRequest{Consumer: "slo2", Capability: "checks@1", Provider: "up1", Actor: "root", Via: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	perms := []plugin.Permission{plugin.PermMetricsRead, plugin.PermNetOutbound}
+	e.installCap("up1", capSpec{signed: true, version: "1.1.0", perms: perms})
+	rec, _ := e.store.Load("up1")
+	if rec.Pending == nil {
+		t.Fatal("update is not pending")
+	}
+	e.sup.failStart = errors.New("boom")
+	err := e.m.Enable(plugin.EnableRequest{ID: "up1", Actor: "root", Via: "cli", Accepted: perms, Pending: true})
+	if err == nil {
+		t.Fatal("enable should fail")
+	}
+	for _, id := range []string{"slo", "slo2"} {
+		if got := e.req(id); got.Provider != "up1" {
+			t.Fatalf("%s: %+v", id, got)
+		}
+	}
+	if slices.Contains(e.auditActions(), "plugin.rebind") {
+		t.Fatal("failed enable rebound consumers")
+	}
+}
+
+func TestAutoBindingDroppedOnTrustDowngrade(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("up", verifiedProvider("up"))
+	e.mustEnable("up")
+	e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	if got := e.req("slo"); got.State != plugin.ReqBound {
+		t.Fatalf("%+v", got)
+	}
+	e.installCap("up", capSpec{provides: "checks@1", version: "1.1.0"})
+	if err := e.m.Enable(plugin.EnableRequest{ID: "up", Actor: "root", Via: "cli", Accepted: []plugin.Permission{plugin.PermMetricsRead}, AcknowledgedRisk: true, Pending: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.req("slo"); got.State != plugin.ReqChoose || got.Provider != "" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestManualBindingSurvivesTrustDowngrade(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("up", verifiedProvider("up"))
+	e.mustEnable("up")
+	e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	if err := e.bind("slo", "up"); err != nil {
+		t.Fatal(err)
+	}
+	e.installCap("up", capSpec{provides: "checks@1", version: "1.1.0"})
+	if err := e.m.Enable(plugin.EnableRequest{ID: "up", Actor: "root", Via: "cli", Accepted: []plugin.Permission{plugin.PermMetricsRead}, AcknowledgedRisk: true, Pending: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.req("slo"); got.Provider != "up" || !got.Unverified {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestUnreadableRecordKeepsItsBindings(t *testing.T) {
+	for _, victim := range []string{"comm", "slo"} {
+		e := newEnv(t)
+		e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
+		e.installCap("comm", capSpec{provides: "checks@1"})
+		e.mustEnable("comm")
+		if err := e.bind("slo", "comm"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(e.store.root(), victim, plugin.RecordFileName), []byte("{bad"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.m.opMu.Lock()
+		e.m.resolveBindingsLocked("root", "cli")
+		e.m.opMu.Unlock()
+		if bs := e.m.bindingsSnapshot(); len(bs) != 1 || bs[0].Provider != "comm" {
+			t.Fatalf("%s unreadable: %+v", victim, bs)
+		}
+		onDisk, _ := e.store.LoadBindings()
+		if len(onDisk) != 1 {
+			t.Fatalf("%s unreadable: %+v", victim, onDisk)
+		}
+	}
+}
+
+func TestEnableGateRefusesBadBinding(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("up", capSpec{provides: "checks@1", signed: true, minor: 2})
+	e.mustEnable("up")
+	e.installCap("slo", capSpec{requires: reqChecks(".2"), signed: true})
+	e.installCap("up", capSpec{provides: "checks@1", signed: true, minor: 0, version: "1.1.0"})
+	if err := e.enable("slo"); !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "method needs 1.2") {
+		t.Fatal(err)
+	}
+	e2 := newEnv(t)
+	e2.installCap("up", verifiedProvider("up"))
+	e2.mustEnable("up")
+	e2.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	rec, _ := e2.store.Load("up")
+	p := filepath.Join(e2.store.VersionDir("up", rec.Version), "contracts", "checks@1.json")
+	if err := os.WriteFile(p, []byte(strings.Replace(contractSrc(0), "check.<name>.up", "check.<name>.evil", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e2.enable("slo"); !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "pinned") {
+		t.Fatal(err)
+	}
+}
+
+func TestCorruptBindingsFileIsQuarantined(t *testing.T) {
+	e := newEnv(t)
+	p := filepath.Join(e.store.root(), "bindings.json")
+	if err := os.WriteFile(p, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m2 := NewManager(e.m.d)
+	if len(m2.bindingsSnapshot()) != 0 {
+		t.Fatal("corrupt file produced bindings")
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("corrupt file was not moved aside")
+	}
+	g, _ := filepath.Glob(p + ".corrupt-*")
+	if len(g) != 1 {
+		t.Fatalf("%v", g)
+	}
+	if b, _ := os.ReadFile(g[0]); string(b) != "{nope" {
+		t.Fatal("quarantined content changed")
+	}
+}
+
+func TestUnreadableBindingsFileIsNeverOverwritten(t *testing.T) {
+	e := newEnv(t)
+	p := filepath.Join(e.store.root(), "bindings.json")
+	if err := os.Mkdir(p, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	e.installCap("up", verifiedProvider("up"))
+	e.mustEnable("up")
+	m2 := NewManager(e.m.d)
+	if err := m2.Bind(plugin.BindRequest{Consumer: "slo", Capability: "checks@1", Provider: "up"}); err == nil {
+		t.Fatal("bind succeeded with an unreadable bindings file")
+	}
+	m2.opMu.Lock()
+	m2.resolveBindingsLocked("root", "cli")
+	m2.opMu.Unlock()
+	if st, err := os.Stat(p); err != nil || !st.IsDir() {
+		t.Fatalf("bindings path was replaced: %v", err)
+	}
+}
+
+func TestManualRebindAuditNamesPreviousProvider(t *testing.T) {
+	e := newEnv(t)
+	e.installCap("up1", verifiedProvider("up1"))
+	e.installCap("up2", verifiedProvider("up2"))
+	e.mustEnable("up1")
+	e.mustEnable("up2")
+	e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
+	if err := e.bind("slo", "up1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.bind("slo", "up2"); err != nil {
+		t.Fatal(err)
+	}
+	d := e.auditDetails("plugin.bind")
+	if len(d) != 2 || strings.Contains(d[0], "from=") || !strings.Contains(d[1], "from=up1") {
+		t.Fatalf("%v", d)
 	}
 }

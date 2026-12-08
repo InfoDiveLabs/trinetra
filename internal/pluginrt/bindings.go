@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
@@ -15,6 +16,8 @@ import (
 )
 
 const bindingsFileName = "bindings.json"
+
+var errBindingsCorrupt = errors.New("plugins: corrupt bindings file")
 
 // Binding records which provider satisfies a consumer's requirement; Capability is the name@major key.
 type Binding struct {
@@ -31,7 +34,8 @@ type bindingsFile struct {
 
 // LoadBindings reads <stateDir>/plugins/bindings.json, dropping malformed entries; a missing file is empty.
 func (s *Store) LoadBindings() ([]Binding, error) {
-	b, err := os.ReadFile(filepath.Join(s.root(), bindingsFileName))
+	path := filepath.Join(s.root(), bindingsFileName)
+	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -40,7 +44,11 @@ func (s *Store) LoadBindings() ([]Binding, error) {
 	}
 	var f bindingsFile
 	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("plugins: corrupt %s: %w", bindingsFileName, err)
+		moved := fmt.Sprintf("%s.corrupt-%d", path, time.Now().Unix())
+		if rerr := os.Rename(path, moved); rerr != nil {
+			return nil, fmt.Errorf("plugins: corrupt %s and cannot move it aside: %w", bindingsFileName, rerr)
+		}
+		return nil, fmt.Errorf("%w: moved to %s: %v", errBindingsCorrupt, moved, err)
 	}
 	var out []Binding
 	for _, bd := range f.Bindings {
@@ -104,12 +112,13 @@ func requirementOf(man plugin.Manifest, key string) (floor int, optional, ok boo
 
 // records is every installed and dev plugin, sorted by id, with override standing in for its stored record.
 type records struct {
-	list []plugin.Installed
-	byID map[string]plugin.Installed
+	list    []plugin.Installed
+	byID    map[string]plugin.Installed
+	skipped map[string]bool
 }
 
 func (m *Manager) records(override *plugin.Installed) (records, error) {
-	recs, err := m.d.Store.List()
+	recs, skipped, err := m.d.Store.ListSkipped()
 	if err != nil {
 		return records{}, err
 	}
@@ -130,7 +139,10 @@ func (m *Manager) records(override *plugin.Installed) (records, error) {
 		}
 	}
 	sort.Slice(recs, func(i, j int) bool { return recs[i].ID < recs[j].ID })
-	r := records{list: recs, byID: make(map[string]plugin.Installed, len(recs))}
+	r := records{list: recs, byID: make(map[string]plugin.Installed, len(recs)), skipped: map[string]bool{}}
+	for _, id := range skipped {
+		r.skipped[id] = true
+	}
 	for _, rec := range recs {
 		r.byID[rec.ID] = rec
 	}
@@ -231,16 +243,38 @@ func tooOld(key string, have, floor int) string {
 // resolveBindingsLocked binds, rebinds and unbinds requirements as providers come and go; opMu must be held.
 func (m *Manager) resolveBindingsLocked(actor, via string) { m.resolveWith(actor, via, nil) }
 
-func (m *Manager) resolveWith(actor, via string, override *plugin.Installed) {
-	r, err := m.records(override)
-	if err != nil {
-		m.d.Logf("plugins: bindings: %v", err)
-		return
+type bindNote struct{ action, consumer, detail string }
+
+// ensureBindings retries loading a bindings file that failed to read; opMu must be held.
+func (m *Manager) ensureBindings() error {
+	m.bmu.RLock()
+	err := m.bindErr
+	m.bmu.RUnlock()
+	if err == nil {
+		return nil
 	}
-	old := m.bindingsSnapshot()
-	type note struct{ action, consumer, detail string }
-	var next []Binding
-	var notes []note
+	return m.loadBindings()
+}
+
+func (m *Manager) loadBindings() error {
+	bs, err := m.d.Store.LoadBindings()
+	if errors.Is(err, errBindingsCorrupt) {
+		m.d.Logf("plugins: %v; starting with no bindings", err)
+		bs, err = nil, nil
+	}
+	m.bmu.Lock()
+	defer m.bmu.Unlock()
+	m.bindErr = err
+	if err != nil {
+		m.d.Logf("plugins: bindings unavailable: %v", err)
+		return err
+	}
+	m.bindings = bs
+	return nil
+}
+
+// planBindings computes the bindings that should hold given r, without saving anything.
+func (m *Manager) planBindings(r records, old []Binding) (next []Binding, notes []bindNote) {
 	seen := map[[2]string]bool{}
 	for _, c := range r.list {
 		for _, q := range c.Manifest.Requires {
@@ -252,30 +286,53 @@ func (m *Manager) resolveWith(actor, via string, override *plugin.Installed) {
 			seen[[2]string{c.ID, key}] = true
 			cur, has := findBinding(old, c.ID, key)
 			if has {
-				if p, ok := r.byID[cur.Provider]; ok && slices.Contains(p.Manifest.Provides, key) {
+				p, ok := r.byID[cur.Provider]
+				switch {
+				case !ok && r.skipped[cur.Provider]:
+					next = append(next, cur)
+					continue
+				case ok && slices.Contains(p.Manifest.Provides, key) && (cur.Manual || isVerified(p.Trust)):
 					next = append(next, cur)
 					continue
 				}
 			}
 			if ids := m.candidates(r, c.ID, key, ref.Minor, true); len(ids) == 1 {
 				next = append(next, Binding{Consumer: c.ID, Capability: key, Provider: ids[0], At: m.now()})
-				switch {
-				case has:
-					notes = append(notes, note{"plugin.rebind", c.ID, fmt.Sprintf("%s: %s -> %s", key, cur.Provider, ids[0])})
-				default:
-					notes = append(notes, note{"plugin.bind", c.ID, fmt.Sprintf("%s -> %s (auto)", key, ids[0])})
+				if has {
+					notes = append(notes, bindNote{"plugin.rebind", c.ID, fmt.Sprintf("%s: %s -> %s", key, cur.Provider, ids[0])})
+				} else {
+					notes = append(notes, bindNote{"plugin.bind", c.ID, fmt.Sprintf("%s -> %s (auto)", key, ids[0])})
 				}
 			} else if has {
-				notes = append(notes, note{"plugin.unbind", c.ID, fmt.Sprintf("%s: %s is gone", key, cur.Provider)})
+				notes = append(notes, bindNote{"plugin.unbind", c.ID, fmt.Sprintf("%s: %s is gone", key, cur.Provider)})
 			}
 		}
 	}
 	for _, b := range old {
-		if !seen[[2]string{b.Consumer, b.Capability}] {
-			notes = append(notes, note{"plugin.unbind", b.Consumer, fmt.Sprintf("%s: no longer required", b.Capability)})
+		if seen[[2]string{b.Consumer, b.Capability}] {
+			continue
 		}
+		if r.skipped[b.Consumer] {
+			next = append(next, b)
+			continue
+		}
+		notes = append(notes, bindNote{"plugin.unbind", b.Consumer, fmt.Sprintf("%s: no longer required", b.Capability)})
 	}
 	sortBindings(next)
+	return next, notes
+}
+
+func (m *Manager) resolveWith(actor, via string, override *plugin.Installed) {
+	if err := m.ensureBindings(); err != nil {
+		return
+	}
+	r, err := m.records(override)
+	if err != nil {
+		m.d.Logf("plugins: bindings: %v", err)
+		return
+	}
+	old := m.bindingsSnapshot()
+	next, notes := m.planBindings(r, old)
 	if slices.Equal(old, next) {
 		return
 	}
@@ -304,6 +361,9 @@ func (m *Manager) Bind(req plugin.BindRequest) error {
 	key := ref.Key()
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
+	if err := m.ensureBindings(); err != nil {
+		return err
+	}
 	if req.Consumer == req.Provider {
 		return fmt.Errorf("plugin %s cannot provide to itself", req.Consumer)
 	}
@@ -331,9 +391,12 @@ func (m *Manager) Bind(req plugin.BindRequest) error {
 	}
 	old := m.bindingsSnapshot()
 	next := make([]Binding, 0, len(old)+1)
+	detail := fmt.Sprintf("%s -> %s (manual)", key, req.Provider)
 	for _, b := range old {
 		if b.Consumer != req.Consumer || b.Capability != key {
 			next = append(next, b)
+		} else if b.Provider != req.Provider {
+			detail = fmt.Sprintf("%s -> %s (manual, from=%s)", key, req.Provider, b.Provider)
 		}
 	}
 	next = append(next, Binding{Consumer: req.Consumer, Capability: key, Provider: req.Provider, Manual: true, At: m.now()})
@@ -344,7 +407,7 @@ func (m *Manager) Bind(req plugin.BindRequest) error {
 	m.bmu.Lock()
 	m.bindings = next
 	m.bmu.Unlock()
-	m.audit(req.Actor, req.Via, "plugin.bind", req.Consumer, cons.Version, fmt.Sprintf("%s -> %s (manual)", key, req.Provider))
+	m.audit(req.Actor, req.Via, "plugin.bind", req.Consumer, cons.Version, detail)
 	return nil
 }
 
@@ -396,36 +459,46 @@ func (m *Manager) Resolve(consumer, ref string) (capability.Bound, error) {
 		ProviderGranted: slices.Clone(prov.Granted)}, nil
 }
 
-// checkRequires refuses to enable rec while a mandatory requirement has no binding.
-func (m *Manager) checkRequires(rec plugin.Installed) error {
-	r, err := m.records(&rec)
-	if err != nil {
-		return err
-	}
-	bs := m.bindingsSnapshot()
+// checkRequires refuses to enable rec while a mandatory requirement is unbound or bound to an unusable contract; plan is the dry-run binding set.
+func (m *Manager) checkRequires(rec plugin.Installed, r records, plan []Binding) error {
 	for _, q := range rec.Manifest.Requires {
 		ref, err := plugin.ParseCapRef(q.Capability)
 		if err != nil || q.Optional {
 			continue
 		}
-		if _, ok := findBinding(bs, rec.ID, ref.Key()); ok {
+		key := ref.Key()
+		refuse := func(reason string) error {
+			return fmt.Errorf("%w: %s needs %s: %s", plugin.ErrUnavailable, rec.ID, q.Capability, reason)
+		}
+		b, ok := findBinding(plan, rec.ID, key)
+		if !ok {
+			_, reason := m.unboundState(r, rec.ID, key, ref.Minor)
+			return refuse(reason)
+		}
+		prov, ok := r.byID[b.Provider]
+		if !ok {
 			continue
 		}
-		_, reason := m.unboundState(r, rec.ID, ref.Key(), ref.Minor)
-		return fmt.Errorf("%w: %s needs %s: %s", plugin.ErrUnavailable, rec.ID, q.Capability, reason)
+		c, err := m.contractFor(prov, key)
+		if err != nil {
+			return refuse(err.Error())
+		}
+		if c.Minor < ref.Minor {
+			return refuse(tooOld(key, c.Minor, ref.Minor))
+		}
 	}
 	return nil
 }
 
 // capStatus fills the Requires and Provides views of a plugin's status.
-func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status) {
+func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status, recs *records) {
 	if len(rec.Manifest.Requires) == 0 && len(rec.Manifest.Provides) == 0 {
 		return
 	}
 	bs := m.bindingsSnapshot()
-	var recs records
-	if len(rec.Manifest.Requires) > 0 {
-		recs, _ = m.records(nil)
+	if recs == nil && len(rec.Manifest.Requires) > 0 {
+		all, _ := m.records(nil)
+		recs = &all
 	}
 	for _, q := range rec.Manifest.Requires {
 		ref, err := plugin.ParseCapRef(q.Capability)
@@ -437,7 +510,7 @@ func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status) {
 		b, bound := findBinding(bs, rec.ID, key)
 		prov, have := m.installed(b.Provider)
 		if !bound || !have {
-			rs.State, _ = m.unboundState(recs, rec.ID, key, ref.Minor)
+			rs.State, _ = m.unboundState(*recs, rec.ID, key, ref.Minor)
 			st.Requires = append(st.Requires, rs)
 			continue
 		}

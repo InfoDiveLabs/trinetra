@@ -75,6 +75,7 @@ type Manager struct {
 
 	bmu      sync.RWMutex
 	bindings []Binding
+	bindErr  error
 }
 
 var (
@@ -107,11 +108,7 @@ func NewManager(d Deps) *Manager {
 	}
 	d.Store.SetPlatform(d.GOOS, d.GOARCH)
 	m := &Manager{d: d, tokens: map[string]string{}, dev: map[string]devSession{}}
-	bs, err := d.Store.LoadBindings()
-	if err != nil {
-		d.Logf("plugins: bindings ignored: %v", err)
-	}
-	m.bindings = bs
+	_ = m.loadBindings()
 	return m
 }
 
@@ -643,8 +640,15 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 	if req.Pending {
 		override = &next
 	}
-	m.resolveWith(req.Actor, req.Via, override)
-	if err := m.checkRequires(next); err != nil {
+	if err := m.ensureBindings(); err != nil {
+		return err
+	}
+	recs, err := m.records(override)
+	if err != nil {
+		return err
+	}
+	plan, _ := m.planBindings(recs, m.bindingsSnapshot())
+	if err := m.checkRequires(next, recs, plan); err != nil {
 		return err
 	}
 	next.Granted = consent.Permissions
@@ -954,9 +958,10 @@ func (m *Manager) List() ([]plugin.Status, error) {
 	}
 	m.rmu.RUnlock()
 	sort.Slice(recs, func(i, j int) bool { return recs[i].ID < recs[j].ID })
+	all, _ := m.records(nil)
 	out := make([]plugin.Status, len(recs))
 	for i, rec := range recs {
-		out[i] = m.status(rec)
+		out[i] = m.status(rec, &all)
 	}
 	return out, nil
 }
@@ -967,12 +972,12 @@ func (m *Manager) Get(id string) (plugin.Status, error) {
 	if !ok {
 		return plugin.Status{}, plugin.ErrNotFound
 	}
-	return m.status(rec), nil
+	return m.status(rec, nil), nil
 }
 
-func (m *Manager) status(rec plugin.Installed) plugin.Status {
+func (m *Manager) status(rec plugin.Installed, recs *records) plugin.Status {
 	st := plugin.Status{Installed: rec}
-	m.capStatus(rec, &st)
+	m.capStatus(rec, &st, recs)
 	st.Running, st.Restarts = m.running(rec.ID)
 	if h := m.host(); h != nil {
 		st.Health = h.Health(rec.ID)
