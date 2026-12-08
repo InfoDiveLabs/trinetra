@@ -103,7 +103,7 @@ func (h *hostConn) call(method string, params, result any) error {
 			if rep.Error == "" {
 				return errors.New("host call failed")
 			}
-			return errors.New(rep.Error)
+			return plugin.WireError(rep.Error)
 		}
 		if result != nil && len(rep.Result) > 0 {
 			return json.Unmarshal(rep.Result, result)

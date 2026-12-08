@@ -16,7 +16,7 @@ func keys(m map[string]bool) []string {
 }
 
 func TestAllowedMethods(t *testing.T) {
-	base := []string{MethodGetConfig, MethodHello, MethodLog, MethodReportStatus, MethodWatchConfig}
+	base := []string{MethodCapSeries, MethodGetConfig, MethodHello, MethodLog, MethodReportStatus, MethodWatchConfig}
 	sort.Strings(base)
 	if got := keys(AllowedMethods(nil)); !reflect.DeepEqual(got, base) {
 		t.Fatalf("nil: %v", got)
@@ -38,8 +38,8 @@ func TestAllowedMethods(t *testing.T) {
 func TestEveryHostMethodHasPermissionEntry(t *testing.T) {
 	consts := []string{MethodHello, MethodGetConfig, MethodWatchConfig, MethodReportStatus, MethodLog, MethodPublishSeries,
 		MethodRaiseAlert, MethodResolveAlert, MethodSnapshot, MethodSeries, MethodActiveAlerts, MethodContainers,
-		MethodContainerLogs, MethodFleetNodes, MethodAlertHistory, MethodNotify}
-	if len(consts) != 16 || len(MethodPermissions) != 16 {
+		MethodContainerLogs, MethodFleetNodes, MethodAlertHistory, MethodNotify, MethodCapSeries}
+	if len(consts) != 17 || len(MethodPermissions) != 17 {
 		t.Fatalf("consts=%d map=%d", len(consts), len(MethodPermissions))
 	}
 	for _, c := range consts {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 )
 
@@ -42,6 +43,7 @@ func wireHost(d *pluginDeps) {
 		StateDir:    d.stateDir,
 		Inventory:   func() plugin.Inventory { return d.inventory },
 		Core:        d.self,
+		Caps:        lazyCaps{d},
 		Fleet:       fleetFn,
 		NodeAPI:     nodeAPI,
 		NodeID:      nodeID,
@@ -87,4 +89,14 @@ func wireHost(d *pluginDeps) {
 		pluginAlertBook.CompareAndSwap(svc.Alerts, nil)
 		pluginDelivery.CompareAndSwap(&deliverer, nil)
 	})
+}
+
+// lazyCaps resolves through the Manager, which is wired after the host.
+type lazyCaps struct{ d *pluginDeps }
+
+func (l lazyCaps) Resolve(consumer, ref string) (capability.Bound, error) {
+	if l.d.caps == nil {
+		return capability.Bound{}, plugin.ErrUnavailable
+	}
+	return l.d.caps.Resolve(consumer, ref)
 }

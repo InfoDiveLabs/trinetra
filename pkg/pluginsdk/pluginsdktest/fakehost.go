@@ -53,6 +53,8 @@ type FakeHost struct {
 	conts     []core.ContainerView
 	contLogs  map[string]string
 	series    map[string][]core.SeriesPoint
+	capSeries map[string]map[string][]core.SeriesPoint
+	capUnav   map[string]string
 	active    []core.AlertRecord
 	nodeSer   map[string][]core.SeriesPoint
 	history   []core.AlertRecord
@@ -249,6 +251,35 @@ func (h *FakeHost) SetSeries(metric string, pts []core.SeriesPoint) {
 	}
 	h.series[metric] = pts
 	h.mu.Unlock()
+}
+
+// SetCapSeries sets the series Plugin.CapSeries returns for capRef, keyed by contract name.
+func (h *FakeHost) SetCapSeries(capRef string, series map[string][]core.SeriesPoint) {
+	h.mu.Lock()
+	if h.capSeries == nil {
+		h.capSeries = map[string]map[string][]core.SeriesPoint{}
+	}
+	h.capSeries[capRef] = series
+	h.mu.Unlock()
+}
+
+// SetCapUnavailable makes Plugin.CapSeries for capRef fail with ErrUnavailable and reason.
+func (h *FakeHost) SetCapUnavailable(capRef, reason string) {
+	h.mu.Lock()
+	if h.capUnav == nil {
+		h.capUnav = map[string]string{}
+	}
+	h.capUnav[capRef] = reason
+	h.mu.Unlock()
+}
+
+func capMatch(pattern, key string) bool {
+	for _, tok := range []string{"*", "<name>"} {
+		if pre, suf, ok := strings.Cut(pattern, tok); ok {
+			return len(key) > len(pre)+len(suf) && strings.HasPrefix(key, pre) && strings.HasSuffix(key, suf)
+		}
+	}
+	return key == pattern
 }
 
 // SetNodeSeries sets the points Plugin.Series returns for metric on fleet node.
@@ -519,6 +550,21 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			return h.nodeSer[r.Node+"\x00"+r.Metric], nil
 		}
 		return h.series[r.Metric], nil
+	case plugin.MethodCapSeries:
+		var r plugin.CapSeriesRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if reason, ok := h.capUnav[r.Capability]; ok {
+			return nil, fmt.Errorf("%w: %s is not available: %s", plugin.ErrUnavailable, r.Capability, reason)
+		}
+		out := plugin.CapSeriesResponse{Series: map[string][]core.SeriesPoint{}}
+		for k, pts := range h.capSeries[r.Capability] {
+			if capMatch(r.Pattern, k) {
+				out.Series[k] = pts
+			}
+		}
+		return out, nil
 	case plugin.MethodAlertHistory:
 		var r plugin.AlertHistoryRequest
 		if err := decode(req, &r); err != nil {

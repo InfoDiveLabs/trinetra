@@ -1,6 +1,9 @@
 package plugin
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 // ErrOldSDK marks a plugin whose Hello carries no manifest identity because it was built with an older pluginsdk.
 var ErrOldSDK = errors.New("plugin: built with an older pluginsdk")
@@ -28,3 +31,29 @@ var (
 var Sentinels = []error{ErrUnavailable, ErrNotFound, ErrConsentRequired, ErrUnverifiedDisallowed, ErrIncompatible,
 	ErrRevoked, ErrPermissionDenied, ErrDeadline, ErrTooLarge, ErrBusy, ErrNotRunning, ErrBadSignature,
 	ErrNoRegistryKeys, ErrCatalogStale, ErrProvider, ErrRateLimited}
+
+type wireError struct {
+	msg    string
+	target error
+}
+
+func (e *wireError) Error() string { return e.msg }
+func (e *wireError) Unwrap() error { return e.target }
+
+// WireError rebuilds an error from its text, so errors.Is matches the sentinel whose text starts (or, failing that, ends) msg.
+func WireError(msg string) error {
+	if msg == "" {
+		return nil
+	}
+	for _, s := range Sentinels {
+		if strings.HasPrefix(msg, s.Error()) {
+			return &wireError{msg: msg, target: s}
+		}
+	}
+	for _, s := range Sentinels {
+		if strings.HasSuffix(msg, s.Error()) {
+			return &wireError{msg: msg, target: s}
+		}
+	}
+	return errors.New(msg)
+}

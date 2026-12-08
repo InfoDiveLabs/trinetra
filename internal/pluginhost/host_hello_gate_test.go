@@ -31,6 +31,10 @@ func gatedCalls(r *hostRig) map[string]func() error {
 		plugin.MethodResolveAlert: func() error { return r.h.ResolveAlert(id, plugin.ResolveRequest{Key: "k"}) },
 		plugin.MethodSnapshot:     func() error { _, err := r.h.Snapshot(id); return err },
 		plugin.MethodSeries:       func() error { _, err := r.h.Series(id, plugin.SeriesRequest{Metric: "a"}); return err },
+		plugin.MethodCapSeries: func() error {
+			_, err := r.h.CapSeries(id, plugin.CapSeriesRequest{Capability: "checks@1", Pattern: "check.*.up"})
+			return err
+		},
 		plugin.MethodActiveAlerts: func() error { _, err := r.h.ActiveAlerts(id); return err },
 		plugin.MethodContainers:   func() error { _, err := r.h.Containers(id); return err },
 		plugin.MethodContainerLogs: func() error {
@@ -83,6 +87,8 @@ func TestMethodsAllowedAfterHello(t *testing.T) {
 	r := newHostRig(t)
 	r.enableNoHello(t, "probe", allPerms()...)
 	p, _ := r.inv.Get("probe")
+	p.Manifest.HostAPI = "^1.2"
+	r.inv.add(p)
 	if _, err := r.h.Hello("probe", identityReq(t, p.Manifest)); err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
 const maxContainerLogLines = 2000
@@ -22,6 +23,7 @@ type HostDeps struct {
 	Logs        *LogSink
 	Reports     *Reports
 	Core        core.API
+	Caps        capability.Resolver
 	Fleet       func() core.FleetAPI
 	NodeAPI     func(id string) (core.API, error)
 	NodeID      string

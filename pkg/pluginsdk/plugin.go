@@ -287,6 +287,13 @@ func (p *Plugin) Series(metric string, from, to int64, res int) ([]core.SeriesPo
 	return out, err
 }
 
+// CapSeries reads the series of the provider bound to capRef that match pattern (a declared pattern with <name> or *, or a literal series), keyed by contract name; it needs only the permissions the contract names.
+func (p *Plugin) CapSeries(capRef, pattern string, from, to int64, res int) (map[string][]core.SeriesPoint, error) {
+	var out plugin.CapSeriesResponse
+	err := p.hostCall(plugin.MethodCapSeries, plugin.CapSeriesRequest{Capability: capRef, Pattern: pattern, From: from, To: to, Res: res}, &out)
+	return out.Series, err
+}
+
 // NodeSeries is Series for another fleet node's replicated history; it needs metrics.read and fleet.read and works on a master.
 func (p *Plugin) NodeSeries(node, metric string, from, to int64, res int) ([]core.SeriesPoint, error) {
 	var out []core.SeriesPoint

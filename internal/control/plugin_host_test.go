@@ -58,6 +58,9 @@ func (h *fakeHost) AlertHistory(id string, r plugin.AlertHistoryRequest) ([]core
 }
 func (h *fakeHost) FleetNodes(id string) ([]core.NodeSummary, error)       { return nil, nil }
 func (h *fakeHost) NotifyChannels(id string, r plugin.NotifyRequest) error { return nil }
+func (h *fakeHost) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSeriesResponse, error) {
+	return plugin.CapSeriesResponse{}, nil
+}
 
 var _ plugin.Host = (*fakeHost)(nil)
 
