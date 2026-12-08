@@ -53,6 +53,45 @@ func TestPendingConsentShowsWidenedScope(t *testing.T) {
 	}
 }
 
+func TestPendingConsentMarksNewScope(t *testing.T) {
+	st := scopedStatus(plugin.TrustVerified)
+	st.State = plugin.StateEnabled
+	st.Granted = st.Manifest.Permissions
+	next := st.Manifest
+	next.Version = "1.2.1"
+	next.LogFiles = []string{"/var/log/nginx/*.log", "/var/log/mysql/*.log"}
+	st.Pending = &plugin.PendingUpdate{Version: "1.2.1", Manifest: next, Trust: plugin.TrustVerified,
+		NewPermissions: []plugin.Permission{plugin.PermLogsFiles}}
+	e := newPluginEnv(t, newFakeManager(st))
+	body := e.get(RoleAdmin, "/integrations/demo/enable?pending=1").Body.String()
+	mustContain(t, body, `<span class="badge ok">new</span> /var/log/mysql/*.log`, `<span class="note">already granted</span> /var/log/nginx/*.log`)
+	mustNotContain(t, body, `new</span> /var/log/nginx`)
+}
+
+func TestIntegrationsListShowsPendingBadge(t *testing.T) {
+	st := scopedStatus(plugin.TrustVerified)
+	st.State = plugin.StateEnabled
+	st.Pending = &plugin.PendingUpdate{Version: "1.2.1", Manifest: st.Manifest, Trust: plugin.TrustVerified}
+	e := newPluginEnv(t, newFakeManager(st))
+	mustContain(t, e.get(RoleAdmin, "/integrations").Body.String(), "Update 1.2.1 awaits review")
+	e = newPluginEnv(t, newFakeManager(scopedStatus(plugin.TrustVerified)))
+	mustNotContain(t, e.get(RoleAdmin, "/integrations").Body.String(), "awaits review")
+}
+
+func TestUnverifiedConsentWarningIsOneParagraph(t *testing.T) {
+	e := newPluginEnv(t, newFakeManager(scopedStatus(plugin.TrustUnverified)))
+	body := e.get(RoleAdmin, "/integrations/demo/enable").Body.String()
+	i := strings.Index(body, "WARNING:")
+	if i < 0 {
+		t.Fatal(body)
+	}
+	para := body[i : i+strings.Index(body[i:], "</p>")]
+	if strings.Contains(para, "\n") {
+		t.Fatalf("hard-wrapped: %q", para)
+	}
+	mustContain(t, para, "will run on this host with the permissions")
+}
+
 func TestPushRejectsStaleScope(t *testing.T) {
 	st := scopedStatus(plugin.TrustVerified)
 	m := newFakeManager(st)

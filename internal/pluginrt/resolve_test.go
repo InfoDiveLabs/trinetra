@@ -154,6 +154,9 @@ func TestPlanProceedsWithInstalledCommunityProvider(t *testing.T) {
 	if !slices.Contains(p.Notes, want) {
 		t.Fatalf("%q", p.Notes)
 	}
+	if !slices.Equal(p.Choices, []plugin.PlanChoice{{Consumer: "slo", Capability: "checks@1", Provider: "comm"}}) {
+		t.Fatalf("%+v", p.Choices)
+	}
 	e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
 	if got := e.req("slo"); got.State == plugin.ReqBound {
 		t.Fatalf("community provider was auto-bound: %+v", got)

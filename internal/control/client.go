@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strings"
 	"sync"
 	"time"
 
@@ -164,29 +163,9 @@ func (c *Client) Close() error {
 // recover via errors.Is, checked by reconstructWireErr in order.
 var wireErrSentinels = append([]error{core.ErrNoSuchNode, core.ErrNotMaster, core.ErrConflict, core.ErrNotFound, core.ErrStatusPageOnChild, core.ErrRolloutUnsupported}, plugin.Sentinels...)
 
-// wireErr preserves a method error's exact text while unwrapping to the core
-// sentinel it ended with.
-type wireErr struct {
-	msg    string
-	target error
-}
-
-func (e *wireErr) Error() string { return e.msg }
-func (e *wireErr) Unwrap() error { return e.target }
-
-// reconstructWireErr rebuilds a method error from resp.Error (plain text only): a *wireErr
-// unwrapping to a sentinel when the message ends with that sentinel's text.
-func reconstructWireErr(msg string) error {
-	if msg == "" {
-		return nil
-	}
-	for _, sentinel := range wireErrSentinels {
-		if strings.HasSuffix(msg, sentinel.Error()) {
-			return &wireErr{msg: msg, target: sentinel}
-		}
-	}
-	return errors.New(msg)
-}
+// reconstructWireErr rebuilds a method error from resp.Error (plain text only) so errors.Is
+// matches the core or plugin sentinel it starts or ends with.
+func reconstructWireErr(msg string) error { return plugin.RebuildError(msg, wireErrSentinels) }
 
 // call sends one request frame and unmarshals the matching response into result (skipped if
 // nil), holding mu for the whole round trip.

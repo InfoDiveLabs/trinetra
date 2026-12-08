@@ -19,7 +19,7 @@
         <td data-label="Severity">
           {{if $a.Acked}}<span class="badge">acknowledged</span>{{else}}<span class="badge crit"><span class="led crit"></span>active</span>{{end}}
         </td>
-        <td class="card-title"><b>{{$a.Key}}</b><div class="note">{{$a.Reason}}</div></td>
+        <td class="card-title"><b>{{if $a.Title}}{{$a.Title}}{{else}}{{$a.Key}}{{end}}</b><div class="note">{{if $a.Title}}<span class="mono">{{$a.Key}}</span> &middot; {{end}}{{$a.Reason}}</div></td>
         <td class="mono note" data-label="Since">{{$a.Since}}</td>
         {{if $.CanRespond}}
         <td class="card-actions" style="text-align:right">

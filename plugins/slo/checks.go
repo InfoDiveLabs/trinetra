@@ -18,7 +18,7 @@ const (
 	maxChunkReads = 100
 
 	statusWaiting = "waiting for " + checksRef
-	statusShort   = "window longer than available history"
+	statusShort   = "collecting history"
 )
 
 type rangeFetch func(from, to int64) (pts []pluginsdk.SeriesPoint, truncated bool, err error)

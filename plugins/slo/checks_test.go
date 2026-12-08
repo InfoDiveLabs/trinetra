@@ -109,9 +109,12 @@ func TestSLOWindowLongerThanHistory(t *testing.T) {
 	t.Cleanup(a.stop)
 	waitFor(t, "history note", func() bool {
 		r := tableRow(t, h, "web")
-		return r != nil && r[len(r)-1] == "window longer than available history"
+		return r != nil && r[len(r)-1] == "collecting history"
 	})
-	waitFor(t, "status note", func() bool { return strings.Contains(h.Status().Message, "window longer than available history") })
+	waitFor(t, "status note", func() bool { return strings.Contains(h.Status().Message, "collecting history for web") })
+	if st := h.Status().State; st != "ok" {
+		t.Fatalf("a window still filling is not degraded: %q", st)
+	}
 	if r := tableRow(t, h, "web"); r[3] != "100.000%" {
 		t.Fatalf("budget not computed on available data: %v", r)
 	}

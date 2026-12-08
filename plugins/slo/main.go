@@ -400,9 +400,6 @@ func (a *app) reportStatus() {
 	if len(waiting) > 0 {
 		problems = append(problems, statusWaiting+" for "+strings.Join(waiting, ", "))
 	}
-	if len(short) > 0 {
-		problems = append(problems, statusShort+" for "+strings.Join(short, ", "))
-	}
 	if len(noData) > 0 {
 		problems = append(problems, "no data yet for "+strings.Join(noData, ", "))
 	}
@@ -411,6 +408,9 @@ func (a *app) reportStatus() {
 	}
 	if len(problems) > 0 {
 		state, msg = "degraded", msg+"; "+strings.Join(problems, "; ")
+	}
+	if len(short) > 0 {
+		msg += "; " + statusShort + " for " + strings.Join(short, ", ")
 	}
 	_ = a.p.ReportStatus(state, msg)
 }

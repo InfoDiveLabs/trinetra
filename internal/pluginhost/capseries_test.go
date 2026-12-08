@@ -248,7 +248,12 @@ func TestCapSeriesUnofficialNeedsProviderReadPermissions(t *testing.T) {
 	if _, err := r.get("fleet", "check.*.up"); err != nil {
 		t.Fatalf("holds fleet.read: %v", err)
 	}
-	unofficial.Official = true
+	unofficial.Explicit = true
+	r.bind("cons", unofficial)
+	if _, err := r.get("cons", "check.*.up"); err != nil {
+		t.Fatalf("explicit binding: %v", err)
+	}
+	unofficial.Explicit, unofficial.Official = false, true
 	r.bind("cons", unofficial)
 	if _, err := r.get("cons", "check.*.up"); err != nil {
 		t.Fatalf("official: %v", err)
