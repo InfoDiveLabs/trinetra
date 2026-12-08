@@ -57,6 +57,8 @@ func wireHost(d *pluginDeps) {
 		return
 	}
 	d.hostReg = svc
+	var deliverer pluginDeliverer = svc.Caller
+	pluginDelivery.Store(&deliverer)
 	d.ui = svc.UI
 	pluginAlertBook.Store(svc.Alerts)
 	d.starts = append(d.starts, func() {
@@ -75,5 +77,6 @@ func wireHost(d *pluginDeps) {
 	d.stops = append(d.stops, func() {
 		_ = svc.Close()
 		pluginAlertBook.CompareAndSwap(svc.Alerts, nil)
+		pluginDelivery.CompareAndSwap(&deliverer, nil)
 	})
 }

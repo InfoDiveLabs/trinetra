@@ -88,7 +88,30 @@ type Contributes struct {
 	Slots   []SlotDecl   `json:"slots,omitempty"`
 	Actions []ActionDecl `json:"actions,omitempty"`
 	Files   []FileDecl   `json:"files,omitempty"`
+	// Channels lists alert channel kinds the plugin delivers to; they need alerts.deliver.
+	Channels []ChannelDecl `json:"channels,omitempty"`
 }
+
+// ChannelDecl declares one alert channel kind the plugin can deliver to.
+type ChannelDecl struct {
+	Kind   string         `json:"kind"`
+	Title  string         `json:"title"`
+	Fields []ChannelField `json:"fields,omitempty"`
+}
+
+// ChannelField is one setting a channel kind asks for; Secret values are masked in the UI.
+type ChannelField struct {
+	Key         string `json:"key"`
+	Title       string `json:"title"`
+	Secret      bool   `json:"secret,omitempty"`
+	Required    bool   `json:"required,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+const (
+	maxChannelsPerPlugin = 8
+	maxFieldsPerChannel  = 8
+)
 
 // SlotDecl declares one slot the plugin fills.
 type SlotDecl struct {
@@ -197,7 +220,56 @@ func (m Manifest) Validate() error {
 			return fmt.Errorf("manifest: config_schema: %w", err)
 		}
 	}
+	if err := m.validateChannels(); err != nil {
+		return err
+	}
 	return m.validateContributes()
+}
+
+func (m Manifest) validateChannels() error {
+	chs := m.Contributes.Channels
+	if len(chs) == 0 {
+		return nil
+	}
+	if !containsPerm(m.Permissions, PermAlertsDeliver) {
+		return fmt.Errorf("manifest: channels need the %s permission", PermAlertsDeliver)
+	}
+	if len(chs) > maxChannelsPerPlugin {
+		return fmt.Errorf("manifest: at most %d channels may be declared", maxChannelsPerPlugin)
+	}
+	kinds := map[string]bool{}
+	for _, c := range chs {
+		if !IDPattern.MatchString(c.Kind) {
+			return fmt.Errorf("manifest: channel kind %q is invalid", c.Kind)
+		}
+		if kinds[c.Kind] {
+			return fmt.Errorf("manifest: channel %q is declared twice", c.Kind)
+		}
+		kinds[c.Kind] = true
+		if !runesIn(c.Title, 1, 64) {
+			return fmt.Errorf("manifest: channel %q title must be 1-64 characters", c.Kind)
+		}
+		if len(c.Fields) > maxFieldsPerChannel {
+			return fmt.Errorf("manifest: channel %q may have at most %d fields", c.Kind, maxFieldsPerChannel)
+		}
+		keys := map[string]bool{}
+		for _, f := range c.Fields {
+			if !KeyPattern.MatchString(f.Key) {
+				return fmt.Errorf("manifest: channel %q field key %q is invalid", c.Kind, f.Key)
+			}
+			if keys[f.Key] {
+				return fmt.Errorf("manifest: channel %q field %q is declared twice", c.Kind, f.Key)
+			}
+			keys[f.Key] = true
+			if !runesIn(f.Title, 1, 64) {
+				return fmt.Errorf("manifest: channel %q field %q title must be 1-64 characters", c.Kind, f.Key)
+			}
+			if !runesIn(f.Description, 0, 200) {
+				return fmt.Errorf("manifest: channel %q field %q description must be at most 200 characters", c.Kind, f.Key)
+			}
+		}
+	}
+	return nil
 }
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)

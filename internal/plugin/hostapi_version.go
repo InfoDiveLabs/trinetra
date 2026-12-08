@@ -8,7 +8,7 @@ import (
 
 const (
 	HostAPIMajor = 1
-	HostAPIMinor = 0
+	HostAPIMinor = 1
 )
 
 // ParseHostAPI parses "^MAJOR.MINOR" or "MAJOR.MINOR".
@@ -41,5 +41,5 @@ func HostAPICompatible(rng string) error {
 	return fmt.Errorf("%w: plugin wants %s, this core serves %s", ErrIncompatible, rng, HostAPIString())
 }
 
-// HostAPIString is "1.0".
+// HostAPIString is "MAJOR.MINOR".
 func HostAPIString() string { return fmt.Sprintf("%d.%d", HostAPIMajor, HostAPIMinor) }

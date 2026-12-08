@@ -289,6 +289,12 @@ func (h *FakeHost) Invoke(req plugin.ActionRequest) (plugin.ActionResult, error)
 	return out, err
 }
 
+// Deliver calls the plugin's alert delivery handler for channel kind.
+func (h *FakeHost) Deliver(kind string, settings map[string]string, a plugin.DeliverAlert) error {
+	var out plugin.DeliverResponse
+	return h.Call(plugin.CallDeliver, plugin.DeliverRequest{Kind: kind, Settings: settings, Alert: a}, &out)
+}
+
 type reply struct {
 	Hello  string          `json:"hello"`
 	OK     bool            `json:"ok"`

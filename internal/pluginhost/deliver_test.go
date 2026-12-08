@@ -1,0 +1,99 @@
+package pluginhost
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+)
+
+func deliverRig(t *testing.T) (*Caller, *fakeInv, *fakePlugin) {
+	c, inv, fp := callerRig(t)
+	inv.add(enabledPlugin("probe", plugin.PermAlertsDeliver))
+	return c, inv, fp
+}
+
+func TestDeliverCallsPluginWithSettingsAndAlert(t *testing.T) {
+	c, _, fp := deliverRig(t)
+	var gotMethod string
+	var got plugin.DeliverRequest
+	fp.handler = func(req plugin.Request) (any, string) {
+		gotMethod = req.Method
+		_ = json.Unmarshal(req.Params, &got)
+		return plugin.DeliverResponse{}, ""
+	}
+	want := plugin.DeliverRequest{Kind: "teams", Settings: map[string]string{"url": "https://x"},
+		Alert: plugin.DeliverAlert{Key: "disk:/", Title: "Disk", Body: "91%", Severity: "warning", Kind: "fire", Source: "core", Node: "n1", Time: 42}}
+	if err := c.Deliver(context.Background(), "probe", want); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != plugin.CallDeliver || got.Kind != "teams" || got.Settings["url"] != "https://x" || got.Alert != want.Alert {
+		t.Fatalf("method=%q got=%+v", gotMethod, got)
+	}
+}
+
+func TestDeliverReturnsPluginError(t *testing.T) {
+	c, _, fp := deliverRig(t)
+	fp.handler = func(plugin.Request) (any, string) { return nil, "teams said 500" }
+	err := c.Deliver(context.Background(), "probe", plugin.DeliverRequest{Kind: "teams"})
+	if err == nil || err.Error() != "teams said 500" {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestDeliverTimesOutAfter10s(t *testing.T) {
+	if plugin.DeliverTimeout != 10*time.Second {
+		t.Fatalf("DeliverTimeout = %v, want 10s", plugin.DeliverTimeout)
+	}
+	c, _, fp := deliverRig(t)
+	c.deliverTimeout = 200 * time.Millisecond
+	fp.handler = func(plugin.Request) (any, string) {
+		<-fp.hold
+		return nil, ""
+	}
+	start := time.Now()
+	err := c.Deliver(context.Background(), "probe", plugin.DeliverRequest{Kind: "teams"})
+	if !errors.Is(err, plugin.ErrDeadline) {
+		t.Fatalf("want deadline error, got %v", err)
+	}
+	if el := time.Since(start); el > 600*time.Millisecond {
+		t.Fatalf("took %v", el)
+	}
+}
+
+func TestDeliverRefusesOversizedBody(t *testing.T) {
+	c, _, fp := deliverRig(t)
+	err := c.Deliver(context.Background(), "probe", plugin.DeliverRequest{Kind: "teams",
+		Alert: plugin.DeliverAlert{Body: strings.Repeat("x", plugin.MaxDeliverBody+1)}})
+	if !errors.Is(err, plugin.ErrTooLarge) {
+		t.Fatalf("%v", err)
+	}
+	if fp.calls.Load() != 0 {
+		t.Fatal("plugin was called")
+	}
+}
+
+func TestDeliverNeedsRunningEnabledGrantedPlugin(t *testing.T) {
+	c, inv, fp := callerRig(t)
+	req := plugin.DeliverRequest{Kind: "teams"}
+	if err := c.Deliver(context.Background(), "probe", req); !errors.Is(err, plugin.ErrNotRunning) {
+		t.Fatalf("unregistered plugin: %v", err)
+	}
+	disabled := enabledPlugin("probe", plugin.PermAlertsDeliver)
+	disabled.State = plugin.StateInstalled
+	inv.add(disabled)
+	if err := c.Deliver(context.Background(), "probe", req); !errors.Is(err, plugin.ErrNotRunning) {
+		t.Fatalf("disabled plugin: %v", err)
+	}
+	inv.add(enabledPlugin("probe", plugin.PermMetricsRead))
+	if err := c.Deliver(context.Background(), "probe", req); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("not granted: %v", err)
+	}
+	if fp.calls.Load() != 0 {
+		t.Fatal("plugin was called")
+	}
+}

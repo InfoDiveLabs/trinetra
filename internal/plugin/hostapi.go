@@ -65,6 +65,7 @@ const (
 	CallInvokeAction   = "InvokeAction"
 	CallValidateConfig = "ValidateConfig"
 	CallOnEvent        = "OnEvent"
+	CallDeliver        = "Plugin.Deliver"
 )
 
 const (
@@ -72,6 +73,8 @@ const (
 	InvokeActionTimeout      = 10 * time.Second
 	ValidateConfigTimeout    = 2 * time.Second
 	OnEventTimeout           = 1 * time.Second
+	DeliverTimeout           = 10 * time.Second
+	MaxDeliverBody           = 16 << 10
 	MaxInflightCalls         = 4
 	EventQueueSize           = 64
 	DefaultSeriesCap         = 200
@@ -186,3 +189,25 @@ const (
 	EventAlertRecovered = "alert.recover"
 	EventShutdown       = "shutdown"
 )
+
+// DeliverRequest asks a plugin to deliver one alert through one of its channel kinds.
+type DeliverRequest struct {
+	Kind     string            `json:"kind"`
+	Settings map[string]string `json:"settings,omitempty"`
+	Alert    DeliverAlert      `json:"alert"`
+}
+
+// DeliverAlert is the alert a channel plugin delivers; Kind is fire, recover or test.
+type DeliverAlert struct {
+	Key      string `json:"key"`
+	Title    string `json:"title"`
+	Body     string `json:"body,omitempty"`
+	Severity string `json:"severity"`
+	Kind     string `json:"kind"`
+	Source   string `json:"source,omitempty"`
+	Node     string `json:"node,omitempty"`
+	Time     int64  `json:"time"`
+}
+
+// DeliverResponse is the empty success reply to a deliver call; failures are call errors.
+type DeliverResponse struct{}

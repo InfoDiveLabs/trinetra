@@ -404,7 +404,7 @@ or managing headless.
 | `schedule daily HH:MM` / `schedule weekly dow@HH:MM` / `schedule off` | Set or clear the digest schedule. |
 | `quiet-hours HH-HH` / `quiet-hours off` | Set or clear the quiet-hours window. |
 | `healthchecks set <url>` / `healthchecks off` | Set or clear the healthchecks.io ping URL. |
-| `channel list\|add\|remove\|set\|test` | List, add, remove, modify, or test-notify a notification channel. |
+| `channel list\|types\|add\|remove\|set\|test` | List, add, remove, modify, or test-notify a notification channel; `types` lists the channel types, including those from plugins. |
 | `telegram set-token <token>` | Store the Telegram bot token and print the enrollment PIN (#90, below). |
 
 Every one of these persists to `/etc/trinetra/config.json` and sends a

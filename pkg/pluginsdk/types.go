@@ -15,6 +15,7 @@ type (
 	ActionResult     = plugin.ActionResult
 	FieldErrors      = plugin.FieldErrors
 	EventNotice      = plugin.EventNotice
+	DeliverAlert     = plugin.DeliverAlert
 	HelloResponse    = plugin.HelloResponse
 	PublishResponse  = plugin.PublishResponse
 	Permission       = plugin.Permission
@@ -54,6 +55,7 @@ const (
 	PermFleetRead      = plugin.PermFleetRead
 	PermNetOutbound    = plugin.PermNetOutbound
 	PermNetListen      = plugin.PermNetListen
+	PermAlertsDeliver  = plugin.PermAlertsDeliver
 
 	RoleViewer    = plugin.RoleViewer
 	RoleResponder = plugin.RoleResponder
