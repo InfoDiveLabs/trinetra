@@ -21,20 +21,27 @@ type capPair struct{ consumer, key string }
 type capBucket struct {
 	tokens   float64
 	at       time.Time
-	inflight int
 	provider string
-	gone     bool
+}
+
+// capSlot is a consumer and the provider it calls; the in-flight cap covers every capability between them.
+type capSlot struct{ consumer, provider string }
+
+type capSlotState struct {
+	n    int
+	gone bool
 }
 
 type capLimiter struct {
 	mu       sync.Mutex
 	pairs    map[capPair]*capBucket
+	slots    map[capSlot]*capSlotState
 	errs     map[string]int64
 	rejected map[string]int64
 }
 
-// take spends one token of the pair's bucket and, when slot is set, one of its in-flight slots; nothing is spent on a refusal.
-func (l *capLimiter) take(p capPair, now time.Time, slot bool) bool {
+// take spends one token of the pair's bucket; nothing is spent on a refusal.
+func (l *capLimiter) take(p capPair, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.pairs == nil {
@@ -45,27 +52,43 @@ func (l *capLimiter) take(p capPair, now time.Time, slot bool) bool {
 		b = &capBucket{tokens: plugin.CapCallsPerMinute, at: now}
 		l.pairs[p] = b
 	}
-	b.gone = false
 	if now.After(b.at) {
 		b.tokens = min(plugin.CapCallsPerMinute, b.tokens+now.Sub(b.at).Seconds()*plugin.CapCallsPerMinute/60)
 		b.at = now
 	}
-	if (slot && b.inflight >= plugin.MaxCapInflight) || b.tokens < 1 {
+	if b.tokens < 1 {
 		return false
 	}
 	b.tokens--
-	if slot {
-		b.inflight++
-	}
 	return true
 }
 
-func (l *capLimiter) release(p capPair) {
+// acquire takes one of the MaxCapInflight slots between a consumer and a provider.
+func (l *capLimiter) acquire(s capSlot) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if b := l.pairs[p]; b != nil && b.inflight > 0 {
-		if b.inflight--; b.inflight == 0 && b.gone {
-			delete(l.pairs, p)
+	if l.slots == nil {
+		l.slots = map[capSlot]*capSlotState{}
+	}
+	st := l.slots[s]
+	if st == nil {
+		st = &capSlotState{}
+		l.slots[s] = st
+	}
+	st.gone = false
+	if st.n >= plugin.MaxCapInflight {
+		return false
+	}
+	st.n++
+	return true
+}
+
+func (l *capLimiter) release(s capSlot) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if st := l.slots[s]; st != nil && st.n > 0 {
+		if st.n--; st.n == 0 && st.gone {
+			delete(l.slots, s)
 		}
 	}
 }
@@ -117,13 +140,18 @@ func (h *Host) ForgetCalls(id string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for p, b := range l.pairs {
-		if p.consumer != id && b.provider != id {
+		if p.consumer == id || b.provider == id {
+			delete(l.pairs, p)
+		}
+	}
+	for sl, st := range l.slots {
+		if sl.consumer != id && sl.provider != id {
 			continue
 		}
-		if b.inflight > 0 {
-			b.gone = true
+		if st.n > 0 {
+			st.gone = true
 		} else {
-			delete(l.pairs, p)
+			delete(l.slots, sl)
 		}
 	}
 	delete(l.errs, id)
@@ -217,11 +245,10 @@ func (h *Host) CallCapability(ctx context.Context, id string, r plugin.CapCallRe
 	}
 	pair, tracked := h.limitPair(id, r.Capability)
 	if tracked {
-		if !h.capCalls.take(pair, h.d.Now(), true) {
+		if !h.capCalls.take(pair, h.d.Now()) {
 			h.capCalls.refuse(pair)
 			return plugin.CapCallResponse{}, rateLimitedErr(pair.key)
 		}
-		defer h.capCalls.release(pair)
 	}
 	b, err := h.needCap(id, plugin.MethodCallCapability, r.Capability)
 	if err != nil {
@@ -230,6 +257,12 @@ func (h *Host) CallCapability(ctx context.Context, id string, r plugin.CapCallRe
 	if tracked {
 		h.capCalls.note(pair, b.Provider)
 	}
+	slot := capSlot{id, b.Provider}
+	if !h.capCalls.acquire(slot) {
+		h.capCalls.count(b.Provider, true)
+		return plugin.CapCallResponse{}, fmt.Errorf("%w: at most %d calls to one provider at a time", plugin.ErrBusy, plugin.MaxCapInflight)
+	}
+	defer h.capCalls.release(slot)
 	key := b.Contract.Capability
 	decl, ok := b.Contract.Method(r.Method)
 	if !ok {

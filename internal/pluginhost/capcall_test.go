@@ -220,7 +220,7 @@ func TestCallInFlightCap(t *testing.T) {
 	for started.Load() < plugin.MaxCapInflight {
 		time.Sleep(time.Millisecond)
 	}
-	if _, err := r.call("cons", "list", `{"q":"x"}`); !errors.Is(err, plugin.ErrRateLimited) {
+	if _, err := r.call("cons", "list", `{"q":"x"}`); !errors.Is(err, plugin.ErrBusy) {
 		t.Fatalf("5th: %v", err)
 	}
 	close(release)
@@ -619,14 +619,14 @@ func TestForgetCallsKeepsInflightCounts(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	r.h.ForgetCalls("checker")
-	if _, err := r.call("cons", "list", `{"q":"x"}`); !errors.Is(err, plugin.ErrRateLimited) {
+	if _, err := r.call("cons", "list", `{"q":"x"}`); !errors.Is(err, plugin.ErrBusy) {
 		t.Fatalf("forget freed in-flight slots: %v", err)
 	}
 	r.h.ForgetCalls("checker")
 	close(release)
 	wg.Wait()
 	r.h.capCalls.mu.Lock()
-	n := len(r.h.capCalls.pairs)
+	n := len(r.h.capCalls.pairs) + len(r.h.capCalls.slots)
 	r.h.capCalls.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d buckets kept after drain", n)
@@ -640,5 +640,51 @@ func TestProviderDeadlineTextIsDeadline(t *testing.T) {
 	}
 	if _, err := r.call("cons", "list", `{"q":"x"}`); !errors.Is(err, plugin.ErrDeadline) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestInflightCapCoversAllCapabilitiesOfOneProvider(t *testing.T) {
+	r := newCallRig(t)
+	p, _ := r.inv.Get("cons")
+	p.Manifest.Requires = append(p.Manifest.Requires, plugin.Requirement{Capability: "other@1"})
+	r.inv.add(p)
+	oc := callContractAt(t, 0)
+	oc.Capability = "other@1"
+	r.caps.bound["cons|other@1"] = capability.Bound{Provider: "checker", Contract: oc, Official: true}
+	release := make(chan struct{})
+	var started atomic.Int32
+	r.serve = func(context.Context, string, plugin.ServeRequest) (json.RawMessage, error) {
+		started.Add(1)
+		select {
+		case <-release:
+		case <-time.After(2 * time.Second):
+		}
+		return json.RawMessage(`{"n":1}`), nil
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < plugin.MaxCapInflight; i++ {
+		ref := "checks@1"
+		if i%2 == 1 {
+			ref = "other@1"
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = r.h.CallCapability(context.Background(), "cons", plugin.CapCallRequest{Capability: ref, Method: "list", Request: json.RawMessage(`{"q":"x"}`)})
+		}()
+	}
+	for started.Load() < plugin.MaxCapInflight {
+		time.Sleep(time.Millisecond)
+	}
+	for _, ref := range []string{"checks@1", "other@1"} {
+		_, err := r.h.CallCapability(context.Background(), "cons", plugin.CapCallRequest{Capability: ref, Method: "list", Request: json.RawMessage(`{"q":"x"}`)})
+		if !errors.Is(err, plugin.ErrBusy) {
+			t.Fatalf("%s over the provider total: %v", ref, err)
+		}
+	}
+	close(release)
+	wg.Wait()
+	if _, err := r.call("cons", "list", `{"q":"x"}`); err != nil {
+		t.Fatalf("after drain: %v", err)
 	}
 }

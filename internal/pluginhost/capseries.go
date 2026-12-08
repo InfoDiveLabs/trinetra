@@ -59,7 +59,7 @@ func (h *Host) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSeries
 		return plugin.CapSeriesResponse{}, err
 	}
 	pair, tracked := h.limitPair(id, r.Capability)
-	if tracked && !h.capCalls.take(pair, h.d.Now(), false) {
+	if tracked && !h.capCalls.take(pair, h.d.Now()) {
 		h.capCalls.refuse(pair)
 		return plugin.CapSeriesResponse{}, rateLimitedErr(pair.key)
 	}
