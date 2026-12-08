@@ -83,6 +83,8 @@ var funcMap = template.FuncMap{
 	// dict builds a map[string]any from alternating key/value arguments, for passing a small
 	// ad-hoc bundle of fields into a named template block.
 	"dict": templateDict,
+	// chanTypes lists the built-in channel types the add/edit modal offers.
+	"chanTypes": func() []struct{ Value, Label string } { return channelTypes },
 	// managedKeyKnown reports whether key is one of core.ManagedKeys -- the create/edit form's
 	// key <select> uses it to add a visible.
 	"managedKeyKnown": func(key string) bool {

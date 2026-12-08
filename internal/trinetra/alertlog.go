@@ -141,3 +141,57 @@ func deliveriesFrom(results []DeliveryResult) []Delivery {
 	}
 	return out
 }
+
+// RecordDeliveries merges ds into the Delivered list of the newest local event matching
+// key, kind and time, replacing any earlier outcome for the same channel.
+func (l *AlertLog) RecordDeliveries(key, kind string, t int64, ds []Delivery) error {
+	if len(ds) == 0 {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	evs, err := l.AlertEventsSince(0)
+	if err != nil {
+		return err
+	}
+	idx := -1
+	for i := len(evs) - 1; i >= 0; i-- {
+		if e := evs[i]; e.Key == key && e.Kind == kind && e.Time == t && !e.RoutedToMaster {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil
+	}
+	cur := evs[idx].Delivered
+	for _, d := range ds {
+		replaced := false
+		for i := range cur {
+			if cur[i].Channel == d.Channel {
+				cur[i] = d
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			cur = append(cur, d)
+		}
+	}
+	evs[idx].Delivered = cur
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	for _, e := range evs {
+		if err := enc.Encode(e); err != nil {
+			return err
+		}
+	}
+	return writeFileAtomic(l.path, []byte(buf.String()), 0o644)
+}
+
+// attachDeliveryLog records every delivery attempt q makes into l.
+func attachDeliveryLog(q *NotifierQueue, l *AlertLog) {
+	q.SetObserver(func(a Alert, results []DeliveryResult) {
+		_ = l.RecordDeliveries(a.Key, a.Kind, a.Time, deliveriesFrom(results))
+	})
+}

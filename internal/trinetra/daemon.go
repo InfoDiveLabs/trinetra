@@ -756,6 +756,7 @@ func cmdDaemon(args []string) int {
 	baseline.LoadFrom(st.BaselinePath(), fs)
 	alerts := LoadAlertState(st.AlertStatePath(), fs)
 	alog := NewAlertLog(st.AlertLogPath())
+	attachDeliveryLog(q, alog)
 	var net NetTracker
 	// prevCPU belongs solely to the sampler goroutine (this function).
 	var prevCPU CPUStat
@@ -1187,9 +1188,8 @@ func digestNow(store SampleStore, now time.Time, days int, title string, rawRete
 	}
 	// Peaks use the coarsest resolution that still covers the window (raw for recent windows
 	// → finer recent peaks; 1m for windows older than raw retention).
-	res := PickResolution(since, nowUnix, nowUnix, rawRetention)
-	cpuPts, _ := store.Query("cpu", since, nowUnix, res)
-	memPts, _ := store.Query("mem", since, nowUnix, res)
+	cpuPts, _ := queryAuto(store, "cpu", since, nowUnix, nowUnix, rawRetention)
+	memPts, _ := queryAuto(store, "mem", since, nowUnix, nowUnix, rawRetention)
 	downs, _ := store.Events(since, nowUnix)
 	var peakCPU, peakMem float64
 	for _, p := range cpuPts {

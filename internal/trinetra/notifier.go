@@ -297,6 +297,7 @@ type NotifierQueue struct {
 	// permanentlyFailed counts alerts that exhausted their retry budget with at least one
 	// channel still failing.
 	permanentlyFailed atomic.Int64
+	observer          atomic.Pointer[func(Alert, []DeliveryResult)]
 }
 
 func NewNotifierQueue(d *Dispatcher, capacity int) *NotifierQueue {
@@ -307,6 +308,9 @@ func NewNotifierQueue(d *Dispatcher, capacity int) *NotifierQueue {
 	q.disp.Store(d)
 	return q
 }
+
+// SetObserver installs f to receive each delivery attempt's outcomes.
+func (q *NotifierQueue) SetObserver(f func(Alert, []DeliveryResult)) { q.observer.Store(&f) }
 
 func (q *NotifierQueue) SetDispatcher(d *Dispatcher) { q.disp.Store(d) }
 func (q *NotifierQueue) Dropped() int64              { return q.dropped.Load() }
@@ -455,6 +459,9 @@ func (q *NotifierQueue) nextRetry(it queuedAlert, results []DeliveryResult) (nex
 // attemptDelivery runs one delivery attempt for it and, if nextRetry says to, requeues.
 func (q *NotifierQueue) attemptDelivery(it queuedAlert) {
 	results := q.deliverOnce(it)
+	if f := q.observer.Load(); f != nil && len(results) > 0 {
+		(*f)(it.a, results)
+	}
 	next, retry := q.nextRetry(it, results)
 	if !retry {
 		return
