@@ -97,7 +97,6 @@ func cmdInstall(args []string) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	ensurePluginSystemBestEffort()
 	// Only nudge the operator to set a Telegram token on a genuinely unconfigured host.
 	waitErr := waitForDaemonFn()
 	switch {
@@ -124,6 +123,22 @@ func cmdInstall(args []string) int {
 
 // installBinaryAndUnit is the normal install: verify a signed release manifest (if present)
 // against self and any companion plugins sitting next to it, copy the running binary.
+// enableAndRestartService runs prepare first so the plugin user and group exist when the daemon starts and its host socket directory gets that group.
+func enableAndRestartService(x Exec, prepare func()) error {
+	prepare()
+	// enable + restart (not `enable --now`): `enable --now` only STARTS a stopped service.
+	for _, a := range [][]string{
+		{"systemctl", "daemon-reload"},
+		{"systemctl", "enable", "trinetra"},
+		{"systemctl", "restart", "trinetra"},
+	} {
+		if out, err := x.Run(a[0], a[1:]...); err != nil {
+			return fmt.Errorf("%v: %v\n%s", a, err, out)
+		}
+	}
+	return nil
+}
+
 func installBinaryAndUnit(self string, requireSigned bool) error {
 	names := companionInstallNames(self)
 	m, verified, err := verifyInstallSignature(self, names, requireSigned)
@@ -180,16 +195,8 @@ func installBinaryAndUnit(self string, requireSigned bool) error {
 			_ = saveCfg(c)
 		}
 	}
-	x := osExec{}
-	// enable + restart (not `enable --now`): `enable --now` only STARTS a stopped service.
-	for _, a := range [][]string{
-		{"systemctl", "daemon-reload"},
-		{"systemctl", "enable", "trinetra"},
-		{"systemctl", "restart", "trinetra"},
-	} {
-		if out, err := x.Run(a[0], a[1:]...); err != nil {
-			return fmt.Errorf("%v: %v\n%s", a, err, out)
-		}
+	if err := enableAndRestartService(osExec{}, ensurePluginSystemBestEffort); err != nil {
+		return err
 	}
 	if verified {
 		// Best-effort: a floor-raise failure must not undo an otherwise successful install (the
