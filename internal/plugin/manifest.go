@@ -76,6 +76,10 @@ type Manifest struct {
 	ConfigSchema      *ConfigSchema         `json:"config_schema,omitempty"`
 	Contributes       Contributes           `json:"contributes"`
 	Activation        Activation            `json:"activation,omitempty"`
+	// Provides lists capabilities as name@major; Contracts pins each one's contract hash and is filled by the registry tool.
+	Provides  []string          `json:"provides,omitempty"`
+	Requires  []Requirement     `json:"requires,omitempty"`
+	Contracts map[string]string `json:"contracts,omitempty"`
 }
 
 // Binary is one per-platform executable in the package.
@@ -162,8 +166,17 @@ func DecodeSourceManifest(b []byte) (Manifest, error) {
 	if len(m.Binaries) != 0 {
 		return Manifest{}, errors.New("manifest: binaries must be empty in a source plugin.json")
 	}
+	if len(m.Contracts) != 0 {
+		return Manifest{}, errors.New("manifest: contracts must be empty in a source plugin.json")
+	}
 	probe := m
 	probe.Binaries = []Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("0", 64), Size: 1}}
+	if len(m.Provides) > 0 {
+		probe.Contracts = map[string]string{}
+		for _, p := range m.Provides {
+			probe.Contracts[p] = strings.Repeat("0", 64)
+		}
+	}
 	if err := probe.Validate(); err != nil {
 		return Manifest{}, err
 	}
@@ -249,6 +262,9 @@ func (m Manifest) Validate() error {
 		}
 	}
 	if err := m.validateChannels(); err != nil {
+		return err
+	}
+	if err := m.validateCaps(); err != nil {
 		return err
 	}
 	return m.validateContributes()
@@ -447,8 +463,9 @@ func BinaryPath(goos, goarch, id string) string {
 	return "bin/" + goos + "-" + goarch + "/" + BinaryName(id)
 }
 
-// IdentityJSON is the manifest encoded without its binaries; a plugin binary prints it for `manifest`, and the registry compares it with the submitted plugin.json.
+// IdentityJSON is the manifest encoded without its binaries and contract hashes; a plugin binary prints it for `manifest`, and the registry compares it with the submitted plugin.json.
 func (m Manifest) IdentityJSON() ([]byte, error) {
 	m.Binaries = nil
+	m.Contracts = nil
 	return json.Marshal(m)
 }

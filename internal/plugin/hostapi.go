@@ -26,6 +26,9 @@ const (
 	MethodFleetNodes    = "Plugin.FleetNodes"
 	MethodAlertHistory  = "Plugin.AlertHistory"
 	MethodNotify        = "Plugin.Notify"
+
+	MethodCapSeries      = "Plugin.CapSeries"
+	MethodCallCapability = "Plugin.CallCapability"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -70,6 +73,7 @@ const (
 	CallValidateConfig = "ValidateConfig"
 	CallOnEvent        = "OnEvent"
 	CallDeliver        = "Plugin.Deliver"
+	CallServe          = "Plugin.Serve"
 )
 
 const (
@@ -93,6 +97,14 @@ const (
 	LogRatePerSec            = 10
 	LogBurst                 = 50
 	RecentLogLines           = 50
+
+	CapCallTimeout    = 10 * time.Second
+	MaxCapPayload     = 256 << 10
+	CapCallsPerMinute = 120
+	MaxCapInflight    = 4
+	MaxServeInflight  = 8
+	MaxCapSeries      = 500
+	MaxProviderError  = 512
 )
 
 type HelloRequest struct {

@@ -8,15 +8,17 @@ import (
 	"slices"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
 func goos() string   { return runtime.GOOS }
 func goarch() string { return runtime.GOARCH }
 
 type devSession struct {
-	rec    plugin.Installed
-	token  string
-	socket string
+	rec       plugin.Installed
+	token     string
+	socket    string
+	contracts map[string]capability.Contract
 }
 
 func (m *Manager) devSession(id string) (devSession, bool) {
@@ -43,6 +45,13 @@ func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 	if err != nil {
 		return plugin.DevSession{}, err
 	}
+	contracts, _, err := capability.ReadDir(filepath.Join(req.Dir, "contracts"))
+	if err != nil {
+		return plugin.DevSession{}, err
+	}
+	if err := capability.CheckProvided(mf, contracts); err != nil {
+		return plugin.DevSession{}, err
+	}
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	if _, err := m.d.Store.Load(mf.ID); err == nil {
@@ -65,7 +74,7 @@ func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 	rec := plugin.Installed{ID: mf.ID, Version: mf.Version, Trust: plugin.TrustDev, Manifest: mf, State: plugin.StateEnabled,
 		Granted: req.Accepted, Source: "dev:" + req.Dir, InstalledAt: now, UpdatedAt: now}
 	m.rmu.Lock()
-	m.dev[mf.ID] = devSession{rec: rec, token: tok, socket: sock}
+	m.dev[mf.ID] = devSession{rec: rec, token: tok, socket: sock, contracts: contracts}
 	m.rmu.Unlock()
 	m.audit(req.Actor, "cli", "plugin.install", mf.ID, mf.Version, "dev "+req.Dir)
 	return plugin.DevSession{ID: mf.ID, Token: tok, HostSocket: h.HostSocket(), PluginSocket: sock}, nil

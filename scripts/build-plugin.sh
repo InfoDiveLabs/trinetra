@@ -48,6 +48,9 @@ cp "$src/plugin.json" "$build/plugin.json"
 if [ -d "$src/files" ]; then
 	cp -R "$src/files" "$build/files"
 fi
+if [ -d "$src/contracts" ]; then
+	cp -R "$src/contracts" "$build/contracts"
+fi
 "$reg" hash -dir "$build" -manifest plugin.json
 
 if [ "${SIGN:-}" = testkeys ]; then
