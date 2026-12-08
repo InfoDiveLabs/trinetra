@@ -869,4 +869,13 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .pw-form input[type=text],.pw-form input[type=number],.pw-form input[type=password],.pw-form select,#integration-page input[type=text],#integration-page input[type=number],#integration-page input[type=password],#integration-page select,#integration-page textarea{width:100%; max-width:420px}
 .plugin-panels>.plugin-panel{min-width:0}
 .plugin-section{margin-top:14px}
+.plugin-panels .plugin-slot{grid-template-columns:repeat(2,minmax(0,1fr))}
+.plugin-panels .plugin-slot>.plugin-widget{grid-column:1/-1}
+.plugin-panels .plugin-slot>.pw-stat{grid-column:auto}
+.plugin-panels .plugin-slot>.plugin-widget:only-child{grid-column:1/-1}
+.plugin-panels>.plugin-panel:has(.plugin-slot>.plugin-widget:nth-child(3)){grid-column:1/-1}
+@media (min-width:861px){
+  .plugin-panels>.plugin-panel:has(.plugin-slot>.plugin-widget:nth-child(3)) .plugin-slot{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .plugin-panels>.plugin-panel:has(.plugin-slot>.plugin-widget:nth-child(3)) .plugin-slot>.pw-timeseries{grid-column:span 2}
+}
 @media (max-width:640px){.plugin-actions .btn{flex:1 1 auto; justify-content:center}}
