@@ -1,0 +1,4 @@
+{"data":[
+{"backup-type":"vm","backup-id":"100","backup-time":1733532000,"comment":"web01","size":5368709120,"owner":"backup@pbs","protected":false,"files":[],"verification":{"state":"ok","upid":"UPID:pbs:4"}},
+{"backup-type":"ct","backup-id":"200","backup-time":1733568000,"comment":"dns","size":1073741824,"owner":"backup@pbs","protected":false,"files":[]}
+]}
