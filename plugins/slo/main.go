@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -34,6 +35,8 @@ type objState struct {
 	verdict Verdict
 	err     string
 	checked bool
+	waiting bool
+	short   bool
 	fast    bool
 	slow    bool
 	long    []pluginsdk.SeriesPoint
@@ -188,12 +191,19 @@ func (a *app) drop(name string, s *objState) []alertOp {
 	return ops
 }
 
+func (a *app) read(o Objective, from, to int64, res int) ([]pluginsdk.SeriesPoint, error) {
+	if o.Check != "" {
+		return a.checkPoints(o.Check, from, to, res)
+	}
+	return a.p.Series(o.Series, from, to, res)
+}
+
 func (a *app) fetch(o Objective, now time.Time, s *objState) (recent []pluginsdk.SeriesPoint, long []pluginsdk.SeriesPoint, err error) {
 	span := recentSpan
 	if o.Window < span {
 		span = o.Window
 	}
-	recent, err = a.p.Series(o.Series, now.Add(-span).Unix(), now.Unix(), resRaw)
+	recent, err = a.read(o, now.Add(-span).Unix(), now.Unix(), resRaw)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -203,7 +213,7 @@ func (a *app) fetch(o Objective, now time.Time, s *objState) (recent []pluginsdk
 	if s.long != nil && now.Sub(s.longAt) < longRefresh {
 		return recent, s.long, nil
 	}
-	long, err = a.p.Series(o.Series, now.Add(-o.Window).Unix(), now.Unix(), resAuto)
+	long, err = a.read(o, now.Add(-o.Window).Unix(), now.Unix(), resAuto)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -232,6 +242,13 @@ func (a *app) evaluate() {
 		recent, long, err := a.fetch(o, now, s)
 		a.mu.Lock()
 		s.checked = true
+		s.waiting = o.Check != "" && errors.Is(err, pluginsdk.ErrUnavailable)
+		if s.waiting {
+			s.err, s.short, s.verdict = "", false, Verdict{}
+			a.mu.Unlock()
+			a.p.Logf("info", "%s: %v", statusWaiting, err)
+			continue
+		}
 		if err != nil {
 			s.err = err.Error()
 			a.mu.Unlock()
@@ -241,6 +258,7 @@ func (a *app) evaluate() {
 		s.err = ""
 		v := Evaluate(o, long, recent, now)
 		s.verdict = v
+		s.short = o.Check != "" && shortHistory(long, o.Window, now)
 		a.mu.Unlock()
 		if v.HasBudget {
 			metrics[fmt.Sprintf(budgetSeriesFmt, o.Name)] = v.Remaining
@@ -318,6 +336,8 @@ type ObjState struct {
 	Verdict Verdict
 	Err     string
 	Checked bool
+	Waiting bool
+	Short   bool
 	Fast    bool
 	Slow    bool
 }
@@ -327,7 +347,7 @@ func (a *app) snapshot() ([]Objective, map[string]ObjState, []string) {
 	defer a.mu.Unlock()
 	st := make(map[string]ObjState, len(a.st))
 	for n, s := range a.st {
-		st[n] = ObjState{Verdict: s.verdict, Err: s.err, Checked: s.checked, Fast: s.fast, Slow: s.slow}
+		st[n] = ObjState{Verdict: s.verdict, Err: s.err, Checked: s.checked, Waiting: s.waiting, Short: s.short, Fast: s.fast, Slow: s.slow}
 	}
 	return append([]Objective(nil), a.objs...), st, append([]string(nil), a.errs...)
 }
@@ -336,18 +356,28 @@ func (a *app) reportStatus() {
 	objs, st, errs := a.snapshot()
 	state, msg := "ok", fmt.Sprintf("%d objectives", len(objs))
 	var problems []string
-	var noData, failed []string
+	var noData, failed, waiting, short []string
 	for _, o := range objs {
 		s := st[o.Name]
 		switch {
+		case s.Waiting:
+			waiting = append(waiting, o.Name)
 		case s.Err != "":
 			failed = append(failed, o.Name)
 		case s.Checked && !s.Verdict.HasBudget:
 			noData = append(noData, o.Name)
+		case s.Short:
+			short = append(short, o.Name)
 		}
 	}
 	if len(failed) > 0 {
 		problems = append(problems, "series read failed for "+strings.Join(failed, ", "))
+	}
+	if len(waiting) > 0 {
+		problems = append(problems, statusWaiting+" for "+strings.Join(waiting, ", "))
+	}
+	if len(short) > 0 {
+		problems = append(problems, statusShort+" for "+strings.Join(short, ", "))
 	}
 	if len(noData) > 0 {
 		problems = append(problems, "no data yet for "+strings.Join(noData, ", "))

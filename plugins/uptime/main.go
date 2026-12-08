@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -68,11 +69,29 @@ func newApp(prober *Prober) *app {
 		nodes, cells := a.locations.snapshot(a.now())
 		return append(out, LocationTables(cs, nodes, cells)...), nil
 	})
+	a.p.Serve("checks@1", "list", func(ctx context.Context, callerID string, req json.RawMessage) (any, error) {
+		return a.listChecks(), nil
+	})
 	a.p.HandleSlot("overview", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
 		cs, res := a.store.Snapshot()
 		return Overview(cs, res), nil
 	})
 	return a
+}
+
+type checkInfo struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+}
+
+func (a *app) listChecks() map[string]any {
+	cs, _ := a.store.Snapshot()
+	out := make([]checkInfo, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, checkInfo{Name: c.Name, Kind: string(c.Kind), Target: c.Target})
+	}
+	return map[string]any{"checks": out}
 }
 
 type parsed struct {

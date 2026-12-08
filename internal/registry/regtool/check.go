@@ -56,6 +56,12 @@ func CheckBasic(pluginDir string) error {
 	if len(m.Binaries) == 0 {
 		m.Binaries = []plugin.Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("0", 64), Size: 1}}
 	}
+	if len(m.Contracts) == 0 && len(m.Provides) > 0 {
+		m.Contracts = map[string]string{}
+		for _, p := range m.Provides {
+			m.Contracts[p] = strings.Repeat("0", 64)
+		}
+	}
 	if err := m.Validate(); err != nil {
 		return err
 	}
