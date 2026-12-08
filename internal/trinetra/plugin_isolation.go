@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/icmpecho"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
@@ -377,4 +379,18 @@ func doctorIsolation(x Exec, c *config.Config) (string, []string) {
 		notes = append(notes, "plugins will not start; set plugins.allow_unisolated=true to run them without isolation")
 	}
 	return line, notes
+}
+
+// doctorPingFn describes how the daemon sends plugin pings; it is empty where ping is unsupported.
+var doctorPingFn = doctorPing
+
+func doctorPing() string {
+	mode, err := icmpecho.Probe()
+	switch {
+	case errors.Is(err, icmpecho.ErrUnsupported):
+		return ""
+	case err != nil:
+		return "unavailable: " + err.Error()
+	}
+	return mode
 }

@@ -1,0 +1,32 @@
+package pluginsdk_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+)
+
+func TestSDKPingRoundTrip(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermNetICMP}, nil)
+	h.SetPing(func(r plugin.PingRequest) (plugin.PingResponse, error) {
+		return plugin.PingResponse{Addr: r.Host, Sent: r.Count, Received: 1, RTTMicros: []int64{420, -1}}, nil
+	})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
+	h.Start(p)
+	got, err := p.Ping(plugin.PingRequest{Host: "10.0.0.1", Count: 2})
+	if err != nil || got.Addr != "10.0.0.1" || got.Sent != 2 || got.RTTMicros[0] != 420 || got.RTTMicros[1] != -1 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestSDKPingDeniedWithoutGrant(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", nil, nil)
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
+	h.Start(p)
+	if _, err := p.Ping(plugin.PingRequest{Host: "10.0.0.1"}); err == nil || !strings.Contains(err.Error(), "not permitted") {
+		t.Fatalf("%v", err)
+	}
+}

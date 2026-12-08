@@ -32,6 +32,7 @@ var sdkMethods = map[string]string{
 	"Logf":          plugin.MethodLog,
 	"CapSeries":     plugin.MethodCapSeries,
 	"Call":          plugin.MethodCallCapability,
+	"Ping":          plugin.MethodPing,
 }
 
 var gpuMarkers = []string{"/dev/nvidia", "/dev/dri", "nvidia-smi", "rocm-smi"}
@@ -51,6 +52,16 @@ func (s *scan) use(p plugin.Permission, why string) {
 	if _, ok := s.used[p]; !ok {
 		s.used[p] = why
 	}
+}
+
+func isICMPNetwork(v string) bool {
+	return strings.HasPrefix(v, "ip4:icmp") || strings.HasPrefix(v, "ip6:icmp") || strings.HasPrefix(v, "ip6:ipv6-icmp") || v == "ip4:1" || v == "ip6:58"
+}
+
+func (s *scan) direct(pos token.Pos, why string) {
+	p := s.fset.Position(pos)
+	s.out = append(s.out, Finding{Rule: "icmp-direct", Warn: true,
+		Msg: fmt.Sprintf("%s:%d %s; open no ICMP or raw sockets, call Plugin.Ping with net.icmp instead", filepath.Base(p.Filename), p.Line, why)})
 }
 
 func (s *scan) at(n ast.Node) string {
@@ -140,6 +151,8 @@ func (s *scan) file(f *ast.File) {
 		switch p {
 		case "net/smtp":
 			s.use(plugin.PermNetOutbound, "imports "+p)
+		case "golang.org/x/net/icmp":
+			s.direct(im.Pos(), "imports "+p)
 		}
 	}
 	pkgOf := func(e ast.Expr) string {
@@ -153,6 +166,9 @@ func (s *scan) file(f *ast.File) {
 		case *ast.BasicLit:
 			if x.Kind == token.STRING {
 				v, _ := strconv.Unquote(x.Value)
+				if isICMPNetwork(v) {
+					s.direct(x.Pos(), "uses the network "+strconv.Quote(v))
+				}
 				for _, g := range gpuMarkers {
 					if strings.Contains(v, g) {
 						s.use(plugin.PermHWGPU, s.at(x)+" mentions "+g)
@@ -167,6 +183,12 @@ func (s *scan) file(f *ast.File) {
 				}
 			}
 		case *ast.SelectorExpr:
+			if pk := pkgOf(x.X); pk == "syscall" || pk == "golang.org/x/sys/unix" {
+				switch x.Sel.Name {
+				case "IPPROTO_ICMP", "IPPROTO_ICMPV6", "SOCK_RAW":
+					s.direct(x.Pos(), "uses "+x.Sel.Name)
+				}
+			}
 			s.selector(x, pkgOf)
 		case *ast.CallExpr:
 			s.call(x, pkgOf)

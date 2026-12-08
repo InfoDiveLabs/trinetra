@@ -45,7 +45,7 @@ func HostAPICompatible(rng string) error {
 func HostAPIString() string { return fmt.Sprintf("%d.%d", HostAPIMajor, HostAPIMinor) }
 
 // MethodMinHostAPI lists the host_api minimum of methods added after 1.0; a missing method means 1.0.
-var MethodMinHostAPI = map[string]string{MethodAlertHistory: "1.1", MethodNotify: "1.1", MethodCapSeries: "1.2", MethodCallCapability: "1.2"}
+var MethodMinHostAPI = map[string]string{MethodAlertHistory: "1.1", MethodNotify: "1.1", MethodCapSeries: "1.2", MethodCallCapability: "1.2", MethodPing: "1.2"}
 
 // PermissionMinHostAPI lists the host_api minimum of permissions added after 1.0; a missing permission means 1.0.
 var PermissionMinHostAPI = map[Permission]string{PermLogsFiles: "1.2", PermNetICMP: "1.2", PermResourcesRaise: "1.2"}

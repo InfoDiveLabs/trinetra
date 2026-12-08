@@ -29,6 +29,7 @@ const (
 
 	MethodCapSeries      = "Plugin.CapSeries"
 	MethodCallCapability = "Plugin.CallCapability"
+	MethodPing           = "Plugin.Ping"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -46,6 +47,7 @@ var MethodPermissions = map[string][]Permission{
 	MethodAlertHistory:  {PermAlertsRead},
 	MethodNotify:        {PermNotifySend},
 	MethodCapSeries:     nil,
+	MethodPing:          {PermNetICMP},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -105,7 +107,15 @@ const (
 	MaxCapInflight    = 4
 	MaxServeInflight  = 8
 	MaxCapSeries      = 500
-	MaxProviderError  = 512
+
+	MaxPingCount        = 5
+	MinPingTimeout      = 100 * time.Millisecond
+	MaxPingTimeout      = 5 * time.Second
+	MaxPingTotal        = 10 * time.Second
+	PingInterval        = 200 * time.Millisecond
+	PingEchoesPerMinute = 600
+	MaxPingInflight     = 8
+	MaxProviderError    = 512
 )
 
 type HelloRequest struct {
@@ -207,6 +217,22 @@ type CapSeriesResponse struct {
 	Truncated bool                          `json:"truncated,omitempty"`
 }
 
+// PingRequest asks the daemon to ping Host; Network is "", "ip4" or "ip6", Count defaults to 1 and TimeoutMS (per echo) to 1000.
+type PingRequest struct {
+	Host      string `json:"host"`
+	Network   string `json:"network,omitempty"`
+	Count     int    `json:"count,omitempty"`
+	TimeoutMS int    `json:"timeout_ms,omitempty"`
+}
+
+// PingResponse is the address that was pinged, how many echoes were sent and answered, and one round-trip time in microseconds per echo (-1 for a lost one).
+type PingResponse struct {
+	Addr      string  `json:"addr"`
+	Sent      int     `json:"sent"`
+	Received  int     `json:"received"`
+	RTTMicros []int64 `json:"rtt_micros"`
+}
+
 // Host serves Plugin.* for the authenticated plugin id; the control layer has already applied the method allowlist.
 type Host interface {
 	Hello(id string, req HelloRequest) (HelloResponse, error)
@@ -226,6 +252,7 @@ type Host interface {
 	AlertHistory(id string, r AlertHistoryRequest) ([]core.AlertRecord, error)
 	NotifyChannels(id string, r NotifyRequest) error
 	CapSeries(id string, r CapSeriesRequest) (CapSeriesResponse, error)
+	Ping(id string, r PingRequest) (PingResponse, error)
 }
 
 type ValidateConfigRequest struct {
