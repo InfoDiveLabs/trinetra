@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
@@ -29,7 +30,7 @@ func TestManifestValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, _ := filepath.Abs(".")
-	if err := regtool.Check(dir); err != nil {
+	if err := regtool.CheckWith(dir, checksCatalog(t)); err != nil {
 		t.Fatalf("regtool.Check: %v", err)
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
@@ -255,4 +256,27 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func checksCatalog(t *testing.T) capability.Catalog {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "checks@1")
+	b, err := os.ReadFile("contracts/checks@1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "0.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"default_provider":"uptime"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := regtool.DirCatalog(filepath.Dir(dir), "..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
 }

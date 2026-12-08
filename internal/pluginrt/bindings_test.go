@@ -752,3 +752,46 @@ func TestManualRebindAuditNamesPreviousProvider(t *testing.T) {
 		t.Fatalf("%v", d)
 	}
 }
+
+func TestExplicitBindingPinnedToBoundProvider(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		minor int
+		perms []plugin.Permission
+	}{
+		{"wider reads", 0, []plugin.Permission{plugin.PermMetricsRead, plugin.PermDockerRead}},
+		{"new contract", 1, []plugin.Permission{plugin.PermMetricsRead}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
+			e.installCap("comm", capSpec{provides: "checks@1", perms: []plugin.Permission{plugin.PermMetricsRead}})
+			e.mustEnable("comm")
+			if err := e.bind("slo", "comm"); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := e.m.Resolve("slo", "checks@1"); err != nil || !b.Explicit {
+				t.Fatalf("%+v %v", b, err)
+			}
+			e.installCap("comm", capSpec{provides: "checks@1", minor: tc.minor, version: "1.1.0", perms: tc.perms})
+			rec, _ := e.store.Load("comm")
+			if rec.Pending == nil || !slices.Equal(rec.Pending.Rebind, []string{"slo"}) {
+				t.Fatalf("the pending update must name the consumer that needs a re-bind: %+v", rec.Pending)
+			}
+			{
+				if err := e.m.Enable(plugin.EnableRequest{ID: "comm", Actor: "root", Via: "cli", Accepted: tc.perms, AcknowledgedRisk: true, Pending: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if b, err := e.m.Resolve("slo", "checks@1"); err != nil || b.Explicit {
+				t.Fatalf("the update changed what the admin bound, so the binding is no longer explicit: %+v %v", b, err)
+			}
+			if err := e.bind("slo", "comm"); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := e.m.Resolve("slo", "checks@1"); err != nil || !b.Explicit {
+				t.Fatalf("a re-bind is explicit again: %+v %v", b, err)
+			}
+		})
+	}
+}

@@ -153,10 +153,11 @@ func TestCapSelf(t *testing.T) {
 	m := goodManifest()
 	m.HostAPI = "^1.2"
 	m.Provides = []string{"checks@1"}
-	m.Requires = []plugin.Requirement{{Capability: "checks@1.1"}}
+	m.Permissions = []plugin.Permission{plugin.PermMetricsRead}
+	m.Requires = []plugin.Requirement{{Capability: "checks@1"}}
 	c := mustContract(t, checksContract)
 	for _, mode := range []Mode{ModeHost, ModeAuthor, ModeRegistry} {
-		eq(t, Caps(m, map[string]capability.Contract{"checks@1": c}, nil, mode), "cap-self")
+		eq(t, Caps(m, map[string]capability.Contract{"checks@1": c}, catWith(t, checksContract), mode), "cap-self")
 	}
 }
 
@@ -221,4 +222,24 @@ func TestHostModeRunsOnlyHardCapRules(t *testing.T) {
 			t.Fatalf("author lacks %s: %v", want, got)
 		}
 	}
+}
+
+func TestCapRegistryNeedsCatalogedContract(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.2"
+	m.Provides = []string{"checks@1"}
+	c := mustContract(t, checksContract)
+	own := map[string]capability.Contract{"checks@1": c}
+	eq(t, Caps(m, own, nil, ModeRegistry), "cap-catalog")
+	eq(t, Caps(m, own, fakeCat{defID: "uptime", verified: true}, ModeRegistry), "cap-unknown")
+	other := mustContract(t, strings.Replace(checksContract, `"minor":0`, `"minor":1`, 1))
+	eq(t, Caps(m, own, fakeCat{contracts: map[string]capability.Contract{"checks@1": other}}, ModeRegistry), "cap-unknown")
+	eq(t, Caps(m, own, catWith(t, checksContract), ModeRegistry))
+	eq(t, Caps(m, own, nil, ModeAuthor))
+	cons := goodManifest()
+	cons.HostAPI = "^1.2"
+	cons.Permissions = []plugin.Permission{plugin.PermMetricsRead}
+	cons.Requires = []plugin.Requirement{{Capability: "checks@1"}}
+	eq(t, Caps(cons, nil, nil, ModeRegistry), "cap-catalog")
+	eq(t, Caps(cons, nil, catWith(t, checksContract), ModeRegistry))
 }

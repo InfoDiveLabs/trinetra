@@ -26,8 +26,39 @@ type Binding struct {
 	Provider   string `json:"provider"`
 	Manual     bool   `json:"manual,omitempty"`
 	// BoundUnofficial records that the provider was not official when an admin bound it; only then does the binding stand in for the provider's read permissions.
-	BoundUnofficial bool  `json:"bound_unofficial,omitempty"`
-	At              int64 `json:"at"`
+	BoundUnofficial bool `json:"bound_unofficial,omitempty"`
+	// ContractHash and ProviderReads pin what the admin bound: the binding stays explicit only while they still hold.
+	ContractHash  string              `json:"contract_hash,omitempty"`
+	ProviderReads []plugin.Permission `json:"provider_reads,omitempty"`
+	At            int64               `json:"at"`
+}
+
+func (b Binding) equal(o Binding) bool {
+	return b.Consumer == o.Consumer && b.Capability == o.Capability && b.Provider == o.Provider && b.Manual == o.Manual &&
+		b.BoundUnofficial == o.BoundUnofficial && b.ContractHash == o.ContractHash && b.At == o.At && slices.Equal(b.ProviderReads, o.ProviderReads)
+}
+
+func readPerms(granted []plugin.Permission) []plugin.Permission {
+	var out []plugin.Permission
+	for _, p := range granted {
+		if slices.Contains(capability.ReadPermissions, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// explicitFor reports whether b is an admin's bind of an unofficial provider that still has the contract and reads it had then.
+func (b Binding) explicitFor(prov plugin.Installed, c capability.Contract) bool {
+	if !b.Manual || !b.BoundUnofficial || b.ContractHash == "" || b.ContractHash != c.Hash() {
+		return false
+	}
+	for _, p := range readPerms(prov.Granted) {
+		if !slices.Contains(b.ProviderReads, p) {
+			return false
+		}
+	}
+	return true
 }
 
 type bindingsFile struct {
@@ -336,7 +367,7 @@ func (m *Manager) resolveWith(actor, via string, override *plugin.Installed) {
 	}
 	old := m.bindingsSnapshot()
 	next, notes := m.planBindings(r, old)
-	if slices.Equal(old, next) {
+	if slices.EqualFunc(old, next, Binding.equal) {
 		return
 	}
 	if err := m.d.Store.SaveBindings(next); err != nil {
@@ -402,7 +433,8 @@ func (m *Manager) Bind(req plugin.BindRequest) error {
 			detail = fmt.Sprintf("%s -> %s (manual, from=%s)", key, req.Provider, b.Provider)
 		}
 	}
-	next = append(next, Binding{Consumer: req.Consumer, Capability: key, Provider: req.Provider, Manual: true, BoundUnofficial: !m.official(prov, key, c), At: m.now()})
+	next = append(next, Binding{Consumer: req.Consumer, Capability: key, Provider: req.Provider, Manual: true, BoundUnofficial: !m.official(prov, key, c),
+		ContractHash: c.Hash(), ProviderReads: readPerms(prov.Granted), At: m.now()})
 	sortBindings(next)
 	if err := m.d.Store.SaveBindings(next); err != nil {
 		return err
@@ -470,7 +502,7 @@ func (m *Manager) Resolve(consumer, ref string) (capability.Bound, error) {
 	if c.Minor < floor {
 		return unavailable("%s", tooOld(key, c.Minor, floor))
 	}
-	return capability.Bound{Provider: prov.ID, Contract: c, Official: m.official(prov, key, c), Explicit: b.Manual && b.BoundUnofficial,
+	return capability.Bound{Provider: prov.ID, Contract: c, Official: m.official(prov, key, c), Explicit: b.explicitFor(prov, c),
 		ProviderGranted: slices.Clone(prov.Granted)}, nil
 }
 

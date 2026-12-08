@@ -151,6 +151,19 @@ func TestUpdateRemovingProvidesIsPending(t *testing.T) {
 	}
 }
 
+func TestDisabledProviderUpdateRemovingProvidesIsPending(t *testing.T) {
+	e := newEnv(t)
+	e.consumersOn("up")
+	if err := e.m.Disable("up", "root", "cli"); err != nil {
+		t.Fatal(err)
+	}
+	e.installCap("up", capSpec{signed: true, version: "1.1.0"})
+	rec, _ := e.store.Load("up")
+	if rec.Version != "1.0.0" || rec.Pending == nil || !slices.Equal(rec.Pending.Affected, []string{"slo"}) {
+		t.Fatalf("%+v %+v", rec.Version, rec.Pending)
+	}
+}
+
 func TestConsentLines(t *testing.T) {
 	m := plugin.Manifest{ID: "slo", Permissions: []plugin.Permission{plugin.PermMetricsRead},
 		Requires: []plugin.Requirement{{Capability: "checks@1"}, {Capability: "inv@1", Optional: true}}, Provides: []string{"slo-out@1"}}

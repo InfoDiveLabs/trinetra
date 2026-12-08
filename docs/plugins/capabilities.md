@@ -159,7 +159,7 @@ A plugin can never gain access through a provider that its own permissions would
 
 - A contract's top-level `requires_permissions` lists the **read permissions that protect the host data** the contract passes on, never the permissions the provider needs to do its job. Only `metrics.read`, `alerts.read`, `docker.read`, `logs.read`, `fleet.read` and `hw.gpu` are allowed there. A contract built from Docker data lists `docker.read`; `checks@1` lists nothing, because probing a URL uses the provider's `net.outbound` but the results are not host data. A consumer must itself hold these permissions, and lint requires them in its `permissions` (`cap-perm`).
 - A single service method may also list `requires_permissions`, including action permissions: every caller must hold them.
-- **Unofficial contracts.** A contract is official when its provider is verified (the signed manifest pins its hash and the registry checked it against the catalog), or when its hash equals the signed catalog's. For any other contract, a consumer must also hold every read permission the provider holds, or have been bound explicitly. The plugin page marks such a provider `community` and says "contract differs from the registry" when it differs from the catalog.
+- **Unofficial contracts.** A contract is official when its provider is verified (the signed manifest pins its hash and the registry checked it against the catalog), or when its hash equals the signed catalog's. For any other contract, a consumer must also hold every read permission the provider holds, or have been bound explicitly. An explicit binding covers the contract and the provider's read permissions as they were when the admin bound it: an update of the provider that changes either needs consent, lists the consumers to bind again, and until they are bound again they must hold the provider's read permissions themselves. The plugin page marks such a provider `community` and says "contract differs from the registry" when it differs from the catalog.
 
 ## The capabilities catalog
 
@@ -183,6 +183,7 @@ Each entry has the capability, its `default_provider`, the providers the registr
 | `cap-perm` | A required contract needs a permission the plugin does not declare. |
 | `cap-dynamic` | A `Call` or `Serve` whose capability or method is not a string literal, so it cannot be checked (a warning). |
 | `cap-default-verified` | Registry only: a mandatory requirement's capability has no verified default provider. |
+| `cap-catalog` | Registry only: the plugin provides or requires a capability but no catalog was given. In registry mode every provided contract, at its exact minor, must be in the catalog (`cap-unknown`). |
 
 The host applies `cap-contract-missing`, `cap-self` and `cap-api` at install, plus the contract shape rules.
 

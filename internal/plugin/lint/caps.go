@@ -72,11 +72,22 @@ func Caps(m plugin.Manifest, contracts map[string]capability.Contract, cat capab
 	if mode == ModeHost {
 		return fs
 	}
+	if mode == ModeRegistry && cat == nil && (len(m.Provides) > 0 || len(m.Requires) > 0) {
+		add("cap-catalog", "provides and requires need the registry catalog to be checked against")
+	}
 	for _, p := range m.Provides {
-		if c, ok := contracts[p]; ok && cat != nil {
-			if why := drift(cat, c); why != "" {
-				add("cap-contract-drift", "%s: %s", p, why)
+		c, ok := contracts[p]
+		if !ok || cat == nil {
+			continue
+		}
+		if mode == ModeRegistry {
+			if _, _, in := cat.Contract(p, c.Minor); !in {
+				add("cap-unknown", "provides %s minor %d, which the catalog does not have", p, c.Minor)
+				continue
 			}
+		}
+		if why := drift(cat, c); why != "" {
+			add("cap-contract-drift", "%s: %s", p, why)
 		}
 	}
 	for _, q := range m.Requires {

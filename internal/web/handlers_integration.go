@@ -218,6 +218,7 @@ type pendingChanges struct {
 	NewProvides     []string
 	RemovedProvides []string
 	Affected        []string
+	Rebind          []string
 }
 
 func isUnverifiedTrust(t plugin.Trust) bool {
@@ -275,8 +276,8 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 		if pending {
 			markGranted(data.Perms, permLines(st.Manifest, st.Manifest.Permissions))
 		}
-		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides) > 0 {
-			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected}
+		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides)+len(p.Rebind) > 0 {
+			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected, Rebind: p.Rebind}
 		}
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true

@@ -416,3 +416,12 @@ func TestCapsBindOptionsOnlyEnabledProviders(t *testing.T) {
 	mustContain(t, body, `<option value="uptime"`)
 	mustNotContain(t, body, `<option value="sleepy"`)
 }
+
+func TestCapsPendingUpdateListsRebinds(t *testing.T) {
+	st := capProvider("comm", "Comm", plugin.TrustUnverified)
+	st.Pending = &plugin.PendingUpdate{Version: "1.1.0", Manifest: plugin.Manifest{ID: "comm", Name: "Comm", Version: "1.1.0"},
+		Trust: plugin.TrustUnverified, Rebind: []string{"slo"}}
+	e := newPluginEnv(t, newFakeManager(st))
+	body := e.get(RoleAdmin, "/integrations/comm/enable?pending=1").Body.String()
+	mustContain(t, body, "Needs a new bind after this update", "slo")
+}

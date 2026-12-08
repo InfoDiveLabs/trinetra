@@ -484,3 +484,13 @@ func TestEnablePendingPrintsCapabilityChanges(t *testing.T) {
 		t.Fatal("unsanitised note")
 	}
 }
+
+func TestEnablePendingPrintsRebinds(t *testing.T) {
+	st := statusWith(plugin.TrustUnverified, plugin.PermMetricsRead)
+	st.Pending = &plugin.PendingUpdate{Version: "2.0.0", Trust: plugin.TrustUnverified, Manifest: st.Manifest, Rebind: []string{"slo"}}
+	f := &fakePluginMgr{status: st}
+	_, out, _ := runPluginCmd(t, f, "y\ny\ny\n", "enable", "demo")
+	if !strings.Contains(out, "needs a new bind after this update: slo") {
+		t.Fatalf("%q", out)
+	}
+}

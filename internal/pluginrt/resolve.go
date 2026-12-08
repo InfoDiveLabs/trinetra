@@ -306,10 +306,10 @@ func (m *Manager) restoreConsumers(ids []string, removed, actor, via string) {
 	}
 }
 
-type capChanges struct{ newRequires, newProvides, removed, affected []string }
+type capChanges struct{ newRequires, newProvides, removed, affected, rebind []string }
 
-// capDelta compares the capabilities mf declares with cur's: requirements and provided capabilities it adds or tightens, provided ones it drops, and the consumers bound to those.
-func (m *Manager) capDelta(cur plugin.Installed, mf plugin.Manifest) capChanges {
+// capDelta compares the capabilities mf declares with cur's: requirements and provided capabilities it adds or tightens, provided ones it drops, the consumers bound to those, and the explicit bindings it ends.
+func (m *Manager) capDelta(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) capChanges {
 	var d capChanges
 	for _, q := range mf.Requires {
 		ref, err := plugin.ParseCapRef(q.Capability)
@@ -339,5 +339,18 @@ func (m *Manager) capDelta(cur plugin.Installed, mf plugin.Manifest) capChanges 
 		}
 	}
 	sort.Strings(d.affected)
+	if trust != plugin.TrustVerified {
+		reads := readPerms(mf.Permissions)
+		for _, b := range bs {
+			if b.Provider != cur.ID || !b.Manual || !b.BoundUnofficial || b.ContractHash == "" || !slices.Contains(mf.Provides, b.Capability) {
+				continue
+			}
+			wider := slices.ContainsFunc(reads, func(p plugin.Permission) bool { return !slices.Contains(b.ProviderReads, p) })
+			if (mf.Contracts[b.Capability] != b.ContractHash || wider) && !slices.Contains(d.rebind, b.Consumer) {
+				d.rebind = append(d.rebind, b.Consumer)
+			}
+		}
+		sort.Strings(d.rebind)
+	}
 	return d
 }

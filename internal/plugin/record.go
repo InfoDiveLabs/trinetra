@@ -57,6 +57,8 @@ type PendingUpdate struct {
 	NewProvides     []string `json:"new_provides,omitempty"`
 	RemovedProvides []string `json:"removed_provides,omitempty"`
 	Affected        []string `json:"affected,omitempty"`
+	// Rebind lists consumers whose explicit binding the update ends: the contract or the provider's reads change.
+	Rebind []string `json:"rebind,omitempty"`
 }
 
 type Installed struct {

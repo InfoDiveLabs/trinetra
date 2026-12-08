@@ -330,6 +330,9 @@ func printCapabilityChanges(st plugin.Status) {
 		}
 		fmt.Fprintln(stdout, line)
 	}
+	if len(p.Rebind) > 0 {
+		fmt.Fprintf(stdout, "  needs a new bind after this update: %s\n", plugin.SanitizePrintable(strings.Join(p.Rebind, ", ")))
+	}
 	for _, n := range st.ConsentNotes {
 		fmt.Fprintf(stdout, "  %s\n", plugin.SanitizePrintable(n))
 	}
