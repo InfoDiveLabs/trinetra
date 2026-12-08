@@ -31,6 +31,9 @@ type PluginOffer struct {
 	Trust   plugin.Trust         `json:"trust"`
 	Consent plugin.ConsentRecord `json:"consent"`
 	Config  map[string]string    `json:"config,omitempty"`
+	// Deps are the verified providers this plugin's mandatory requirements are bound to, to install first; For names the capability a dependency provides.
+	Deps []PluginOffer `json:"deps,omitempty"`
+	For  string        `json:"for,omitempty"`
 }
 
 // PluginRemove asks a child to remove a plugin.

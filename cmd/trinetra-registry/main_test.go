@@ -109,3 +109,31 @@ func TestCatalogCommandRequiresIndexSerial(t *testing.T) {
 		t.Fatalf("%d %q", code, e)
 	}
 }
+
+func TestCheckCatalogFlag(t *testing.T) {
+	dir := t.TempDir()
+	write := func(p, s string) {
+		t.Helper()
+		p = filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("plugins/hello/plugin.json", `{"schema":1,"id":"hello","name":"Hello","version":"1.0.0","publisher":"InfoDive","description":"Says hello",
+ "host_api":"^1.2","permissions":[],"binaries":[],"requires":[{"capability":"checks@1"}],"contributes":{"files":[{"name":"report.txt","title":"Report","content_type":"text/plain"}]}}`)
+	write("plugins/hello/main.go", "package main\n\nfunc main() {}\n")
+	if err := os.MkdirAll(filepath.Join(dir, "capabilities"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plug := filepath.Join(dir, "plugins", "hello")
+	code, _, e := runCLI("check", "-dir", plug, "-catalog", filepath.Join(dir, "capabilities"), "-plugins", filepath.Join(dir, "plugins"))
+	if code == 0 || !strings.Contains(e, "cap-unknown") {
+		t.Fatalf("with catalog: %d %q", code, e)
+	}
+	if _, _, e := runCLI("check", "-dir", plug); strings.Contains(e, "cap-unknown") {
+		t.Fatalf("without catalog: %q", e)
+	}
+}

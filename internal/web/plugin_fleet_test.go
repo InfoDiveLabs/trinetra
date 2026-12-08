@@ -160,3 +160,27 @@ func TestFleetAdminShowsPluginStates(t *testing.T) {
 		}
 	}
 }
+
+func TestPushFormListsProviderDeps(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.pushDeps = []plugin.PlanStep{{ID: "up", Name: "Uptime", Version: "0.3.0", Permissions: []plugin.Permission{"metrics.read"}, Details: []string{"logs.files: /var/log/app.log"}}}
+	e := masterPluginEnv(t, m)
+	body := e.get(RoleAdmin, "/integrations/demo").Body.String()
+	if !strings.Contains(body, "also installs on each node") || !strings.Contains(body, "Uptime") || !strings.Contains(body, `name="deps_digest" value="`+plugin.DepsDigest(m.pushDeps)+`"`) || !strings.Contains(body, "logs.files: /var/log/app.log") {
+		t.Fatalf("deps not listed:\n%s", body)
+	}
+	rr := e.post(RoleAdmin, "/integrations/demo/push", map[string][]string{"node": {"web1"}, "shown_perms": {shownPermsFor(demoStatus().Manifest)}, "confirm_deps": {"1"}, "deps_digest": {plugin.DepsDigest(m.pushDeps)}})
+	if rr.Code != http.StatusSeeOther || len(m.pushed) != 1 || m.pushed[0].DepsDigest != plugin.DepsDigest(m.pushDeps) {
+		t.Fatalf("%d %+v", rr.Code, m.pushed)
+	}
+}
+
+func TestPushRequiresConfirmDepsCheckbox(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.pushDeps = []plugin.PlanStep{{ID: "up", Name: "Uptime", Version: "0.3.0"}}
+	e := masterPluginEnv(t, m)
+	form := map[string][]string{"node": {"web1"}, "shown_perms": {shownPermsFor(demoStatus().Manifest)}, "deps_digest": {plugin.DepsDigest(m.pushDeps)}}
+	if rr := e.post(RoleAdmin, "/integrations/demo/push", form); rr.Code != http.StatusBadRequest || len(m.pushed) != 0 {
+		t.Fatalf("push without the checkbox: %d %+v", rr.Code, m.pushed)
+	}
+}

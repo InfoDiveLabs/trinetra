@@ -23,6 +23,24 @@ type fakePluginMgr struct {
 	devSess  plugin.DevSession
 	devReqs  []plugin.DevRequest
 	detached []string
+	plan     plugin.InstallPlan
+	disabled []string
+	forced   []string
+}
+
+func (f *fakePluginMgr) Plan(ref string) (plugin.InstallPlan, error) {
+	if len(f.plan.Steps) > 0 {
+		return f.plan, nil
+	}
+	return plugin.InstallPlan{Steps: []plugin.PlanStep{{ID: "demo"}}}, nil
+}
+func (f *fakePluginMgr) Disable(id, _, _ string) error {
+	f.disabled = append(f.disabled, id)
+	return nil
+}
+func (f *fakePluginMgr) RemoveForce(id, _, _ string) ([]string, error) {
+	f.forced = append(f.forced, id)
+	return []string{"slo"}, nil
 }
 
 func (f *fakePluginMgr) Get(string) (plugin.Status, error) { return f.status, nil }
@@ -370,3 +388,99 @@ type bindFake struct {
 }
 
 func (b *bindFake) Bind(r plugin.BindRequest) error { b.reqs = append(b.reqs, r); return nil }
+
+func TestInstallPrintsPlan(t *testing.T) {
+	f := &fakePluginMgr{plan: plugin.InstallPlan{Steps: []plugin.PlanStep{
+		{ID: "up", Name: "Uptime", Version: "0.3.0", Trust: plugin.TrustVerified, Provides: []string{"checks@1"}, Permissions: []plugin.Permission{plugin.PermMetricsRead}, For: "demo", SHA256: "aa", Details: []string{"logs.files: /var/log/x\x1b[31m"}},
+		{ID: "demo", Name: "Demo", Version: "1.0.0", SHA256: "bb"}}, Notes: []string{"choose a provider: trinetra plugin bind demo checks@1 comm"}}}
+	code, out, errOut := runPluginCmd(t, f, "y\n", "install", "demo")
+	if code != 0 || !strings.Contains(out, "also installs: Uptime 0.3.0 (provides checks@1) — asks for: metrics.read") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if len(f.installs) != 2 || f.installs[0].Ref != "up@0.3.0" || !f.installs[0].RequireVerified || f.installs[0].ExpectSHA256 != "aa" ||
+		f.installs[1].Ref != "demo" || f.installs[1].ExpectSHA256 != "bb" {
+		t.Fatalf("%+v", f.installs)
+	}
+	if !strings.Contains(out, "note: choose a provider: trinetra plugin bind demo checks@1 comm") || strings.Contains(out, "\x1b") || !strings.Contains(out, "logs.files: /var/log/x") {
+		t.Fatalf("%q", out)
+	}
+	f.installs = nil
+	if code, _, _ := runPluginCmd(t, f, "n\n", "install", "demo"); code == 0 || len(f.installs) != 0 {
+		t.Fatalf("declined plan installed %+v", f.installs)
+	}
+}
+
+func TestDisableWarnsAffectedConsumers(t *testing.T) {
+	f := &fakePluginMgr{status: plugin.Status{Provides: []plugin.ProvideStatus{{Capability: "checks@1", Consumers: []string{"slo", "digest"}}}}}
+	code, out, _ := runPluginCmd(t, f, "", "disable", "up")
+	if code != 0 || !strings.Contains(out, "warning: up provides checks@1 to slo, digest") || len(f.disabled) != 1 {
+		t.Fatalf("%d %q", code, out)
+	}
+}
+
+func TestRemoveForceFlag(t *testing.T) {
+	f := &fakePluginMgr{}
+	code, out, _ := runPluginCmd(t, f, "", "remove", "up", "--force")
+	if code != 0 || len(f.forced) != 1 || !strings.Contains(out, "disabled slo") {
+		t.Fatalf("%d %q %v", code, out, f.forced)
+	}
+	if code, _, _ := runPluginCmd(t, f, "", "disable", "up", "--force"); code != 2 {
+		t.Fatalf("disable --force: %d", code)
+	}
+}
+
+func TestPluginLintCatalogFlag(t *testing.T) {
+	root := t.TempDir()
+	plug := filepath.Join(root, "plugins", "hello")
+	if err := os.MkdirAll(plug, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "capabilities"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mf := `{"schema":1,"id":"hello","name":"Hello","version":"1.0.0","publisher":"InfoDive","description":"Says hello",
+ "host_api":"^1.2","permissions":[],"binaries":[],"requires":[{"capability":"checks@1"}],"contributes":{}}`
+	if err := os.WriteFile(filepath.Join(plug, "plugin.json"), []byte(mf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plug, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, errOut := runPluginCmd(t, &fakePluginMgr{}, "", "lint", "--catalog", filepath.Join(root, "capabilities"), plug)
+	if !strings.Contains(errOut, "cap-unknown") {
+		t.Fatalf("with catalog: %q", errOut)
+	}
+	_, _, errOut = runPluginCmd(t, &fakePluginMgr{}, "", "lint", plug)
+	if strings.Contains(errOut, "cap-unknown") {
+		t.Fatalf("without catalog: %q", errOut)
+	}
+}
+
+func TestInstallPlanMarksUpdatedProviders(t *testing.T) {
+	f := &fakePluginMgr{plan: plugin.InstallPlan{Steps: []plugin.PlanStep{
+		{ID: "up", Name: "Uptime", Version: "0.3.0", Installed: true, Provides: []string{"checks@1"}}, {ID: "demo", Name: "Demo", Version: "1.0.0"}}}}
+	_, out, _ := runPluginCmd(t, f, "y\n", "install", "demo")
+	if !strings.Contains(out, "also updates: Uptime 0.3.0") {
+		t.Fatalf("%q", out)
+	}
+}
+
+func TestEnablePendingPrintsCapabilityChanges(t *testing.T) {
+	st := statusWith(plugin.TrustVerified, plugin.PermMetricsRead)
+	st.Pending = &plugin.PendingUpdate{Version: "2.0.0", Trust: plugin.TrustVerified, Manifest: st.Manifest,
+		NewRequires: []string{"checks@1"}, NewProvides: []string{"inv@1"}, RemovedProvides: []string{"old@1"}, Affected: []string{"slo"}}
+	st.ConsentNotes = []string{"Uses Checks from Uptime\x1b[31m: reads check results"}
+	f := &fakePluginMgr{status: st}
+	code, out, errOut := runPluginCmd(t, f, "y\n", "enable", "demo")
+	if code != 0 {
+		t.Fatalf("%d %s", code, errOut)
+	}
+	for _, want := range []string{"adds requirement: checks@1", "adds provided capability: inv@1", "removes provided capability: old@1 (used by: slo)", "Uses Checks from Uptime"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %q", want, out)
+		}
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatal("unsanitised note")
+	}
+}

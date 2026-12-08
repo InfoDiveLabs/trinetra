@@ -527,7 +527,7 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 		return res, err
 	}
 	known := err == nil
-	if known && cur.Version == mf.Version && cur.PackageSHA256 != v.pkg.SHA256 && needsConsent(cur, mf, v.trust) {
+	if known && cur.Version == mf.Version && cur.PackageSHA256 != v.pkg.SHA256 && m.needsConsent(cur, mf, v.trust) {
 		return res, fmt.Errorf("plugin %s %s is installed with different content and this package needs new consent; give it a new version", mf.ID, mf.Version)
 	}
 	if _, err := m.d.Store.Install(v.pkg, mf.Version); err != nil {
@@ -570,13 +570,15 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	mf := v.pkg.Manifest
 	res.Updated = true
 	newPerms := PlanUpdate(cur, mf)
-	if needsConsent(cur, mf, v.trust) {
-		cur.Pending = &plugin.PendingUpdate{Version: mf.Version, Manifest: mf, PackageSHA256: v.pkg.SHA256, Trust: v.trust, NewPermissions: newPerms}
+	if m.needsConsent(cur, mf, v.trust) {
+		d := m.capDelta(cur, mf)
+		cur.Pending = &plugin.PendingUpdate{Version: mf.Version, Manifest: mf, PackageSHA256: v.pkg.SHA256, Trust: v.trust, NewPermissions: newPerms,
+			NewRequires: d.newRequires, NewProvides: d.newProvides, RemovedProvides: d.removed, Affected: d.affected}
 		if err := m.d.Store.Save(cur); err != nil {
 			return false, err
 		}
 		res.NewPermissions = newPerms
-		res.Updated = false
+		res.Updated, res.Pending = false, true
 		m.audit(req.Actor, req.Via, "plugin.update", cur.ID, mf.Version, "pending consent")
 		return true, nil
 	}
@@ -612,6 +614,15 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 func needsConsent(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) bool {
 	downgrade := cur.Trust == plugin.TrustVerified && trust != plugin.TrustVerified
 	return cur.State == plugin.StateEnabled && (len(PlanUpdate(cur, mf)) > 0 || downgrade)
+}
+
+// needsConsent adds the capability changes an update makes to the package-level rule.
+func (m *Manager) needsConsent(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) bool {
+	if needsConsent(cur, mf, trust) {
+		return true
+	}
+	d := m.capDelta(cur, mf)
+	return cur.State == plugin.StateEnabled && (len(d.newRequires) > 0 || len(d.newProvides) > 0 || len(d.affected) > 0)
 }
 
 func (m *Manager) restoreManifest(id, version string, fallback plugin.Manifest) plugin.Manifest {
@@ -665,20 +676,10 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 			return fmt.Errorf("%w: %s", plugin.ErrRevoked, reason)
 		}
 	}
-	var override *plugin.Installed
-	if req.Pending {
-		override = &next
-	}
-	if err := m.ensureBindings(); err != nil {
-		return err
-	}
-	recs, err := m.records(override)
-	if err != nil {
-		return err
-	}
-	plan, _ := m.planBindings(recs, m.bindingsSnapshot())
-	if err := m.checkRequires(next, recs, plan); err != nil {
-		return err
+	if len(next.Manifest.Requires) > 0 {
+		if err := m.checkEnableRequires(next, req.Pending); err != nil {
+			return err
+		}
 	}
 	next.Granted, next.GrantedScope = consent.Permissions, consent.Scope
 	next.Consents = append(append([]plugin.ConsentRecord(nil), rec.Consents...), consent)
@@ -713,14 +714,14 @@ func permList(ps []plugin.Permission) string {
 func (m *Manager) Disable(id, actor, via string) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	if err := m.disableLocked(id, actor, via); err != nil {
+	if err := m.disableLocked(id, actor, via, ""); err != nil {
 		return err
 	}
 	m.resolveBindingsLocked(actor, via)
 	return nil
 }
 
-func (m *Manager) disableLocked(id, actor, via string) error {
+func (m *Manager) disableLocked(id, actor, via, detail string) error {
 	rec, err := m.d.Store.Load(id)
 	if err != nil {
 		return err
@@ -736,7 +737,7 @@ func (m *Manager) disableLocked(id, actor, via string) error {
 	if err := m.d.Store.Save(rec); err != nil {
 		return err
 	}
-	m.audit(actor, via, "plugin.disable", id, rec.Version, "")
+	m.audit(actor, via, "plugin.disable", id, rec.Version, detail)
 	return nil
 }
 
@@ -744,22 +745,8 @@ func (m *Manager) disableLocked(id, actor, via string) error {
 func (m *Manager) Remove(id, actor, via string) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	rec, err := m.d.Store.Load(id)
-	if err != nil {
-		return err
-	}
-	if err := m.disableLocked(id, actor, via); err != nil {
-		return err
-	}
-	if err := m.d.Store.Delete(id); err != nil {
-		return err
-	}
-	if f, ok := m.host().(SeriesForgetter); ok {
-		f.Forget(id)
-	}
-	m.audit(actor, via, "plugin.remove", id, rec.Version, "")
-	m.resolveBindingsLocked(actor, via)
-	return nil
+	_, err := m.removeLocked(id, actor, via, false)
+	return err
 }
 
 // Update implements plugin.Lifecycle.

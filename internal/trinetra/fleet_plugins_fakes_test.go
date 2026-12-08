@@ -8,18 +8,19 @@ import (
 )
 
 type fleetFakeLifecycle struct {
-	mu         sync.Mutex
-	installs   []plugin.InstallRequest
-	enables    []plugin.EnableRequest
-	disables   []string
-	removes    []string
-	configs    []plugin.SetConfigRequest
-	installed  map[string]plugin.Status
-	pkgs       map[string]plugin.PackageInfo
-	current    map[string]plugin.RedactedConfig
-	installErr error
-	enabled    bool
-	vias       []string
+	mu           sync.Mutex
+	installs     []plugin.InstallRequest
+	enables      []plugin.EnableRequest
+	disables     []string
+	removes      []string
+	configs      []plugin.SetConfigRequest
+	installed    map[string]plugin.Status
+	pkgs         map[string]plugin.PackageInfo
+	current      map[string]plugin.RedactedConfig
+	installErr   error
+	installErrFn func(plugin.InstallRequest) error
+	enabled      bool
+	vias         []string
 }
 
 func newFleetFakeLifecycle() *fleetFakeLifecycle {
@@ -50,6 +51,11 @@ func (f *fleetFakeLifecycle) Install(r plugin.InstallRequest) (plugin.InstallRes
 	defer f.mu.Unlock()
 	f.installs = append(f.installs, r)
 	f.vias = append(f.vias, r.Via)
+	if f.installErrFn != nil {
+		if err := f.installErrFn(r); err != nil {
+			return plugin.InstallResult{}, err
+		}
+	}
 	if f.installErr != nil {
 		return plugin.InstallResult{}, f.installErr
 	}
@@ -64,6 +70,13 @@ func (f *fleetFakeLifecycle) Enable(r plugin.EnableRequest) error {
 }
 
 func (f *fleetFakeLifecycle) Bind(plugin.BindRequest) error { return nil }
+
+func (f *fleetFakeLifecycle) Plan(string) (plugin.InstallPlan, error) {
+	return plugin.InstallPlan{}, nil
+}
+func (f *fleetFakeLifecycle) RemoveForce(string, string, string) ([]string, error) {
+	return nil, nil
+}
 
 func (f *fleetFakeLifecycle) Disable(id, actor, via string) error {
 	f.mu.Lock()

@@ -52,6 +52,11 @@ type PendingUpdate struct {
 	PackageSHA256  string       `json:"package_sha256"`
 	Trust          Trust        `json:"trust"`
 	NewPermissions []Permission `json:"new_permissions"`
+	// NewRequires and NewProvides are capabilities the update adds; RemovedProvides it drops, with the bound consumers in Affected.
+	NewRequires     []string `json:"new_requires,omitempty"`
+	NewProvides     []string `json:"new_provides,omitempty"`
+	RemovedProvides []string `json:"removed_provides,omitempty"`
+	Affected        []string `json:"affected,omitempty"`
 }
 
 type Installed struct {
@@ -113,6 +118,7 @@ type Status struct {
 	Installed
 	Requires        []RequirementStatus `json:"requires,omitempty"`
 	Provides        []ProvideStatus     `json:"provides,omitempty"`
+	ConsentNotes    []string            `json:"consent_notes,omitempty"`
 	Running         bool                `json:"running"`
 	Restarts        int                 `json:"restarts"`
 	Health          Health              `json:"health"`

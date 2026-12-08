@@ -22,6 +22,8 @@ type pushView struct {
 	Unverified bool
 	Warning    []string
 	States     []plugin.NodeState
+	Deps       []plugin.PlanStep
+	DepsDigest string
 }
 
 func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) *pushView {
@@ -47,6 +49,9 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	if isUnverifiedTrust(st.Trust) {
 		pv.Unverified = true
 		pv.Warning = strings.Split(plugin.RiskWarningOn(st.Manifest.Name, st.Manifest.Version, st.Manifest.Publisher, "the nodes you select below"), "\n")
+	}
+	if pv2, err := m.Push(plugin.PushRequest{ID: st.ID, Preview: true, Actor: auditUser(r), Via: "web"}); err == nil {
+		pv.Deps, pv.DepsDigest = pv2.Deps, pv2.DepsDigest
 	}
 	if states, err := m.NodeStates(st.ID); err == nil {
 		pv.States = states
@@ -88,7 +93,13 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 			}, http.StatusConflict)
 			return
 		}
-		req := plugin.PushRequest{ID: id, Nodes: nodes, Tag: tag, Actor: auditUser(r), Via: "web", Remove: remove}
+		if !remove {
+			if pv, err := m.Push(plugin.PushRequest{ID: id, Preview: true, Actor: auditUser(r), Via: "web"}); err == nil && len(pv.Deps) > 0 && r.PostForm.Get("confirm_deps") == "" {
+				http.Error(w, "confirm the providers that are also installed on each node", http.StatusBadRequest)
+				return
+			}
+		}
+		req := plugin.PushRequest{ID: id, Nodes: nodes, Tag: tag, Actor: auditUser(r), Via: "web", Remove: remove, DepsDigest: r.PostForm.Get("deps_digest")}
 		if !remove && isUnverifiedTrust(st.Trust) {
 			if !d.Cfg().PluginsAllowUnverified() {
 				http.Error(w, "unverified plugins are disabled", http.StatusForbidden)

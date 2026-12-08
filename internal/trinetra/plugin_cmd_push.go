@@ -12,7 +12,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
-const pluginPushUsage = "usage: trinetra plugin push <id> (--nodes a,b | --tag T) [--remove] [--accept=perm,perm --i-understand-the-risk]"
+const pluginPushUsage = "usage: trinetra plugin push <id> (--nodes a,b | --tag T) [--remove] [--accept=perm,perm --i-understand-the-risk] [--yes]"
 
 var pushStdin io.Reader = os.Stdin
 
@@ -48,6 +48,7 @@ func cmdPluginPush(args []string) int {
 	remove := fs.Bool("remove", false, "remove the plugin from the targets instead")
 	accept := fs.String("accept", "", "comma-separated permissions to accept (unverified plugins)")
 	risk := fs.Bool("i-understand-the-risk", false, "acknowledge the unverified-plugin risk without prompting")
+	yes := fs.Bool("yes", false, "install required providers on each node without asking")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -71,6 +72,9 @@ func cmdPluginPush(args []string) int {
 				return err
 			}
 			if err := confirmPush(in, st, targets, *accept, *risk, &req); err != nil {
+				return err
+			}
+			if err := confirmDeps(in, m, req, *yes, &req.DepsDigest); err != nil {
 				return err
 			}
 		}
@@ -137,6 +141,32 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 		}
 		req.Accepted = append(req.Accepted, p)
 	}
+	return nil
+}
+
+// confirmDeps shows the providers a push also installs on each node and records the digest of what the admin confirmed.
+func confirmDeps(in pushPrompter, m plugin.Manager, req plugin.PushRequest, yes bool, digest *string) error {
+	pv, err := m.Push(plugin.PushRequest{ID: req.ID, Preview: true, Actor: req.Actor, Via: req.Via})
+	if err != nil {
+		return err
+	}
+	if len(pv.Deps) == 0 {
+		return nil
+	}
+	for _, d := range pv.Deps {
+		perms := "no permissions"
+		if len(d.Permissions) > 0 {
+			perms = permNames(d.Permissions)
+		}
+		fmt.Fprintf(stdout, "also installs on each node: %s %s (%s)\n", plugin.SanitizePrintable(d.Name), plugin.SanitizePrintable(d.Version), perms)
+		for _, l := range d.Details {
+			fmt.Fprintf(stdout, "      %s\n", plugin.SanitizePrintable(l))
+		}
+	}
+	if !yes && !in.yes("Install these providers on each node too?") {
+		return errPushDeclined
+	}
+	*digest = pv.DepsDigest
 	return nil
 }
 

@@ -11,14 +11,20 @@ import (
 type fakeFleetOps struct {
 	pushes []plugin.PushRequest
 	err    error
+	deps   []plugin.PlanStep
 }
 
+func (f *fakeFleetOps) digest() string { return plugin.DepsDigest(f.deps) }
+
 func (f *fakeFleetOps) Push(r plugin.PushRequest) (plugin.PushResult, error) {
+	if r.Preview {
+		return plugin.PushResult{Deps: f.deps, DepsDigest: f.digest()}, nil
+	}
 	f.pushes = append(f.pushes, r)
 	if f.err != nil {
 		return plugin.PushResult{}, f.err
 	}
-	return plugin.PushResult{Targets: []plugin.NodeState{{Node: "n1", NodeName: "web-1", Phase: "offered", Version: "1.0.0"}}}, nil
+	return plugin.PushResult{Deps: f.deps, Targets: []plugin.NodeState{{Node: "n1", NodeName: "web-1", Phase: "offered", Version: "1.0.0"}}}, nil
 }
 func (f *fakeFleetOps) NodeStates(string) ([]plugin.NodeState, error) { return nil, nil }
 func (f *fakeFleetOps) RelaySlots(string, plugin.Slot) ([]plugin.SlotOffer, error) {
@@ -124,5 +130,30 @@ func TestPluginPushRemoveAndUsage(t *testing.T) {
 		if code := cmdPluginPush(args); code != 2 || !strings.Contains(c.err.String(), "usage:") {
 			t.Fatalf("%v: exit %d %q", args, code, c.err)
 		}
+	}
+}
+
+func TestPluginPushConfirmsProviderDeps(t *testing.T) {
+	dep := []plugin.PlanStep{{ID: "up", Name: "Uptime", Version: "0.3.0", Permissions: []plugin.Permission{"metrics.read"}}}
+	c := setupPushCLI(t, plugin.TrustVerified, "y\ny\n")
+	c.ops.deps = dep
+	if code := cmdPluginPush([]string{"xp", "--nodes", "web-1"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, c.err)
+	}
+	if !strings.Contains(c.out.String(), "also installs on each node: Uptime 0.3.0 (metrics.read)") {
+		t.Fatalf("%s", c.out)
+	}
+	if len(c.ops.pushes) != 1 || c.ops.pushes[0].DepsDigest != c.ops.digest() {
+		t.Fatalf("%+v", c.ops.pushes)
+	}
+	d := setupPushCLI(t, plugin.TrustVerified, "y\nn\n")
+	d.ops.deps = dep
+	if code := cmdPluginPush([]string{"xp", "--nodes", "web-1"}); code == 0 || len(d.ops.pushes) != 0 {
+		t.Fatalf("declined deps pushed: %+v", d.ops.pushes)
+	}
+	e := setupPushCLI(t, plugin.TrustVerified, "y\n")
+	e.ops.deps = dep
+	if code := cmdPluginPush([]string{"xp", "--nodes", "web-1", "--yes"}); code != 0 || len(e.ops.pushes) != 1 || e.ops.pushes[0].DepsDigest != e.ops.digest() {
+		t.Fatalf("--yes: %d %+v", code, e.ops.pushes)
 	}
 }
