@@ -449,7 +449,8 @@ func (m *Manager) fetchAndVerify(req plugin.InstallRequest) (v *verified, err er
 			return nil, fmt.Errorf("plugin install: package sha256 %s does not match the expected %s", pkg.SHA256, want)
 		}
 	}
-	if errs := lint.Errors(lint.Manifest(pkg.Manifest, lint.ModeHost), lint.ModeHost); len(errs) > 0 {
+	hostFs := append(lint.Manifest(pkg.Manifest, lint.ModeHost), lint.Caps(pkg.Manifest, pkg.Contracts, nil, lint.ModeHost)...)
+	if errs := lint.Errors(hostFs, lint.ModeHost); len(errs) > 0 {
 		return nil, fmt.Errorf("plugin install: %s", errs[0])
 	}
 	if fromReg {
