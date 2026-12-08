@@ -29,7 +29,23 @@ reg="$out/trinetra-registry"
 regtags=()
 [ "${SIGN:-}" = testkeys ] && regtags=(-tags trinetra_testkeys)
 (cd "$root" && go build ${regtags[@]+"${regtags[@]}"} -o "$reg" ./cmd/trinetra-registry)
-"$reg" check -dir "$src"
+# Without CATALOG (a capabilities source dir), check against one built from this repo's own contracts.
+catalog=${CATALOG:-}
+if [ -z "$catalog" ]; then
+	catalog="$out/capabilities"
+	rm -rf "$catalog"
+	mkdir -p "$catalog"
+	for c in "$root"/plugins/*/contracts/*.json; do
+		[ -e "$c" ] || continue
+		owner=$(basename "$(dirname "$(dirname "$c")")")
+		key=$(basename "$c" .json)
+		minor=$(sed -n 's/^ *"minor": *\([0-9][0-9]*\).*/\1/p' "$c" | head -1)
+		mkdir -p "$catalog/$key"
+		cp "$c" "$catalog/$key/${minor:-0}.json"
+		printf '{"default_provider": "%s"}\n' "$owner" > "$catalog/$key/meta.json"
+	done
+fi
+"$reg" check -dir "$src" -catalog "$catalog" -plugins "$root/plugins"
 
 platforms=("$(go env GOOS)/$(go env GOARCH)")
 if [ "${PLUGIN_MATRIX:-}" = 1 ]; then
