@@ -15,6 +15,7 @@ type pushView struct {
 	Nodes      []core.NodeSummary
 	Tags       []string
 	Perms      []permLine
+	ShownPerms string
 	Unverified bool
 	Warning    []string
 	States     []plugin.NodeState
@@ -25,7 +26,7 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	if !isMaster {
 		return nil
 	}
-	pv := &pushView{Perms: permLines(st.Manifest.Permissions)}
+	pv := &pushView{Perms: permLines(st.Manifest.Permissions), ShownPerms: shownPermsFor(st.Manifest.Permissions)}
 	tags := map[string]bool{}
 	for _, n := range nodes {
 		if n.Self {
@@ -42,7 +43,7 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	sort.Strings(pv.Tags)
 	if isUnverifiedTrust(st.Trust) {
 		pv.Unverified = true
-		pv.Warning = strings.Split(plugin.RiskWarning(st.Manifest.Name, st.Manifest.Version, st.Manifest.Publisher), "\n")
+		pv.Warning = strings.Split(plugin.RiskWarningOn(st.Manifest.Name, st.Manifest.Version, st.Manifest.Publisher, "the nodes you select below"), "\n")
 	}
 	if states, err := m.NodeStates(st.ID); err == nil {
 		pv.States = states
@@ -77,6 +78,13 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 			http.Error(w, "choose at least one node or a tag", http.StatusBadRequest)
 			return
 		}
+		if !remove && r.PostForm.Get("shown_perms") != shownPermsFor(st.Manifest.Permissions) {
+			renderIntegrationDetail(w, r, d, id, integrationPageOpts{
+				Flash:    "This plugin's permissions changed since this page was loaded. Review the permissions below and push again.",
+				FlashErr: true,
+			}, http.StatusConflict)
+			return
+		}
 		req := plugin.PushRequest{ID: id, Nodes: nodes, Tag: tag, Actor: auditUser(r), Via: "web", Remove: remove}
 		if !remove && isUnverifiedTrust(st.Trust) {
 			if !d.Cfg().PluginsAllowUnverified() {
@@ -105,4 +113,13 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 		logAudit(d, r, "plugin.push", id, "", strings.TrimSpace(target))
 		redirectIntegrations(w, r, "/integrations/"+url.PathEscape(id), "pushed")
 	}
+}
+
+func shownPermsFor(perms []plugin.Permission) string {
+	names := make([]string, len(perms))
+	for i, p := range perms {
+		names[i] = string(p)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ",")
 }
