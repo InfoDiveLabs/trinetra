@@ -1789,7 +1789,9 @@
       })).then(function(responses){
         var series=[{}];
         metrics.forEach(function(m,i){ var c=palette[i%palette.length]; series.push({label:labels[i]||m,stroke:c,width:1.8,fill:c+'22',spanGaps:true}); });
-        var u=new uPlot({width:el.clientWidth||600,height:el.clientHeight||180,series:series,cursor:{show:true},legend:{show:metrics.length>1},axes:swAxesOpt()},swPluginMerge(responses),el);
+        var pAxes=swAxesOpt();
+        pAxes[1]=Object.assign({},pAxes[1],{size:64,values:function(u,vals){return vals.map(swCompact);}});
+        var u=new uPlot({width:el.clientWidth||600,height:el.clientHeight||180,series:series,cursor:{show:true},legend:{show:metrics.length>1},axes:pAxes},swPluginMerge(responses),el);
         swRegisterChart(u,el);
         el._pluginChart=u;
         el.addEventListener('mouseenter',function(){ el.classList.add('hov'); });
