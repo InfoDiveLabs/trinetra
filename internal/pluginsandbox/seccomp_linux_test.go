@@ -10,6 +10,11 @@ import (
 
 func runBPF(t *testing.T, prog []syscall.SockFilter, arch, nr, arg0 uint32) uint32 {
 	t.Helper()
+	return runBPFArgs(t, prog, arch, nr, arg0, 0)
+}
+
+func runBPFArgs(t *testing.T, prog []syscall.SockFilter, arch, nr, arg0, arg1 uint32) uint32 {
+	t.Helper()
 	var a uint32
 	pc := 0
 	for steps := 0; steps < 1000 && pc < len(prog); steps++ {
@@ -24,6 +29,8 @@ func runBPF(t *testing.T, prog []syscall.SockFilter, arch, nr, arg0 uint32) uint
 				a = arch
 			case offArg0:
 				a = arg0
+			case offArg1:
+				a = arg1
 			default:
 				t.Fatalf("unexpected load offset %d", in.K)
 			}
@@ -65,10 +72,11 @@ func TestDenyFilterCoversList(t *testing.T) {
 		arch     string
 		audit    uint32
 		clone    uint32
+		cond     condNrs
 		denied   map[string]uint32
 		allowNrs []uint32
 	}{
-		{"amd64", auditArchX86_64, 56, map[string]uint32{
+		{"amd64", auditArchX86_64, 56, condAMD64, map[string]uint32{
 			"ptrace": 101, "process_vm_readv": 310, "process_vm_writev": 311,
 			"kexec_load": 246, "kexec_file_load": 320, "init_module": 175,
 			"finit_module": 313, "delete_module": 176, "bpf": 321,
@@ -76,9 +84,10 @@ func TestDenyFilterCoversList(t *testing.T) {
 			"request_key": 249, "userfaultfd": 323, "io_uring_setup": 425,
 			"io_uring_enter": 426, "io_uring_register": 427, "mount": 165,
 			"umount2": 166, "pivot_root": 155, "swapon": 167, "swapoff": 168,
+			"chroot": 161, "open_by_handle_at": 304, "fsopen": 430, "fsconfig": 431, "fsmount": 432, "fspick": 433, "move_mount": 429, "open_tree": 428, "mount_setattr": 442,
 			"reboot": 169, "setns": 308, "unshare": 272,
 		}, []uint32{0, 1, 39, 59, 231}},
-		{"arm64", auditArchAARCH64, 220, map[string]uint32{
+		{"arm64", auditArchAARCH64, 220, condARM64, map[string]uint32{
 			"ptrace": 117, "process_vm_readv": 270, "process_vm_writev": 271,
 			"kexec_load": 104, "kexec_file_load": 294, "init_module": 105,
 			"finit_module": 273, "delete_module": 106, "bpf": 280,
@@ -86,6 +95,7 @@ func TestDenyFilterCoversList(t *testing.T) {
 			"request_key": 218, "userfaultfd": 282, "io_uring_setup": 425,
 			"io_uring_enter": 426, "io_uring_register": 427, "mount": 40,
 			"umount2": 39, "pivot_root": 41, "swapon": 224, "swapoff": 225,
+			"chroot": 51, "open_by_handle_at": 265, "fsopen": 430, "fsconfig": 431, "fsmount": 432, "fspick": 433, "move_mount": 429, "open_tree": 428, "mount_setattr": 442,
 			"reboot": 142, "setns": 268, "unshare": 97,
 		}, []uint32{63, 64, 172, 221, 93}},
 	}
@@ -103,7 +113,7 @@ func TestDenyFilterCoversList(t *testing.T) {
 				}
 			}
 			for nr := uint32(0); nr < 600; nr++ {
-				if _, ok := set[nr]; ok || nr == c.clone || nr == 435 {
+				if _, ok := set[nr]; ok || nr == c.clone || nr == 435 || nr == c.cond.socket || nr == c.cond.socketpair || nr == c.cond.personality || nr == c.cond.ioctl {
 					continue
 				}
 				if got := runBPF(t, prog, c.audit, nr, 0); got != seccompRetAllow {
@@ -115,6 +125,28 @@ func TestDenyFilterCoversList(t *testing.T) {
 					t.Errorf("syscall %d: got %#x, want allow", nr, got)
 				}
 			}
+			chk := func(what string, nr, a0, a1, want uint32) {
+				t.Helper()
+				if got := runBPFArgs(t, prog, c.audit, nr, a0, a1); got != want {
+					t.Errorf("%s: got %#x, want %#x", what, got, want)
+				}
+			}
+			for _, fam := range []uint32{1, 2, 10} {
+				chk("socket allowed family", c.cond.socket, fam, 0, seccompRetAllow)
+			}
+			for _, fam := range []uint32{0, 3, 16, 17, 31, 40} {
+				chk("socket denied family", c.cond.socket, fam, 0, wantEPERM)
+			}
+			chk("socketpair unix", c.cond.socketpair, 1, 0, seccompRetAllow)
+			chk("socketpair inet", c.cond.socketpair, 2, 0, wantEPERM)
+			chk("personality 0", c.cond.personality, 0, 0, seccompRetAllow)
+			chk("personality query", c.cond.personality, 0xffffffff, 0, seccompRetAllow)
+			chk("personality other", c.cond.personality, 0x0008, 0, wantEPERM)
+			chk("personality addr_no_randomize", c.cond.personality, 0x0040000, 0, wantEPERM)
+			chk("ioctl TIOCSTI", c.cond.ioctl, 0, 0x5412, wantEPERM)
+			chk("ioctl TIOCLINUX", c.cond.ioctl, 0, 0x541C, wantEPERM)
+			chk("ioctl TCGETS", c.cond.ioctl, 0, 0x5401, seccompRetAllow)
+			chk("ioctl arg0 not consulted", c.cond.ioctl, 0x5412, 0x5401, seccompRetAllow)
 			if got := runBPF(t, prog, c.audit, 435, 0); got != wantENOSYS {
 				t.Errorf("clone3: got %#x, want ENOSYS", got)
 			}
@@ -173,6 +205,20 @@ func TestSeccompBlocksUnshareInChild(t *testing.T) {
 		if _, _, e := syscall.RawSyscall(syscall.SYS_PTRACE, 0, 0, 0); e != syscall.EPERM {
 			os.Stderr.WriteString("ptrace: " + e.Error())
 			os.Exit(14)
+		}
+		if _, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_RAW, 0); err != syscall.EPERM {
+			os.Stderr.WriteString("netlink socket: " + errString(err))
+			os.Exit(15)
+		}
+		if fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0); err != nil {
+			os.Stderr.WriteString("unix socket: " + err.Error())
+			os.Exit(16)
+		} else {
+			syscall.Close(fd)
+		}
+		if _, _, e := syscall.RawSyscall(syscall.SYS_IOCTL, 0, 0x5412, 0); e != syscall.EPERM {
+			os.Stderr.WriteString("TIOCSTI: " + e.Error())
+			os.Exit(17)
 		}
 		if syscall.Getpid() <= 0 {
 			os.Exit(13)
