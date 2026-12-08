@@ -120,7 +120,7 @@ func migrateDir(dirfd int, dev uint64, uid, gid int) error {
 }
 
 func migrateEntry(dirfd int, name string, dev uint64, uid, gid int) error {
-	fd, err := syscall.Openat(dirfd, name, syscall.O_PATH|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	fd, err := syscall.Openat(dirfd, name, oPath|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		if err == syscall.ENOENT {
 			return nil
