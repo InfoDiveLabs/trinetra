@@ -85,6 +85,8 @@ type Health struct {
 	SeriesRejected int64        `json:"series_rejected"`
 	LogsDropped    int64        `json:"logs_dropped"`
 	EventsDropped  int64        `json:"events_dropped"`
+	ServeErrors    int64        `json:"serve_errors"`
+	ServeRejected  int64        `json:"serve_rejected"`
 	RecentLogs     []LogEntry   `json:"recent_logs,omitempty"`
 }
 

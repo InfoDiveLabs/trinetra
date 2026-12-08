@@ -28,6 +28,7 @@ type ServiceDeps struct {
 	Inventory   func() plugin.Inventory
 	Core        core.API
 	Caps        capability.Resolver
+	Catalog     func() capability.Catalog
 	Fleet       func() core.FleetAPI
 	NodeAPI     func(id string) (core.API, error)
 	NodeID      string
@@ -80,6 +81,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 	}
 	host := NewHost(HostDeps{
 		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core, Caps: d.Caps,
+		Serve: caller.Serve, Catalog: d.Catalog,
 		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
 		LogRoots: d.LogRoots,
 	})
@@ -177,15 +179,20 @@ func (s *Service) ValidateConfig(id string, values map[string]json.RawMessage) (
 // Health summarizes id's host-side observations.
 func (s *Service) Health(id string) plugin.Health {
 	st, at := s.Logs.Status(id)
+	serveErrs, serveRej := s.Host.ServeStats(id)
 	return plugin.Health{
 		Status: st, ReportedAt: at, Connected: s.Host.Connected(id), SeriesCount: s.Series.Count(id),
 		SeriesRejected: s.Series.Rejected(id), LogsDropped: s.Logs.Dropped(id), EventsDropped: s.Caller.EventsDropped(id),
+		ServeErrors: serveErrs, ServeRejected: serveRej,
 		RecentLogs: s.Logs.Recent(id),
 	}
 }
 
 // Forget drops id's series cap state; the runtime calls it when a plugin is removed.
-func (s *Service) Forget(id string) { s.Series.Forget(id) }
+func (s *Service) Forget(id string) {
+	s.Series.Forget(id)
+	s.Host.ForgetCalls(id)
+}
 
 // ResolveAll resolves every active alert of id.
 func (s *Service) ResolveAll(id, reason string) { s.Alerts.ResolveAll(id, reason) }
