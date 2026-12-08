@@ -50,9 +50,9 @@ func (i isolationInfo) String() string {
 	if i.Tier == "" {
 		s = "unknown"
 	}
-	if i.Tier == pluginrt.TierNSRoot || i.Tier == pluginrt.TierNSUser {
+	if i.Tier == pluginrt.TierNSRoot || i.Tier == pluginrt.TierNSUser || i.Tier == pluginrt.TierSystemd {
 		var gaps []string
-		if i.NoCgroup {
+		if i.NoCgroup && i.Tier != pluginrt.TierSystemd {
 			gaps = append(gaps, "no cgroup limits")
 		}
 		if i.NoBindRestriction {
@@ -92,6 +92,7 @@ var (
 	isolationCgroupLimits  = pluginsandbox.CgroupLimitsAvailable
 	isolationLandlockABI   = pluginsandbox.LandlockABI
 	isolationBindEnforced  = pluginsandbox.LandlockBindEnforced
+	isolationSystemdBPF    = systemdHasBPFFramework
 	delegatePluginCgroupFn = pluginsandbox.DelegateCgroup
 	systemdIsPID1          = func() bool {
 		b, err := os.ReadFile("/proc/1/comm")
@@ -185,6 +186,10 @@ func detectIsolation(x Exec, allowUnisolated, delegate bool) isolationInfo {
 		notes = append(notes, why)
 	}
 	info := isolationInfo{Tier: tier}
+	if tier == pluginrt.TierSystemd && !isolationSystemdBPF(x) {
+		info.NoBindRestriction = true
+		notes = append(notes, "no bind restriction (this systemd is built without BPF_FRAMEWORK, so SocketBindDeny is not enforced)")
+	}
 	if tier == pluginrt.TierNSRoot || tier == pluginrt.TierNSUser {
 		if delegate && tier == pluginrt.TierNSRoot && !systemdIsPID1() {
 			if err := delegatePluginCgroupFn(); err != nil {
@@ -425,4 +430,13 @@ func doctorLogRoots(c *config.Config, isolation string) string {
 		return roots + " (plugins run unisolated: not hidden from them)"
 	}
 	return roots + " (not mounted into the plugin jail; read through logs.files)"
+}
+
+// systemdHasBPFFramework reports whether systemd was built with BPF support, which SocketBindDeny needs; builds without it accept the property and enforce nothing.
+func systemdHasBPFFramework(x Exec) bool {
+	if x == nil {
+		return true
+	}
+	out, err := x.Run("systemctl", "--version")
+	return err != nil || strings.Contains(string(out), "+BPF_FRAMEWORK")
 }

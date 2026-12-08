@@ -203,7 +203,13 @@ cg=
 [ "$cgroup" = true ] && cg=-cgroup
 collect sandboxprobe base | "$work/verify" -probe base -tier "$tier" $cg || fail=1
 collect sandboxgrants grants | "$work/verify" -probe grants -tier "$tier" -skip "$skip" $cg || fail=1
-collect sandboxnet net | "$work/verify" -probe net -tier "$tier" $cg || fail=1
+netskip=
+if [ "$mode" = systemd ] && ! systemctl --version | grep -q '+BPF_FRAMEWORK'; then
+	note "this systemd has no BPF_FRAMEWORK: SocketBindDeny is not enforced; the tier line must say so"
+	netskip=bind_tcp,bind_mptcp,bind_rawtcp,bind_udp
+	chk "tier line admits the missing bind restriction" 'echo "$line" | grep -q "no bind restriction"'
+fi
+collect sandboxnet net | "$work/verify" -probe net -tier "$tier" -skip "$netskip" $cg || fail=1
 t plugin status sandboxprobe
 t plugin status sandboxgrants
 

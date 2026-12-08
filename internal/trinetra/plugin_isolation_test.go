@@ -361,6 +361,25 @@ func stubIsolationHost(t *testing.T) {
 	t.Cleanup(func() { isolationLandlockABI, isolationBindEnforced = prevABI, prevEnf })
 	isolationLandlockABI = func() int { return 8 }
 	isolationBindEnforced = func() bool { return true }
+	prevBPF := isolationSystemdBPF
+	t.Cleanup(func() { isolationSystemdBPF = prevBPF })
+	isolationSystemdBPF = func(Exec) bool { return true }
+}
+
+func TestSystemdTierSaysWhenSocketBindDenyIsNotEnforced(t *testing.T) {
+	stubIsolationHost(t)
+	pluginIsRoot = func() bool { return true }
+	hasSystemd = func() bool { return true }
+	isolationProbeSystemd = func(Exec) ([]string, error) { return nil, nil }
+	isolationSystemdBPF = func(Exec) bool { return false }
+	i := detectIsolation(nil, false, false)
+	if i.Tier != pluginrt.TierSystemd || !i.NoBindRestriction || i.String() != "systemd (no bind restriction)" || !strings.Contains(i.Reasons, "BPF_FRAMEWORK") {
+		t.Fatalf("%q %+v", i.String(), i)
+	}
+	isolationSystemdBPF = func(Exec) bool { return true }
+	if i := detectIsolation(nil, false, false); i.NoBindRestriction || i.String() != "systemd" {
+		t.Fatalf("%q", i.String())
+	}
 }
 
 func TestDelegationOnlyForRootNamespacesWithoutSystemdInit(t *testing.T) {
