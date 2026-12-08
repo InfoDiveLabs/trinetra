@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -14,15 +15,20 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
+// ErrManifest is returned by Run when Options.Manifest is missing or not a valid plugin.json.
+var ErrManifest = errors.New("pluginsdk: missing or invalid embedded manifest")
+
 // Options configures a Plugin.
 type Options struct {
-	HostAPI string // default plugin.HostAPIString()
-	Version string
+	// Manifest is the plugin's own plugin.json, embedded with go:embed; the SDK takes its id, version and host_api from it.
+	Manifest []byte
 }
 
 // Plugin is one plugin process's connection to the Trinetra host.
 type Plugin struct {
 	opts Options
+	args func() []string
+	out  io.Writer
 
 	mu       sync.Mutex
 	getenv   func(string) string
@@ -39,11 +45,8 @@ type Plugin struct {
 
 // New returns a Plugin.
 func New(opts Options) *Plugin {
-	if opts.HostAPI == "" {
-		opts.HostAPI = plugin.HostAPIString()
-	}
 	return &Plugin{
-		opts: opts, getenv: os.Getenv,
+		opts: opts, getenv: os.Getenv, args: func() []string { return os.Args }, out: os.Stdout,
 		slots:   map[string]func(context.Context, plugin.SlotRequest) ([]plugin.Widget, error){},
 		actions: map[string]func(context.Context, plugin.ActionRequest) (plugin.ActionResult, error){},
 		deliver: map[string]func(context.Context, map[string]string, plugin.DeliverAlert) error{},
@@ -143,6 +146,18 @@ func (p *Plugin) hostCall(method string, params, result any) error {
 
 // Run reads the TRINETRA_PLUGIN_* environment, connects to the host, serves the core's calls and blocks until ctx ends.
 func (p *Plugin) Run(ctx context.Context) error {
+	m, err := plugin.DecodeSourceManifest(p.opts.Manifest)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrManifest, err)
+	}
+	if a := p.args(); len(a) == 2 && a[1] == "manifest" {
+		b, err := m.IdentityJSON()
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrManifest, err)
+		}
+		_, err = p.out.Write(append(b, '\n'))
+		return err
+	}
 	p.mu.Lock()
 	getenv := p.getenv
 	p.mu.Unlock()
@@ -177,7 +192,8 @@ func (p *Plugin) Run(ctx context.Context) error {
 
 	h := &hostConn{path: hostSock, token: token}
 	defer h.closeAll()
-	if err := p.connect(ctx, h); err != nil {
+	req := plugin.HelloRequest{HostAPI: m.HostAPI, PluginVersion: m.Version, PluginID: m.ID}
+	if err := p.connect(ctx, h, req); err != nil {
 		return err
 	}
 	var cfg plugin.ConfigResponse
@@ -207,17 +223,20 @@ func (p *Plugin) Run(ctx context.Context) error {
 	return nil
 }
 
-func (p *Plugin) connect(ctx context.Context, h *hostConn) error {
+func (p *Plugin) connect(ctx context.Context, h *hostConn, req plugin.HelloRequest) error {
 	deadline := time.Now().Add(30 * time.Second)
 	delay := 100 * time.Millisecond
 	for {
 		var resp plugin.HelloResponse
-		err := h.call(plugin.MethodHello, plugin.HelloRequest{HostAPI: p.opts.HostAPI, PluginVersion: p.opts.Version}, &resp)
+		err := h.call(plugin.MethodHello, req, &resp)
 		if err == nil {
 			p.mu.Lock()
 			p.hello, p.host = resp, h
 			p.mu.Unlock()
 			return nil
+		}
+		if strings.Contains(err.Error(), plugin.ErrIncompatible.Error()) {
+			return fmt.Errorf("pluginsdk: hello refused: %w", err)
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("pluginsdk: hello: %w", err)

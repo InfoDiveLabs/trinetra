@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -14,8 +15,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version       = "0.1.0"
 	windowSec     = 7 * 24 * 3600
 	recomputeEach = 15 * time.Minute
 	firstRun      = 3 * time.Second
@@ -41,7 +44,7 @@ type app struct {
 }
 
 func newApp() *app {
-	a := &app{p: pluginsdk.New(pluginsdk.Options{Version: version}), now: time.Now, loc: time.Local}
+	a := &app{p: pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON}), now: time.Now, loc: time.Local}
 	a.p.HandleSlot("noise", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
 		a.mu.Lock()
 		res, problem := a.res, a.problem

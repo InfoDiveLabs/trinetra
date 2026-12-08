@@ -12,7 +12,7 @@ import (
 
 func TestHandleDeliverRoutesByKind(t *testing.T) {
 	h := pluginsdktest.New(t, "chan", []pluginsdk.Permission{pluginsdk.PermAlertsDeliver}, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	var gotTeams, gotMatrix []string
 	p.HandleDeliver("teams", func(_ context.Context, s map[string]string, a pluginsdk.DeliverAlert) error {
 		gotTeams = append(gotTeams, s["url"]+"|"+a.Title)
@@ -38,7 +38,7 @@ func TestHandleDeliverRoutesByKind(t *testing.T) {
 
 func TestUnknownKindErrors(t *testing.T) {
 	h := pluginsdktest.New(t, "chan", nil, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	p.HandleDeliver("teams", func(context.Context, map[string]string, pluginsdk.DeliverAlert) error { return nil })
 	h.Start(p)
 	err := h.Deliver("pagerduty", nil, pluginsdk.DeliverAlert{})

@@ -238,4 +238,8 @@ type HostRegistry interface {
 	Health(id string) Health
 	ResolveAll(id, reason string)
 	HostSocket() string
+	// ResetHello forgets id's completed hello and open streams; the supervisor calls it before every spawn.
+	ResetHello(id string)
+	// HelloRefusal returns the last identity or compatibility refusal of id's hello, or nil.
+	HelloRefusal(id string) error
 }

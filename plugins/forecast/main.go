@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -16,8 +17,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version         = "0.1.0"
 	maxResources    = 100
 	defaultWarnDays = 14
 	every           = 15 * time.Minute
@@ -57,7 +60,7 @@ type app struct {
 
 func newApp() *app {
 	a := &app{
-		p: pluginsdk.New(pluginsdk.Options{Version: version}), now: time.Now,
+		p: pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON}), now: time.Now,
 		kick: make(chan struct{}, 1), warnDays: defaultWarnDays, active: map[string]string{},
 	}
 	a.p.OnConfig(a.apply)

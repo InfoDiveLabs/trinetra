@@ -37,6 +37,7 @@ type Host struct {
 	mu        sync.Mutex
 	watchers  map[string]map[*watcher]struct{}
 	connected map[string]bool
+	refusals  map[string]error
 }
 
 var _ plugin.Host = (*Host)(nil)
@@ -46,7 +47,7 @@ func NewHost(d HostDeps) *Host {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Host{d: d, watchers: map[string]map[*watcher]struct{}{}, connected: map[string]bool{}}
+	return &Host{d: d, watchers: map[string]map[*watcher]struct{}{}, connected: map[string]bool{}, refusals: map[string]error{}}
 }
 
 func (h *Host) inventory() plugin.Inventory {
@@ -70,38 +71,88 @@ func (h *Host) need(id string, perms ...plugin.Permission) error {
 	if !ok {
 		return fmt.Errorf("%w: %s is not registered", plugin.ErrPermissionDenied, id)
 	}
+	if !h.d.Registrar.Helloed(id) {
+		return fmt.Errorf("%w: %s has not completed hello", plugin.ErrPermissionDenied, id)
+	}
 	if missing := plugin.Missing(granted, perms); len(missing) > 0 {
 		return fmt.Errorf("%w: %s lacks %s", plugin.ErrPermissionDenied, id, missing[0])
 	}
 	return nil
 }
 
-// Hello admits id when its host_api range is served and it is enabled (or a dev session), and marks it connected.
+// Hello admits id when its host_api range is served, its identity matches the installed manifest and it is enabled (or a dev session), and marks the registration helloed. A refused Hello clears an earlier one.
 func (h *Host) Hello(id string, req plugin.HelloRequest) (plugin.HelloResponse, error) {
-	if err := plugin.HostAPICompatible("^" + strings.TrimPrefix(req.HostAPI, "^")); err != nil {
-		return plugin.HelloResponse{}, err
-	}
 	granted, dev, ok := h.d.Registrar.Granted(id)
 	if !ok {
 		return plugin.HelloResponse{}, fmt.Errorf("%w: %s is not registered", plugin.ErrPermissionDenied, id)
 	}
-	if !dev {
-		inv := h.inventory()
-		if inv == nil {
-			return plugin.HelloResponse{}, plugin.ErrUnavailable
+	if err := h.admit(id, req, dev); err != nil {
+		if h.d.Registrar.ClearHello(id, req.Session) {
+			h.Disconnect(id)
+			h.mu.Lock()
+			h.refusals[id] = err
+			h.mu.Unlock()
 		}
-		p, found := inv.Get(id)
-		if !found || p.State != plugin.StateEnabled {
-			return plugin.HelloResponse{}, fmt.Errorf("%w: %s is not enabled", plugin.ErrPermissionDenied, id)
-		}
+		return plugin.HelloResponse{}, err
+	}
+	if !h.d.Registrar.MarkHello(id, req.Session) {
+		return plugin.HelloResponse{}, fmt.Errorf("%w: %s's session was replaced", plugin.ErrPermissionDenied, id)
 	}
 	h.mu.Lock()
 	h.connected[id] = true
+	delete(h.refusals, id)
 	h.mu.Unlock()
 	return plugin.HelloResponse{
 		HostAPI: plugin.HostAPIString(), PluginID: id, Granted: granted, NodeID: h.d.NodeID,
 		TrinetraVersion: h.d.CoreVersion, Dev: dev,
 	}, nil
+}
+
+func (h *Host) admit(id string, req plugin.HelloRequest, dev bool) error {
+	if err := plugin.HostAPICompatible("^" + strings.TrimPrefix(req.HostAPI, "^")); err != nil {
+		return err
+	}
+	if dev {
+		return nil
+	}
+	inv := h.inventory()
+	if inv == nil {
+		return plugin.ErrUnavailable
+	}
+	p, found := inv.Get(id)
+	if !found || p.State != plugin.StateEnabled {
+		return fmt.Errorf("%w: %s is not enabled", plugin.ErrPermissionDenied, id)
+	}
+	return checkIdentity(id, req, p.Manifest)
+}
+
+// ResetHello forgets id's completed hello and closes its config streams.
+func (h *Host) ResetHello(id string) {
+	h.d.Registrar.ResetHello(id)
+	h.Disconnect(id)
+}
+
+// HelloRefusal returns the last refusal of id's hello, or nil after a successful one.
+func (h *Host) HelloRefusal(id string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.refusals[id]
+}
+
+func checkIdentity(id string, req plugin.HelloRequest, m plugin.Manifest) error {
+	if req.PluginID == "" {
+		return fmt.Errorf("plugin %s sent no manifest identity: rebuild with pluginsdk from this release or newer: %w: %w", id, plugin.ErrOldSDK, plugin.ErrIncompatible)
+	}
+	if req.PluginID != id {
+		return fmt.Errorf("plugin_id %q does not match installed %q: %w", req.PluginID, id, plugin.ErrIncompatible)
+	}
+	if req.PluginVersion != m.Version {
+		return fmt.Errorf("plugin_version %q does not match installed %q: %w", req.PluginVersion, m.Version, plugin.ErrIncompatible)
+	}
+	if req.HostAPI != m.HostAPI {
+		return fmt.Errorf("host_api %q does not match installed %q: %w", req.HostAPI, m.HostAPI, plugin.ErrIncompatible)
+	}
+	return nil
 }
 
 // Connected reports whether id has said hello and its config stream has not since closed.

@@ -6,11 +6,13 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -45,6 +47,7 @@ type FakeHost struct {
 	status    plugin.StatusReport
 	logs      []plugin.LogEntry
 	hellos    int
+	helloErr  string
 	snapshot  core.DashboardView
 	fleet     []core.NodeSummary
 	conts     []core.ContainerView
@@ -113,6 +116,21 @@ func (h *FakeHost) PluginSocket() string { return h.plugSck }
 
 // Token is the secret the core presents to the plugin.
 func (h *FakeHost) Token() string { return fakeToken }
+
+// RefuseHello makes the fake host answer every Hello with msg as an error.
+func (h *FakeHost) RefuseHello(msg string) {
+	h.mu.Lock()
+	h.helloErr = msg
+	h.mu.Unlock()
+}
+
+// Env is the TRINETRA_PLUGIN_* environment that points a plugin at this fake host.
+func (h *FakeHost) Env() map[string]string {
+	return map[string]string{
+		plugin.EnvPluginID: h.id, plugin.EnvHostSocket: h.hostSck, plugin.EnvPluginSocket: h.plugSck,
+		plugin.EnvTokenFile: h.tokFile, plugin.EnvDataDir: h.dir,
+	}
+}
 
 // Start runs p against the fake host in a goroutine and returns once it has connected; it stops on test cleanup.
 func (h *FakeHost) Start(p *pluginsdk.Plugin) {
@@ -467,8 +485,11 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		if err := decode(req, &hr); err != nil {
 			return nil, err
 		}
-		if err := plugin.HostAPICompatible("^" + hr.HostAPI); err != nil {
+		if err := plugin.HostAPICompatible("^" + strings.TrimPrefix(hr.HostAPI, "^")); err != nil {
 			return nil, err
+		}
+		if h.helloErr != "" {
+			return nil, errors.New(h.helloErr)
 		}
 		h.hellos++
 		return plugin.HelloResponse{HostAPI: plugin.HostAPIString(), PluginID: h.id, Granted: h.granted, NodeID: "fake-node", TrinetraVersion: "fake"}, nil

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -16,8 +17,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version           = "0.2.0"
 	maxChecks         = 100
 	defaultInterval   = 60 * time.Second
 	defaultTimeout    = 10 * time.Second
@@ -53,7 +56,7 @@ type app struct {
 
 func newApp(prober *Prober) *app {
 	a := &app{
-		p: pluginsdk.New(pluginsdk.Options{Version: version}), prober: prober,
+		p: pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON}), prober: prober,
 		store: NewStore(), rules: NewRules(), now: time.Now, locations: NewLocations(), sloKick: make(chan struct{}, 1), slo: sloPlan{entries: map[string]*sloEntry{}}, downAfter: defaultDownRuns, certWarnDays: defaultCertDays, domainWarnDays: defaultDomainDays,
 	}
 	a.sched = NewScheduler(prober.Run, a.onResult)

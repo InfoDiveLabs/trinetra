@@ -98,6 +98,9 @@ const (
 type HelloRequest struct {
 	HostAPI       string `json:"host_api"`
 	PluginVersion string `json:"plugin_version"`
+	PluginID      string `json:"plugin_id"`
+	// Session is the token the request arrived under; the control server sets it, it never travels on the wire.
+	Session string `json:"-"`
 }
 
 type HelloResponse struct {

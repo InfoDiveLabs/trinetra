@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -23,8 +24,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version      = "0.1.0"
 	reqTimeout   = 8 * time.Second
 	maxRespBytes = 64 << 10
 )
@@ -44,7 +47,7 @@ var httpClient = &http.Client{
 type handler func(ctx context.Context, s map[string]string, a pluginsdk.DeliverAlert) error
 
 func newPlugin() *pluginsdk.Plugin {
-	p := pluginsdk.New(pluginsdk.Options{Version: version})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON})
 	handlers := map[string]handler{
 		"teams": deliverTeams, "matrix": deliverMatrix, "pagerduty": deliverPagerDuty,
 		"opsgenie": deliverOpsgenie, "pushover": deliverPushover,

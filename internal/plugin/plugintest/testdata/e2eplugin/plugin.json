@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "e2e",
+  "name": "E2E Probe",
+  "version": "1.0.0",
+  "publisher": "Trinetra tests",
+  "description": "End-to-end test plugin.",
+  "host_api": "^1.0",
+  "permissions": ["metrics.publish", "alerts.raise"],
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "mode": {"type": "string", "title": "Mode", "enum": ["run", "crash"], "default": "run"}
+    }
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "nav.page", "id": "main", "title": "E2E", "min_role": "viewer"}
+    ]
+  }
+}

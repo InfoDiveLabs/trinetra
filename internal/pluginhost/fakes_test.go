@@ -72,7 +72,7 @@ func (f *fakeInv) setEndpoint(id, sock, tok string) {
 
 func enabledPlugin(id string, perms ...plugin.Permission) plugin.Installed {
 	return plugin.Installed{ID: id, Version: "1.0.0", State: plugin.StateEnabled, Granted: perms,
-		Manifest: plugin.Manifest{ID: id, Permissions: perms, ConfigSchema: &plugin.ConfigSchema{Type: "object",
+		Manifest: plugin.Manifest{ID: id, Version: "1.0.0", HostAPI: "^1.0", Permissions: perms, ConfigSchema: &plugin.ConfigSchema{Type: "object",
 			Properties: map[string]*plugin.SchemaProp{"n": {Type: "integer", Title: "n", Default: json.RawMessage("7")}}}}}
 }
 

@@ -55,7 +55,7 @@ func newHostRig(t *testing.T) *hostRig {
 	return rig
 }
 
-func (r *hostRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
+func (r *hostRig) enableNoHello(t *testing.T, id string, perms ...plugin.Permission) {
 	t.Helper()
 	r.inv.add(enabledPlugin(id, perms...))
 	if _, err := r.reg.Register(id, perms, false); err != nil {
@@ -63,10 +63,21 @@ func (r *hostRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
 	}
 }
 
+// enable registers an enabled plugin and completes its Hello.
+func (r *hostRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
+	t.Helper()
+	r.enableNoHello(t, id, perms...)
+	p, _ := r.inv.Get(id)
+	if _, err := r.h.Hello(id, identityReq(t, p.Manifest)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHelloReturnsGrantAndRejectsIncompatible(t *testing.T) {
 	r := newHostRig(t)
 	r.enable(t, "probe", plugin.PermMetricsRead)
-	resp, err := r.h.Hello("probe", plugin.HelloRequest{HostAPI: "1.0"})
+	probe, _ := r.inv.Get("probe")
+	resp, err := r.h.Hello("probe", identityReq(t, probe.Manifest))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +99,7 @@ func TestHelloReturnsGrantAndRejectsIncompatible(t *testing.T) {
 	}
 	r.inv.add(plugin.Installed{ID: "off", State: plugin.StateInstalled})
 	_, _ = r.reg.Register("off", nil, false)
-	if _, err := r.h.Hello("off", plugin.HelloRequest{HostAPI: "1.0"}); !errors.Is(err, plugin.ErrPermissionDenied) {
+	if _, err := r.h.Hello("off", identityReq(t, probe.Manifest)); !errors.Is(err, plugin.ErrPermissionDenied) {
 		t.Fatalf("disabled: %v", err)
 	}
 	_, _ = r.reg.Register("devp", nil, true)
@@ -118,7 +129,8 @@ func TestWatchConfigLatestWins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = r.h.Hello("probe", plugin.HelloRequest{HostAPI: "1.0"})
+	probe, _ := r.inv.Get("probe")
+	_, _ = r.h.Hello("probe", identityReq(t, probe.Manifest))
 	for i := 1; i <= 5; i++ {
 		r.h.Notify("probe", plugin.ConfigResponse{Revision: int64(i)})
 	}
@@ -233,7 +245,7 @@ func TestSilentConnectionClosedAfterHelloTimeout(t *testing.T) {
 		t.Skip("waits for the 10s hello timeout")
 	}
 	r := newHostRig(t)
-	r.enable(t, "probe", plugin.PermMetricsRead)
+	r.enableNoHello(t, "probe", plugin.PermMetricsRead)
 	sock := filepath.Join(sockDir(t), "h.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {

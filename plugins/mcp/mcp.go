@@ -293,8 +293,16 @@ const instructions = "Read-only access to this host's monitoring data: status, a
 
 func capabilities() map[string]any { return map[string]any{"tools": map[string]any{}} }
 
+func manifestVersion() string {
+	var m struct {
+		Version string `json:"version"`
+	}
+	_ = json.Unmarshal(manifestJSON, &m)
+	return m.Version
+}
+
 func serverInfo() map[string]any {
-	return map[string]any{"name": "trinetra", "title": "Trinetra", "version": version}
+	return map[string]any{"name": "trinetra", "title": "Trinetra", "version": manifestVersion()}
 }
 
 func initializeResult(params json.RawMessage) map[string]any {

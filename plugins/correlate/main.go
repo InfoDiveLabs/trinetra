@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -16,8 +17,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version         = "0.1.0"
 	pollInterval    = 30 * time.Second
 	firstPoll       = 3 * time.Second
 	maxPending      = 100
@@ -60,7 +63,7 @@ type app struct {
 
 func newApp(dir string) *app {
 	a := &app{
-		p: pluginsdk.New(pluginsdk.Options{Version: version}), now: time.Now,
+		p: pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON}), now: time.Now,
 		seen: map[string]bool{}, problems: map[string]string{},
 	}
 	a.send = a.p.Notify
