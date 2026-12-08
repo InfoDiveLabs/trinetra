@@ -352,8 +352,12 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		cmd = exec.Command(self, "plugin-exec", rec.ID, binPath, tokenPath)
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", plugin.EnvHostSocket + "=" + hostSock}
 	} else {
+		dataDir, err := unprivilegedPluginDataDir(tokenPath)
+		if err != nil {
+			return nil, err
+		}
 		cmd = exec.Command(binPath)
-		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, filepath.Join(filepath.Dir(tokenPath), "data"))
+		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	setParentDeathSignal(cmd)
@@ -361,6 +365,15 @@ func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (s
 		return nil, err
 	}
 	return &execProc{cmd: cmd}, nil
+}
+
+// unprivilegedPluginDataDir creates the data dir next to the plugin's token, private to the daemon user.
+func unprivilegedPluginDataDir(tokenPath string) (string, error) {
+	dir := filepath.Join(filepath.Dir(tokenPath), "data")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, os.Chmod(dir, 0o700)
 }
 
 func pluginEnv(id, hostSock, tokenPath, dataDir string) []string {
