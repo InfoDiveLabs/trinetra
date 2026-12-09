@@ -51,7 +51,7 @@ func TestPluginControlDenySet(t *testing.T) {
 func TestAcceptPushedControlSet(t *testing.T) {
 	c := Default()
 	if err := c.Set("plugins.accept_pushed_control", "true"); err != nil || !c.PluginsAcceptPushedControl() {
-		t.Fatal(err)
+		t.Fatalf("accept_pushed_control=true: err=%v value=%v", err, c.PluginsAcceptPushedControl())
 	}
 	if err := c.Set("plugins.accept_pushed_control", "maybe"); err == nil {
 		t.Fatal("bad bool accepted")
@@ -99,5 +99,10 @@ func TestSamePlugins(t *testing.T) {
 	b.Plugins.ControlDeny = []string{"x"}
 	if SamePlugins(a, b) {
 		t.Fatal("difference missed")
+	}
+	c, d := Default(), Default()
+	c.Plugins.ControlDeny, c.Plugins.LogRoots = []string{}, []string{}
+	if !SamePlugins(c, d) {
+		t.Fatal("empty and nil sections differ")
 	}
 }

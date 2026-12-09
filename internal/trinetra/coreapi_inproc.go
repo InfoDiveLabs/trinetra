@@ -633,9 +633,16 @@ func (a *inprocAPI) MonitorTargets(ctx context.Context) ([]core.TargetView, erro
 // ApplyConfig implements core.API: it delegates to a.reload, the daemon's save-then-apply closure,
 // and refuses any change to the plugins.* section, which only the host may make.
 func (a *inprocAPI) ApplyConfig(c *config.Config) error {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
 	if !config.SamePlugins(c, a.getCfg()) {
 		return errors.New("plugin settings (plugins.*) can only be changed on the host: sudo trinetra config set <key> <value>")
 	}
+	onDisk, err := config.Load(cfgPath)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	c.Plugins = onDisk.Plugins
 	return a.reload(c)
 }
 

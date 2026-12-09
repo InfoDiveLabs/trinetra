@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -221,7 +220,11 @@ func validPluginRisk(r string) bool {
 }
 
 // SamePlugins reports whether a and b hold identical plugins sections.
-func SamePlugins(a, b *Config) bool { return reflect.DeepEqual(a.Plugins, b.Plugins) }
+func SamePlugins(a, b *Config) bool {
+	x, errA := json.Marshal(a.Plugins)
+	y, errB := json.Marshal(b.Plugins)
+	return errA == nil && errB == nil && string(x) == string(y)
+}
 
 var pluginControlDenyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,199}\*?$`)
 
