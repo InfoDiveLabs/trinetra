@@ -95,3 +95,10 @@ const checksContract = `{"capability":"checks@1","minor":0,"title":"Checks","req
  "series":[{"pattern":"check.<name>.up"}],
  "services":[{"method":"list","request":{"type":"object"},"response":{"type":"object"}},
              {"method":"run","request":{"type":"object"},"response":{"type":"object"}}]}`
+
+func mkdir(t *testing.T, dir, name string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
