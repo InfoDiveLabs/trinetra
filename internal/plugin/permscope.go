@@ -25,22 +25,31 @@ func (s PermScope) AllowsVerb(v string) bool { return v != "" && slices.Contains
 // HasFlag reports whether f is one of the scope's flags.
 func (s PermScope) HasFlag(f string) bool { return f != "" && slices.Contains(s.Flags, f) }
 
-func (s PermScope) clone() PermScope {
+func (s PermScope) manifestPart() PermScope {
 	return PermScope{Verbs: slices.Clone(s.Verbs), Flags: slices.Clone(s.Flags), Names: slices.Clone(s.Names), Unattended: s.Unattended}
 }
 
 var (
-	unitNamePattern    = regexp.MustCompile(`^[A-Za-z0-9:_.@-]{1,200}\*?$`)
+	unitNamePattern    = regexp.MustCompile(`^[A-Za-z0-9_@][A-Za-z0-9:_.@-]{0,199}\*?$`)
 	commandNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
 	targetPatterns = map[string]*regexp.Regexp{
 		"containers": regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\*?$`),
 		"projects":   regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}\*?$`),
 		"guests":     regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}\*?$`),
-		"units":      regexp.MustCompile(`^[A-Za-z0-9:_.@\\-]{1,200}\.(service|timer)$`),
-		"processes":  regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,15}$`),
+		"units":      regexp.MustCompile(`^[A-Za-z0-9_@][A-Za-z0-9:_.@\\-]{0,199}\.(service|timer)$`),
+		"processes":  regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,14}$`),
 	}
 )
+
+var targetRules = map[string]string{
+	"containers": "letters, digits, _ . -, up to 128, optional trailing *",
+	"projects":   "lowercase letters, digits, _ -, up to 64, optional trailing *",
+	"guests":     "letters, digits, _ . + -, up to 64, optional trailing *",
+	"units":      "a unit name ending in .service or .timer, not starting with -",
+	"processes":  "letters, digits, _ . + -, up to 15, not starting with -",
+	"folders":    "absolute clean path, printable ASCII without spaces or * ? [ \\, at least two segments, up to 200 bytes",
+}
 
 const maxCertPatterns = 8
 
@@ -195,7 +204,7 @@ func validTarget(p Permission, in PermInfo, t string, alone bool) error {
 		return fmt.Errorf("%s: prefix targets are not allowed for %s", p, in.Targets)
 	}
 	if re := targetPatterns[in.Targets]; re == nil || !re.MatchString(t) {
-		return fmt.Errorf("%s: target %.40q is invalid for %s", p, t, in.Targets)
+		return fmt.Errorf("%s: target %.40q is invalid (%s: %s)", p, t, in.Targets, targetRules[in.Targets])
 	}
 	return nil
 }
@@ -206,7 +215,7 @@ func validFolder(p Permission, t string) error {
 	}
 	for i := 0; i < len(t); i++ {
 		if t[i] < 0x21 || t[i] > 0x7e || strings.IndexByte(`*?[\`, t[i]) >= 0 {
-			return fmt.Errorf("%s: target %.40q is invalid for folders", p, sanitizePrintable(t))
+			return fmt.Errorf("%s: target %.40q is invalid (folders: %s)", p, sanitizePrintable(t), targetRules["folders"])
 		}
 	}
 	switch {

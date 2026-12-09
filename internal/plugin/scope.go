@@ -60,7 +60,7 @@ func (m Manifest) Scope() Scope {
 			if s.Perms == nil {
 				s.Perms = map[Permission]PermScope{}
 			}
-			s.Perms[p] = ps.clone()
+			s.Perms[p] = ps.manifestPart()
 		}
 	}
 	return s

@@ -43,6 +43,7 @@ func TestManifestScopeRules(t *testing.T) {
 		{"unit names", []Permission{PermLogsJournal}, PermScope{Names: []string{"nginx.service", "a*"}}, nil, ""},
 		{"unit name bad", []Permission{PermLogsJournal}, PermScope{Names: []string{"a b"}}, nil, `manifest: scope: logs.journal: name "a b" is invalid`},
 		{"unit name star only", []Permission{PermLogsJournal}, PermScope{Names: []string{"*"}}, nil, "is invalid"},
+		{"unit name dash", []Permission{PermLogsJournal}, PermScope{Names: []string{"-x"}}, nil, `name "-x" is invalid`},
 		{"unit name newline", []Permission{PermLogsJournal}, PermScope{Names: []string{"a\n"}}, nil, "is invalid"},
 		{"too many units", []Permission{PermLogsJournal}, PermScope{Names: big}, nil, "17 names; at most 16"},
 		{"journal zero names", []Permission{PermLogsJournal}, PermScope{}, nil, "manifest: scope: logs.journal needs at least one name"},
@@ -116,7 +117,7 @@ func TestActionRulesForTicketedPermission(t *testing.T) {
 }
 
 func TestValidCertPattern(t *testing.T) {
-	for _, p := range []string{"/etc/letsencrypt/live/*/fullchain.pem", "/etc/ssl/certs/host.pem"} {
+	for _, p := range []string{"/etc/letsencrypt/live/*/fullchain.pem", "/etc/ssl/certs/host.pem", "/*/cert.pem"} {
 		if err := ValidCertPattern(p); err != nil {
 			t.Errorf("%s: %v", p, err)
 		}
@@ -135,7 +136,7 @@ func TestValidTargets(t *testing.T) {
 	}{
 		{PermDockerControl, []string{"all"}}, {PermDockerControl, []string{"label"}}, {PermDockerControl, []string{"db", "web-*"}},
 		{PermDockerControl, nil}, {PermSystemdControl, []string{"nginx.service", "x.timer"}},
-		{PermProcSignal, []string{"nginx"}}, {PermFilesUsage, []string{"/var/lib"}},
+		{PermSystemdControl, []string{`foo\x2dbar.service`}}, {PermProcSignal, []string{"nginx"}}, {PermFilesUsage, []string{"/var/lib"}},
 		{PermDockerUpdate, []string{"all"}}, {PermGuestsControl, []string{"vm1", "vm-*"}},
 	}
 	for _, r := range ok {
@@ -175,6 +176,11 @@ func TestValidTargets(t *testing.T) {
 		{"no targets", PermDockerPrune, []string{"x"}, "takes no targets"},
 		{"unit no suffix", PermSystemdControl, []string{"nginx"}, "invalid"},
 		{"empty", PermDockerControl, []string{""}, "invalid"},
+		{"unit dash", PermSystemdControl, []string{"-rf.service"}, "invalid"},
+		{"proc dash", PermProcSignal, []string{"-rf"}, "invalid"},
+		{"rule containers", PermDockerControl, []string{"a b"}, "containers: letters, digits, _ . -, up to 128, optional trailing *"},
+		{"rule units", PermSystemdControl, []string{"nginx"}, "units: a unit name ending in .service or .timer"},
+		{"rule folders", PermFilesUsage, []string{"/var/a b"}, "folders: absolute clean path"},
 	}
 	for _, r := range bad {
 		if err := ValidTargets(r.p, r.ts); err == nil || !strings.Contains(err.Error(), r.want) {
@@ -305,6 +311,13 @@ func TestConsentDigestCoversPermScope(t *testing.T) {
 	m3 := ticketed(t, PermScope{Verbs: []string{"restart"}, Unattended: true})
 	if ConsentDigest(m3, m3.Permissions, "") == d {
 		t.Fatal("digest ignores unattended")
+	}
+	for _, v := range []PermScope{{Verbs: []string{"restart"}, Flags: []string{"x"}}, {Verbs: []string{"restart"}, Names: []string{"n"}}} {
+		a := digestLines("p", "1", []ConsentLine{{Name: "docker.control", Details: permDetails(PermScope{Verbs: []string{"restart"}})}})
+		b := digestLines("p", "1", []ConsentLine{{Name: "docker.control", Details: permDetails(v)}})
+		if a == b {
+			t.Fatalf("digest ignores %+v", v)
+		}
 	}
 	g := Scope{Perms: map[Permission]PermScope{PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web"}}}}
 	g2 := Scope{Perms: map[Permission]PermScope{PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"db"}}}}

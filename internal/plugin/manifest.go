@@ -495,6 +495,8 @@ func (m Manifest) validateActionVerb(a ActionDecl) error {
 		return fmt.Errorf("manifest: action %q needs min_role admin for %s", a.ID, a.Permission)
 	case !a.Mutating:
 		return fmt.Errorf("manifest: action %q needs mutating true for %s", a.ID, a.Permission)
+	case len(in.Verbs) == 0 && a.Verb != "":
+		return fmt.Errorf("manifest: action %q: %s has no verbs", a.ID, a.Permission)
 	case len(in.Verbs) > 0 && !m.PermScopes[a.Permission].AllowsVerb(a.Verb):
 		return fmt.Errorf("manifest: action %q needs a verb in the %s scope", a.ID, a.Permission)
 	}
