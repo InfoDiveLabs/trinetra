@@ -261,7 +261,7 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 		if via == "" {
 			via = "plugin"
 		}
-	} else if !granted.Unattended {
+	} else if !granted.Unattended || info.Mode != plugin.ModeInteractiveOrUnattended {
 		return user, via, denied("%s needs an admin's click; this plugin was not granted unattended use", c.Perm)
 	}
 	name := c.matchName()

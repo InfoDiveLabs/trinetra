@@ -612,3 +612,14 @@ func TestConcurrentSameTicketOneWins(t *testing.T) {
 		t.Fatalf("%d winners", wins)
 	}
 }
+
+func TestInteractiveOnlyPermissionNeverRunsWithoutTicket(t *testing.T) {
+	e := newActEnv(t)
+	e.scope["p"] = plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{
+		plugin.PermHostPower: {Verbs: []string{"reboot"}, Unattended: true},
+	}}
+	_, err := e.a.Begin(Call{Plugin: "p", Perm: plugin.PermHostPower, Verb: "reboot", Target: "host", Kind: KindHost})
+	if !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), "needs an admin's click") {
+		t.Fatalf("got %v", err)
+	}
+}
