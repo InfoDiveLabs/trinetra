@@ -77,6 +77,7 @@ type FakeHost struct {
 	live      map[string]fakeTicket
 	ticketSeq int
 	now       func() time.Time
+	nodeName  string
 	tickets   []string
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -503,12 +504,18 @@ func (h *FakeHost) Render(slotID string, ctx plugin.SlotContext) (plugin.RenderR
 
 // Invoke calls the plugin's InvokeAction.
 func (h *FakeHost) Invoke(req plugin.ActionRequest) (plugin.ActionResult, error) {
+	return h.InvokeUI(plugin.UIActionRequest{Request: req})
+}
+
+// InvokeUI is Invoke with the passkey time and typed host name a critical action needs.
+func (h *FakeHost) InvokeUI(r plugin.UIActionRequest) (plugin.ActionResult, error) {
+	req := r.Request
 	if req.User.Role == "" {
 		req.User = plugin.UserContext{Name: "tester", Role: plugin.RoleAdmin}
 	}
 	req.Ticket = ""
 	h.mu.Lock()
-	err := h.gateAction(&req)
+	err := h.gateAction(&req, r)
 	h.mu.Unlock()
 	if err != nil {
 		return plugin.ActionResult{}, err
@@ -959,7 +966,7 @@ type fakeTicket struct {
 	at           time.Time
 }
 
-func (h *FakeHost) gateAction(req *plugin.ActionRequest) error {
+func (h *FakeHost) gateAction(req *plugin.ActionRequest, r plugin.UIActionRequest) error {
 	decl, ok := h.manifest.ActionDecl(req.Action)
 	if !ok {
 		return nil
@@ -1001,6 +1008,24 @@ func (h *FakeHost) gateAction(req *plugin.ActionRequest) error {
 		return denied("action %s cannot be authorised", decl.ID)
 	}
 	now := h.clock()
+	granted, has := h.scope.Perms[decl.Permission]
+	if !has || len(info.Verbs) > 0 && (!slices.Contains(info.Verbs, decl.Verb) || !granted.AllowsVerb(decl.Verb)) ||
+		info.Targets != "" && target != "host" && !plugin.TargetMatch(granted.Targets, target, true) {
+		return denied("action %s is outside what %s was granted", decl.ID, h.id)
+	}
+	if info.Tier == plugin.TierCritical {
+		age := now.Sub(time.Unix(r.Reauth, 0))
+		if r.Reauth <= 0 || age > plugin.ReauthWindow || age < -5*time.Second {
+			return plugin.ErrReauthRequired
+		}
+		name := h.nodeName
+		if name == "" {
+			name = "test-host"
+		}
+		if r.TypedHost != name {
+			return typedHostError(name)
+		}
+	}
 	for k, t := range h.live {
 		if now.Sub(t.at) > plugin.TicketTTL {
 			delete(h.live, k)
@@ -1082,4 +1107,18 @@ func (h *FakeHost) probe(r plugin.ProbeRequest) (plugin.ProbeResponse, error) {
 		out.Output, out.Truncated = out.Output[:plugin.DefaultProbeOutput], true
 	}
 	return out, nil
+}
+
+type typedHostError string
+
+func (e typedHostError) Error() string {
+	return fmt.Sprintf("type the host name %q to confirm", string(e))
+}
+func (e typedHostError) Is(t error) bool { return t == plugin.ErrTypedHost }
+
+// SetNodeName sets the host name a critical action's typed confirmation must match (default "test-host").
+func (h *FakeHost) SetNodeName(n string) {
+	h.mu.Lock()
+	h.nodeName = n
+	h.mu.Unlock()
 }
