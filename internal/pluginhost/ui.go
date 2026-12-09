@@ -133,11 +133,17 @@ func (u *UI) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResult, error)
 	}
 	if info := plugin.InfoOf(decl.Permission); info.Ticketed() {
 		if err := u.mint(&r, decl, info); err != nil {
+			if r.Via == "fleet" && u.actions != nil {
+				u.auditRefusedMint(r, decl, err)
+			}
 			return plugin.ActionResult{}, err
 		}
 	}
 	return u.caller.InvokeAction(context.Background(), r.PluginID, r.Request)
 }
+
+// maxUserName caps the admin name written into a ticket and its audit line.
+const maxUserName = 64
 
 func printable(s string) bool {
 	if s == "" || len(s) > maxFieldLen {
@@ -151,10 +157,22 @@ func printable(s string) bool {
 	return true
 }
 
+// auditRefusedMint records a relayed click this node refused, under the same cap as the other refusals.
+func (u *UI) auditRefusedMint(r plugin.UIActionRequest, decl *plugin.ActionDecl, err error) {
+	name := r.Request.User.Name
+	if !printable(name) || len(name) > maxUserName {
+		name = "unknown"
+	}
+	u.actions.refused(Call{Plugin: r.PluginID, Perm: decl.Permission, Verb: decl.Verb, Target: r.Target}, name, "fleet", err, u.actions.d.Now())
+}
+
 func (u *UI) mint(r *plugin.UIActionRequest, decl *plugin.ActionDecl, info plugin.PermInfo) error {
 	req := &r.Request
 	if req.User.Role != plugin.RoleAdmin || req.User.Name == "" {
 		return denied("action %s needs an admin", decl.ID)
+	}
+	if !printable(req.User.Name) || len(req.User.Name) > maxUserName {
+		return denied("action %s has a user name that is too long or not printable ASCII", decl.ID)
 	}
 	if !req.Confirmed {
 		return errors.New("confirmation required")
@@ -171,6 +189,9 @@ func (u *UI) mint(r *plugin.UIActionRequest, decl *plugin.ActionDecl, info plugi
 	}
 	if u.actions == nil || decl.Verb == "" {
 		return denied("action %s cannot be authorised", decl.ID)
+	}
+	if r.Permission != decl.Permission || r.Verb != decl.Verb || r.Target != target {
+		return plugin.ErrActionMismatch
 	}
 	sc, ok, now := u.actions.Grant(r.PluginID)
 	granted, has := sc.Perms[decl.Permission]

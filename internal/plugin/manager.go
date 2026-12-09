@@ -165,7 +165,11 @@ type UIActionRequest struct {
 	Request   ActionRequest `json:"request"`
 	Reauth    int64         `json:"reauth,omitempty"`
 	TypedHost string        `json:"typed_host,omitempty"`
-	Via       string        `json:"-"`
+	// Permission, Verb and Target record what the web showed the admin; a ticketed action is refused when the node's own reading differs.
+	Permission Permission `json:"permission,omitempty"`
+	Verb       string     `json:"verb,omitempty"`
+	Target     string     `json:"target,omitempty"`
+	Via        string     `json:"-"`
 }
 
 // ReauthWindow is how long a passkey assertion stays fresh for a critical action.

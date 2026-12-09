@@ -184,7 +184,7 @@ func TestFakeCriticalNeedsReauthAndTypedHost(t *testing.T) {
 	now := time.Unix(5000, 0)
 	h.SetClock(func() time.Time { return now })
 	req := plugin.ActionRequest{Action: "reboot", Confirmed: true}
-	ui := plugin.UIActionRequest{Request: req, Reauth: now.Unix(), TypedHost: "test-host"}
+	ui := plugin.UIActionRequest{Request: req, Permission: plugin.PermHostPower, Verb: "reboot", Target: "host", Reauth: now.Unix(), TypedHost: "test-host"}
 	stale := ui
 	stale.Reauth = now.Add(-plugin.ReauthWindow - time.Second).Unix()
 	if _, err := h.InvokeUI(stale); !errors.Is(err, plugin.ErrReauthRequired) {
@@ -204,6 +204,27 @@ func TestFakeCriticalNeedsReauthAndTypedHost(t *testing.T) {
 	}
 	ui.TypedHost = "box"
 	if _, err := h.InvokeUI(ui); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFakeRelayedActionMustMatchWhatWasShown(t *testing.T) {
+	h, _ := ticketHost(t, dockerCtl, grantAll)
+	req := plugin.ActionRequest{Action: "restart", Confirmed: true, Context: plugin.SlotContext{Container: "web"}}
+	good := plugin.UIActionRequest{Request: req, Permission: plugin.PermDockerControl, Verb: "restart", Target: "web"}
+	for name, mut := range map[string]func(*plugin.UIActionRequest){
+		"verb":       func(r *plugin.UIActionRequest) { r.Verb = "stop" },
+		"permission": func(r *plugin.UIActionRequest) { r.Permission = plugin.PermHostPower },
+		"target":     func(r *plugin.UIActionRequest) { r.Target = "db" },
+		"empty":      func(r *plugin.UIActionRequest) { r.Permission, r.Verb, r.Target = "", "", "" },
+	} {
+		q := good
+		mut(&q)
+		if _, err := h.InvokeUI(q); !errors.Is(err, plugin.ErrActionMismatch) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := h.InvokeUI(good); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -210,7 +210,7 @@ func TestTicketedAuditRecordsOutcome(t *testing.T) {
 	}
 	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}})
 	au := readAuditActions(t, e.d.StateDir)
-	mustContain(t, au, "ran", "refused")
+	mustContain(t, au, "[sent]", "[refused]")
 }
 
 func TestWebInstallPassesTypedID(t *testing.T) {
@@ -218,5 +218,19 @@ func TestWebInstallPassesTypedID(t *testing.T) {
 	e := newPluginEnv(t, m)
 	if rr := e.post(RoleAdmin, "/integrations/install", map[string][]string{"ref": {"demo"}, "typed_id": {"demo"}}); rr.Code != http.StatusSeeOther || len(m.installed) != 1 || m.installed[0].TypedID != "demo" {
 		t.Fatalf("%d %+v", rr.Code, m.installed)
+	}
+}
+
+func TestWebSendsWhatItShowedForTicketedAction(t *testing.T) {
+	e, m := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	var got plugin.UIActionRequest
+	m.actionFn = func(r plugin.UIActionRequest) (plugin.ActionResult, error) {
+		got = r
+		return plugin.ActionResult{OK: true}, nil
+	}
+	a := e.as(RoleAdmin)
+	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}, "container": {"web-1"}})
+	if got.Permission != plugin.PermDockerControl || got.Verb != "restart" || got.Target != "web-1" {
+		t.Fatalf("sent %q %q %q", got.Permission, got.Verb, got.Target)
 	}
 }

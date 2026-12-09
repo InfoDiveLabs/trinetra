@@ -49,10 +49,19 @@ func newTkRig(t *testing.T) *tkRig {
 }
 
 func (r *tkRig) req(action string, role plugin.Role) plugin.UIActionRequest {
-	return plugin.UIActionRequest{PluginID: "p", Request: plugin.ActionRequest{
+	q := plugin.UIActionRequest{PluginID: "p", Request: plugin.ActionRequest{
 		Action: action, Confirmed: true, User: plugin.UserContext{Name: "alice", Role: role},
 		Context: plugin.SlotContext{Container: "web-1"},
 	}}
+	switch action {
+	case "restart":
+		q.Permission, q.Verb, q.Target = plugin.PermDockerControl, "restart", "web-1"
+	case "reboot":
+		q.Permission, q.Verb, q.Target = plugin.PermHostPower, "reboot", "host"
+	case "noverb":
+		q.Permission, q.Target = plugin.PermDockerControl, "web-1"
+	}
+	return q
 }
 
 func (r *tkRig) mustGet(t *testing.T) plugin.ActionRequest {
@@ -136,6 +145,7 @@ func TestTargetResolutionOrder(t *testing.T) {
 	}
 	run("web-1")
 	q.Request.Context.Container = ""
+	q.Target = "db"
 	run("db")
 	q.Request.Params = nil
 	q = r.req("reboot", plugin.RoleAdmin)
@@ -169,7 +179,7 @@ func TestTargetShapeRefused(t *testing.T) {
 func TestTicketedActionChecksGrant(t *testing.T) {
 	r := newTkRig(t)
 	q := r.req("restart", plugin.RoleAdmin)
-	q.Request.Context.Container = "other"
+	q.Request.Context.Container, q.Target = "other", "other"
 	if _, err := r.u.InvokeAction(q); !errors.Is(err, plugin.ErrPermissionDenied) {
 		t.Fatalf("target outside grant: %v", err)
 	}
@@ -334,6 +344,97 @@ func TestHostPermissionTargetIsHost(t *testing.T) {
 	}
 	ar := r.mustGet(t)
 	if _, err := r.e.a.Begin(Call{Plugin: "p", Perm: plugin.PermHostPower, Verb: "reboot", Target: "host", Kind: KindHost, Ticket: ar.Ticket}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRelayedActionMustMatchWhatWasShown(t *testing.T) {
+	cases := map[string]func(q *plugin.UIActionRequest){
+		"verb":       func(q *plugin.UIActionRequest) { q.Verb = "kill" },
+		"permission": func(q *plugin.UIActionRequest) { q.Permission = plugin.PermHostPower },
+		"target":     func(q *plugin.UIActionRequest) { q.Target = "db" },
+		"empty":      func(q *plugin.UIActionRequest) { q.Permission, q.Verb, q.Target = "", "", "" },
+		"no target":  func(q *plugin.UIActionRequest) { q.Target = "" },
+		"no verb":    func(q *plugin.UIActionRequest) { q.Verb = "" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newTkRig(t)
+			q := r.req("restart", plugin.RoleAdmin)
+			mutate(&q)
+			if _, err := r.u.InvokeAction(q); !errors.Is(err, plugin.ErrActionMismatch) {
+				t.Fatalf("got %v", err)
+			}
+			if r.fp.calls.Load() != 0 {
+				t.Fatal("plugin called")
+			}
+		})
+	}
+	r := newTkRig(t)
+	if _, err := r.u.InvokeAction(r.req("restart", plugin.RoleAdmin)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestActionMismatchIsAWireSentinel(t *testing.T) {
+	if !errors.Is(plugin.WireError(plugin.ErrActionMismatch.Error()), plugin.ErrActionMismatch) {
+		t.Fatal("not rebuilt")
+	}
+}
+
+func TestRefusedRelayedMintIsAudited(t *testing.T) {
+	r := newTkRig(t)
+	q := r.req("restart", plugin.RoleAdmin)
+	q.Verb = "kill"
+	q.Via = "fleet"
+	if _, err := r.u.InvokeAction(q); !errors.Is(err, plugin.ErrActionMismatch) {
+		t.Fatalf("%v", err)
+	}
+	r.e.mu.Lock()
+	n := len(r.e.lines)
+	var last plugin.AuditEntry
+	if n > 0 {
+		last = r.e.lines[n-1]
+	}
+	r.e.mu.Unlock()
+	if n != 1 || last.Via != "fleet" || last.Actor != "alice" || !strings.Contains(last.Detail, "refused") {
+		t.Fatalf("lines %d: %+v", n, last)
+	}
+	for range 3 * plugin.RefusedAuditPerMinute {
+		_, _ = r.u.InvokeAction(q)
+	}
+	r.e.mu.Lock()
+	n = len(r.e.lines)
+	r.e.mu.Unlock()
+	if n > plugin.RefusedAuditPerMinute+1 {
+		t.Fatalf("refusals not capped: %d lines", n)
+	}
+	q.Via = ""
+	before := n
+	_, _ = r.u.InvokeAction(q)
+	r.e.mu.Lock()
+	defer r.e.mu.Unlock()
+	if len(r.e.lines) != before {
+		t.Fatal("a web refusal was audited by the node")
+	}
+}
+
+func TestMintRefusesLongOrUnprintableUserName(t *testing.T) {
+	for _, name := range []string{strings.Repeat("a", 65), "al\nice", "ali\x00ce"} {
+		r := newTkRig(t)
+		q := r.req("restart", plugin.RoleAdmin)
+		q.Request.User.Name = name
+		if _, err := r.u.InvokeAction(q); !errors.Is(err, plugin.ErrPermissionDenied) {
+			t.Errorf("%q: %v", name, err)
+		}
+		if r.fp.calls.Load() != 0 {
+			t.Errorf("%q: plugin called", name)
+		}
+	}
+	r := newTkRig(t)
+	q := r.req("restart", plugin.RoleAdmin)
+	q.Request.User.Name = strings.Repeat("a", 64)
+	if _, err := r.u.InvokeAction(q); err != nil {
 		t.Fatal(err)
 	}
 }

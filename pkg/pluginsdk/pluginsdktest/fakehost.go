@@ -504,18 +504,23 @@ func (h *FakeHost) Render(slotID string, ctx plugin.SlotContext) (plugin.RenderR
 
 // Invoke calls the plugin's InvokeAction.
 func (h *FakeHost) Invoke(req plugin.ActionRequest) (plugin.ActionResult, error) {
-	return h.InvokeUI(plugin.UIActionRequest{Request: req})
+	return h.invoke(plugin.UIActionRequest{Request: req}, true)
 }
 
 // InvokeUI is Invoke with the passkey time and typed host name a critical action needs.
+// A ticketed action must carry the Permission, Verb and Target the web showed, as a relayed click does.
 func (h *FakeHost) InvokeUI(r plugin.UIActionRequest) (plugin.ActionResult, error) {
+	return h.invoke(r, false)
+}
+
+func (h *FakeHost) invoke(r plugin.UIActionRequest, fill bool) (plugin.ActionResult, error) {
 	req := r.Request
 	if req.User.Role == "" {
 		req.User = plugin.UserContext{Name: "tester", Role: plugin.RoleAdmin}
 	}
 	req.Ticket = ""
 	h.mu.Lock()
-	err := h.gateAction(&req, r)
+	err := h.gateAction(&req, r, fill)
 	h.mu.Unlock()
 	if err != nil {
 		return plugin.ActionResult{}, err
@@ -966,7 +971,7 @@ type fakeTicket struct {
 	at           time.Time
 }
 
-func (h *FakeHost) gateAction(req *plugin.ActionRequest, r plugin.UIActionRequest) error {
+func (h *FakeHost) gateAction(req *plugin.ActionRequest, r plugin.UIActionRequest, fill bool) error {
 	decl, ok := h.manifest.ActionDecl(req.Action)
 	if !ok {
 		return nil
@@ -1006,6 +1011,12 @@ func (h *FakeHost) gateAction(req *plugin.ActionRequest, r plugin.UIActionReques
 	}
 	if decl.Verb == "" {
 		return denied("action %s cannot be authorised", decl.ID)
+	}
+	if fill {
+		r.Permission, r.Verb, r.Target = decl.Permission, decl.Verb, target
+	}
+	if r.Permission != decl.Permission || r.Verb != decl.Verb || r.Target != target {
+		return plugin.ErrActionMismatch
 	}
 	now := h.clock()
 	granted, has := h.scope.Perms[decl.Permission]

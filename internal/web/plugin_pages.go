@@ -218,9 +218,13 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 		var res plugin.ActionResult
 		if err2 == nil {
 			user := plugin.UserContext{Name: auditUser(r), Role: role}
-			res, err = m.InvokeAction(plugin.UIActionRequest{PluginID: pid, Node: node, Reauth: reauth, TypedHost: r.PostForm.Get("typed_host"), Request: plugin.ActionRequest{
+			ur := plugin.UIActionRequest{PluginID: pid, Node: node, Reauth: reauth, TypedHost: r.PostForm.Get("typed_host"), Request: plugin.ActionRequest{
 				Action: aid, Context: plugin.SlotContext{Node: node, Container: container}, User: user, Params: params, Confirmed: confirmed,
-			}})
+			}}
+			if ticketed {
+				ur.Permission, ur.Verb, ur.Target = decl.Permission, decl.Verb, actionTarget(info, container, params)
+			}
+			res, err = m.InvokeAction(ur)
 		} else {
 			err = err2
 		}
@@ -233,7 +237,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 				target = strings.TrimSpace(target + " container " + container)
 			}
 			if ticketed {
-				outcome := "ran"
+				outcome := "sent"
 				switch {
 				case errors.Is(err, errReauth), errors.Is(err, plugin.ErrReauthRequired):
 					outcome = "reauth-failed"
