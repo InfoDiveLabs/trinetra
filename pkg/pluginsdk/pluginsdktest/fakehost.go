@@ -510,7 +510,7 @@ func (h *FakeHost) Invoke(req plugin.ActionRequest) (plugin.ActionResult, error)
 }
 
 // InvokeUI is Invoke with the passkey time and typed host name a critical action needs.
-// A ticketed action must carry the Permission, Verb and Target the web showed, as a relayed click does.
+// Callers must set Permission, Verb and Target on a ticketed action, as the web does; otherwise it is refused.
 func (h *FakeHost) InvokeUI(r plugin.UIActionRequest) (plugin.ActionResult, error) {
 	return h.invoke(r, false)
 }
@@ -785,7 +785,7 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		}
 		st, ok := h.jobs[r.ID]
 		if !ok {
-			return nil, errors.New("unknown job")
+			return nil, plugin.ErrUnknownJob
 		}
 		return st, nil
 	case plugin.MethodProbe:
@@ -1113,7 +1113,7 @@ func (h *FakeHost) probe(r plugin.ProbeRequest) (plugin.ProbeResponse, error) {
 		p, ok = h.probes[r.Name+"\x00"]
 	}
 	if !ok {
-		return plugin.ProbeResponse{}, fmt.Errorf("probe: unknown instance: %s", r.Name)
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: %s", plugin.ErrProbeInstance, r.Name)
 	}
 	if p.err != nil {
 		return plugin.ProbeResponse{}, p.err

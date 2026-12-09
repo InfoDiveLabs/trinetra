@@ -65,6 +65,8 @@ var (
 	ErrBusy             = plugin.ErrBusy
 	ErrNoLogFile        = plugin.ErrNoLogFile
 	ErrTicket           = plugin.ErrTicket
+	ErrUnknownJob       = plugin.ErrUnknownJob
+	ErrProbeInstance    = plugin.ErrProbeInstance
 	ErrNeedsRoot        = plugin.ErrNeedsRoot
 	ErrNotAvailable     = plugin.ErrNotAvailable
 )

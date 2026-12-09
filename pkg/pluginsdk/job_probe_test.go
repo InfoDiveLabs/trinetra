@@ -20,7 +20,7 @@ func TestJobStatusRoundTrip(t *testing.T) {
 	if err != nil || got.State != plugin.JobOK || got.Output != "done" || got.Ended != 9 {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if _, err := p.JobStatus("nope"); err == nil || !strings.Contains(err.Error(), "unknown job") {
+	if _, err := p.JobStatus("nope"); !errors.Is(err, pluginsdk.ErrUnknownJob) || !strings.Contains(err.Error(), "unknown job") {
 		t.Fatalf("%v", err)
 	}
 }
@@ -49,7 +49,7 @@ func TestProbeRoundTrip(t *testing.T) {
 	if got, err := p.Probe("unit-show", "a.service"); err != nil || got.ExitCode != 2 {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if _, err := p.Probe("unit-show", "b.service"); err == nil || !strings.Contains(err.Error(), "probe: unknown instance") {
+	if _, err := p.Probe("unit-show", "b.service"); !errors.Is(err, pluginsdk.ErrProbeInstance) || !strings.Contains(err.Error(), "probe: unknown instance") {
 		t.Fatalf("%v", err)
 	}
 	if _, err := p.Probe("boom", ""); !errors.Is(err, pluginsdk.ErrNeedsRoot) {
@@ -84,7 +84,7 @@ func TestProbeInstanceRules(t *testing.T) {
 	if got, err := p.Probe("unit-show", ""); err != nil || string(got.Output) != "all" {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if _, err := p.Probe("unit-show", "-bad name"); err == nil || !strings.Contains(err.Error(), "probe: unknown instance") {
+	if _, err := p.Probe("unit-show", "-bad name"); !errors.Is(err, pluginsdk.ErrProbeInstance) || !strings.Contains(err.Error(), "probe: unknown instance") {
 		t.Fatalf("%v", err)
 	}
 }
