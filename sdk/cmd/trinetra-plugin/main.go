@@ -19,6 +19,9 @@ const usageText = `usage: trinetra-plugin <command> [flags] [dir|id ...]
   build   [--matrix] [--out DIR] [--sdk-dir PATH] [dir]
   run     [--watch] [--sdk-dir PATH] [dir]
   package [--os OS] [--arch ARCH] [--out DIR] [dir]
+  new     <id> [--publisher NAME] [--maintainer LOGIN] [--sdk-version vX.Y.Z]
+  fmt     [dir]
+  bump    [--minor|--major] [dir] | --all --base REF
   version`
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -42,6 +45,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdRun(args[1:], stdout, stderr)
 	case "package":
 		return cmdPackage(args[1:], stdout, stderr)
+	case "new":
+		return cmdNew(args[1:], stdout, stderr)
+	case "fmt":
+		return cmdFmt(args[1:], stdout, stderr)
+	case "bump":
+		return cmdBump(args[1:], stdout, stderr)
+	case "codeowners":
+		return cmdCodeowners(args[1:], stdout, stderr)
+	case "digest":
+		return cmdDigest(args[1:], stdout, stderr)
+	case "build-info":
+		return cmdBuildInfo(args[1:], stdout, stderr)
+	case "docs-check":
+		return cmdDocsCheck(args[1:], stdout, stderr)
 	case "version":
 		v := selfVersion()
 		if v == "" {

@@ -1,0 +1,32 @@
+package main
+
+import (
+	"context"
+	_ "embed"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
+)
+
+//go:embed plugin.json
+var manifestJSON []byte
+
+func newPlugin() *pluginsdk.Plugin {
+	p := pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON})
+	p.HandleSlot("{{.ID}}", func(ctx context.Context, req protocol.SlotRequest) ([]protocol.Widget, error) {
+		return []protocol.Widget{pluginsdk.Text("{{.Name}}", "Hello from {{.ID}}.")}, nil
+	})
+	return p
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := newPlugin().Run(ctx); err != nil {
+		log.Fatal(err)
+	}
+}

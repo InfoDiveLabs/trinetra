@@ -23,7 +23,15 @@ type Meta struct {
 // ReadMeta strictly decodes dir/meta.json.
 func ReadMeta(dir string) (Meta, error) {
 	var m Meta
-	b, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	p := filepath.Join(dir, "meta.json")
+	st, err := os.Lstat(p)
+	if err != nil {
+		return m, err
+	}
+	if !st.Mode().IsRegular() {
+		return m, errors.New("meta.json is not a regular file")
+	}
+	b, err := os.ReadFile(p)
 	if err != nil {
 		return m, err
 	}
