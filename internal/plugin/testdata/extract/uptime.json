@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "id": "uptime",
+  "name": "Uptime",
+  "version": "0.4.1",
+  "publisher": "InfoDiveLabs",
+  "description": "HTTP(S), TCP, TLS certificate expiry, DNS, domain expiry, SMTP and IMAP checks with latency graphs and down/expiry alerts.",
+  "host_api": "^1.2",
+  "provides": ["checks@1"],
+  "permissions": ["net.outbound", "metrics.publish", "metrics.read", "fleet.read", "alerts.raise"],
+  "permission_reasons": {
+    "net.outbound": "Runs the HTTP, TCP, TLS, DNS, domain, SMTP and IMAP checks against the configured targets.",
+    "metrics.publish": "Publishes check status, latency and expiry series for graphs.",
+    "metrics.read": "Reads check history to evaluate per-check SLO targets.",
+    "fleet.read": "Lists fleet nodes so checks can show results from other locations.",
+    "alerts.raise": "Raises alerts for failed checks and for certificates and domains nearing expiry."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/uptime",
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "x-order": ["checks", "default_interval", "default_timeout", "down_after_runs", "cert_warn_days", "domain_warn_days"],
+    "properties": {
+      "checks": {
+        "type": "array",
+        "title": "Checks",
+        "description": "One check per line: <kind> <target> [name=] [interval=] [timeout=] [keyword=] [expect=] [record=] [value=] [starttls=] [slo=] [slo_window=]. Kinds: http, tcp, tls, dns, domain, smtp, imap.",
+        "items": {"type": "string", "title": "Check"},
+        "maxItems": 100,
+        "default": []
+      },
+      "default_interval": {
+        "type": "string",
+        "format": "duration",
+        "title": "Default interval",
+        "description": "How often each check runs unless it sets interval=.",
+        "minimum": 10,
+        "default": "60s"
+      },
+      "default_timeout": {
+        "type": "string",
+        "format": "duration",
+        "title": "Default timeout",
+        "description": "How long a check may take unless it sets timeout=. Domain checks wait at least 30s.",
+        "minimum": 1,
+        "maximum": 60,
+        "default": "10s"
+      },
+      "down_after_runs": {
+        "type": "integer",
+        "title": "Down after failed runs",
+        "description": "Raise a critical alert after this many consecutive failures.",
+        "x-section": "alert.rules",
+        "minimum": 1,
+        "maximum": 20,
+        "default": 3
+      },
+      "cert_warn_days": {
+        "type": "integer",
+        "title": "Warn when a certificate expires in fewer than (days)",
+        "description": "Raise a warning when a monitored certificate expires within this many days.",
+        "x-section": "alert.rules",
+        "minimum": 1,
+        "maximum": 365,
+        "default": 14
+      },
+      "domain_warn_days": {
+        "type": "integer",
+        "title": "Warn when a domain registration expires in (days) or fewer",
+        "description": "Raise a warning when a monitored domain registration expires within this many days.",
+        "x-section": "alert.rules",
+        "minimum": 1,
+        "maximum": 365,
+        "default": 30
+      }
+    }
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "settings.form", "id": "settings", "title": "Uptime settings", "min_role": "admin"},
+      {"slot": "alert.rules", "id": "rules", "title": "Uptime alert rules", "min_role": "admin"},
+      {"slot": "nav.page", "id": "checks", "title": "Uptime", "min_role": "viewer"},
+      {"slot": "dashboard.panel", "id": "overview", "title": "Uptime overview", "min_role": "viewer"}
+    ]
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "slo",
+  "name": "SLO",
+  "version": "0.3.1",
+  "publisher": "InfoDiveLabs",
+  "description": "Availability objectives with error budgets and multi-window burn-rate alerts.",
+  "host_api": "^1.2",
+  "requires": [{"capability": "checks@1", "optional": true}],
+  "permissions": ["metrics.read", "metrics.publish", "alerts.raise"],
+  "permission_reasons": {
+    "metrics.read": "Reads the metric history that each objective's good/bad test is evaluated on.",
+    "metrics.publish": "Publishes error-budget and burn-rate series.",
+    "alerts.raise": "Raises an alert when an error budget burns too fast."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/slo",
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "x-order": ["objectives"],
+    "properties": {
+      "objectives": {
+        "type": "array",
+        "title": "Objectives",
+        "description": "One objective per line: <name> series=<metric> good=\"<op> <value>\" target=<percent> window=<duration>. Operators: < <= > >= == !=. Example: web series=cpu good=\"< 90\" target=99 window=7d. For an uptime check use series=checks:<name> with no good= (needs the checks@1 capability); the uptime plugin also has its own slo= option",
+        "items": {"type": "string", "title": "Objective"},
+        "maxItems": 50,
+        "default": []
+      }
+    }
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "settings.form", "id": "settings", "title": "SLO settings", "min_role": "admin"},
+      {"slot": "nav.page", "id": "objectives", "title": "SLOs", "min_role": "viewer"}
+    ]
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "assets": {
+    "consent": "12ada5d3db031bdd288de5988de77e6cb8e55a31967352db553e12e1e3b7104c",
+    "identity": "c233446971dc1f57e7a05803f9255d5a31bda41715ff24e4898e406e883997f7"
+  },
+  "channels": {
+    "consent": "c165104f7fc9aa9d25beb160d3df7e1161e162c1db14447d2787458ed4f9207d",
+    "identity": "8f27e86a75e638f721393d19d4dfd7829d04d530e0d4881a6df75850ae69a095"
+  },
+  "correlate": {
+    "consent": "cbac2199ff41bad7b1defee592fde496587a6b0001f4591509c0ae246559efa5",
+    "identity": "40c2d379ef7801c0e82f677cd557bcd874aef4a466b3fc7184ee98c5c8ed7a89"
+  },
+  "digest": {
+    "consent": "14e625a525fe23c99c074f19bd4b55f4d75c3a4cc43b553b61a54b55b7289e22",
+    "identity": "28f27145cf0d7e2777b2f0f9aa76fda245e22de5a7d47e57acac88bbced4712b"
+  },
+  "forecast": {
+    "consent": "3ef81942e53cf04c081df1c57408eeaf96aded41c755f8b682094c36ceee1d44",
+    "identity": "5544517fadce6c13416ea9816fbfdfe423693c6cfb420fa205ce1a6fad252839"
+  },
+  "gpu": {
+    "consent": "4dcd8f03adb5e2dc7e4fe7f53ad0d2ddae34728838ac34acbc6582fbfc7b86c6",
+    "identity": "3424ac57afd53c534a9497a218c5c937393f315ece30b518d7d53a24a649760c"
+  },
+  "heartbeat": {
+    "consent": "461ccb462c4eb5567f06962259cef92c4f9e83e7edf866edcdf5616515cc777e",
+    "identity": "0d5ed2abe59147d67d633a5c1dd0a91f6cb67762b8f38bc546ff0fe754c07c2d"
+  },
+  "logwatch": {
+    "consent": "0c8323bfed014f131579e9bb3fa95b8eb884c97a11129319a96ca4059537c0d5",
+    "identity": "156a84d167d11fecb2bbc9c30b116a8f869083f22df06727be3e97b27697b66f"
+  },
+  "mcp": {
+    "consent": "00e670d282c134e71442f92d017fb7d0656db9bd3630254a4c6733252662b594",
+    "identity": "c00f86e1f5d5e821bd09037ea5c6c051f4770b6b4b22709614c13462a7aa2825"
+  },
+  "noise": {
+    "consent": "ea8e2d219d0f1a752285a9da74f3d476f6184eb17f04ced91a658ab6e021b656",
+    "identity": "2b9688cdb6b761e4b8f9698fba305349e2b95acc64686bad34d36cf6d4c25357"
+  },
+  "prometheus": {
+    "consent": "762538c446ed09e553da5f5dbe697abe5f40398e7d8a01acd0206842900450f1",
+    "identity": "cbf9787171bd2d153ee48e50893a31200f36c36325be0f458772690402ba3da3"
+  },
+  "proxmox": {
+    "consent": "fec973d142ca94e7c6bdfd49a449571a641bdff4605f69df4a925caf62db84cb",
+    "identity": "23cb7178d94721d868ceb9e8c0ae6c34ca909b1e22e59d19a5c361f67caa0a09"
+  },
+  "slo": {
+    "consent": "4ca1f1ea71920e51fb77658c2d029cec3586bd5d9ba6117c3fcad512180f2210",
+    "identity": "7f1a512804635e1c978cedd924c1a2d3bf89971df74fce02e7aeebfb129c794a"
+  },
+  "uptime": {
+    "consent": "b74b48ba07105d3613e5ed829fc61c96be7e92676800c8109a48cd7a2100c7bd",
+    "identity": "89c47790668fc6b2d0ce5cd233670733033610d2c678c6643068ac3c9dfdf8dd"
+  }
+}
