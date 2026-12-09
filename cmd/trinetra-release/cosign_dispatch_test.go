@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
@@ -307,27 +309,141 @@ func TestSingleReleaseTargetStartsRegistryThroughCosignSingle(t *testing.T) {
 	}
 }
 
-func TestInterruptFlushesQueueAndExits130(t *testing.T) {
-	calls := recordRun(t, nil)
-	origExit, origIE := exitProcess, interruptExit
-	t.Cleanup(func() { exitProcess, interruptExit = origExit, origIE })
-	code := make(chan int, 2)
-	exitProcess = func(c int) { code <- c }
+func raiseInterrupt(t *testing.T) {
+	t.Helper()
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 400; i++ {
+		if w := activeWatch.Load(); w != nil && w.interrupted() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("interrupt not recorded")
+}
+
+func TestInterruptMidBatchStopsBeforeNextItemAndDispatches(t *testing.T) {
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+	calls := batchGH(t, []string{"alpha", "beta", "gamma"}, "")
+	inner := ghRun
+	ghRun = func(args ...string) error {
+		err := inner(args...)
+		if len(args) > 2 && args[1] == "upload" && args[2] == "alpha-v0.1.0" {
+			raiseInterrupt(t)
+		}
+		return err
+	}
+	orig := openConfirmTTY
+	t.Cleanup(func() { openConfirmTTY = orig })
+	openConfirmTTY = func() (io.ReadWriteCloser, error) {
+		return fakeTTY{r: strings.NewReader("a\n"), w: io.Discard}, nil
+	}
+	out := &lockedBuffer{}
+	err := cosignInteractive(cosignOpts{keyFile: "k", repo: defaultPluginRepo}, pluginKeys(), newSess(), out)
+	if !errors.Is(err, errInterrupted) {
+		t.Fatalf("err = %v", err)
+	}
+	var uploads, dispatches []string
+	for _, c := range *calls {
+		switch {
+		case strings.HasPrefix(c, "release upload"):
+			uploads = append(uploads, c)
+		case strings.HasPrefix(c, "workflow run"):
+			dispatches = append(dispatches, c)
+		}
+	}
+	if len(uploads) != 1 || len(dispatches) != 1 || !strings.HasSuffix(dispatches[0], "-f tag=alpha-v0.1.0") {
+		t.Fatalf("uploads %v dispatches %v", uploads, dispatches)
+	}
+	if !strings.Contains(out.String(), "interrupt received; finishing the current item, then starting the registry workflow") {
+		t.Fatalf("out = %q", out.String())
+	}
+}
+
+func TestInterruptDuringFinalDispatchPrintsManualCommand(t *testing.T) {
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+	batchGH(t, []string{"alpha"}, "")
+	inner := ghRun
+	ghRun = func(args ...string) error {
+		if len(args) > 1 && args[0] == "workflow" {
+			raiseInterrupt(t)
+			return errors.New("killed")
+		}
+		return inner(args...)
+	}
+	tg, _ := classifyTarget("alpha-v0.1.0")
+	o := cosignOpts{repo: defaultPluginRepo, keyFile: "k"}
+	err := cosignSingle(o, tg, pluginKeys(), newSess(), io.Discard)
+	if !errors.Is(err, errInterrupted) || err == nil || !strings.Contains(err.Error(), "gh workflow run release.yml -R InfoDiveLabs/trinetra-plugins -f tag=alpha-v0.1.0") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestFlushKeepsFailedEntries(t *testing.T) {
+	fail := true
+	calls := recordRun(t, func(string) bool { return fail })
 	q := &sweepQueue{}
 	q.add("r", "a-v1.0.0", true)
+	if err := q.flush(io.Discard); err == nil {
+		t.Fatal("expected error")
+	}
+	fail = false
+	if err := q.flush(io.Discard); err != nil || len(*calls) != 2 {
+		t.Fatalf("err=%v calls=%v", err, *calls)
+	}
+}
+
+func TestPassphraseInterruptRestoresEchoBeforeReturning(t *testing.T) {
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	origTTY, origStty := openTTY, sttyEcho
+	t.Cleanup(func() { openTTY, sttyEcho = origTTY, origStty })
+	openTTY = func() (*os.File, error) { return r, nil }
+	var mu sync.Mutex
+	var echo []bool
+	sttyEcho = func(_ *os.File, on bool) error {
+		mu.Lock()
+		defer mu.Unlock()
+		echo = append(echo, on)
+		return nil
+	}
 	sigs := make(chan os.Signal, 1)
-	stop := watchInterrupt(q, io.Discard, sigs)
+	_, stop := watchInterrupt(io.Discard, sigs)
 	defer stop()
+	done := make(chan error, 1)
+	go func() { _, err := readPassphrase("pw: "); done <- err }()
+	time.Sleep(50 * time.Millisecond)
 	sigs <- syscall.SIGINT
-	if c := <-code; c != 130 {
-		t.Fatalf("exit %d", c)
+	select {
+	case err := <-done:
+		mu.Lock()
+		defer mu.Unlock()
+		if !errors.Is(err, errInterrupted) || len(echo) != 2 || echo[0] || !echo[1] {
+			t.Fatalf("err=%v echo=%v", err, echo)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("readPassphrase did not return")
 	}
-	if len(*calls) != 1 || (*calls)[0] != "workflow run release.yml -R r -f tag=a-v1.0.0" {
-		t.Fatalf("calls: %v", *calls)
-	}
-	q.add("r2", "", false)
-	interruptExit()
-	if c := <-code; c != 130 || len(*calls) != 2 {
-		t.Fatalf("passphrase path: exit %d calls %v", c, *calls)
-	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

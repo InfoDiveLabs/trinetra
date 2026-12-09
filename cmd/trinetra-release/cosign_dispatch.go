@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -49,6 +50,7 @@ func (q *sweepQueue) flush(out io.Writer) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	var errs []error
+	var kept []string
 	for _, repo := range q.order {
 		args := []string{"workflow", "run", "release.yml", "-R", repo}
 		manual := "gh workflow run release.yml -R " + shellQuote(repo)
@@ -57,6 +59,7 @@ func (q *sweepQueue) flush(out io.Writer) error {
 			manual += " -f " + shellQuote("tag="+tag)
 		}
 		if err := ghRun(args...); err != nil {
+			kept = append(kept, repo)
 			if q.required[repo] {
 				errs = append(errs, fmt.Errorf("cosign: signatures uploaded, but starting release.yml in %s failed: %w\nrun it by hand: %s", repo, err, manual))
 			} else {
@@ -65,8 +68,10 @@ func (q *sweepQueue) flush(out io.Writer) error {
 			continue
 		}
 		fmt.Fprintf(out, "started release.yml in %s\nfollow it: https://github.com/%s/actions/workflows/release.yml\n", repo, repo)
+		delete(q.tags, repo)
+		delete(q.required, repo)
 	}
-	q.order, q.tags, q.required = nil, nil, nil
+	q.order = kept
 	return errors.Join(errs...)
 }
 
@@ -86,33 +91,44 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-var exitProcess = os.Exit
+var errInterrupted = errors.New("interrupted")
 
-// handleInterrupt dispatches whatever is queued, then exits 130.
-func handleInterrupt(q *sweepQueue, out io.Writer) {
-	fmt.Fprintln(out, "\ninterrupted; starting the registry workflow for signatures already uploaded")
-	if err := q.flush(out); err != nil {
-		fmt.Fprintln(out, err)
-	}
-	exitProcess(130)
+// interruptWatch records SIGINT/SIGTERM during a batch; it never flushes or exits.
+type interruptWatch struct {
+	flag atomic.Bool
+	ch   chan struct{}
+	done chan struct{}
+	wg   sync.WaitGroup
 }
 
-// watchInterrupt flushes q on SIGINT/SIGTERM (or a value on sigs) and routes the passphrase prompt's interrupt the same way; stop undoes both.
-func watchInterrupt(q *sweepQueue, out io.Writer, sigs chan os.Signal) (stop func()) {
+var activeWatch atomic.Pointer[interruptWatch]
+
+func (w *interruptWatch) interrupted() bool { return w != nil && w.flag.Load() }
+
+// watchInterrupt starts recording signals delivered to sigs; stop ends it.
+func watchInterrupt(out io.Writer, sigs chan os.Signal) (w *interruptWatch, stop func()) {
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	prev := interruptExit
-	interruptExit = func() { handleInterrupt(q, out) }
-	done := make(chan struct{})
+	w = &interruptWatch{ch: make(chan struct{}), done: make(chan struct{})}
+	activeWatch.Store(w)
+	w.wg.Add(1)
 	go func() {
-		select {
-		case <-sigs:
-			handleInterrupt(q, out)
-		case <-done:
+		defer w.wg.Done()
+		for {
+			select {
+			case <-sigs:
+				if w.flag.CompareAndSwap(false, true) {
+					fmt.Fprintln(out, "interrupt received; finishing the current item, then starting the registry workflow")
+					close(w.ch)
+				}
+			case <-w.done:
+				return
+			}
 		}
 	}()
-	return func() {
+	return w, func() {
 		signal.Stop(sigs)
-		close(done)
-		interruptExit = prev
+		close(w.done)
+		w.wg.Wait()
+		activeWatch.CompareAndSwap(w, nil)
 	}
 }

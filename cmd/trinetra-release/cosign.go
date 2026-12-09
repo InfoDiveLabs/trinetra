@@ -71,10 +71,14 @@ func cmdCosign(args []string) error {
 // cosignSingle runs one target and starts the registry workflow for what it uploaded.
 func cosignSingle(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySession, out io.Writer) error {
 	o.sweeps = &sweepQueue{}
-	stop := watchInterrupt(o.sweeps, out, make(chan os.Signal, 1))
+	w, stop := watchInterrupt(out, make(chan os.Signal, 1))
 	defer stop()
 	err := cosignOne(o, tg, prod, sess, out)
-	return errors.Join(err, o.sweeps.flush(out))
+	err = errors.Join(err, o.sweeps.flush(out))
+	if w.interrupted() {
+		err = errors.Join(err, errInterrupted)
+	}
+	return err
 }
 
 // cosignOne runs the flow for one resolved target.

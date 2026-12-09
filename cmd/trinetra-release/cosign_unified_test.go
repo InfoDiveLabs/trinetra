@@ -286,7 +286,7 @@ func TestRunItemsContinuesAndSummarizes(t *testing.T) {
 	items := []pendingItem{{target: "v1.0.0"}, {target: "a-v1.0.0"}, {target: "b-v1.0.0"}, {target: "c-v1.0.0"}}
 	var ran []string
 	var out bytes.Buffer
-	s := runItems(items, func(it pendingItem) error {
+	s := runItems(items, nil, func(it pendingItem) error {
 		ran = append(ran, it.target)
 		switch it.target {
 		case "a-v1.0.0":

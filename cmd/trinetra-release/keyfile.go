@@ -165,9 +165,6 @@ var openTTY = func() (*os.File, error) {
 
 // readPassphrase returns a maintainer key passphrase, from the file named by
 // TRINETRA_MAINT_PASSPHRASE_FILE.
-// interruptExit ends the process when the passphrase prompt is interrupted.
-var interruptExit = func() { os.Exit(130) }
-
 func readPassphrase(prompt string) ([]byte, error) {
 	if p := os.Getenv("TRINETRA_MAINT_PASSPHRASE_FILE"); p != "" {
 		fi, err := os.Stat(p)
@@ -195,6 +192,10 @@ func readPassphrase(prompt string) ([]byte, error) {
 		return nil, err
 	}
 
+	if w := activeWatch.Load(); w != nil {
+		return readPassphraseWatched(tty, w)
+	}
+
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	restored := make(chan struct{})
@@ -203,7 +204,7 @@ func readPassphrase(prompt string) ([]byte, error) {
 		case <-sigCh:
 			sttyEcho(tty, true)
 			fmt.Fprintln(tty)
-			interruptExit()
+			os.Exit(130)
 		case <-restored:
 		}
 	}()
@@ -220,6 +221,32 @@ func readPassphrase(prompt string) ([]byte, error) {
 		return nil, err
 	}
 	return []byte(strings.TrimRight(line, "\r\n")), nil
+}
+
+// readPassphraseWatched reads the passphrase while a batch watcher owns signals; an interrupt restores echo before returning.
+func readPassphraseWatched(tty *os.File, w *interruptWatch) ([]byte, error) {
+	type result struct {
+		line string
+		err  error
+	}
+	res := make(chan result, 1)
+	go func() {
+		line, err := bufio.NewReader(tty).ReadString('\n')
+		res <- result{line, err}
+	}()
+	select {
+	case r := <-res:
+		sttyEcho(tty, true)
+		fmt.Fprintln(tty)
+		if r.err != nil && r.err != io.EOF {
+			return nil, r.err
+		}
+		return []byte(strings.TrimRight(r.line, "\r\n")), nil
+	case <-w.ch:
+		sttyEcho(tty, true)
+		fmt.Fprintln(tty)
+		return nil, errInterrupted
+	}
 }
 
 // readNewPassphrase asks twice on the terminal and requires a match; when
@@ -252,7 +279,7 @@ func readNewPassphrase() ([]byte, error) {
 	return pass, nil
 }
 
-func sttyEcho(tty *os.File, on bool) error {
+var sttyEcho = func(tty *os.File, on bool) error {
 	arg := "-echo"
 	if on {
 		arg = "echo"

@@ -305,7 +305,11 @@ func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) s
 	if bi.Ref == "" || bi.Commit == "" {
 		return buildInfoLabel + "not recorded (fields missing)"
 	}
-	return fmt.Sprintf("%strinetra %s (%s), %s", buildInfoLabel, cleanCI(bi.Ref), cleanCI(bi.Commit), cleanCI(bi.Go))
+	line := fmt.Sprintf("%strinetra %s (%s)", buildInfoLabel, cleanCI(bi.Ref), cleanCI(bi.Commit))
+	if bi.Go != "" {
+		line += ", " + cleanCI(bi.Go)
+	}
+	return line
 }
 
 // extractBuild unpacks plugin.json and its CI signature from the build tarball into dir;
