@@ -539,3 +539,43 @@ func probeSystemdBindFilter(x Exec, dropped []string) error {
 	}
 	return nil
 }
+
+// doctorPluginsFn lists the installed plugin records for the doctor.
+var doctorPluginsFn = func() []plugin.Installed {
+	recs, _ := pluginrt.ListRecords(stateDir)
+	return recs
+}
+
+// pluginControlLines reports the plugin control policy and the plugins granted above the unverified cap.
+func pluginControlLines(c *config.Config, recs []plugin.Installed, root bool) []string {
+	cap, err := plugin.ParseTier(c.PluginsUnverifiedMaxRisk())
+	if err != nil {
+		cap = plugin.TierLow
+	}
+	pushed, deny, user := "refused", "none", "does not run as root"
+	if c.PluginsAcceptPushedControl() {
+		pushed = "accepted"
+	}
+	if d := c.PluginsControlDeny(); len(d) > 0 {
+		deny = strings.Join(d, ", ")
+	}
+	if root {
+		user = "runs as root"
+	}
+	out := []string{fmt.Sprintf("unverified plugins up to %s; pushed control %s; deny list: %s; daemon %s", cap, pushed, deny, user)}
+	for _, r := range recs {
+		if r.Trust != plugin.TrustUnverified {
+			continue
+		}
+		var top plugin.Permission
+		for _, p := range r.Granted {
+			if plugin.InfoOf(p).Tier > cap && (top == "" || plugin.InfoOf(p).Tier > plugin.InfoOf(top).Tier) {
+				top = p
+			}
+		}
+		if top != "" {
+			out = append(out, fmt.Sprintf("%s holds %s (%s), above the unverified cap (%s)", r.ID, top, plugin.InfoOf(top).Tier, cap))
+		}
+	}
+	return out
+}

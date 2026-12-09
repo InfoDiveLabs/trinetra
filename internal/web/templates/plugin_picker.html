@@ -1,0 +1,7 @@
+{{define "picker"}}{{with .}}<div class="target-picker">
+  <div class="note">Choose which {{.Kind}} this permission may act on.</div>
+  {{range .Selectors}}<label class="chk"><input type="radio" name="{{$.Field}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Label}}</label>{{end}}
+  {{range .Names}}<label class="chk"><input type="checkbox" name="{{$.Field}}" value="{{.Name}}"{{if .Checked}} checked{{end}}> <span class="mono">{{.Name}}</span></label>{{end}}
+  <label class="field"><span class="lb">Names or patterns, separated by commas</span><input type="text" name="{{.Field}}" value="{{.Text}}" autocomplete="off" placeholder="web-*, db"></label>
+  <div class="note">A pattern ends with <span class="mono">*</span> and nothing else is wild. <span class="mono">all</span> and <span class="mono">label</span> are reserved selector words, not names. Nothing is preselected: choose nothing and the plugin can act on nothing.</div>
+</div>{{end}}{{end}}

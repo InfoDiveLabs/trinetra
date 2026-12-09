@@ -3,6 +3,7 @@ package pluginhost
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"slices"
 	"sync"
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
@@ -108,4 +109,17 @@ func (r *Registrar) Token(id string) (string, bool) {
 	defer r.mu.Unlock()
 	e, ok := r.byID[id]
 	return e.token, ok
+}
+
+// Holders lists the plugins whose registration completed Hello and was granted perm.
+func (r *Registrar) Holders(perm plugin.Permission) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for id, e := range r.byID {
+		if e.hello && slices.Contains(e.granted, perm) {
+			out = append(out, id)
+		}
+	}
+	return out
 }

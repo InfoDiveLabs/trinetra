@@ -111,3 +111,21 @@ func TestChildRPCUnknownStillUnknown(t *testing.T) {
 		t.Fatalf("res without local UI = %+v", res)
 	}
 }
+
+func TestRelayedActionIsMarkedFleet(t *testing.T) {
+	m := newRPCTestMaster(t)
+	ui := &fleetFakeUI{action: plugin.ActionResult{OK: true}}
+	installLocalPluginUI(t, ui)
+	nodeID := connectRelayChild(t, m, "web-1")
+	relay := &pluginRelay{hub: m.hub, rpc: m.reg}
+
+	_, err := relay.RelayAction(plugin.UIActionRequest{PluginID: "p", Node: nodeID, Via: "web", Reauth: 1234, TypedHost: "web-1",
+		Request: plugin.ActionRequest{Action: "go", Ticket: "forged"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ui.gotAct[0]
+	if got.Via != "fleet" || got.Reauth != 1234 || got.TypedHost != "web-1" || got.Request.Ticket != "" {
+		t.Fatalf("child saw %+v", got)
+	}
+}

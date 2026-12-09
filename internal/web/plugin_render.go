@@ -30,6 +30,14 @@ type ActionView struct {
 	Node      string
 	Container string
 	CSRF      string
+	Ticketed  bool
+	Critical  bool
+	Denied    bool
+	Perm      string
+	Verb      string
+	Target    string
+	NodeName  string
+	Nonce     string
 }
 
 type fieldView struct {
@@ -176,13 +184,49 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 		csrf = sess.CSRF
 	}
 	return renderWidgets(st, out.res.Widgets, widgetCtx{
-		CSRF: csrf, Node: req.Node, Container: req.Request.Context.Container,
+		CSRF: csrf, Node: req.Node, Container: req.Request.Context.Container, Role: plugin.Role(currentRole(r)), NodeName: hostNameFor(r, d),
 		IDPrefix: "pc-" + req.PluginID + "-" + req.Request.SlotID,
 	})
 }
 
 type widgetCtx struct {
-	CSRF, Node, Container, IDPrefix string
+	CSRF, Node, Container, IDPrefix, NodeName string
+	Role                                      plugin.Role
+}
+
+// nodeDisplayName is the roster name of a relayed node id, or the host's own name when node is empty.
+func nodeDisplayName(r *http.Request, d Deps, node string) string {
+	if node == "" {
+		return hostNameFor(r, d)
+	}
+	_, nodes := resolveMasterAndNodes(r, d)
+	if n, ok := findNode(nodes, node); ok && n.Name != "" {
+		return n.Name
+	}
+	return node
+}
+
+// hostNameFor is the name an admin types to confirm a critical action on the node r is scoped to.
+func hostNameFor(r *http.Request, d Deps) string {
+	if ns := nodeFrom(r); !ns.Self && ns.Name != "" {
+		return ns.Name
+	}
+	if d.Cfg == nil {
+		return ""
+	}
+	return d.Cfg().ServerName()
+}
+
+// actionTarget resolves what an action acts on exactly as the daemon does when it mints the ticket.
+func actionTarget(info plugin.PermInfo, container string, params map[string]string) string {
+	t := container
+	if t == "" {
+		t = params["target"]
+	}
+	if t == "" || info.Targets == "" && params["target"] == "" {
+		t = "host"
+	}
+	return t
 }
 
 func renderWidgets(st plugin.Status, ws []plugin.Widget, c widgetCtx) template.HTML {
@@ -198,6 +242,16 @@ func newActionView(st plugin.Status, id string, params map[string]string, c widg
 	av := ActionView{PluginID: st.ID, ID: id, Label: decl.Label, Confirm: decl.Confirm, Mutating: decl.Mutating, Node: c.Node, Container: c.Container, CSRF: c.CSRF}
 	if av.Label == "" {
 		av.Label = id
+	}
+	if info := plugin.InfoOf(decl.Permission); decl.Permission != "" && info.Ticketed() {
+		av.Ticketed, av.Critical = true, info.Tier == plugin.TierCritical
+		av.Perm, av.Verb, av.NodeName = string(decl.Permission), decl.Verb, c.NodeName
+		av.Target = actionTarget(info, c.Container, params)
+		if c.Role != plugin.RoleAdmin {
+			av.Denied = true
+		} else {
+			av.Nonce = actionNonces.mint(c.CSRF)
+		}
 	}
 	keys := make([]string, 0, len(params))
 	for k := range params {
@@ -253,6 +307,9 @@ func buildWidgetView(st plugin.Status, w plugin.Widget, c widgetCtx, idx int) wi
 				fld.Checked = fl.Value == "true"
 			}
 			fv.Fields = append(fv.Fields, fld)
+			if fl.Name == "target" && c.Container == "" {
+				fv.Target = ""
+			}
 		}
 		v.Form = fv
 	case plugin.WidgetAction:

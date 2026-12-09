@@ -53,6 +53,7 @@ func (listFake) Get(string) (plugin.Status, error) { return plugin.Status{}, nil
 func (listFake) Install(plugin.InstallRequest) (plugin.InstallResult, error) {
 	return plugin.InstallResult{}, nil
 }
+func (listFake) SetTargets(plugin.SetTargetsRequest) error                  { return nil }
 func (listFake) Enable(plugin.EnableRequest) error                          { return nil }
 func (listFake) Disable(string, string, string) error                       { return nil }
 func (listFake) Remove(string, string, string) error                        { return nil }

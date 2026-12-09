@@ -8,7 +8,7 @@ import (
 
 const (
 	HostAPIMajor = 1
-	HostAPIMinor = 2
+	HostAPIMinor = 3
 )
 
 // ParseHostAPI parses "^MAJOR.MINOR" or "MAJOR.MINOR".
@@ -45,7 +45,7 @@ func HostAPICompatible(rng string) error {
 func HostAPIString() string { return fmt.Sprintf("%d.%d", HostAPIMajor, HostAPIMinor) }
 
 // MethodMinHostAPI lists the host_api minimum of methods added after 1.0; a missing method means 1.0.
-var MethodMinHostAPI = map[string]string{MethodAlertHistory: "1.1", MethodNotify: "1.1", MethodCapSeries: "1.2", MethodCallCapability: "1.2", MethodPing: "1.2", MethodLogFiles: "1.2", MethodReadLogFile: "1.2"}
+var MethodMinHostAPI = map[string]string{MethodAlertHistory: "1.1", MethodNotify: "1.1", MethodCapSeries: "1.2", MethodCallCapability: "1.2", MethodPing: "1.2", MethodLogFiles: "1.2", MethodReadLogFile: "1.2", MethodJobStatus: "1.3", MethodProbe: "1.3"}
 
 // PermissionMinHostAPI lists the host_api minimum of permissions added after 1.0; a missing permission means 1.0.
 var PermissionMinHostAPI = map[Permission]string{PermLogsFiles: "1.2", PermNetICMP: "1.2", PermResourcesRaise: "1.2"}
@@ -76,6 +76,16 @@ func ManifestMinAPIErrors(m Manifest) []error {
 	if len(m.Contributes.Channels) > 0 {
 		if maj, mn, err := HostAPIFloor(m.HostAPI); err != nil || maj < 1 || (maj == 1 && mn < 1) {
 			errs = append(errs, fmt.Errorf("manifest: contributes.channels needs host_api ^1.1; plugin declares %s", m.HostAPI))
+		}
+	}
+	if maj, mn, err := HostAPIFloor(m.HostAPI); err != nil || maj < 1 || (maj == 1 && mn < 3) {
+		if len(m.PermScopes) > 0 {
+			errs = append(errs, fmt.Errorf("manifest: scope needs host_api ^1.3; plugin declares %s", m.HostAPI))
+		}
+		for _, a := range m.Contributes.Actions {
+			if a.Verb != "" {
+				errs = append(errs, fmt.Errorf("manifest: action %q verb needs host_api ^1.3; plugin declares %s", a.ID, m.HostAPI))
+			}
 		}
 	}
 	if err := CapsMinAPIError(m); err != nil {

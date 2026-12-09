@@ -136,6 +136,18 @@ config keys: they live on the master and are changed with `trinetra fleet rollou
 settings set` or the Updates page; see [Fleet mode: Rolling out
 updates](13-fleet.md#rolling-out-updates).
 
+## Plugin policy keys
+
+Three keys set what plugins may do on this host:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `plugins.control_deny` | empty | Target names no plugin may act on (containers, units, guests, programs); a trailing `*` is a prefix. |
+| `plugins.accept_pushed_control` | `false` | Take fleet-pushed plugins that hold a high or critical permission. |
+| `plugins.unverified_max_risk` | `high` | Highest tier an unverified plugin may be granted. |
+
+`plugins.*` keys change only on the host itself: edit the config file and send `SIGHUP`, or run `sudo trinetra config set <key> <value>`. The web UI, `trinetra-ctl` over the control socket and the fleet refuse to change them. See [Plugins](15-plugins.md#configuration-keys).
+
 ## Where to go next
 
 Everything below the trinetra-ctl screens -- the config file model, `config

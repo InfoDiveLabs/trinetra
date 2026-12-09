@@ -139,6 +139,21 @@ Plugin states are `installed` (not enabled), `enabled`, `failed` (see [Troublesh
 
 Install, enable, consent, settings changes, disable, remove and update are written to the plugin audit log.
 
+## Permissions that change the host
+
+A plugin can ask to act on the host: restart a container, signal a process, run a maintenance task. Each such permission is high or critical, interactive by default and limited to the targets you pick. Enabling shows the tier, the verbs and the targets, and for an unverified plugin the risk screen asks you to type the plugin id. The full model is in the [permissions reference](plugins/permissions.md).
+
+```bash
+trinetra plugin info <id>
+sudo trinetra plugin enable <id> --containers web,db --confirm-id <id>
+sudo trinetra plugin scope <id> --containers web
+sudo trinetra plugin scope <id> --containers none
+```
+
+`plugin info` lists each permission with its tier, scope and targets. `plugin scope` changes the targets of an enabled plugin; `none` clears them. `--confirm-id` is the typed plugin id for an unverified plugin with a high permission.
+
+`trinetra doctor` prints a `plugin control:` line with the unverified cap, whether pushed control is accepted, the deny list and whether the daemon runs as root. A second line names any unverified plugin granted above the cap.
+
 ## Updating
 
 ```bash
@@ -230,6 +245,8 @@ Each node applies its own `plugins.log_roots` and `plugins.max_*` ceilings when 
 - for an unverified plugin, accepts it only if its own `plugins.allow_unverified` is true;
 - refuses a revoked version, and any plugin that is neither verified nor unverified (such as one in development).
 
+A plugin that holds a high or critical permission (one that changes the host) is refused by a child unless that child has `plugins.accept_pushed_control` set to `true`. The refusal shows as `failed` with the reason. See [Fleet](13-fleet.md#plugin-pushes-and-control).
+
 An offer waits up to 24 hours for a node that is offline and is delivered when it reconnects. Revocations from the registry are forwarded to every connected node.
 
 ## Catalog freshness and revocations
@@ -252,11 +269,16 @@ The registry signs its catalog with an expiry of 21 days and re-signs it every w
 | `plugins.max_memory` | `1G` | The most memory a plugin may request with `resources.raise`. A plugin asking for more is refused at install, never clamped. |
 | `plugins.max_cpu` | `200%` | The most CPU a plugin may request (100% is one core). |
 | `plugins.max_tasks` | `512` | The most tasks (processes and threads) a plugin may request. Plugins run with 256M, 50% and 64 tasks unless they hold `resources.raise`. |
+| `plugins.control_deny` | empty | Comma-separated target names no plugin may act on: containers, units, guests and programs. A trailing `*` makes a prefix, for example `db,web-*`. It applies even to a plugin the admin granted that target. |
+| `plugins.accept_pushed_control` | `false` | Whether this node takes a fleet-pushed plugin that holds a high or critical permission. Off by default: such a plugin must be enabled on the host. |
+| `plugins.unverified_max_risk` | `high` | The highest risk tier an unverified plugin may be granted: `low`, `medium`, `high` or `critical`. At `high` the admin types the plugin id first. Critical permissions are registry-only unless you raise this. Lowering it stops new consents; plugins already granted keep their grant and `trinetra doctor` lists any unverified plugin granted above the cap. |
 
 ```bash
 trinetra config get plugins.allow_unverified
 sudo trinetra config set plugins.allow_unverified false
 ```
+
+The `plugins.*` keys change only on the host: edit the config file and send `SIGHUP`, or run `sudo trinetra config set`. The web UI, the control socket and the fleet cannot change them. This keeps a stolen web session or a master from loosening the policy.
 
 Each plugin's own settings are separate: use `trinetra plugin set` or its Integrations page.
 

@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -93,6 +94,10 @@ func cmdPluginRuntime(sub string, args []string) int {
 		err = pluginList()
 	case "status":
 		err = pluginStatus(args)
+	case "info":
+		err = pluginInfo(args)
+	case "scope":
+		err = pluginScope(args)
 	case "dev":
 		err = pluginDev(args)
 	case "lint":
@@ -127,7 +132,7 @@ func splitFlags(args []string) (pos []string, flags map[string]string) {
 			continue
 		}
 		k, v, hasV := strings.Cut(strings.TrimPrefix(a, "--"), "=")
-		if !hasV && (k == "sha256" || k == "bin" || k == "catalog" || k == "plugins") && i+1 < len(args) {
+		if !hasV && (k == "sha256" || k == "bin" || k == "catalog" || k == "plugins" || k == "confirm-id" || slices.Contains(targetKinds, k)) && i+1 < len(args) {
 			i++
 			v = args[i]
 		}
@@ -153,12 +158,15 @@ func pluginInstall(args []string) error {
 	var shownSHA string
 	var notes []string
 	err := pluginWithClient(func(m plugin.Manager) error {
+		if _, err := targetsFromFlags(flags, nil); err != nil {
+			return err
+		}
 		pin, n, err := installProviders(m, ref, flags)
 		if err != nil {
 			return err
 		}
 		notes = n
-		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: pin})
+		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: pin, TypedID: flags["confirm-id"]})
 		if err == nil {
 			shown, shownSHA = installedManifest(m, res)
 		}
@@ -246,7 +254,7 @@ func installProviders(m plugin.Manager, ref string, flags map[string]string) (pi
 func pluginEnable(args []string) error {
 	pos, flags := splitFlags(args)
 	if len(pos) != 1 {
-		return usageError{"want a plugin id", "trinetra plugin enable <id> [--accept=perm1,perm2] [--i-understand-the-risk]"}
+		return usageError{"want a plugin id", "trinetra plugin enable <id> [--accept=perm1,perm2] [--i-understand-the-risk] [--containers a,b ...] [--confirm-id <id>]"}
 	}
 	id := pos[0]
 	in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
@@ -265,7 +273,10 @@ func pluginEnable(args []string) error {
 			printCapabilityChanges(st)
 		}
 		unverified := trust != plugin.TrustVerified && trust != plugin.TrustFirstParty
-		req := plugin.EnableRequest{ID: id, Actor: pluginActor(), Via: "cli", Pending: pending}
+		req := plugin.EnableRequest{ID: id, Actor: pluginActor(), Via: "cli", Pending: pending, TypedID: flags["confirm-id"]}
+		if req.Targets, err = targetsFromFlags(flags, perms); err != nil {
+			return err
+		}
 		if acc, ok := flags["accept"]; ok {
 			if err := checkAccept(acc, perms); err != nil {
 				return err
@@ -296,6 +307,11 @@ func pluginEnable(args []string) error {
 				}
 				req.Accepted = append(req.Accepted, plugin.Permission(l.Name))
 			}
+			if plugin.MaxTier(perms) >= plugin.TierHigh && req.TypedID == "" {
+				if req.TypedID, err = in.line("Type the plugin id to confirm: "); err != nil {
+					return errors.New("aborted; nothing granted")
+				}
+			}
 		} else {
 			fmt.Fprintf(stdout, "%s %s requests:\n", name, ver)
 			printConsentLines(mf, perms)
@@ -311,6 +327,100 @@ func pluginEnable(args []string) error {
 			return err
 		}
 		fmt.Fprintf(stdout, "enabled %s %s\n", id, ver)
+		return nil
+	})
+}
+
+var targetKinds = []string{"containers", "projects", "units", "processes", "guests", "folders"}
+
+// targetsFromFlags maps each target flag onto every permission in perms that takes that kind; a flag no permission can use is an error.
+func targetsFromFlags(flags map[string]string, perms []plugin.Permission) (map[plugin.Permission][]string, error) {
+	var out map[plugin.Permission][]string
+	if v, ok := flags["confirm-id"]; ok && v == "" {
+		return nil, usageError{"--confirm-id needs a value", pluginUsage}
+	}
+	for _, kind := range targetKinds {
+		v, ok := flags[kind]
+		if !ok {
+			continue
+		}
+		if v == "" {
+			return nil, usageError{"--" + kind + " needs a value", pluginUsage}
+		}
+		used := false
+		for _, p := range perms {
+			if plugin.InfoOf(p).Targets != kind {
+				continue
+			}
+			used = true
+			if out == nil {
+				out = map[plugin.Permission][]string{}
+			}
+			out[p] = splitList(v)
+			if v == "none" {
+				out[p] = nil
+			}
+		}
+		if !used {
+			return nil, fmt.Errorf("--%s: no requested permission takes %s", kind, kind)
+		}
+	}
+	return out, nil
+}
+
+func pluginInfo(args []string) error {
+	pos, _ := splitFlags(args)
+	if len(pos) != 1 {
+		return usageError{"want a plugin id", "trinetra plugin info <id>"}
+	}
+	return pluginWithClient(func(m plugin.Manager) error {
+		st, err := m.Get(pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%s %s (%s)\n", plugin.SanitizePrintable(st.Manifest.Name), plugin.SanitizePrintable(st.Version), st.Trust)
+		for _, l := range plugin.ConsentLines(st.Manifest, st.Manifest.Permissions) {
+			fmt.Fprintf(stdout, "  %-9s %s: %s\n", l.Tier, plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))
+		}
+		return nil
+	})
+}
+
+func pluginScope(args []string) error {
+	pos, flags := splitFlags(args)
+	if len(pos) != 1 {
+		return usageError{"want a plugin id", "trinetra plugin scope <id> [--containers a,b ...]"}
+	}
+	return pluginWithClient(func(m plugin.Manager) error {
+		st, err := m.Get(pos[0])
+		if err != nil {
+			return err
+		}
+		ts, err := targetsFromFlags(flags, st.Granted)
+		if err != nil {
+			return err
+		}
+		if ts != nil {
+			if err := m.SetTargets(plugin.SetTargetsRequest{ID: pos[0], Targets: ts, Actor: pluginActor(), Via: "cli"}); err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "targets updated for %s\n", pos[0])
+			return nil
+		}
+		for _, p := range st.Granted {
+			ps := st.GrantedScope.Perms[p]
+			fmt.Fprintf(stdout, "%s (%s)\n", p, plugin.InfoOf(p).Tier)
+			if len(ps.Verbs) > 0 {
+				fmt.Fprintf(stdout, "  verbs:   %s\n", plugin.SanitizePrintable(strings.Join(ps.Verbs, ", ")))
+			}
+			if plugin.InfoOf(p).Targets != "" {
+				t := "nothing"
+				if len(ps.Targets) > 0 {
+					t = strings.Join(ps.Targets, ", ")
+				}
+				fmt.Fprintf(stdout, "  targets: %s\n", plugin.SanitizePrintable(t))
+			}
+		}
 		return nil
 	})
 }
@@ -770,10 +880,17 @@ func installedManifest(m plugin.Manager, res plugin.InstallResult) (plugin.Manif
 }
 
 func printConsentLines(mf plugin.Manifest, perms []plugin.Permission) {
+	tier, started := "", false
 	for _, l := range plugin.ConsentLines(mf, perms) {
-		fmt.Fprintf(stdout, "  - %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))
+		if !started || l.Tier != tier {
+			tier, started = l.Tier, true
+			if tier != "" {
+				fmt.Fprintf(stdout, "  %s:\n", strings.ToUpper(tier[:1])+tier[1:])
+			}
+		}
+		fmt.Fprintf(stdout, "    - %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))
 		for _, d := range l.Details {
-			fmt.Fprintf(stdout, "      %s\n", plugin.SanitizePrintable(d))
+			fmt.Fprintf(stdout, "        %s\n", plugin.SanitizePrintable(d))
 		}
 	}
 }

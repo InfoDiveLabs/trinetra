@@ -37,7 +37,7 @@ func TestCLIConsentPrintsAreSanitised(t *testing.T) {
 	mf := plugin.Manifest{Permissions: []plugin.Permission{plugin.PermLogsFiles}, LogFiles: []string{"/var/log/a\x1b[2Jb\n‮.log"}}
 	printConsentLines(mf, mf.Permissions)
 	printConsentDetails(plugin.ConsentLine{Name: "logs.files", Details: []string{"x\x1by"}})
-	if strings.ContainsAny(out.String(), "\x1b‮") || strings.Count(out.String(), "\n") != 3 {
+	if strings.ContainsAny(out.String(), "\x1b‮") || strings.Count(out.String(), "\n") != 4 {
 		t.Fatalf("unsanitised output %q", out.String())
 	}
 }

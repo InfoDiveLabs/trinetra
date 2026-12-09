@@ -112,6 +112,13 @@ func (p *Plugin) Hello() plugin.HelloResponse {
 	return p.hello
 }
 
+// Scope returns the scope the host granted this plugin (zero before Run has connected).
+func (p *Plugin) Scope() plugin.Scope {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.hello.Scope
+}
+
 // Config returns the current settings.
 func (p *Plugin) Config() Config {
 	p.mu.Lock()
@@ -410,4 +417,18 @@ func (p *Plugin) Logf(level, format string, args ...any) {
 	if err := p.hostCall(plugin.MethodLog, plugin.LogEntry{Level: level, Message: msg}, nil); err != nil {
 		fmt.Fprintf(os.Stderr, "[%s] %s\n", level, msg)
 	}
+}
+
+// JobStatus reports a job this plugin started through a broker call; it needs host_api ^1.3.
+func (p *Plugin) JobStatus(id string) (plugin.JobStatus, error) {
+	var out plugin.JobStatus
+	err := p.hostCall(plugin.MethodJobStatus, plugin.JobStatusRequest{ID: id}, &out)
+	return out, err
+}
+
+// Probe runs the compiled-in read-only host probe name (instance picks one of a probe's listed instances); it needs the probe's permission and host_api ^1.3.
+func (p *Plugin) Probe(name, instance string) (plugin.ProbeResponse, error) {
+	var out plugin.ProbeResponse
+	err := p.hostCall(plugin.MethodProbe, plugin.ProbeRequest{Name: name, Instance: instance}, &out)
+	return out, err
 }

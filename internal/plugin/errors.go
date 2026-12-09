@@ -27,12 +27,23 @@ var (
 	ErrRateLimited          = errors.New("plugin: rate limit exceeded")
 	ErrNoLogFile            = errors.New("plugin: log file does not exist")
 	ErrRemoveGuard          = errors.New("plugin: removal blocked")
+	ErrRiskCapped           = errors.New("plugin: above this host's risk cap")
+	ErrPushedControl        = errors.New("plugin: pushed control refused")
+	ErrTicket               = errors.New("plugin: action ticket refused")
+	ErrNeedsRoot            = errors.New("plugin: needs root")
+	ErrNotAvailable         = errors.New("plugin: not available on this host")
+	ErrReauthRequired       = errors.New("this action needs a fresh passkey confirmation")
+	ErrTypedHost            = errors.New("typed host name does not match")
+	ErrUnknownJob           = errors.New("unknown job")
+	ErrProbeInstance        = errors.New("probe: unknown instance")
+	ErrActionMismatch       = errors.New("this node runs a different version of the plugin; reload the page")
 )
 
 // Sentinels lists every error above, for control's wire-error reconstruction.
 var Sentinels = []error{ErrUnavailable, ErrNotFound, ErrConsentRequired, ErrUnverifiedDisallowed, ErrIncompatible,
 	ErrRevoked, ErrPermissionDenied, ErrDeadline, ErrTooLarge, ErrBusy, ErrNotRunning, ErrBadSignature,
-	ErrNoRegistryKeys, ErrCatalogStale, ErrProvider, ErrRateLimited, ErrNoLogFile, ErrRemoveGuard}
+	ErrNoRegistryKeys, ErrCatalogStale, ErrProvider, ErrRateLimited, ErrNoLogFile, ErrRemoveGuard, ErrRiskCapped, ErrPushedControl,
+	ErrTicket, ErrNeedsRoot, ErrNotAvailable, ErrReauthRequired, ErrTypedHost, ErrActionMismatch, ErrUnknownJob, ErrProbeInstance}
 
 type wireError struct {
 	msg    string

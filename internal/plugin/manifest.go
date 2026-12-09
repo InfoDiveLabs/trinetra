@@ -83,6 +83,8 @@ type Manifest struct {
 	// LogFiles are the host log patterns logs.files covers; Resources is the request resources.raise covers.
 	LogFiles  []string   `json:"log_files,omitempty"`
 	Resources *Resources `json:"resources,omitempty"`
+	// PermScopes is what the manifest asks within each permission.
+	PermScopes map[Permission]PermScope `json:"scope,omitempty"`
 }
 
 // Binary is one per-platform executable in the package.
@@ -139,6 +141,7 @@ type ActionDecl struct {
 	MinRole    Role       `json:"min_role"`
 	Permission Permission `json:"permission,omitempty"`
 	Mutating   bool       `json:"mutating"`
+	Verb       string     `json:"verb,omitempty"`
 }
 
 // FileDecl declares a downloadable file shipped at files/<Name> in the package.
@@ -240,8 +243,8 @@ func (m Manifest) Validate() error {
 	}
 	seenPerm := map[Permission]bool{}
 	for _, p := range m.Permissions {
-		if p.Reserved() {
-			return fmt.Errorf("manifest: permissions: permission %q is reserved for a later release", p)
+		if reason, ok := RefusedPermissions[p]; ok {
+			return fmt.Errorf("manifest: permissions: permission %q: %s", p, reason)
 		}
 		if !p.Known() {
 			return fmt.Errorf("manifest: permissions: unknown permission %q", p)
@@ -372,6 +375,9 @@ func (m Manifest) validateContributes() error {
 		if a.Permission != "" && !a.Permission.Known() {
 			return fmt.Errorf("manifest: action %q permission %q is unknown", a.ID, a.Permission)
 		}
+		if err := m.validateActionVerb(a); err != nil {
+			return err
+		}
 	}
 	seen := map[string]bool{}
 	for _, s := range m.Contributes.Slots {
@@ -474,4 +480,25 @@ func (m Manifest) IdentityJSON() ([]byte, error) {
 	m.Binaries = nil
 	m.Contracts = nil
 	return json.Marshal(m)
+}
+
+func (m Manifest) validateActionVerb(a ActionDecl) error {
+	in := InfoOf(a.Permission)
+	if !in.Ticketed() {
+		if a.Verb != "" {
+			return fmt.Errorf("manifest: action %q: verb needs a ticketed permission", a.ID)
+		}
+		return nil
+	}
+	switch {
+	case a.MinRole != RoleAdmin:
+		return fmt.Errorf("manifest: action %q needs min_role admin for %s", a.ID, a.Permission)
+	case !a.Mutating:
+		return fmt.Errorf("manifest: action %q needs mutating true for %s", a.ID, a.Permission)
+	case len(in.Verbs) == 0 && a.Verb != "":
+		return fmt.Errorf("manifest: action %q: %s has no verbs", a.ID, a.Permission)
+	case len(in.Verbs) > 0 && !m.PermScopes[a.Permission].AllowsVerb(a.Verb):
+		return fmt.Errorf("manifest: action %q needs a verb in the %s scope", a.ID, a.Permission)
+	}
+	return nil
 }

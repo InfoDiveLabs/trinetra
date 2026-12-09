@@ -26,7 +26,31 @@ Every plugin ships a `plugin.json`. It is decoded strictly: unknown fields, trai
 | `contracts` | filled in | Map from each `provides` entry to the sha256 of its contract. Filled in by `trinetra-registry hash` like `binaries`, so keep it out of the source `plugin.json`. The host refuses a package whose contract files do not match. |
 | `log_files` | with `logs.files` | 1 to 8 absolute log file patterns, see [permissions](permissions.md). |
 | `resources` | with `resources.raise` | `{"memory": "1G", "cpu": "200%", "tasks": 256}`; each field optional, see [permissions](permissions.md). |
+| `scope` | with an action permission | Map from permission name to what the plugin asks for within it, see [Scope](#scope). Needs `^1.3`. |
 | `activation` | no | `always` (default), `on-slot` or `on-event`. Validated but not acted on yet: every enabled plugin is started and kept running. |
+
+## Scope
+
+`scope` maps a permission to what the plugin asks for inside it. Every permission uses the same shape, and every field is optional:
+
+```json
+"scope": {
+  "docker.control": {"verbs": ["restart", "stop"], "unattended": true}
+}
+```
+
+Not grantable yet; shown for the shape.
+
+| Field | Meaning |
+|---|---|
+| `verbs` | Verbs the plugin may use. Must be a subset of the permission's verbs. |
+| `flags` | Optional extras, such as `cmdline` for `proc.read`. Must be known for the permission. |
+| `names` | Names the permission needs, such as units for `logs.journal` or certificate patterns for `certs.read`. Validated per permission. |
+| `unattended` | Ask for unattended use. Shown on the consent screen as its own line. |
+
+A permission that has verbs or names needs a scope entry. A scope for a permission the manifest does not list is refused, and so is a `targets` field: the admin picks targets (which containers, units and so on) at enable time. See [Permissions](permissions.md#targets).
+
+A scope that widens in an update (a new verb, flag, name or the unattended flag) needs consent again.
 
 ## `config_schema`
 
@@ -83,6 +107,7 @@ Buttons and forms invoke actions. Role and permission are enforced from this dec
 | `confirm` | Optional confirmation text shown before a mutating action runs. |
 | `min_role` | Required: `viewer`, `responder` or `admin`. |
 | `permission` | Optional permission the plugin must hold. |
+| `verb` | Only for a permission that needs a click ticket. One of the permission's verbs, and it must be in the plugin's `scope` for that permission. Refused for any other permission. The host binds the click's ticket to it. Such an action also needs `min_role` `admin` and `mutating` true. |
 | `mutating` | When true the call needs confirmation and is written to the web audit log. |
 
 ### `files`

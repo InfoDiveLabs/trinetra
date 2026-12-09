@@ -1,7 +1,17 @@
 package trinetra
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sync/atomic"
+	"syscall"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -20,6 +30,11 @@ func alertFromPlugin(a pluginhost.AlertOut) Alert {
 	}
 	return Alert{Key: a.Key, Title: a.Title, Body: a.Body, Severity: sev, Kind: a.Kind, Source: a.Source, Time: a.Time}
 }
+
+// pluginActionAudit refuses every write until wireRuntime opens the audit log, so an unaudited action never runs.
+var pluginActionAudit = auditNotOpen
+
+func auditNotOpen(plugin.AuditEntry) error { return errors.New("the plugin audit log is not open") }
 
 func wireHost(d *pluginDeps) {
 	logf := d.logf
@@ -41,14 +56,20 @@ func wireHost(d *pluginDeps) {
 		submit = func(ts int64, ms map[string]float64) bool { return d.submitSeries(ts, MetricSet(ms)) }
 	}
 	svc, err := pluginhost.NewService(pluginhost.ServiceDeps{
-		StateDir:    d.stateDir,
-		Inventory:   func() plugin.Inventory { return d.inventory },
-		Core:        d.self,
-		Caps:        lazyCaps{d},
-		Catalog:     func() capability.Catalog { return catalogOf(d.registry) },
-		Fleet:       fleetFn,
-		NodeAPI:     nodeAPI,
-		NodeID:      nodeID,
+		StateDir:  d.stateDir,
+		Inventory: func() plugin.Inventory { return d.inventory },
+		Core:      d.self,
+		Caps:      lazyCaps{d},
+		Catalog:   func() capability.Catalog { return catalogOf(d.registry) },
+		Fleet:     fleetFn,
+		NodeAPI:   nodeAPI,
+		NodeID:    nodeID,
+		NodeName: func() string {
+			if d.getCfg == nil || d.getCfg() == nil {
+				return ""
+			}
+			return d.getCfg().ServerName()
+		},
 		CoreVersion: d.coreVersion,
 		Submit:      submit,
 		Deliver: func(a pluginhost.AlertOut) {
@@ -65,6 +86,16 @@ func wireHost(d *pluginDeps) {
 		Now:  d.now,
 
 		LogRoots: func() []string { return pluginHostPolicy(d).LogRoots },
+		ControlDeny: func() []string {
+			if d.getCfg == nil || d.getCfg() == nil {
+				return nil
+			}
+			return d.getCfg().PluginsControlDeny()
+		},
+		Audit: func(e plugin.AuditEntry) error { return pluginActionAudit(e) },
+
+		ProbeRun: runHostProbe, ProbeRead: readHostProbeFile,
+		DockerPrefix: func() []string { return dockerPrefix(d.docker) },
 	})
 	if err != nil {
 		logf("plugins: host API unavailable: %v", err)
@@ -103,4 +134,95 @@ func (l lazyCaps) Resolve(consumer, ref string) (capability.Bound, error) {
 		return capability.Bound{}, plugin.ErrUnavailable
 	}
 	return l.d.caps.Resolve(consumer, ref)
+}
+
+const probePath = "/usr/sbin:/usr/bin:/sbin:/bin"
+
+type capWriter struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	if room := w.max - w.buf.Len(); room > 0 {
+		w.buf.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
+func probeLookPath(name string) (string, error) {
+	for _, dir := range filepath.SplitList(probePath) {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", fs.ErrNotExist
+}
+
+// runHostProbe runs argv with a fixed environment and empty stdin in its own process group, keeping at most max bytes of output.
+func runHostProbe(ctx context.Context, argv []string, max int) ([]byte, int, error) {
+	bin, err := probeLookPath(argv[0])
+	if err != nil {
+		return nil, 0, err
+	}
+	w := &capWriter{max: max}
+	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"LC_ALL=C", "PATH=" + probePath}
+	cmd.Stdout, cmd.Stderr = w, w
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	err = cmd.Run()
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	if ctx.Err() != nil {
+		return nil, 0, ctx.Err()
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return w.buf.Bytes(), ee.ExitCode(), nil
+	}
+	return w.buf.Bytes(), 0, err
+}
+
+// readHostProbeFile reads at most max bytes of the regular file at path, refusing a final symlink and giving up when ctx ends.
+func readHostProbeFile(ctx context.Context, path string, max int) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, errors.New("not a regular file")
+	}
+	type result struct {
+		b   []byte
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		defer f.Close()
+		b, err := io.ReadAll(io.LimitReader(f, int64(max)))
+		ch <- result{b, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.b, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func dockerPrefix(da dockerAccess) []string {
+	switch {
+	case !da.available:
+		return nil
+	case da.sudo:
+		return []string{"sudo", "-n", "docker"}
+	}
+	return []string{"docker"}
 }

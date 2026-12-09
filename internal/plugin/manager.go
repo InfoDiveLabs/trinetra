@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"time"
 )
 
 type InstallRequest struct {
@@ -15,6 +16,8 @@ type InstallRequest struct {
 	ExpectSHA256    string         `json:"expect_sha256,omitempty"`
 	Consent         *ConsentRecord `json:"consent,omitempty"`
 	RequireVerified bool           `json:"require_verified,omitempty"`
+	// TypedID is the plugin id the admin typed to confirm Consent for an unverified plugin with a high or critical permission.
+	TypedID string `json:"typed_id,omitempty"`
 }
 
 type InstallResult struct {
@@ -37,6 +40,18 @@ type EnableRequest struct {
 	Pending          bool         `json:"pending,omitempty"` // consent applies to the staged update
 	// ConsentDigest is plugin.ConsentDigest of the manifest the user was shown; it is required when that manifest has scope details.
 	ConsentDigest string `json:"consent_digest,omitempty"`
+	// Targets are the admin-picked targets per permission.
+	Targets map[Permission][]string `json:"targets,omitempty"`
+	// TypedID is the plugin id the admin typed to confirm an unverified plugin with a high or critical permission.
+	TypedID string `json:"typed_id,omitempty"`
+}
+
+// SetTargetsRequest replaces the admin-picked targets of granted permissions.
+type SetTargetsRequest struct {
+	ID      string                  `json:"id"`
+	Targets map[Permission][]string `json:"targets"`
+	Actor   string                  `json:"actor"`
+	Via     string                  `json:"via"`
 }
 
 type UpdateRequest struct {
@@ -125,9 +140,10 @@ type PackageInfo struct {
 }
 
 type DevRequest struct {
-	Dir      string       `json:"dir"`
-	Actor    string       `json:"actor"`
-	Accepted []Permission `json:"accepted,omitempty"`
+	Dir      string                  `json:"dir"`
+	Actor    string                  `json:"actor"`
+	Accepted []Permission            `json:"accepted,omitempty"`
+	Targets  map[Permission][]string `json:"targets,omitempty"`
 }
 
 type DevSession struct {
@@ -144,10 +160,20 @@ type UIRequest struct {
 }
 
 type UIActionRequest struct {
-	PluginID string        `json:"plugin_id"`
-	Node     string        `json:"node,omitempty"`
-	Request  ActionRequest `json:"request"`
+	PluginID  string        `json:"plugin_id"`
+	Node      string        `json:"node,omitempty"`
+	Request   ActionRequest `json:"request"`
+	Reauth    int64         `json:"reauth,omitempty"`
+	TypedHost string        `json:"typed_host,omitempty"`
+	// Permission, Verb and Target record what the web showed the admin; a ticketed action is refused when the node's own reading differs.
+	Permission Permission `json:"permission,omitempty"`
+	Verb       string     `json:"verb,omitempty"`
+	Target     string     `json:"target,omitempty"`
+	Via        string     `json:"-"`
 }
+
+// ReauthWindow is how long a passkey assertion stays fresh for a critical action.
+const ReauthWindow = 120 * time.Second
 
 type SlotOffer struct {
 	PluginID   string `json:"plugin_id"`
@@ -195,14 +221,16 @@ type Revocation struct {
 }
 
 type PushRequest struct {
-	ID               string       `json:"id"`
-	Nodes            []string     `json:"nodes,omitempty"`
-	Tag              string       `json:"tag,omitempty"`
-	Actor            string       `json:"actor"`
-	Via              string       `json:"via"`
-	Remove           bool         `json:"remove,omitempty"`
-	AcknowledgedRisk bool         `json:"acknowledged_risk,omitempty"`
-	Accepted         []Permission `json:"accepted,omitempty"`
+	ID               string                  `json:"id"`
+	Nodes            []string                `json:"nodes,omitempty"`
+	Tag              string                  `json:"tag,omitempty"`
+	Actor            string                  `json:"actor"`
+	Via              string                  `json:"via"`
+	Remove           bool                    `json:"remove,omitempty"`
+	AcknowledgedRisk bool                    `json:"acknowledged_risk,omitempty"`
+	Accepted         []Permission            `json:"accepted,omitempty"`
+	Targets          map[Permission][]string `json:"targets,omitempty"`
+	TypedID          string                  `json:"typed_id,omitempty"`
 	// Preview returns the providers the push would also install, and sends nothing; DepsDigest is the digest the preview returned, sent back to confirm exactly those providers.
 	Preview    bool   `json:"preview,omitempty"`
 	DepsDigest string `json:"deps_digest,omitempty"`
@@ -232,6 +260,7 @@ type Lifecycle interface {
 	Get(id string) (Status, error)
 	Install(InstallRequest) (InstallResult, error)
 	Enable(EnableRequest) error
+	SetTargets(SetTargetsRequest) error
 	Disable(id, actor, via string) error
 	Remove(id, actor, via string) error
 	Update(UpdateRequest) ([]UpdateResult, error)

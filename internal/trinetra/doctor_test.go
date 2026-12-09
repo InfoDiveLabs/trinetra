@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
 
@@ -179,8 +181,8 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 	}
 	got := out.String()
 	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
-	if len(lines) != 7 {
-		t.Fatalf("doctor printed %d lines, want 7; got:\n%s", len(lines), got)
+	if len(lines) != 8 {
+		t.Fatalf("doctor printed %d lines, want 8; got:\n%s", len(lines), got)
 	}
 	wantPrefixes := []string{
 		"docker: available=",
@@ -189,6 +191,7 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 		"thermal zones: ",
 		"targets discovered: ",
 		"collectors: container_stats=",
+		"plugin control: ",
 		"time-series: ",
 	}
 	for i, prefix := range wantPrefixes {
@@ -315,5 +318,28 @@ func TestDoctorLogRootsLine(t *testing.T) {
 	}
 	if doctorLogRoots(&c, "") != "" {
 		t.Fatal("unknown isolation prints nothing")
+	}
+}
+
+func TestDoctorPluginControlLine(t *testing.T) {
+	c := config.Default()
+	got := pluginControlLines(c, nil, true)
+	want := []string{"unverified plugins up to high; pushed control refused; deny list: none; daemon runs as root"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	c.Plugins.ControlDeny = []string{"db", "web-*"}
+	c.Plugins.AcceptPushedControl = true
+	c.Plugins.UnverifiedMaxRisk = "medium"
+	got = pluginControlLines(c, []plugin.Installed{
+		{ID: "ok", Trust: plugin.TrustVerified, Granted: []plugin.Permission{plugin.PermDockerControl}},
+		{ID: "wide", Trust: plugin.TrustUnverified, Granted: []plugin.Permission{plugin.PermMetricsRead, plugin.PermDockerControl}},
+	}, false)
+	want = []string{
+		"unverified plugins up to medium; pushed control accepted; deny list: db, web-*; daemon does not run as root",
+		"wide holds docker.control (high), above the unverified cap (medium)",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q want %q", got, want)
 	}
 }

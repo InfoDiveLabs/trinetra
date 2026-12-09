@@ -28,7 +28,18 @@ A plugin can only do what its manifest requests and the operator approved. The c
 
 Calls that need no permission: `Plugin.Hello`, `Plugin.GetConfig`, `Plugin.WatchConfig`, `Plugin.ReportStatus`, `Plugin.Log`.
 
-Reserved names `docker.control` and `exec` are held for a later release. Manifests that request them are refused.
+Refused names (a manifest asking for one fails validation with the reason):
+
+| Name | Reason |
+|---|---|
+| `exec` | Not available to plugins; `commands.run` is the brokered form. |
+| `docker.socket` | The Docker socket is root-equivalent; `docker.control` is the brokered form. |
+| `files.read` | No general file reads; use `logs.files`, `logs.journal`, `certs.read`, `cron.read`, `auth.read` or `files.usage`. |
+| `files.write` | Plugins cannot write host files. |
+| `net.unix` | Plugins cannot open host unix sockets; use TCP on localhost with `net.outbound`. |
+| `fleet.control` | A plugin acts only on the node it runs on. |
+| `config.write` | Plugins cannot change Trinetra's configuration. |
+| `plugins.manage` | Plugins cannot manage plugins. |
 
 A call outside the grant fails with `method "<name>" not permitted for this token`. Request the smallest set you need: the `prometheus` plugin asks for `metrics.read`, `net.listen` and `fleet.read`, and nothing else.
 
@@ -82,11 +93,137 @@ The admin sets the ceilings: `plugins.max_memory` (default `1G`), `plugins.max_c
 
 The limits become `MemoryMax`, `CPUQuota` and `TasksMax` under systemd and `memory.max`, `cpu.max` and `pids.max` in the plugin's cgroup in the namespace tiers. Where the host only has rlimits (the tier line says "(no cgroup limits)"), memory is an `RLIMIT_DATA` cap, the task limit applies per plugin in the root namespace tier, and CPU is not limited, with or without this permission.
 
+## Risk tiers and the six rules
+
+Every permission has a risk tier. The tier decides what consent asks for, not what the plugin can do.
+
+| Tier | Meaning |
+|---|---|
+| low | Non-sensitive state. |
+| medium | May expose secrets, hides information or costs I/O. |
+| high | Changes host state. |
+| critical | Can take the host down or runs a command chosen outside the sandbox. |
+
+A permission exists only if all six rules hold:
+
+1. **Known resource.** The daemon acts on something it collects or owns.
+2. **Fixed verb.** The daemon runs a fixed command or a fixed read. No plugin string reaches a shell, a flag position, a path outside a granted root or a format template. Names are checked against the daemon's own inventory first.
+3. **Scoped.** Every action permission has a scope. The consent screen prints it, the grant records it and the host enforces it. Widening it is a new consent.
+4. **Bounded.** Each call has a rate limit, an in-flight limit, an output cap and a timeout.
+5. **Cheap.** Parsing, scheduling and policy stay in the plugin. The daemon only brokers.
+6. **Never root-equivalent.** No Docker socket, no shell, no exec into a container, no raw block device, no arbitrary file read or write, no arbitrary unix socket.
+
+The permissions you can grant today and their tiers:
+
+| Permission | Tier | Mode |
+|---|---|---|
+| `metrics.read` | low | read |
+| `metrics.publish` | low | read |
+| `alerts.read` | low | read |
+| `docker.read` | low | read |
+| `fleet.read` | low | read |
+| `hw.gpu` | low | read |
+| `net.icmp` | low | read |
+| `alerts.raise` | medium | read |
+| `logs.read` | medium | read |
+| `net.outbound` | medium | read |
+| `net.listen` | medium | read |
+| `alerts.deliver` | medium | read |
+| `notify.send` | medium | read |
+| `logs.files` | medium | read |
+| `resources.raise` | medium | read |
+
+The host API also knows a larger set of names for reads and actions on the host (containers, services, processes, packages, storage, guests and others). They are not grantable yet: a manifest that lists one fails validation until the release that ships its broker. The framework below is what those permissions will use.
+
+## Interactive and unattended
+
+An action permission is interactive by default. The daemon honours a call only with a one-time ticket that the host mints for an admin's click. The plugin cannot make one.
+
+Unattended use (auto-heal, schedules) is a flag in the plugin's `scope`, with its own consent line. A call with no ticket is accepted only when the grant has that flag. Unattended calls are capped at 6 per target per hour. Two permissions can never be unattended: `host.power` and `packages.upgrade`. `alerts.manage` and `status.manage` are unattended only.
+
+The Mode of a permission is one of:
+
+- `read`: no ticket.
+- `interactive`: a ticket.
+- `interactive or unattended`: a ticket, or the scope flag.
+- `unattended`: no click; the plugin acts on its own.
+
+## Tickets
+
+A ticket binds the plugin, the permission, the verb, the target and the user. It is 128 random bits, valid for 10 seconds and spent by the first call that uses it. A call with a different verb or target is refused, so a "restart" click cannot be spent on "kill".
+
+- The verb comes from the action's `verb` field in the manifest (see the [manifest reference](manifest-reference.md#actions)).
+- The target is the container in the click's context, else the `target` parameter, else `host`.
+- Unspent tickets are dropped when the plugin unregisters (disable, update, or the supervisor giving up on it). Otherwise they expire after 10 seconds.
+
+The host mints a ticket only when all of these hold:
+
+- the user is an admin;
+- the action is mutating and the host-rendered confirmation was accepted;
+- the grant covers the verb, and the target is one the admin picked for the plugin;
+- for a critical permission: one fresh passkey assertion for this action, with a PIN or biometric, and the server name typed (`server.name`, else the hostname).
+
+Each critical action uses its own assertion. The web consumes it once, so one tap cannot authorise two actions.
+
+## Targets
+
+For a permission that acts on named things (containers, compose projects, units, processes, guests, folders), the admin picks the targets when enabling the plugin. Nothing is selected by default. A target is a name, or a prefix with a trailing `*`. Where the permission allows them, two selectors stand in for names: `all` (every object of that kind, and it must stand alone) and `label` (only objects carrying the plugin-control label).
+
+- Targets are the admin's choice, not part of what the manifest asks for. They are validated, recorded and audited, and they are not part of the consent digest.
+- A target name may not exist yet. It is checked for grammar when you grant it and against the live inventory on every call.
+- Refused as typed: `*`, `a*b`, a leading `-`, `../x`, spaces, and names over the length limit. Each refusal names the rule.
+- `trinetra plugin scope <id> --containers a,b` changes the targets later. `--containers none` clears them. The other kinds have their own flags (`--projects`, `--units`, `--processes`, `--guests`, `--folders`).
+- A fleet push keeps the child's own targets. A pushed update that adds a permission that takes targets arrives with none, so the plugin cannot act until the admin picks some on that host.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Actions per plugin | 30 a minute |
+| In flight per plugin | 2 |
+| In flight per target | 1; a second call reports "already running on `<target>`" |
+| Unattended calls per target | 6 an hour |
+| Live tickets per plugin | 64 |
+| Refused calls written to the audit log | 60 a minute per plugin, then one summary line |
+
+## Protected targets
+
+Some targets are refused whatever the grant says:
+
+- units matching `ssh*`, `sshd*`, `systemd-*`, `dbus*`, `getty@*`, `serial-getty@*`, `user@*`, `NetworkManager*`, `networking*`, `wpa_supplicant*` and `trinetra*`;
+- the processes `systemd`, `init`, `sshd`, `dbus-daemon`, `dbus-broker` and `trinetra*`;
+- the container Trinetra runs in. If Trinetra runs in a container it cannot identify, container control is off;
+- anything on the admin's deny list, `plugins.control_deny`. It holds target names (containers, units, guests and programs); a trailing `*` makes a prefix. See [Configuration keys](../handbook/15-plugins.md#configuration-keys).
+
+## Jobs and probes
+
+A **job** runs an action that outlives one request, such as a scrub or an image update. The call returns a job id and the plugin polls it, or gets a `job.done` event.
+
+- 1 job per target and 4 per plugin.
+- The last 16 KiB of output is kept. Finished jobs are kept for an hour, up to 32.
+
+A **probe** is a read-only command or file compiled into the daemon. It takes no input from the plugin beyond an instance name the probe lists, and returns raw output. The plugin parses it. A new read is a reviewed table row, not a new parser in the daemon.
+
+| Probe limit | Value |
+|---|---|
+| Output | 64 KiB by default; at most 1 MiB |
+| Timeout | at most 20 seconds |
+| Calls per plugin | 60 a minute, 2 in flight |
+
+## Audit
+
+Every action call writes a `plugin.action` line to the plugin audit log before it runs: who clicked (or `unattended`), the route (`web`, `fleet` or `plugin`), the permission, the verb, the target and the result. A refused call is written too, with the reason. If the line cannot be written, the action does not run.
+
+A click relayed from a fleet master is honoured on the child and audited there with `via: fleet`.
+
 ## Consent
 
 - Install does not enable. Enabling shows each permission with its consent line.
-- Registry plugins (verified: `plugin.json` signed with Trinetra's release keys by both CI and a maintainer): the permissions are listed and confirmed once.
+- Registry plugins (verified: `plugin.json` signed with Trinetra's release keys by both CI and a maintainer): the permissions are listed and confirmed once, grouped by tier.
 - Community plugins (unverified): a risk warning first, then the operator acknowledges the risk. Administrators can turn unverified plugins off with the `plugins.allow_unverified` setting.
+- Unverified plugins are capped at `high`. If one holds a high permission, the admin also types the plugin id (`--confirm-id <id>` on the CLI). A critical permission is registry-only unless the admin raises `plugins.unverified_max_risk`. Lowering the cap later refuses new consents only; a plugin already granted keeps its grant, and `trinetra doctor` lists any unverified plugin granted above the cap.
+- `trinetra plugin info <id>` shows each permission with its tier, its scope and its targets.
+- A fleet push of a plugin with a high or critical permission is refused by a child unless its own `plugins.accept_pushed_control` is `true`.
 - An update that requests new permissions needs re-consent. Until then the plugin keeps running on its old grant.
 - The consent screens (web, `plugin install`, `plugin enable`, `plugin push`) list each permission with its scope underneath: the exact `log_files` patterns for `logs.files`, and the requested memory, CPU and tasks next to the defaults for `resources.raise`. The grant records that scope and the host enforces it, never the manifest on disk. A scope that widens counts as a new permission: an update that adds a log pattern or asks for more of a resource needs consent again, even though the permission name is unchanged. A plugin that uses a capability from another plugin also shows what it uses (see [Capabilities](capabilities.md#consent)).
 - On a fleet push each node applies its own `plugins.log_roots` and `plugins.max_*` ceilings. A node that refuses shows `failed` with the reason.

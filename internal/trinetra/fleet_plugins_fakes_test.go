@@ -69,6 +69,8 @@ func (f *fleetFakeLifecycle) Enable(r plugin.EnableRequest) error {
 	return nil
 }
 
+func (f *fleetFakeLifecycle) SetTargets(plugin.SetTargetsRequest) error { return nil }
+
 func (f *fleetFakeLifecycle) Bind(plugin.BindRequest) error { return nil }
 
 func (f *fleetFakeLifecycle) Plan(string) (plugin.InstallPlan, error) {

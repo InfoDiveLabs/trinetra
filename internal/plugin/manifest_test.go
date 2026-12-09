@@ -99,11 +99,11 @@ func TestManifestAcceptsContainerActionWithAction(t *testing.T) {
 	}
 }
 
-func TestManifestRejectsReservedPermission(t *testing.T) {
+func TestManifestRejectsRefusedPermission(t *testing.T) {
 	m := validManifest()
-	m.Permissions = []Permission{PermExec}
+	m.Permissions = []Permission{"exec"}
 	err := m.Validate()
-	if err == nil || !strings.Contains(err.Error(), "reserved for a later release") {
+	if err == nil || !strings.Contains(err.Error(), "exec is not available to plugins") {
 		t.Fatalf("got %v", err)
 	}
 }

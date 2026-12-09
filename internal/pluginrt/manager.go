@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,14 +52,16 @@ type Deps struct {
 	Supervisor      Supervisor
 	Fetch           func(ctx context.Context, url string) (io.ReadCloser, error)
 	AllowUnverified func() bool
-	CoreVersion     string
-	GOOS, GOARCH    string
-	Now             func() time.Time
-	Validate        func(*plugin.ConfigSchema, map[string]json.RawMessage) plugin.FieldErrors
-	Coerce          func(*plugin.ConfigSchema, map[string]string) (map[string]json.RawMessage, plugin.FieldErrors)
-	WithDefaults    func(*plugin.ConfigSchema, map[string]json.RawMessage) map[string]json.RawMessage
-	Redact          func(*plugin.ConfigSchema, map[string]json.RawMessage) (map[string]json.RawMessage, []string)
-	Logf            func(string, ...any)
+	// Policy returns the host's consent rules; nil means unverified plugins up to high risk when AllowUnverified says so, and no pushed control.
+	Policy       func() EnablePolicy
+	CoreVersion  string
+	GOOS, GOARCH string
+	Now          func() time.Time
+	Validate     func(*plugin.ConfigSchema, map[string]json.RawMessage) plugin.FieldErrors
+	Coerce       func(*plugin.ConfigSchema, map[string]string) (map[string]json.RawMessage, plugin.FieldErrors)
+	WithDefaults func(*plugin.ConfigSchema, map[string]json.RawMessage) map[string]json.RawMessage
+	Redact       func(*plugin.ConfigSchema, map[string]json.RawMessage) (map[string]json.RawMessage, []string)
+	Logf         func(string, ...any)
 	// AllocateUID picks a per-plugin sandbox uid on hosts that jail plugins by namespace; nil or a zero result means none is needed.
 	AllocateUID func(used func(uid int) bool) (int, error)
 	// Catalog returns the cached capability catalog; nil or a nil result means none is cached.
@@ -105,6 +108,10 @@ func NewManager(d Deps) *Manager {
 	}
 	if d.AllowUnverified == nil {
 		d.AllowUnverified = func() bool { return true }
+	}
+	if d.Policy == nil {
+		allow := d.AllowUnverified
+		d.Policy = func() EnablePolicy { return EnablePolicy{AllowUnverified: allow(), UnverifiedMaxRisk: plugin.TierHigh} }
 	}
 	if d.Registry == nil {
 		d.Registry = func() plugin.Registry { return nil }
@@ -522,11 +529,20 @@ func (m *Manager) fetchAndVerify(req plugin.InstallRequest) (v *verified, err er
 	return &verified{pkg: pkg, trust: trust, source: source, cleanup: cleanup}, nil
 }
 
+// pushedControlRefused reports whether a fleet-driven install of mf can change the host and this node does not accept that.
+func (m *Manager) pushedControlRefused(req plugin.InstallRequest, mf plugin.Manifest) bool {
+	fleet := strings.HasPrefix(req.Via, "fleet:") || req.Consent != nil && strings.HasPrefix(req.Consent.Via, "fleet:")
+	return fleet && plugin.MaxTier(mf.Permissions) >= plugin.TierHigh && !m.d.Policy().AcceptPushedControl
+}
+
 func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.InstallResult, error) {
 	mf := v.pkg.Manifest
 	res := plugin.InstallResult{ID: mf.ID, Version: mf.Version, Trust: v.trust, Permissions: mf.Permissions}
 	if _, dev := m.devSession(mf.ID); dev {
 		return res, fmt.Errorf("plugin %s is attached in dev mode", mf.ID)
+	}
+	if m.pushedControlRefused(req, mf) {
+		return res, fmt.Errorf("%w: %s", plugin.ErrPushedControl, PushedControlMsg)
 	}
 	cur, err := m.d.Store.Load(mf.ID)
 	if err != nil && !errors.Is(err, plugin.ErrNotFound) {
@@ -559,12 +575,16 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 		return res, nil
 	}
 	er := plugin.EnableRequest{ID: mf.ID, Actor: req.Actor, Via: req.Via, Accepted: req.Consent.Permissions,
-		AcknowledgedRisk: req.Consent.Unverified, Pending: pending, ConsentDigest: req.Consent.Digest}
+		AcknowledgedRisk: req.Consent.Unverified, Pending: pending, ConsentDigest: req.Consent.Digest, Targets: plugin.TargetsOf(req.Consent.Scope)}
 	if req.Consent.Actor != "" {
 		er.Actor = req.Consent.Actor
 	}
 	if req.Consent.Via != "" {
 		er.Via = req.Consent.Via
+	}
+	er.TypedID = req.TypedID
+	if strings.HasPrefix(er.Via, "fleet:") {
+		er.TypedID = mf.ID
 	}
 	if err := m.enableLocked(er); err != nil {
 		return res, err
@@ -597,7 +617,7 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	cur.Version, cur.Manifest, cur.Trust, cur.Source = mf.Version, mf, v.trust, v.source
 	cur.PackageSHA256, cur.UpdatedAt, cur.Pending = v.pkg.SHA256, m.now(), nil
 	cur.Granted = slices.DeleteFunc(slices.Clone(cur.Granted), func(p plugin.Permission) bool { return !slices.Contains(mf.Permissions, p) })
-	cur.GrantedScope = grantedScope(cur.Granted, mf)
+	cur.GrantedScope = keepTargets(grantedScope(cur.Granted, mf), cur.GrantedScope, cur.Granted)
 	if !wasEnabled {
 		cur.State, cur.Reason, cur.Granted, cur.GrantedScope = plugin.StateInstalled, "", nil, plugin.Scope{}
 	}
@@ -616,6 +636,17 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	m.audit(req.Actor, req.Via, "plugin.update", cur.ID, mf.Version, "from "+old)
 	res.Enabled = wasEnabled
 	return false, nil
+}
+
+// keepTargets copies the admin-picked targets of old onto the permissions in granted.
+func keepTargets(next, old plugin.Scope, granted []plugin.Permission) plugin.Scope {
+	keep := map[plugin.Permission][]string{}
+	for p, ts := range plugin.TargetsOf(old) {
+		if slices.Contains(granted, p) {
+			keep[p] = ts
+		}
+	}
+	return next.WithTargets(keep)
 }
 
 // needsConsent reports whether replacing enabled cur with mf at trust must wait for consent.
@@ -671,9 +702,19 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 	case plugin.StateIncompatible:
 		return fmt.Errorf("%w: %s", plugin.ErrIncompatible, rec.Reason)
 	}
-	consent, err := CheckEnable(rec, req, m.d.AllowUnverified(), m.now())
+	pushedUpdate := strings.HasPrefix(req.Via, "fleet:") && rec.State == plugin.StateEnabled
+	if pushedUpdate {
+		req.Targets = nil
+	}
+	consent, err := CheckEnable(rec, req, m.d.Policy(), m.now())
 	if err != nil {
 		return err
+	}
+	if rec.State == plugin.StateEnabled {
+		consent.Scope = keepTargets(consent.Scope, rec.GrantedScope, consent.Permissions)
+		if !pushedUpdate {
+			consent.Scope = consent.Scope.WithTargets(req.Targets)
+		}
 	}
 	old := rec.Version
 	next := rec
@@ -713,6 +754,36 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 		_ = m.d.Store.PruneVersions(next.ID, next.Version)
 		m.audit(req.Actor, req.Via, "plugin.update", next.ID, next.Version, "from "+old)
 	}
+	return nil
+}
+
+// SetTargets implements plugin.Lifecycle.
+func (m *Manager) SetTargets(req plugin.SetTargetsRequest) error {
+	if strings.HasPrefix(req.Via, "fleet:") {
+		return fmt.Errorf("%w: targets are set on the host, not pushed", plugin.ErrPermissionDenied)
+	}
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	rec, err := m.d.Store.Load(req.ID)
+	if err != nil {
+		return err
+	}
+	if len(req.Targets) == 0 {
+		return nil
+	}
+	if err := plugin.CheckTargets(rec.Granted, req.Targets); err != nil {
+		return fmt.Errorf("%s: %w", req.ID, err)
+	}
+	perms := slices.Sorted(maps.Keys(req.Targets))
+	detail := make([]string, len(perms))
+	for i, p := range perms {
+		detail[i] = string(p) + "=" + strings.Join(req.Targets[p], ",")
+	}
+	rec.GrantedScope, rec.UpdatedAt = rec.GrantedScope.WithTargets(req.Targets), m.now()
+	if err := m.d.Store.Save(rec); err != nil {
+		return err
+	}
+	m.audit(req.Actor, req.Via, "plugin.scope", rec.ID, rec.Version, strings.Join(detail, ";"))
 	return nil
 }
 

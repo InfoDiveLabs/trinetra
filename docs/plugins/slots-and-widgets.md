@@ -67,6 +67,8 @@ p.HandleAction("restart-probe", func(ctx context.Context, req pluginsdk.ActionRe
 
 The web UI checks the user's role against the action's `min_role` and the plugin's grant against its `permission` before calling you. Mutating actions require confirmation and are written to the audit log. Never rely on parameters to carry authorization.
 
+An action whose permission changes the host also needs a `verb` and an admin. The host shows its own confirmation and mints the click ticket your handler passes on; see [Permissions](permissions.md#tickets).
+
 ## Error cards
 
 Each slot renders on its own. If your handler returns an error, times out, panics or returns an invalid spec (unknown kind, a body that does not match its kind, a limit exceeded), that slot shows an error card with the reason and the rest of the page renders normally. Return an error rather than a half-filled widget.

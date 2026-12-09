@@ -41,7 +41,7 @@ make plugins PLUGINS=forecast
 ## Permissions
 
 <!-- trinetra:permissions -->
-- `metrics.read`: Reads disk, memory and ZFS pool usage history to fit a trend.
-- `metrics.publish`: Publishes the days-until-full series for each resource.
-- `alerts.raise`: Raises an alert when a resource is projected to fill within the configured days.
+- `metrics.read` (low): Reads disk, memory and ZFS pool usage history to fit a trend.
+- `metrics.publish` (low): Publishes the days-until-full series for each resource.
+- `alerts.raise` (medium): Raises an alert when a resource is projected to fill within the configured days.
 <!-- /trinetra:permissions -->

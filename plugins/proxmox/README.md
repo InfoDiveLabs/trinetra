@@ -64,7 +64,7 @@ PLUGIN_MATRIX=1 make plugins PLUGINS=proxmox
 ## Permissions
 
 <!-- trinetra:permissions -->
-- `net.outbound`: Calls the Proxmox VE and Proxmox Backup Server HTTPS APIs.
-- `metrics.publish`: Publishes node, guest, storage and backup readings as metric series.
-- `alerts.raise`: Raises alerts for stopped guests, offline nodes, full storage and failed or missing backups.
+- `net.outbound` (medium): Calls the Proxmox VE and Proxmox Backup Server HTTPS APIs.
+- `metrics.publish` (low): Publishes node, guest, storage and backup readings as metric series.
+- `alerts.raise` (medium): Raises alerts for stopped guests, offline nodes, full storage and failed or missing backups.
 <!-- /trinetra:permissions -->

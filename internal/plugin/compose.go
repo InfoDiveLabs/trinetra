@@ -91,6 +91,7 @@ func (noLifecycle) Install(InstallRequest) (InstallResult, error) {
 	return InstallResult{}, ErrUnavailable
 }
 func (noLifecycle) Enable(EnableRequest) error                   { return ErrUnavailable }
+func (noLifecycle) SetTargets(SetTargetsRequest) error           { return ErrUnavailable }
 func (noLifecycle) Disable(string, string, string) error         { return ErrUnavailable }
 func (noLifecycle) Remove(string, string, string) error          { return ErrUnavailable }
 func (noLifecycle) Update(UpdateRequest) ([]UpdateResult, error) { return nil, ErrUnavailable }

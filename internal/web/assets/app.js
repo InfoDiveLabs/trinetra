@@ -1327,8 +1327,8 @@
     if(pk.allowCredentials) pk.allowCredentials.forEach(function(c){ c.id=b64urlToBuf(c.id); });
     return pk;
   }
-  function pkFinishLogin(cred){
-    return fetch('/login/finish',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+  function pkAssertionBody(cred){
+    return {
       id:cred.id,
       rawId:bufToB64url(cred.rawId),
       type:cred.type,
@@ -1340,7 +1340,10 @@
         signature:bufToB64url(cred.response.signature),
         userHandle:cred.response.userHandle?bufToB64url(cred.response.userHandle):null
       }
-    })}).then(function(r){ if(!r.ok) throw new Error('That passkey was not accepted. If it was set up a while ago, ask an admin for a new invite.'); });
+    };
+  }
+  function pkFinishLogin(cred){
+    return fetch('/login/finish',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(pkAssertionBody(cred))}).then(function(r){ if(!r.ok) throw new Error('That passkey was not accepted. If it was set up a while ago, ask an admin for a new invite.'); });
   }
   var loginBtn=document.getElementById('loginBtn');
   if(loginBtn){
@@ -1379,6 +1382,31 @@
     if(loginName) loginName.addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); loginBtn.click(); } });
     startAutofill();
   }
+
+  // ---- critical plugin actions (templates/plugin_widgets.html) ----
+  // One fresh passkey assertion per press, bound to this action.
+  document.addEventListener('submit',function(e){
+    var f=e.target;
+    if(!f||!f.hasAttribute||!f.hasAttribute('data-reauth')||f.getAttribute('data-reauth-done')) return;
+    e.preventDefault();
+    var st=f.querySelector('.pw-reauth-status');
+    function say(t){ if(st) st.textContent=t; }
+    var why=pkUnsupportedReason();
+    if(why){ say(why); return; }
+    say('Waiting for your device…');
+    var ceremony='';
+    fetch('/plugins/action/reauth',{method:'POST',credentials:'same-origin',body:new URLSearchParams(new FormData(f))})
+      .then(function(r){ if(!r.ok) throw new Error('Could not start the passkey check. Reload the page and try again.'); return r.json(); })
+      .then(function(res){ ceremony=res.ceremony; return navigator.credentials.get({publicKey:pkLoginOptions(res.options)}); })
+      .then(function(cred){
+        [['reauth_ceremony',ceremony],['reauth_assertion',JSON.stringify(pkAssertionBody(cred))]].forEach(function(p){
+          var i=document.createElement('input'); i.type='hidden'; i.name=p[0]; i.value=p[1]; f.appendChild(i);
+        });
+        f.setAttribute('data-reauth-done','1');
+        f.submit();
+      })
+      .catch(function(err){ say(pkErrorText(err,false)); });
+  });
 
   // ---- quiet-hours preview (templates/config.html, Task 10/#66) ----
   // Ported from ui-mockup/config.html's inline <script> (the "redesigned

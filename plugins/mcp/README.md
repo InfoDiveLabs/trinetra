@@ -107,9 +107,9 @@ Resources, prompts, SSE streaming and subscriptions.
 ## Permissions
 
 <!-- trinetra:permissions -->
-- `net.listen`: Opens the HTTP port that serves the Model Context Protocol endpoint.
-- `metrics.read`: Lets assistants read metric history through the MCP tools.
-- `alerts.read`: Lets assistants read active alerts and alert history.
-- `fleet.read`: Lets assistants list fleet nodes and their status.
-- `docker.read`: Lets assistants list containers.
+- `net.listen` (medium): Opens the HTTP port that serves the Model Context Protocol endpoint.
+- `metrics.read` (low): Lets assistants read metric history through the MCP tools.
+- `alerts.read` (low): Lets assistants read active alerts and alert history.
+- `fleet.read` (low): Lets assistants list fleet nodes and their status.
+- `docker.read` (low): Lets assistants list containers.
 <!-- /trinetra:permissions -->

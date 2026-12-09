@@ -286,7 +286,7 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 			}
 		}
 		root := plan.Steps[last]
-		res, err := m.Install(plugin.InstallRequest{Ref: ref, Actor: auditUser(r), Via: "web", ExpectSHA256: root.SHA256})
+		res, err := m.Install(plugin.InstallRequest{Ref: ref, Actor: auditUser(r), Via: "web", ExpectSHA256: root.SHA256, TypedID: r.FormValue("typed_id")})
 		if err != nil {
 			log.Printf("web: plugin install %q: %v", ref, err)
 			redirectIntegrations(w, r, "/integrations", planErrFlash(err))
@@ -347,7 +347,7 @@ func enableAccepted(m plugin.Manager, d Deps, r *http.Request, id, sha string) e
 		return nil
 	}
 	perms := st.Manifest.Permissions
-	if err := m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: perms, ConsentDigest: plugin.ConsentDigest(st.Manifest, perms, st.PackageSHA256)}); err != nil {
+	if err := m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: perms, ConsentDigest: plugin.ConsentDigest(st.Manifest, perms, st.PackageSHA256), TypedID: r.FormValue("typed_id")}); err != nil {
 		return err
 	}
 	names := make([]string, len(perms))

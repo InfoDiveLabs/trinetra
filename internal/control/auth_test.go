@@ -133,7 +133,7 @@ func TestFullTokenKeepsFullAccess(t *testing.T) {
 
 func TestPluginTokenCannotRouteToNode(t *testing.T) {
 	tk := NewTokens()
-	tk.Set("pt", Grant{Name: "p", PluginID: "p", Methods: plugin.AllowedMethods(plugin.V1Permissions)})
+	tk.Set("pt", Grant{Name: "p", PluginID: "p", Methods: plugin.AllowedMethods(plugin.Permissions)})
 	env, ok := dialAuth(t, &fakeAPI{}, &fakeHost{}, tk, "pt")
 	if !ok {
 		t.Fatal("rejected")
@@ -237,7 +237,7 @@ func TestPluginTokenMethodMatrix(t *testing.T) {
 	grants := map[string]Grant{
 		"none":    {PluginID: "p", Methods: plugin.AllowedMethods(nil)},
 		"publish": {PluginID: "p", Methods: plugin.AllowedMethods([]plugin.Permission{plugin.PermMetricsPublish, plugin.PermAlertsRaise})},
-		"all":     {PluginID: "p", Methods: plugin.AllowedMethods(plugin.V1Permissions)},
+		"all":     {PluginID: "p", Methods: plugin.AllowedMethods(plugin.Permissions)},
 	}
 	for name, g := range grants {
 		tk := NewTokens()

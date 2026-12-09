@@ -115,7 +115,7 @@ func TestEnableRecordsScope(t *testing.T) {
 		Manifest: testManifest("demo"),
 		Pending:  &plugin.PendingUpdate{Version: "2.0.0", Trust: plugin.TrustVerified, Manifest: testManifest("demo", mut)}}
 	c, err := CheckEnable(pend, plugin.EnableRequest{Pending: true, Accepted: []plugin.Permission{plugin.PermLogsFiles, plugin.PermResourcesRaise},
-		ConsentDigest: plugin.ConsentDigest(pend.Pending.Manifest, pend.Pending.Manifest.Permissions, pend.Pending.PackageSHA256)}, true, 1)
+		ConsentDigest: plugin.ConsentDigest(pend.Pending.Manifest, pend.Pending.Manifest.Permissions, pend.Pending.PackageSHA256)}, testPolicy, 1)
 	if err != nil || !reflect.DeepEqual(c.Scope, want) {
 		t.Fatalf("pending consent = %+v %v", c, err)
 	}
@@ -283,7 +283,7 @@ func TestEnableBindsConsentToScopeShown(t *testing.T) {
 
 func TestEnableWithoutScopeNeedsNoDigest(t *testing.T) {
 	rec := recWith(plugin.TrustVerified, plugin.PermMetricsRead)
-	if _, err := CheckEnable(rec, plugin.EnableRequest{Accepted: rec.Manifest.Permissions}, true, 1); err != nil {
+	if _, err := CheckEnable(rec, plugin.EnableRequest{Accepted: rec.Manifest.Permissions}, testPolicy, 1); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -39,6 +39,7 @@ type pluginChild struct {
 	lifecycle       func() plugin.Lifecycle
 	registry        func() plugin.Registry
 	allowUnverified func() bool
+	acceptControl   func() bool
 	masterID        string
 	dir             string
 	logf            func(string, ...any)
@@ -109,11 +110,11 @@ func childPluginReports() []fleet.PluginReport {
 	return nil
 }
 
-func newPluginChild(lifecycle func() plugin.Lifecycle, registry func() plugin.Registry, allowUnverified func() bool, masterID, dir string, logf func(string, ...any)) *pluginChild {
+func newPluginChild(lifecycle func() plugin.Lifecycle, registry func() plugin.Registry, allowUnverified, acceptControl func() bool, masterID, dir string, logf func(string, ...any)) *pluginChild {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &pluginChild{lifecycle: lifecycle, registry: registry, allowUnverified: allowUnverified, masterID: masterID, dir: dir, logf: logf,
+	return &pluginChild{lifecycle: lifecycle, registry: registry, allowUnverified: allowUnverified, acceptControl: acceptControl, masterID: masterID, dir: dir, logf: logf,
 		reports: map[string]fleet.PluginReport{}, inflight: map[string]inflightDownload{}, depCalls: map[string]*depCall{}}
 }
 
@@ -170,6 +171,11 @@ func (c *pluginChild) handleOffer(o fleet.PluginOffer, fetch chunkFetcher) {
 		}
 	default:
 		rep.Phase, rep.Error = phaseFailed, "unsupported trust level for a pushed plugin"
+		c.report(rep)
+		return
+	}
+	if plugin.MaxTier(o.Consent.Permissions) >= plugin.TierHigh && (c.acceptControl == nil || !c.acceptControl()) {
+		rep.Phase, rep.Error = phaseFailed, pluginrt.PushedControlMsg
 		c.report(rep)
 		return
 	}
@@ -454,7 +460,8 @@ func (c *pluginChild) installOne(ctx context.Context, o fleet.PluginOffer, sha s
 		}
 	}
 	if !res.Enabled {
-		err := lc.Enable(plugin.EnableRequest{ID: o.ID, Actor: "fleet", Via: c.via(), Accepted: consent.Permissions, AcknowledgedRisk: consent.Unverified, ConsentDigest: consent.Digest})
+		err := lc.Enable(plugin.EnableRequest{ID: o.ID, Actor: "fleet", Via: c.via(), Accepted: consent.Permissions, AcknowledgedRisk: consent.Unverified, ConsentDigest: consent.Digest,
+			Targets: plugin.TargetsOf(consent.Scope), TypedID: o.ID})
 		if err != nil {
 			fail(err)
 			return err

@@ -807,6 +807,33 @@ mechanism: sandboxed processes, per-permission consent, and registry packages
 signed with the release keys. See [The plugin registry](#the-plugin-registry)
 and the [Plugins chapter](15-plugins.md).
 
+Plugins that change the host (high and critical permissions) go through the
+host, never around it:
+
+- **Ticket.** An admin's click mints a single-use ticket, valid for 10
+  seconds, bound to the plugin, permission, verb, target and user. A plugin
+  cannot mint one. A call without a ticket works only for a permission the
+  admin granted for unattended use, and is capped at 6 per target per hour.
+- **Critical actions** (reboot, package upgrade, `commands.run`) need one
+  fresh passkey assertion per action, with a PIN or biometric, and the typed
+  server name (`server.name`, else the hostname).
+- **Scope and targets.** The host checks the grant the admin consented to,
+  never the manifest on disk, and only the targets the admin picked.
+- **Protected set.** The [protected targets](plugins/permissions.md#protected-targets),
+  the container Trinetra runs in and anything in `plugins.control_deny` are
+  refused whatever the grant says.
+- **Audit.** Every call, allowed or refused, writes a `plugin.action` line to
+  the plugin audit log before it runs. If the line cannot be written, the
+  action does not run.
+- **Policy keys.** `plugins.*` change only by a local file edit plus `SIGHUP`
+  or `sudo trinetra config set`. The web, the control socket and the fleet
+  are refused.
+- **Unverified plugins** are capped at high after the admin types the plugin
+  id. Critical permissions are registry-only unless
+  `plugins.unverified_max_risk` is raised.
+
+See the [permissions reference](plugins/permissions.md).
+
 ### Control socket
 
 Plugins reach the daemon through `/run/trinetra/control.sock`: the directory

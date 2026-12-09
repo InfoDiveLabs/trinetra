@@ -11,11 +11,15 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -68,6 +72,15 @@ type FakeHost struct {
 	nodeSer   map[string][]core.SeriesPoint
 	history   []core.AlertRecord
 	watchers  map[chan plugin.ConfigResponse]struct{}
+	scope     plugin.Scope
+	manifest  plugin.Manifest
+	jobs      map[string]plugin.JobStatus
+	probes    map[string]fakeProbe
+	live      map[string]fakeTicket
+	ticketSeq int
+	now       func() time.Time
+	nodeName  string
+	tickets   []string
 	cancel    context.CancelFunc
 	done      chan struct{}
 }
@@ -493,11 +506,29 @@ func (h *FakeHost) Render(slotID string, ctx plugin.SlotContext) (plugin.RenderR
 
 // Invoke calls the plugin's InvokeAction.
 func (h *FakeHost) Invoke(req plugin.ActionRequest) (plugin.ActionResult, error) {
+	return h.invoke(plugin.UIActionRequest{Request: req}, true)
+}
+
+// InvokeUI is Invoke with the passkey time and typed host name a critical action needs.
+// Callers must set Permission, Verb and Target on a ticketed action, as the web does; otherwise it is refused.
+func (h *FakeHost) InvokeUI(r plugin.UIActionRequest) (plugin.ActionResult, error) {
+	return h.invoke(r, false)
+}
+
+func (h *FakeHost) invoke(r plugin.UIActionRequest, fill bool) (plugin.ActionResult, error) {
+	req := r.Request
 	if req.User.Role == "" {
 		req.User = plugin.UserContext{Name: "tester", Role: plugin.RoleAdmin}
 	}
+	req.Ticket = ""
+	h.mu.Lock()
+	err := h.gateAction(&req, r, fill)
+	h.mu.Unlock()
+	if err != nil {
+		return plugin.ActionResult{}, err
+	}
 	var out plugin.ActionResult
-	err := h.Call(plugin.CallInvokeAction, req, &out)
+	err = h.Call(plugin.CallInvokeAction, req, &out)
 	return out, err
 }
 
@@ -673,6 +704,9 @@ func (h *FakeHost) handleCall(req plugin.Request) (any, error) {
 func (h *FakeHost) handle(req plugin.Request) (any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if err := h.spend(req); err != nil {
+		return nil, err
+	}
 	switch req.Method {
 	case plugin.MethodHello:
 		var hr plugin.HelloRequest
@@ -686,7 +720,7 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			return nil, errors.New(h.helloErr)
 		}
 		h.hellos++
-		return plugin.HelloResponse{HostAPI: plugin.HostAPIString(), PluginID: h.id, Granted: h.granted, NodeID: "fake-node", TrinetraVersion: "fake"}, nil
+		return plugin.HelloResponse{HostAPI: plugin.HostAPIString(), PluginID: h.id, Granted: h.granted, NodeID: "fake-node", TrinetraVersion: "fake", Scope: h.scope}, nil
 	case plugin.MethodGetConfig:
 		return h.cfg, nil
 	case plugin.MethodSnapshot:
@@ -744,6 +778,22 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			out.RTTMicros[i] = 1000
 		}
 		return out, nil
+	case plugin.MethodJobStatus:
+		var r plugin.JobStatusRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		st, ok := h.jobs[r.ID]
+		if !ok {
+			return nil, plugin.ErrUnknownJob
+		}
+		return st, nil
+	case plugin.MethodProbe:
+		var r plugin.ProbeRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		return h.probe(r)
 	case plugin.MethodLogFiles:
 		if h.logErr != "" {
 			return nil, errors.New(h.logErr)
@@ -847,4 +897,244 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		return nil, errString("pluginsdktest: " + req.Method + " is not implemented by the fake host")
 	}
 	return struct{}{}, nil
+}
+
+// FakeTicket is the ticket Invoke gives a request whose action declares a ticketed permission.
+const FakeTicket = "fake-ticket"
+
+var probeInstanceRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,127}$`)
+
+var probeNameRE = regexp.MustCompile(`^[a-z][a-z0-9.-]{2,40}$`)
+
+type fakeProbe struct {
+	out  []byte
+	exit int
+	err  error
+}
+
+// SetScope sets the scope Hello reports as granted.
+func (h *FakeHost) SetScope(s plugin.Scope) {
+	h.mu.Lock()
+	h.scope = s
+	h.mu.Unlock()
+}
+
+// SetManifest gives the fake the manifest whose actions Invoke consults for ticketed permissions.
+func (h *FakeHost) SetManifest(m plugin.Manifest) {
+	h.mu.Lock()
+	h.manifest = m
+	h.mu.Unlock()
+}
+
+// SetJob makes st available to JobStatus under st.ID.
+func (h *FakeHost) SetJob(st plugin.JobStatus) {
+	h.mu.Lock()
+	if h.jobs == nil {
+		h.jobs = map[string]plugin.JobStatus{}
+	}
+	h.jobs[st.ID] = st
+	h.mu.Unlock()
+}
+
+// SetProbe sets what the probe name (and instance, when it has them) returns; an empty instance answers any listed one. Limits and root are simulated by passing err.
+func (h *FakeHost) SetProbe(name, instance string, out []byte, exit int, err error) {
+	h.mu.Lock()
+	if h.probes == nil {
+		h.probes = map[string]fakeProbe{}
+	}
+	h.probes[name+"\x00"+instance] = fakeProbe{out, exit, err}
+	h.mu.Unlock()
+}
+
+// Tickets returns the tickets host calls arrived with, in order.
+func (h *FakeHost) Tickets() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.tickets)
+}
+
+func (h *FakeHost) clock() time.Time {
+	if h.now != nil {
+		return h.now()
+	}
+	return time.Now()
+}
+
+// SetClock replaces the clock that expires tickets.
+func (h *FakeHost) SetClock(f func() time.Time) {
+	h.mu.Lock()
+	h.now = f
+	h.mu.Unlock()
+}
+
+type fakeTicket struct {
+	perm         plugin.Permission
+	verb, target string
+	at           time.Time
+}
+
+func (h *FakeHost) gateAction(req *plugin.ActionRequest, r plugin.UIActionRequest, fill bool) error {
+	decl, ok := h.manifest.ActionDecl(req.Action)
+	if !ok {
+		return nil
+	}
+	denied := func(f string, a ...any) error {
+		return fmt.Errorf("%w: "+f, append([]any{plugin.ErrPermissionDenied}, a...)...)
+	}
+	need := decl.MinRole
+	if need == "" {
+		need = plugin.RoleViewer
+	}
+	if plugin.RoleRank(req.User.Role) < plugin.RoleRank(need) {
+		return denied("action %s needs role %s", decl.ID, decl.MinRole)
+	}
+	if decl.Permission != "" && len(plugin.Missing(h.granted, []plugin.Permission{decl.Permission})) > 0 {
+		return denied("action %s needs permission %s", decl.ID, decl.Permission)
+	}
+	if decl.Mutating && !req.Confirmed {
+		return errors.New("confirmation required")
+	}
+	info := plugin.InfoOf(decl.Permission)
+	if !info.Ticketed() {
+		return nil
+	}
+	if req.User.Role != plugin.RoleAdmin || req.User.Name == "" {
+		return denied("action %s needs an admin", decl.ID)
+	}
+	if n := req.User.Name; len(n) > 64 || !utf8.ValidString(n) || strings.IndexFunc(n, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return denied("action %s has a user name that is too long or has characters that are not printable", decl.ID)
+	}
+	if !req.Confirmed {
+		return errors.New("confirmation required")
+	}
+	target := req.Context.Container
+	if target == "" {
+		target = req.Params["target"]
+	}
+	if target == "" || info.Targets == "" && req.Params["target"] == "" {
+		target = "host"
+	}
+	if decl.Verb == "" {
+		return denied("action %s cannot be authorised", decl.ID)
+	}
+	if fill {
+		r.Permission, r.Verb, r.Target = decl.Permission, decl.Verb, target
+	}
+	if r.Permission != decl.Permission || r.Verb != decl.Verb || r.Target != target {
+		return plugin.ErrActionMismatch
+	}
+	now := h.clock()
+	granted, has := h.scope.Perms[decl.Permission]
+	if !has || len(info.Verbs) > 0 && (!slices.Contains(info.Verbs, decl.Verb) || !granted.AllowsVerb(decl.Verb)) ||
+		info.Targets != "" && target != "host" && !plugin.TargetMatch(granted.Targets, target, true) {
+		return denied("action %s is outside what %s was granted", decl.ID, h.id)
+	}
+	if info.Tier == plugin.TierCritical {
+		age := now.Sub(time.Unix(r.Reauth, 0))
+		if r.Reauth <= 0 || age > plugin.ReauthWindow || age < -5*time.Second {
+			return plugin.ErrReauthRequired
+		}
+		name := h.nodeName
+		if name == "" {
+			name = "test-host"
+		}
+		if r.TypedHost != name {
+			return typedHostError(name)
+		}
+	}
+	for k, t := range h.live {
+		if now.Sub(t.at) > plugin.TicketTTL {
+			delete(h.live, k)
+		}
+	}
+	if h.live == nil {
+		h.live = map[string]fakeTicket{}
+	}
+	tok := FakeTicket
+	for h.ticketSeq++; h.live[tok].verb != ""; h.ticketSeq++ {
+		tok = fmt.Sprintf("%s-%d", FakeTicket, h.ticketSeq)
+	}
+	h.live[tok] = fakeTicket{decl.Permission, decl.Verb, target, now}
+	req.Ticket = tok
+	return nil
+}
+
+// spend records a call's ticket; a call carrying a permission also has to hold an admin's click or an unattended grant, as in the real broker.
+func (h *FakeHost) spend(req plugin.Request) error {
+	var t struct {
+		Ticket     string            `json:"ticket"`
+		Permission plugin.Permission `json:"permission"`
+		Verb       string            `json:"verb"`
+		Target     string            `json:"target"`
+	}
+	if len(req.Params) == 0 || json.Unmarshal(req.Params, &t) != nil {
+		return nil
+	}
+	if t.Ticket != "" {
+		h.tickets = append(h.tickets, t.Ticket)
+	}
+	if t.Permission == "" {
+		return nil
+	}
+	if t.Ticket == "" {
+		info := plugin.InfoOf(t.Permission)
+		if info.Ticketed() && (info.Mode != plugin.ModeInteractiveOrUnattended || !h.scope.Perms[t.Permission].Unattended) {
+			return fmt.Errorf("%w: %s needs an admin's click; this plugin was not granted unattended use", plugin.ErrPermissionDenied, t.Permission)
+		}
+		return nil
+	}
+	lt, found := h.live[t.Ticket]
+	delete(h.live, t.Ticket)
+	if !found || h.clock().Sub(lt.at) > plugin.TicketTTL || lt.perm != t.Permission || lt.verb != t.Verb || lt.target != t.Target {
+		return fmt.Errorf("%w: expired, spent or issued for another action", plugin.ErrTicket)
+	}
+	return nil
+}
+
+func (h *FakeHost) probe(r plugin.ProbeRequest) (plugin.ProbeResponse, error) {
+	perm, mapped := plugin.ProbePerm[r.Name]
+	if !probeNameRE.MatchString(r.Name) {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: invalid probe name", plugin.ErrPermissionDenied)
+	}
+	listed := false
+	for k := range h.probes {
+		listed = listed || strings.HasPrefix(k, r.Name+"\x00")
+	}
+	if !listed || !mapped {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: unknown probe %q", plugin.ErrPermissionDenied, r.Name)
+	}
+	if len(plugin.Missing(h.granted, []plugin.Permission{perm})) > 0 {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: probe %s needs %s", plugin.ErrPermissionDenied, r.Name, perm)
+	}
+	p, ok := h.probes[r.Name+"\x00"+r.Instance]
+	if r.Instance != "" && !probeInstanceRE.MatchString(r.Instance) {
+		ok = false
+	} else if !ok && r.Instance != "" {
+		p, ok = h.probes[r.Name+"\x00"]
+	}
+	if !ok {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: %s", plugin.ErrProbeInstance, r.Name)
+	}
+	if p.err != nil {
+		return plugin.ProbeResponse{}, p.err
+	}
+	out := plugin.ProbeResponse{Output: p.out, ExitCode: p.exit, At: time.Now().Unix()}
+	if len(out.Output) > plugin.DefaultProbeOutput {
+		out.Output, out.Truncated = out.Output[:plugin.DefaultProbeOutput], true
+	}
+	return out, nil
+}
+
+type typedHostError string
+
+func (e typedHostError) Error() string {
+	return fmt.Sprintf("type the host name %q to confirm", string(e))
+}
+func (e typedHostError) Is(t error) bool { return t == plugin.ErrTypedHost }
+
+// SetNodeName sets the host name a critical action's typed confirmation must match (default "test-host").
+func (h *FakeHost) SetNodeName(n string) {
+	h.mu.Lock()
+	h.nodeName = n
+	h.mu.Unlock()
 }

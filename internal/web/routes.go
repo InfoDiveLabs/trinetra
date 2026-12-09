@@ -146,6 +146,7 @@ func newHandler(d Deps) http.Handler {
 	mux.HandleFunc("POST /integrations/{id}/config", integrationsMutation(d, integrationConfigHandler(d)))
 	mux.HandleFunc("GET /integrations/{id}/enable", requireRole(RoleAdmin, d, integrationEnablePageHandler(d)))
 	mux.HandleFunc("POST /integrations/{id}/enable", integrationsMutation(d, integrationEnableHandler(d)))
+	mux.HandleFunc("POST /integrations/{id}/targets", integrationsMutation(d, integrationTargetsHandler(d)))
 	mux.HandleFunc("POST /integrations/{id}/bind", integrationsMutation(d, integrationBindHandler(d)))
 	mux.HandleFunc("POST /integrations/{id}/disable", integrationsMutation(d, integrationDisableHandler(d)))
 	mux.HandleFunc("POST /integrations/{id}/remove", integrationsMutation(d, integrationRemoveHandler(d)))
@@ -154,6 +155,9 @@ func newHandler(d Deps) http.Handler {
 	mux.HandleFunc("GET /plugins/slot", requireRole(RoleViewer, d, pluginSlotHandler(d)))
 	mux.HandleFunc("POST /plugins/action", requireRole(RoleViewer, d, func(w http.ResponseWriter, r *http.Request) {
 		requireCSRF(pluginActionHandler(d)).ServeHTTP(w, r)
+	}))
+	mux.HandleFunc("POST /plugins/action/reauth", requireRole(RoleAdmin, d, func(w http.ResponseWriter, r *http.Request) {
+		requireCSRF(reauthBeginHandler(d)).ServeHTTP(w, r)
 	}))
 	mux.HandleFunc("GET /plugins/{id}/files/{name}", requireRole(RoleViewer, d, pluginFileHandler(d)))
 	mux.HandleFunc("GET /dashboard/panels", requireRole(RoleViewer, d, panelsPageHandler(d)))

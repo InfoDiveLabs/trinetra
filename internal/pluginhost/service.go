@@ -32,6 +32,7 @@ type ServiceDeps struct {
 	Fleet       func() core.FleetAPI
 	NodeAPI     func(id string) (core.API, error)
 	NodeID      string
+	NodeName    func() string
 	CoreVersion string
 	Submit      func(ts int64, ms map[string]float64) bool
 	Deliver     func(AlertOut)
@@ -39,6 +40,12 @@ type ServiceDeps struct {
 	Logf        func(format string, args ...any)
 	Now         func() time.Time
 	LogRoots    func() []string
+	ControlDeny func() []string
+	Audit       func(plugin.AuditEntry) error
+
+	ProbeRun     func(ctx context.Context, argv []string, max int) ([]byte, int, error)
+	ProbeRead    func(ctx context.Context, path string, max int) ([]byte, error)
+	DockerPrefix func() []string
 }
 
 // Service bundles the host pieces and implements plugin.HostRegistry.
@@ -50,7 +57,11 @@ type Service struct {
 	Alerts    *AlertBook
 	Series    *SeriesGate
 	Logs      *LogSink
+	Actions   *Actions
+	Jobs      *Jobs
 
+	notice func(id string, n plugin.EventNotice)
+	now    func() time.Time
 	tokens *control.Tokens
 	core   core.API
 	mu     sync.Mutex
@@ -79,14 +90,37 @@ func NewService(d ServiceDeps) (*Service, error) {
 	if d.Report != nil {
 		reports = NewReports(d.Report, d.Now)
 	}
+	svc := &Service{}
+	actions := NewActions(ActionDeps{
+		Scope: func(id string) (plugin.Scope, bool) {
+			if d.Inventory == nil {
+				return plugin.Scope{}, false
+			}
+			inv := d.Inventory()
+			if inv == nil {
+				return plugin.Scope{}, false
+			}
+			p, ok := inv.Get(id)
+			return p.GrantedScope, ok
+		},
+		Deny:  d.ControlDeny,
+		Own:   func() Own { return Own{Unknown: true} },
+		Audit: d.Audit,
+		Emit:  svc.Broadcast,
+		Now:   d.Now,
+	})
+	jobs := NewJobs(d.Now, func(id, kind string, payload any) { svc.notifyOne(id, kind, payload) })
 	host := NewHost(HostDeps{
+		Actions: actions, Jobs: jobs,
 		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core, Caps: d.Caps,
 		Serve: caller.Serve, Catalog: d.Catalog,
 		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
 		LogRoots: d.LogRoots,
+		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerPrefix: d.DockerPrefix,
 	})
-	return &Service{Host: host, UI: NewUI(d.Inventory, caller, reg), Caller: caller, Registrar: reg, Alerts: book,
-		Series: series, Logs: logs, tokens: tokens, core: d.Core}, nil
+	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg, actions, d.NodeName), Caller: caller, Registrar: reg, Alerts: book,
+		Series: series, Logs: logs, Actions: actions, Jobs: jobs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
+	return svc, nil
 }
 
 // Listen creates hostDir (0750) and serves hostDir/host.sock (0660), group-owned by trinetra-plugin when that group exists.
@@ -135,6 +169,9 @@ func pluginGID() int {
 
 // Close stops the listener and removes the socket.
 func (s *Service) Close() error {
+	if s.Jobs != nil {
+		s.Jobs.StopAll()
+	}
 	s.mu.Lock()
 	ln, sock := s.ln, s.sock
 	s.ln = nil
@@ -161,6 +198,9 @@ func (s *Service) HelloRefusal(id string) error { return s.Host.HelloRefusal(id)
 // Unregister revokes id's token and ends its streams and queued events.
 func (s *Service) Unregister(id string) {
 	s.Registrar.Unregister(id)
+	if s.Actions != nil {
+		s.Actions.DropTickets(id)
+	}
 	s.Host.Disconnect(id)
 	s.Host.clearRefusal(id)
 	s.Caller.Stop(id)
@@ -206,4 +246,27 @@ func (s *Service) HostSocket() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sock
+}
+
+// Broadcast sends an EventNotice to every helloed plugin granted perm; an empty perm reaches none.
+func (s *Service) Broadcast(kind string, perm plugin.Permission, payload any) {
+	if perm == "" {
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	n := plugin.EventNotice{Kind: kind, Time: s.now().Unix(), Payload: raw}
+	for _, id := range s.Registrar.Holders(perm) {
+		s.notice(id, n)
+	}
+}
+
+func (s *Service) notifyOne(id, kind string, payload any) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	s.notice(id, plugin.EventNotice{Kind: kind, Time: s.now().Unix(), Payload: raw})
 }

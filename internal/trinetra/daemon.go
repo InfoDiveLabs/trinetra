@@ -499,11 +499,17 @@ func setAlertRoute(f func(Alert) bool) (restore func()) {
 	return func() { alertRoute.Store(prev) }
 }
 
+// reloadMu serialises the SIGHUP reload with the control socket's check-save-apply.
+var reloadMu sync.Mutex
+
 // reloadOnHUP is the SIGHUP handler's logic, split out so it is testable: read cfgPath and
 // apply it via reload.
 func reloadOnHUP(cfgPath string, reload func(*config.Config) error) (msg string, err error) {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
 	c, loadErr := config.Load(cfgPath)
 	if loadErr != nil {
+		fmt.Fprintf(stderr, "config reload skipped: %v\n", loadErr)
 		return "", nil
 	}
 	if err := reload(c); err != nil {
@@ -836,7 +842,7 @@ func cmdDaemon(args []string) int {
 		func(f string, a ...any) { fmt.Fprintf(stderr, f+"\n", a...) })
 	pd := &pluginDeps{
 		stateDir: stateDir, libDir: pluginLibDir, hostDir: pluginHostDir, getCfg: getCfg,
-		self: controlAPI, fleet: fleetRT.provider,
+		self: controlAPI, fleet: fleetRT.provider, docker: da,
 		submitSeries: func(ts int64, ms MetricSet) bool {
 			if sw == nil {
 				return false

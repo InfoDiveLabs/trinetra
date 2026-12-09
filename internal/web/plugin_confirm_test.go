@@ -1,0 +1,236 @@
+package web
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+)
+
+func ticketedStatus(perm plugin.Permission, verb string) plugin.Status {
+	st := demoStatus()
+	st.Manifest.Permissions = append(st.Manifest.Permissions, perm)
+	st.Manifest.PermScopes = map[plugin.Permission]plugin.PermScope{perm: {Verbs: []string{verb}}}
+	st.Granted = st.Manifest.Permissions
+	st.Manifest.Contributes.Actions = append(st.Manifest.Contributes.Actions,
+		plugin.ActionDecl{ID: "act", Label: "Do it", Confirm: "<i>sure?</i>", MinRole: plugin.RoleAdmin, Mutating: true, Permission: perm, Verb: verb})
+	st.Manifest.Contributes.Slots = append(st.Manifest.Contributes.Slots, plugin.SlotDecl{Slot: plugin.SlotContainerSection, ID: "sec", Title: "Sec", MinRole: plugin.RoleViewer})
+	return st
+}
+
+func actionSlotEnv(t *testing.T, perm plugin.Permission, verb string) (*pluginEnv, *fakeManager) {
+	m := newFakeManager(ticketedStatus(perm, verb))
+	m.offers = []plugin.SlotOffer{{PluginID: "demo", PluginName: "Demo Plugin", Slot: plugin.SlotContainerSection, SlotID: "sec", Title: "Sec", MinRole: plugin.RoleViewer}}
+	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
+		return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetAction, Action: &plugin.ActionWidget{Action: "act"}}}}, nil
+	}
+	e := newPluginEnv(t, m)
+	cfg := config.Default()
+	cfg.Name = "attic-pi"
+	e.d.Cfg = func() *config.Config { return cfg }
+	e.h = newHandler(e.d)
+	return e, m
+}
+
+type sessionRig struct {
+	e    *pluginEnv
+	c    *http.Cookie
+	csrf string
+}
+
+func (e *pluginEnv) as(role Role) sessionRig {
+	req := seedSignedInRequest(e.t, e.users, e.sessions, role, http.MethodGet, "/")
+	c := req.Cookies()[0]
+	sess, _ := e.sessions.Get(c.Value)
+	return sessionRig{e: e, c: c, csrf: sess.CSRF}
+}
+
+func (s sessionRig) get(target string) string {
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.AddCookie(s.c)
+	rr := httptest.NewRecorder()
+	s.e.h.ServeHTTP(rr, req)
+	return rr.Body.String()
+}
+
+func (s sessionRig) post(target string, vals map[string][]string) *httptest.ResponseRecorder {
+	vals["csrf_token"] = []string{s.csrf}
+	return s.e.postRaw(s.c, target, vals)
+}
+
+const slotURL = "/plugins/slot?slot=container.section&plugin=demo&slot_id=sec&container=web-1"
+
+func TestHostRenderedConfirmation(t *testing.T) {
+	e, _ := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	body := e.get(RoleAdmin, slotURL).Body.String()
+	mustContain(t, body, "This runs <code>docker.control restart</code> on <b>web-1</b> (node <b>attic-pi</b>).", "&lt;i&gt;sure?&lt;/i&gt;")
+	if a, b := strings.Index(body, "This runs"), strings.Index(body, "&lt;i&gt;sure?"); a < 0 || b < a {
+		t.Errorf("host text must precede the plugin's: %d %d", a, b)
+	}
+	mustNotContain(t, body, "<i>sure?</i>")
+}
+
+func TestTicketedActionHiddenFromResponder(t *testing.T) {
+	e, _ := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	body := e.get(RoleResponder, slotURL).Body.String()
+	mustNotContain(t, body, `action="/plugins/action"`, "This runs")
+	mustContain(t, body, "admin")
+}
+
+func TestTicketedActionPostNeedsAdmin(t *testing.T) {
+	e, m := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	if rr := e.post(RoleResponder, "/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}}); rr.Code != http.StatusForbidden || len(m.actions) != 0 {
+		t.Errorf("responder: %d", rr.Code)
+	}
+}
+
+func nonceFrom(t *testing.T, body string) string {
+	t.Helper()
+	i := strings.Index(body, `name="nonce" value="`)
+	if i < 0 {
+		t.Fatalf("no nonce in:\n%s", body)
+	}
+	rest := body[i+len(`name="nonce" value="`):]
+	return rest[:strings.Index(rest, `"`)]
+}
+
+func TestActionRefusalIsShown(t *testing.T) {
+	e, m := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	m.actionFn = func(plugin.UIActionRequest) (plugin.ActionResult, error) {
+		return plugin.ActionResult{}, fmt.Errorf("%w: restart is already running on web-1", plugin.ErrBusy)
+	}
+	a := e.as(RoleAdmin)
+	n := nonceFrom(t, a.get(slotURL))
+	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "container": {"web-1"}, "nonce": {n}})
+	mustContain(t, rr.Body.String(), "already running on web-1")
+	if a := readAuditActions(t, e.d.StateDir); !strings.Contains(a, "docker.control restart web-1") {
+		t.Errorf("audit: %s", a)
+	}
+}
+
+func TestActionNonceRefusesReplay(t *testing.T) {
+	e, m := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	a := e.as(RoleAdmin)
+	n := nonceFrom(t, a.get(slotURL))
+	f := map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "container": {"web-1"}, "nonce": {n}}
+	if rr := a.post("/plugins/action", f); rr.Code != http.StatusOK || len(m.actions) != 1 {
+		t.Fatalf("first: %d", rr.Code)
+	}
+	if rr := a.post("/plugins/action", f); rr.Code != http.StatusConflict || len(m.actions) != 1 {
+		t.Fatalf("replay: %d actions %d", rr.Code, len(m.actions))
+	}
+	f["nonce"] = []string{""}
+	if rr := a.post("/plugins/action", f); rr.Code != http.StatusConflict || len(m.actions) != 1 {
+		t.Fatalf("no nonce: %d", rr.Code)
+	}
+}
+
+func TestTypedHostErrorReprompts(t *testing.T) {
+	e, m := actionSlotEnv(t, plugin.PermHostPower, "reboot")
+	m.actionFn = func(plugin.UIActionRequest) (plugin.ActionResult, error) {
+		return plugin.ActionResult{}, fmt.Errorf("%w: type the host name \"attic-pi\" to confirm", plugin.ErrTypedHost)
+	}
+	a := e.as(RoleAdmin)
+	n := nonceFrom(t, a.get(slotURL))
+	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}, "typed_host": {"nope"}})
+	body := rr.Body.String()
+	mustContain(t, body, "type the host name", `name="typed_host"`, `data-reauth`)
+	if m.actions[0].TypedHost != "nope" {
+		t.Errorf("typed host not passed: %+v", m.actions[0])
+	}
+	if nonceFrom(t, body) == n {
+		t.Error("re-prompt reuses the spent nonce")
+	}
+}
+
+func TestCriticalFormAsksForHostAndPasskey(t *testing.T) {
+	e, _ := actionSlotEnv(t, plugin.PermHostPower, "reboot")
+	body := e.get(RoleAdmin, slotURL).Body.String()
+	mustContain(t, body, `name="typed_host"`, "attic-pi", `data-reauth`, "on <b>host</b>")
+	e2, _ := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	mustNotContain(t, e2.get(RoleAdmin, slotURL).Body.String(), `name="typed_host"`, "data-reauth")
+}
+
+func TestNonAuthErrorStaysGeneric(t *testing.T) {
+	e, m := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	m.actionFn = func(plugin.UIActionRequest) (plugin.ActionResult, error) {
+		return plugin.ActionResult{}, errors.New("LEAKY")
+	}
+	a := e.as(RoleAdmin)
+	n := nonceFrom(t, a.get(slotURL))
+	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}})
+	mustNotContain(t, rr.Body.String(), "LEAKY")
+}
+
+func formSlotEnv(t *testing.T) *pluginEnv {
+	e, m := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
+		return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetForm, Form: &plugin.FormWidget{Action: "act", Fields: []plugin.FormField{{Name: "target", Type: "text", Value: "cache"}}}}}}, nil
+	}
+	return e
+}
+
+func TestFormInContainerSlotConfirmsContainer(t *testing.T) {
+	e := formSlotEnv(t)
+	mustContain(t, e.get(RoleAdmin, "/plugins/slot?slot=container.section&plugin=demo&slot_id=sec&container=db").Body.String(), "on <b>db</b>")
+	mustContain(t, e.get(RoleAdmin, "/plugins/slot?slot=container.section&plugin=demo&slot_id=sec").Body.String(), "the target you enter")
+}
+
+func TestRepromptNamesNodeFromRoster(t *testing.T) {
+	m := newFakeManager(ticketedStatus(plugin.PermHostPower, "reboot"))
+	m.offers = []plugin.SlotOffer{{PluginID: "demo", PluginName: "Demo Plugin", Slot: plugin.SlotContainerSection, SlotID: "sec", Title: "Sec", MinRole: plugin.RoleViewer}}
+	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
+		return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetAction, Action: &plugin.ActionWidget{Action: "act"}}}}, nil
+	}
+	m.actionFn = func(plugin.UIActionRequest) (plugin.ActionResult, error) {
+		return plugin.ActionResult{}, plugin.ErrTypedHost
+	}
+	d := fleetAdminDeps(t, &fakeFleet{nodes: []core.NodeSummary{{ID: "self", Name: "self", Self: true}, {ID: "n-7f", Name: "web seven", State: "online"}}})
+	d.Plugins = func() plugin.Manager { return m }
+	e := &pluginEnv{t: t, d: d, h: newHandler(d), m: m, users: newUserStore(d.StateDir), sessions: newSessionStore(d.StateDir)}
+	a := e.as(RoleAdmin)
+	n := nonceFrom(t, a.get(slotURL))
+	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}, "node": {"n-7f"}})
+	mustContain(t, rr.Body.String(), "web seven")
+	mustNotContain(t, rr.Body.String(), "node <b>n-7f</b>")
+}
+
+func TestTicketedAuditRecordsOutcome(t *testing.T) {
+	e, m := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	a := e.as(RoleAdmin)
+	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}})
+	m.actionFn = func(plugin.UIActionRequest) (plugin.ActionResult, error) {
+		return plugin.ActionResult{}, plugin.ErrBusy
+	}
+	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}})
+	au := readAuditActions(t, e.d.StateDir)
+	mustContain(t, au, "[sent]", "[refused]")
+}
+
+func TestWebInstallPassesTypedID(t *testing.T) {
+	m := newFakeManager()
+	e := newPluginEnv(t, m)
+	if rr := e.post(RoleAdmin, "/integrations/install", map[string][]string{"ref": {"demo"}, "typed_id": {"demo"}}); rr.Code != http.StatusSeeOther || len(m.installed) != 1 || m.installed[0].TypedID != "demo" {
+		t.Fatalf("%d %+v", rr.Code, m.installed)
+	}
+}
+
+func TestWebSendsWhatItShowedForTicketedAction(t *testing.T) {
+	e, m := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	var got plugin.UIActionRequest
+	m.actionFn = func(r plugin.UIActionRequest) (plugin.ActionResult, error) {
+		got = r
+		return plugin.ActionResult{OK: true}, nil
+	}
+	a := e.as(RoleAdmin)
+	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}, "container": {"web-1"}})
+	if got.Permission != plugin.PermDockerControl || got.Verb != "restart" || got.Target != "web-1" {
+		t.Fatalf("sent %q %q %q", got.Permission, got.Verb, got.Target)
+	}
+}

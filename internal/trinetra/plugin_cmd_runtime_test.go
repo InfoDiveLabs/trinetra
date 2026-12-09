@@ -26,6 +26,7 @@ type fakePluginMgr struct {
 	plan     plugin.InstallPlan
 	disabled []string
 	forced   []string
+	targets  []plugin.SetTargetsRequest
 }
 
 func (f *fakePluginMgr) Plan(ref string) (plugin.InstallPlan, error) {
@@ -44,6 +45,11 @@ func (f *fakePluginMgr) RemoveForce(id, _, _ string) ([]string, error) {
 }
 
 func (f *fakePluginMgr) Get(string) (plugin.Status, error) { return f.status, nil }
+func (f *fakePluginMgr) SetTargets(r plugin.SetTargetsRequest) error {
+	f.targets = append(f.targets, r)
+	return nil
+}
+
 func (f *fakePluginMgr) Enable(r plugin.EnableRequest) error {
 	f.enabled = append(f.enabled, r)
 	return nil
@@ -90,13 +96,25 @@ func statusWith(trust plugin.Trust, perms ...plugin.Permission) plugin.Status {
 		Manifest: plugin.Manifest{ID: "demo", Name: "Demo", Version: "1.0.0", Publisher: "Acme", Permissions: perms}}}
 }
 
+func TestPluginCmdEnableGroupsConsentByTier(t *testing.T) {
+	f := &fakePluginMgr{status: statusWith(plugin.TrustVerified, plugin.PermMetricsRead, plugin.PermHostPower, plugin.PermDockerControl)}
+	_, out, _ := runPluginCmd(t, f, "n\n", "enable", "demo")
+	crit, high, low := strings.Index(out, "Critical:"), strings.Index(out, "High:"), strings.Index(out, "Low:")
+	if crit < 0 || high < crit || low < high {
+		t.Fatalf("tier headers missing or out of order: %q", out)
+	}
+	if i := strings.Index(out, "    - host.power:"); i < crit || i > high {
+		t.Fatalf("host.power is not under Critical: %q", out)
+	}
+}
+
 func TestPluginCmdEnableVerifiedSinglePrompt(t *testing.T) {
 	f := &fakePluginMgr{status: statusWith(plugin.TrustVerified, plugin.PermMetricsRead, plugin.PermNetOutbound)}
 	code, out, errOut := runPluginCmd(t, f, "y\n", "enable", "demo")
 	if code != 0 {
 		t.Fatalf("code %d %s", code, errOut)
 	}
-	if strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "  - metrics.read: "+plugin.Describe(plugin.PermMetricsRead)) {
+	if strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "    - metrics.read: "+plugin.Describe(plugin.PermMetricsRead)) {
 		t.Fatalf("out = %q", out)
 	}
 	if len(f.enabled) != 1 || len(f.enabled[0].Accepted) != 2 || f.enabled[0].AcknowledgedRisk || f.enabled[0].Via != "cli" {

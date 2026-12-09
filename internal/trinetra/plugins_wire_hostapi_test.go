@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -207,4 +208,50 @@ func hostapiShortDir(t testing.TB) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(d) })
 	return d
+}
+
+func actionTestInstalled() plugin.Installed {
+	in := enabledInstalled("probe", plugin.PermSystemdControl)
+	in.GrantedScope = plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{
+		plugin.PermSystemdControl: {Verbs: []string{"restart"}, Unattended: true, Targets: []string{"nginx.service"}}}}
+	return in
+}
+
+func restoreActionAudit(t *testing.T) {
+	old := pluginActionAudit
+	t.Cleanup(func() { pluginActionAudit = old })
+}
+
+func TestActionsFailClosedUntilAuditLogOpens(t *testing.T) {
+	restoreActionAudit(t)
+	pluginActionAudit = auditNotOpen
+	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(actionTestInstalled()), now: time.Now}
+	wireHost(d)
+	svc := d.hostReg.(*pluginhost.Service)
+	c := pluginhost.Call{Plugin: "probe", Perm: plugin.PermSystemdControl, Verb: "restart", Target: "nginx.service", Kind: pluginhost.KindUnit}
+	_, err := svc.Actions.Begin(c)
+	if err == nil || !strings.Contains(err.Error(), "the plugin audit log is not open") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestActionsAuditToLogOnceRuntimeIsWired(t *testing.T) {
+	restoreActionAudit(t)
+	old := pluginAudit
+	t.Cleanup(func() { pluginAudit = old })
+	d := &pluginDeps{stateDir: t.TempDir(), libDir: t.TempDir(), logf: func(string, ...any) {}, now: time.Now}
+	wireRuntime(d)
+	d.inventory = newHostTestInventory(actionTestInstalled())
+	wireHost(d)
+	svc := d.hostReg.(*pluginhost.Service)
+	c := pluginhost.Call{Plugin: "probe", Perm: plugin.PermSystemdControl, Verb: "restart", Target: "nginx.service", Kind: pluginhost.KindUnit}
+	r, err := svc.Actions.Begin(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.End(nil)
+	b, err := os.ReadFile(filepath.Join(d.stateDir, "plugins", "audit.jsonl"))
+	if err != nil || !strings.Contains(string(b), "systemd.control restart nginx.service: allowed") {
+		t.Fatalf("%v %q", err, b)
+	}
 }
