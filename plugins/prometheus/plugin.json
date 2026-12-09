@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "prometheus",
   "name": "Prometheus exporter",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "InfoDiveLabs",
   "description": "Serves this host's metrics (and, on a fleet master, every node's status) at /metrics in Prometheus text format, with a ready-made Grafana dashboard.",
   "host_api": "^1.0",

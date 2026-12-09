@@ -36,6 +36,7 @@ type cosignOpts struct {
 	rebuild     bool
 	pending     bool
 	forceResign bool
+	sweeps      *sweepQueue
 }
 
 type cosignTarget struct {
@@ -191,6 +192,9 @@ func (v releaseView) has(name string) bool {
 // cosignPlugin co-signs a registry plugin draft: it downloads the CI-signed build, shows
 // what is being signed, signs plugin.json, uploads the signature and starts release.yml.
 func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySession, out io.Writer) error {
+	if o.sweeps == nil {
+		return errors.New("cosign: internal error: no dispatch queue")
+	}
 	raw, err := ghOutput("release", "view", tg.tag, "--repo", o.repo, "--json", "isDraft,assets")
 	if err != nil {
 		return fmt.Errorf("cosign: look up %s in %s: %w", tg.tag, o.repo, err)
@@ -240,19 +244,78 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 		return fmt.Errorf("cosign: the draft's plugin.json is %s %s, which does not match target %s", m.ID, m.Version, tg.tag)
 	}
 
+	fmt.Fprintf(out, "%s\n", buildInfoLine(o, tg, view, dl))
+	if interruptedNow() {
+		return errInterrupted
+	}
 	confirm := func(want string) error { return requireInteractiveConfirmation(want) }
 	if err := pluginCosign(build, prod, out, confirm, sess.load); err != nil {
 		return err
+	}
+	if interruptedNow() {
+		return errInterrupted
 	}
 	sig := filepath.Join(build, plugin.ManifestMaintSigName)
 	if err := ghRun("release", "upload", tg.tag, sig, "-R", o.repo, "--clobber"); err != nil {
 		return fmt.Errorf("cosign: upload: %w", err)
 	}
-	if err := ghRun("workflow", "run", "release.yml", "-R", o.repo, "-f", "tag="+tg.tag); err != nil {
-		return fmt.Errorf("cosign: signature uploaded, but starting release.yml failed (run it manually with tag=%s): %w", tg.tag, err)
-	}
-	fmt.Fprintf(out, "co-signed %s; release.yml is packaging and indexing it\nfollow it: https://github.com/%s/actions/workflows/release.yml\n", tg.tag, o.repo)
+	o.sweeps.add(o.repo, tg.tag, true)
+	fmt.Fprintf(out, "co-signed %s; release.yml starts once all signatures are uploaded\n", tg.tag)
 	return nil
+}
+
+const buildInfoLabel = "built from (reported by CI, unsigned): "
+
+type buildInfo struct {
+	Ref    string `json:"trinetra_ref"`
+	Commit string `json:"trinetra_commit"`
+	Go     string `json:"go"`
+}
+
+// cleanCI caps a CI-supplied value at 64 bytes and replaces anything outside [A-Za-z0-9._+-] with '?'.
+func cleanCI(v string) string {
+	if len(v) > 64 {
+		v = v[:64]
+	}
+	b := []byte(v)
+	for i, c := range b {
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '+' || c == '-'
+		if !ok {
+			b[i] = '?'
+		}
+	}
+	return string(b)
+}
+
+// buildInfoLine describes the CI-reported build environment; it is unsigned and shown sanitised.
+func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) string {
+	if !view.has("build-info.json") {
+		return buildInfoLabel + "not recorded"
+	}
+	if err := ghRun("release", "download", tg.tag, "--repo", o.repo, "--pattern", "build-info.json", "--dir", dl); err != nil {
+		return buildInfoLabel + "unavailable (download failed)"
+	}
+	f, err := os.Open(filepath.Join(dl, "build-info.json"))
+	if err != nil {
+		return buildInfoLabel + "unavailable (not downloaded)"
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxBuildFileBytes+1))
+	if err != nil || len(b) > maxBuildFileBytes {
+		return buildInfoLabel + "unavailable (unreadable or too large)"
+	}
+	var bi buildInfo
+	if err := json.Unmarshal(b, &bi); err != nil {
+		return buildInfoLabel + "unavailable (not valid JSON)"
+	}
+	if bi.Ref == "" || bi.Commit == "" {
+		return buildInfoLabel + "not recorded (fields missing)"
+	}
+	line := fmt.Sprintf("%strinetra %s (%s)", buildInfoLabel, cleanCI(bi.Ref), cleanCI(bi.Commit))
+	if bi.Go != "" {
+		line += ", " + cleanCI(bi.Go)
+	}
+	return line
 }
 
 // extractBuild unpacks plugin.json and its CI signature from the build tarball into dir;

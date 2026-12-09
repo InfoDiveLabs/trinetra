@@ -1,11 +1,11 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -163,9 +163,14 @@ type cosignSummary struct {
 }
 
 // runItems runs each item in order; a failure or declined confirmation never stops the rest.
-func runItems(items []pendingItem, run func(pendingItem) error, out io.Writer) cosignSummary {
+func runItems(items []pendingItem, stopped func() bool, run func(pendingItem) error, out io.Writer) cosignSummary {
 	var s cosignSummary
 	for _, it := range items {
+		if stopped != nil && stopped() {
+			fmt.Fprintf(out, "\nnot started %s: interrupted\n", it.target)
+			s.skipped = append(s.skipped, it.target)
+			continue
+		}
 		fmt.Fprintf(out, "\n== %s (%s) ==\n", it.target, it.repo)
 		err := run(it)
 		switch {
@@ -198,7 +203,7 @@ func askLine(prompt string) (string, error) {
 	}
 	defer tty.Close()
 	fmt.Fprint(tty, prompt)
-	line, err := bufio.NewReader(tty).ReadString('\n')
+	line, err := readLine(tty)
 	if err != nil && err != io.EOF {
 		return "", err
 	}
@@ -245,7 +250,10 @@ func cosignInteractive(o cosignOpts, prod update.KeySet, sess *keySession, out i
 	for i, p := range picked {
 		chosen[i] = items[p]
 	}
-	s := runItems(chosen, func(it pendingItem) error {
+	o.sweeps = &sweepQueue{}
+	w, stop := watchInterrupt(out, make(chan os.Signal, 1))
+	defer stop()
+	s := runItems(chosen, w.interrupted, func(it pendingItem) error {
 		oi := o
 		oi.target, oi.repo = it.target, it.repo
 		tg, err := classifyTarget(it.target)
@@ -261,8 +269,12 @@ func cosignInteractive(o cosignOpts, prod update.KeySet, sess *keySession, out i
 		}
 		return cosignOne(oi, tg, prod, sess, out)
 	}, out)
+	err = o.sweeps.flush(out)
 	if len(s.failed) > 0 {
-		return fmt.Errorf("cosign: %d item(s) failed", len(s.failed))
+		err = errors.Join(fmt.Errorf("cosign: %d item(s) failed", len(s.failed)), err)
 	}
-	return nil
+	if w.interrupted() {
+		err = errors.Join(err, errInterrupted)
+	}
+	return err
 }

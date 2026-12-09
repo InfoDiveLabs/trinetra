@@ -64,10 +64,11 @@ func TestParseCosignDispatchOptions(t *testing.T) {
 type ghCall []string
 
 type fakeGH struct {
-	calls   []ghCall
-	view    string
-	tgz     []byte
-	failRun string
+	calls     []ghCall
+	view      string
+	tgz       []byte
+	failRun   string
+	buildInfo string
 }
 
 func (f *fakeGH) install(t *testing.T) {
@@ -85,6 +86,9 @@ func (f *fakeGH) install(t *testing.T) {
 		if len(args) > 1 && args[0] == "release" && args[1] == "download" {
 			for i, a := range args {
 				if a == "--dir" || a == "-D" {
+					if strings.Contains(strings.Join(args, " "), "--pattern build-info.json") {
+						return os.WriteFile(filepath.Join(args[i+1], "build-info.json"), []byte(f.buildInfo), 0o644)
+					}
 					return os.WriteFile(filepath.Join(args[i+1], "uptime-0.1.0-build.tgz"), f.tgz, 0o644)
 				}
 			}
@@ -124,7 +128,7 @@ func buildTgz(t *testing.T, manifest string, ciPriv ed25519.PrivateKey) []byte {
 const draftView = `{"isDraft":true,"assets":[{"name":"uptime-0.1.0-build.tgz"}]}`
 
 func pluginOpts() cosignOpts {
-	return cosignOpts{target: "uptime-v0.1.0", repo: "InfoDiveLabs/trinetra-plugins", keyFile: "k"}
+	return cosignOpts{target: "uptime-v0.1.0", repo: "InfoDiveLabs/trinetra-plugins", keyFile: "k", sweeps: &sweepQueue{}}
 }
 
 func newSess() *keySession {
@@ -140,11 +144,11 @@ func TestCosignPluginHappyPath(t *testing.T) {
 	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !f.ran("release upload uptime-v0.1.0") || !f.ran("--clobber") || !f.ran("workflow run release.yml -R InfoDiveLabs/trinetra-plugins -f tag=uptime-v0.1.0") {
+	if !f.ran("release upload uptime-v0.1.0") || !f.ran("--clobber") || f.ran("workflow run") {
 		t.Fatalf("calls: %v", f.calls)
 	}
-	if !strings.Contains(out.String(), "actions") {
-		t.Errorf("no run pointer: %s", out.String())
+	if !strings.Contains(out.String(), "co-signed uptime-v0.1.0") {
+		t.Errorf("no confirmation: %s", out.String())
 	}
 }
 
@@ -282,7 +286,7 @@ func TestRunItemsContinuesAndSummarizes(t *testing.T) {
 	items := []pendingItem{{target: "v1.0.0"}, {target: "a-v1.0.0"}, {target: "b-v1.0.0"}, {target: "c-v1.0.0"}}
 	var ran []string
 	var out bytes.Buffer
-	s := runItems(items, func(it pendingItem) error {
+	s := runItems(items, nil, func(it pendingItem) error {
 		ran = append(ran, it.target)
 		switch it.target {
 		case "a-v1.0.0":

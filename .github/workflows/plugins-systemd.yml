@@ -2,14 +2,17 @@ name: plugins-systemd
 on:
   pull_request:
     branches: [develop, main]
-    paths: ["internal/pluginrt/**", "internal/plugin/**", "internal/registry/**", "pkg/pluginsdk/**", "cmd/trinetra/**", "internal/trinetra/plugin*", "internal/trinetra/install*", "internal/trinetra/systemd*", "internal/pluginsandbox/**", "internal/icmpecho/**", "test/sandboxprobe/**", "test/sandboxprobe-grants/**", ".github/workflows/plugins-systemd.yml"]
+    paths: ["internal/pluginrt/**", "internal/plugin/**", "internal/registry/**", "pkg/pluginsdk/**", "cmd/trinetra/**", "internal/trinetra/plugin*", "internal/trinetra/install*", "internal/trinetra/systemd*", "internal/pluginsandbox/**", "internal/icmpecho/**", "plugins/**", "scripts/build-plugin*.sh", "test/sandboxprobe/pack.sh", "test/sandboxprobe/**", "test/sandboxprobe-grants/**", ".github/workflows/plugins-systemd.yml"]
   push:
     branches: [develop]
+  schedule:
+    - cron: "41 5 * * *"
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   smoke:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -35,13 +38,13 @@ jobs:
           sudo ./trinetra install
           systemctl is-active trinetra
           command -v trinetra
-      - name: install plugins from registry
+      - name: install plugins built from this checkout
         run: |
-          set -x
-          sudo trinetra plugin catalog --refresh
+          set -euxo pipefail
           for p in uptime prometheus; do
-            sudo trinetra plugin install $p
-            yes y | sudo trinetra plugin enable $p
+            test/sandboxprobe/pack.sh "plugins/$p" "$RUNNER_TEMP/pk"
+            sudo trinetra plugin install "$RUNNER_TEMP/pk/$p.tgz"
+            { echo yes; yes y; } | sudo trinetra plugin enable "$p" || true
           done
           sleep 10
           sudo trinetra plugin list
@@ -122,3 +125,59 @@ jobs:
           sudo journalctl -u 'trinetra-plugin@*' --no-pager | tail -n 200 || true
           sudo ls -la /run/credentials/ /run/credentials/* || true
           sudo ls -la /etc/systemd/system/trinetra-plugin@* || true
+  registry-live:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: resolve latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          v=$(gh api "repos/${REPO}/releases" --paginate | go run ./cmd/trinetra-release latest --channel beta)
+          test -n "$v"
+          case "$v" in v*) ;; *) v="v$v" ;; esac
+          echo "latest release: $v"
+          echo "TAG=$v" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: build
+        run: |
+          go build -o trinetra ./cmd/trinetra
+          go build -o trinetra-ctl ./cmd/trinetra-ctl
+          go build -o trinetra-web ./cmd/trinetra-web
+      - name: install daemon
+        run: |
+          sudo ./trinetra install
+          systemctl is-active trinetra
+          command -v trinetra
+      - name: install plugins from the live registry
+        run: |
+          set -euxo pipefail
+          sudo trinetra plugin catalog --refresh
+          for p in uptime prometheus; do
+            sudo trinetra plugin install "$p"
+            { echo yes; yes y; } | sudo trinetra plugin enable "$p" || true
+          done
+          sleep 10
+          sudo trinetra plugin list
+      - name: assert connected
+        run: |
+          set -euo pipefail
+          for p in uptime prometheus; do
+            out=$(sudo trinetra plugin status "$p"); echo "$out"
+            echo "$out" | grep -q "connected true"
+          done
+      - name: dump
+        if: always()
+        run: |
+          sudo journalctl -u trinetra --no-pager | tail -n 200 || true
+          sudo journalctl -u 'trinetra-plugin@*' --no-pager | tail -n 200 || true

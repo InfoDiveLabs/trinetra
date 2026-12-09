@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "slo",
   "name": "SLO",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "InfoDiveLabs",
   "description": "Availability objectives with error budgets and multi-window burn-rate alerts.",
   "host_api": "^1.2",

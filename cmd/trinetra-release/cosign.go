@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
@@ -65,7 +64,20 @@ func cmdCosign(args []string) error {
 	if o.target == "" {
 		return cosignInteractive(o, prod, sess, os.Stdout)
 	}
-	return cosignOne(o, tg, prod, sess, os.Stdout)
+	return cosignSingle(o, tg, prod, sess, os.Stdout)
+}
+
+// cosignSingle runs one target and starts the registry workflow for what it uploaded.
+func cosignSingle(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySession, out io.Writer) error {
+	o.sweeps = &sweepQueue{}
+	w, stop := watchInterrupt(out, make(chan os.Signal, 1))
+	defer stop()
+	err := cosignOne(o, tg, prod, sess, out)
+	err = errors.Join(err, o.sweeps.flush(out))
+	if w.interrupted() {
+		err = errors.Join(err, errInterrupted)
+	}
+	return err
 }
 
 // cosignOne runs the flow for one resolved target.
@@ -79,8 +91,14 @@ func cosignOne(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySessi
 		}
 		return cosignPlugin(o, tg, prod, sess, out)
 	}
-	return cosignRelease(o, tg.tag, prod, sess)
+	if err := cosignReleaseFn(o, tg.tag, prod, sess); err != nil {
+		return err
+	}
+	queueRegistryAfterRelease(o)
+	return nil
 }
+
+var cosignReleaseFn = cosignRelease
 
 // cosignRelease co-signs a Trinetra release draft and publishes it.
 func cosignRelease(o cosignOpts, version string, prod update.KeySet, sess *keySession) error {
@@ -135,6 +153,9 @@ func cosignRelease(o cosignOpts, version string, prod update.KeySet, sess *keySe
 		return fmt.Errorf("cosign: %w", err)
 	}
 
+	if interruptedNow() {
+		return errInterrupted
+	}
 	priv, err := sess.load()
 	if err != nil {
 		return err
@@ -145,6 +166,9 @@ func cosignRelease(o cosignOpts, version string, prod update.KeySet, sess *keySe
 		return err
 	}
 
+	if interruptedNow() {
+		return errInterrupted
+	}
 	if err := ghRun("release", "upload", version, maintSigPath, "--repo", repo); err != nil {
 		return fmt.Errorf("cosign: upload: %w", err)
 	}
@@ -296,7 +320,10 @@ var errDeclined = errors.New("co-sign not confirmed; aborting")
 // confirmVersion asks the operator to confirm the co-sign of version; y, yes or the version itself confirms.
 func confirmVersion(r io.Reader, w io.Writer, version string) error {
 	fmt.Fprintf(w, "Co-sign %s? [y/N]: ", version)
-	line, err := bufio.NewReader(r).ReadString('\n')
+	line, err := readLine(r)
+	if errors.Is(err, errInterrupted) {
+		return err
+	}
 	if err != nil && err != io.EOF {
 		return err
 	}

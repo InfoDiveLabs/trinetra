@@ -8,6 +8,26 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+### Changed
+
+- The `uptime`, `slo` and `prometheus` plugins are rebuilt on the current Go
+  (0.4.1, 0.3.1 and 0.2.1).
+- `trinetra-release cosign` batches plugin signatures and starts the
+  registry's `release.yml` once per run, once the registry update lands; Ctrl-C still dispatches the
+  signatures already uploaded. The co-sign screen shows the CI-reported build
+  info, labelled unsigned.
+- The plugin smoke test uses plugins built from the checkout, and a daily
+  `registry-live` job checks the live registry.
+- First-party plugins are published from Trinetra releases; the registry runs
+  a single `release.yml` that also re-signs the index and serves as the manual
+  retry, once the registry update lands.
+
+### Added
+
+- `scripts/check-plugin-versions.sh` (CI job `plugin-versions`) fails a change
+  to a plugin that does not raise its version.
+- A weekly `go-latest` workflow checks `go.mod` against the latest stable Go.
+
 ## [0.7.0-beta.3] - 2026-12-09
 
 Plugins, batch 2: isolation on every host, host log files, ping and resource
