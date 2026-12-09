@@ -7,6 +7,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -179,6 +181,10 @@ type Config struct {
 		MaxCPU    string   `json:"max_cpu,omitempty"`
 		MaxTasks  int      `json:"max_tasks,omitempty"`
 		LogRoots  []string `json:"log_roots,omitempty"`
+		// ControlDeny names plugins (a trailing * is a prefix) that may never hold a high or critical permission.
+		ControlDeny         []string `json:"control_deny,omitempty"`
+		AcceptPushedControl bool     `json:"accept_pushed_control,omitempty"`
+		UnverifiedMaxRisk   string   `json:"unverified_max_risk,omitempty"`
 	} `json:"plugins"`
 }
 
@@ -188,6 +194,48 @@ const DefaultPluginRegistryURL = "https://github.com/InfoDiveLabs/trinetra-plugi
 // PluginsAllowUnverified defaults to true when unset.
 func (c *Config) PluginsAllowUnverified() bool {
 	return c.Plugins.AllowUnverified == nil || *c.Plugins.AllowUnverified
+}
+
+// PluginsControlDeny lists the plugin ids and prefixes refused high and critical permissions.
+func (c *Config) PluginsControlDeny() []string {
+	return append([]string(nil), c.Plugins.ControlDeny...)
+}
+
+// PluginsAcceptPushedControl reports whether fleet pushes of high or critical permissions are taken; default false.
+func (c *Config) PluginsAcceptPushedControl() bool { return c.Plugins.AcceptPushedControl }
+
+// PluginsUnverifiedMaxRisk is the highest risk tier an unverified plugin may be granted; default high. An invalid stored value resolves to low.
+func (c *Config) PluginsUnverifiedMaxRisk() string {
+	r := c.Plugins.UnverifiedMaxRisk
+	if r == "" {
+		return "high"
+	}
+	if validPluginRisk(r) {
+		return r
+	}
+	return "low"
+}
+
+func validPluginRisk(r string) bool {
+	return r == "low" || r == "medium" || r == "high" || r == "critical"
+}
+
+// SamePlugins reports whether a and b hold identical plugins sections.
+func SamePlugins(a, b *Config) bool { return reflect.DeepEqual(a.Plugins, b.Plugins) }
+
+var pluginControlDenyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,199}\*?$`)
+
+func parsePluginControlDeny(val string) ([]string, error) {
+	parts := strings.Split(val, ",")
+	if len(parts) > 64 {
+		return nil, fmt.Errorf("plugins.control_deny invalid: at most 64 entries")
+	}
+	for _, p := range parts {
+		if !pluginControlDenyRE.MatchString(p) {
+			return nil, fmt.Errorf("plugins.control_deny %q invalid: want plugin ids, optionally ending in *, separated by commas", p)
+		}
+	}
+	return parts, nil
 }
 
 // Defaults of the plugin limit ceilings and log roots.
@@ -271,6 +319,16 @@ func (c *Config) ValidatePlugins() error {
 	}
 	if len(c.Plugins.LogRoots) > 0 {
 		if err := t.Set("plugins.log_roots", strings.Join(c.Plugins.LogRoots, ",")); err != nil {
+			return err
+		}
+	}
+	if len(c.Plugins.ControlDeny) > 0 {
+		if err := t.Set("plugins.control_deny", strings.Join(c.Plugins.ControlDeny, ",")); err != nil {
+			return err
+		}
+	}
+	if c.Plugins.UnverifiedMaxRisk != "" {
+		if err := t.Set("plugins.unverified_max_risk", c.Plugins.UnverifiedMaxRisk); err != nil {
 			return err
 		}
 	}
@@ -1025,6 +1083,12 @@ func (c *Config) Get(key string) (string, bool) {
 		return strconv.Itoa(c.PluginsMaxTasks()), true
 	case "plugins.log_roots":
 		return strings.Join(c.PluginsLogRoots(), ","), true
+	case "plugins.control_deny":
+		return strings.Join(c.Plugins.ControlDeny, ","), true
+	case "plugins.accept_pushed_control":
+		return strconv.FormatBool(c.PluginsAcceptPushedControl()), true
+	case "plugins.unverified_max_risk":
+		return c.PluginsUnverifiedMaxRisk(), true
 	case "update.fleet_rollout":
 		return c.UpdateFleetRollout(), true
 	}
@@ -1413,6 +1477,27 @@ func (c *Config) Set(key, val string) error {
 			return err
 		}
 		c.Plugins.LogRoots = roots
+	case "plugins.control_deny":
+		if val == "" {
+			c.Plugins.ControlDeny = nil
+			break
+		}
+		deny, err := parsePluginControlDeny(val)
+		if err != nil {
+			return err
+		}
+		c.Plugins.ControlDeny = deny
+	case "plugins.accept_pushed_control":
+		b, err := strconv.ParseBool(val)
+		if err != nil {
+			return fmt.Errorf("plugins.accept_pushed_control: %w", err)
+		}
+		c.Plugins.AcceptPushedControl = b
+	case "plugins.unverified_max_risk":
+		if !validPluginRisk(val) {
+			return fmt.Errorf("plugins.unverified_max_risk %q invalid: want low, medium, high or critical", val)
+		}
+		c.Plugins.UnverifiedMaxRisk = val
 	case "plugins.registry_url":
 		if !strings.HasPrefix(val, "https://") {
 			return fmt.Errorf("plugins.registry_url %q invalid: want an https:// URL", val)
@@ -1541,6 +1626,9 @@ var keyCatalog = []KeyInfo{
 	{Name: "plugins.max_cpu", Group: "Plugins", Kind: "string", Help: "Largest CPU quota a plugin may be granted with resources.raise; 100% is one core (default 200%)."},
 	{Name: "plugins.max_tasks", Group: "Plugins", Kind: "int", Help: "Most tasks (processes and threads) a plugin may be granted with resources.raise (default 512)."},
 	{Name: "plugins.log_roots", Group: "Plugins", Kind: "csv", Help: "Comma-separated directories plugins with logs.files may read log files from (default /var/log)."},
+	{Name: "plugins.control_deny", Group: "Plugins", Kind: "csv", Help: "Plugin ids (a trailing * is a prefix) that may never be granted high or critical permissions. Host-only."},
+	{Name: "plugins.accept_pushed_control", Group: "Plugins", Kind: "bool", Help: "Take fleet pushes of plugins holding high or critical permissions (default false). Host-only."},
+	{Name: "plugins.unverified_max_risk", Group: "Plugins", Kind: "enum", Help: "Highest risk tier an unverified plugin may be granted: low, medium, high or critical (default high). Host-only."},
 	{Name: "plugins.registry_url", Group: "Plugins", Kind: "string", Help: "https URL of the signed plugin registry index."},
 	{Name: "update.fleet_rollout", Group: "Updates", Kind: "enum", Help: "Whether a fleet child takes rollout offers from its master: accept or refuse."},
 }

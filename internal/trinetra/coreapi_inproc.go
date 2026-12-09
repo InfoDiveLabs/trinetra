@@ -630,9 +630,14 @@ func (a *inprocAPI) MonitorTargets(ctx context.Context) ([]core.TargetView, erro
 	return targetViewsFromTargets(DiscoverLocal()), nil
 }
 
-// ApplyConfig implements core.API: it delegates straight to a.reload, the daemon's own
-// save-then-apply closure (see the field's doc), now reachable over the control socket.
-func (a *inprocAPI) ApplyConfig(c *config.Config) error { return a.reload(c) }
+// ApplyConfig implements core.API: it delegates to a.reload, the daemon's save-then-apply closure,
+// and refuses any change to the plugins.* section, which only the host may make.
+func (a *inprocAPI) ApplyConfig(c *config.Config) error {
+	if !config.SamePlugins(c, a.getCfg()) {
+		return errors.New("plugin settings (plugins.*) can only be changed on the host: sudo trinetra config set <key> <value>")
+	}
+	return a.reload(c)
+}
 
 // AckAlert implements core.API: it loads alerts.json (LoadAlertState, same helper
 // ActiveAlerts/AlertHistory above use), acks key via AlertState.Ack (anomaly.go).
