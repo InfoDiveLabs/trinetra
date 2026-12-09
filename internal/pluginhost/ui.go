@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sort"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
@@ -145,6 +147,19 @@ func (u *UI) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResult, error)
 // maxUserName caps the admin name written into a ticket and its audit line.
 const maxUserName = 64
 
+// validUserName accepts valid UTF-8 of printable runes, at most maxUserName bytes.
+func validUserName(s string) bool {
+	if s == "" || len(s) > maxUserName || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}
+
 func printable(s string) bool {
 	if s == "" || len(s) > maxFieldLen {
 		return false
@@ -160,7 +175,7 @@ func printable(s string) bool {
 // auditRefusedMint records a relayed click this node refused, under the same cap as the other refusals.
 func (u *UI) auditRefusedMint(r plugin.UIActionRequest, decl *plugin.ActionDecl, err error) {
 	name := r.Request.User.Name
-	if !printable(name) || len(name) > maxUserName {
+	if !validUserName(name) {
 		name = "unknown"
 	}
 	u.actions.refused(Call{Plugin: r.PluginID, Perm: decl.Permission, Verb: decl.Verb, Target: r.Target}, name, "fleet", err, u.actions.d.Now())
@@ -171,8 +186,8 @@ func (u *UI) mint(r *plugin.UIActionRequest, decl *plugin.ActionDecl, info plugi
 	if req.User.Role != plugin.RoleAdmin || req.User.Name == "" {
 		return denied("action %s needs an admin", decl.ID)
 	}
-	if !printable(req.User.Name) || len(req.User.Name) > maxUserName {
-		return denied("action %s has a user name that is too long or not printable ASCII", decl.ID)
+	if !validUserName(req.User.Name) {
+		return denied("action %s has a user name that is too long or has characters that are not printable", decl.ID)
 	}
 	if !req.Confirmed {
 		return errors.New("confirmation required")

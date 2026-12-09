@@ -228,3 +228,15 @@ func TestFakeRelayedActionMustMatchWhatWasShown(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFakeUserNameRule(t *testing.T) {
+	for name, ok := range map[string]bool{"सूरज": true, strings.Repeat("a", 64): true, strings.Repeat("a", 65): false, "a\nb": false, "a‮b": false} {
+		h, _ := ticketHost(t, dockerCtl, grantAll)
+		_, err := h.InvokeUI(plugin.UIActionRequest{Permission: plugin.PermDockerControl, Verb: "restart", Target: "web",
+			Request: plugin.ActionRequest{Action: "restart", Confirmed: true, Context: plugin.SlotContext{Container: "web"},
+				User: plugin.UserContext{Name: name, Role: plugin.RoleAdmin}}})
+		if (err == nil) != ok {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}

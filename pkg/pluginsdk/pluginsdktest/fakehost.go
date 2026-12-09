@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -998,6 +1000,9 @@ func (h *FakeHost) gateAction(req *plugin.ActionRequest, r plugin.UIActionReques
 	}
 	if req.User.Role != plugin.RoleAdmin || req.User.Name == "" {
 		return denied("action %s needs an admin", decl.ID)
+	}
+	if n := req.User.Name; len(n) > 64 || !utf8.ValidString(n) || strings.IndexFunc(n, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return denied("action %s has a user name that is too long or has characters that are not printable", decl.ID)
 	}
 	if !req.Confirmed {
 		return errors.New("confirmation required")

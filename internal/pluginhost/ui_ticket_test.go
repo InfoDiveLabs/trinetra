@@ -420,7 +420,7 @@ func TestRefusedRelayedMintIsAudited(t *testing.T) {
 }
 
 func TestMintRefusesLongOrUnprintableUserName(t *testing.T) {
-	for _, name := range []string{strings.Repeat("a", 65), "al\nice", "ali\x00ce"} {
+	for _, name := range []string{strings.Repeat("a", 65), "al\nice", "ali\x00ce", "ali\u202ece", "\xff\xfe"} {
 		r := newTkRig(t)
 		q := r.req("restart", plugin.RoleAdmin)
 		q.Request.User.Name = name
@@ -434,6 +434,15 @@ func TestMintRefusesLongOrUnprintableUserName(t *testing.T) {
 	r := newTkRig(t)
 	q := r.req("restart", plugin.RoleAdmin)
 	q.Request.User.Name = strings.Repeat("a", 64)
+	if _, err := r.u.InvokeAction(q); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMintAcceptsNonASCIIUserName(t *testing.T) {
+	r := newTkRig(t)
+	q := r.req("restart", plugin.RoleAdmin)
+	q.Request.User.Name = "सूरज"
 	if _, err := r.u.InvokeAction(q); err != nil {
 		t.Fatal(err)
 	}
