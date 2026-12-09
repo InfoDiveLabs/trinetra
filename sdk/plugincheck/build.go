@@ -16,7 +16,7 @@ import (
 
 var buildArches = []string{"amd64", "arm64", "arm"}
 
-func (c *checker) build(m manifest.Manifest) {
+func (c *checker) build(m manifest.Manifest, srcDir string, env []string) {
 	out := c.o.Out
 	if out == "" {
 		tmp, err := os.MkdirTemp("", "plugincheck-build-")
@@ -32,28 +32,29 @@ func (c *checker) build(m manifest.Manifest) {
 		c.add("build", "%v", err)
 		return
 	}
+	c.builtOut = dst
 	for _, arch := range buildArches {
 		bin := filepath.Join(dst, "bin", "linux-"+arch, manifest.BinaryName(m.ID))
 		if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
 			c.add("build", "%v", err)
 			return
 		}
-		env := append(append([]string{}, c.env...), "GOOS=linux", "GOARCH="+arch, "GOARM=7")
+		benv := append(append([]string{}, env...), "GOOS=linux", "GOARCH="+arch, "GOARM=7")
 		ctx, cancel := context.WithTimeout(c.ctx, 15*time.Minute)
-		so, se, err := run(ctx, "go", []string{"build", "-trimpath", "-o", bin, "."}, env, c.dir)
+		so, se, err := run(ctx, "go", []string{"build", "-trimpath", "-buildvcs=false", "-o", bin, "."}, benv, srcDir)
 		cancel()
 		c.stream(so, se)
 		if err != nil {
-			c.add("build", "linux/%s: %v: %s", arch, err, tail(append(so, se...)))
+			c.add("build", "linux/%s: %v: %s", arch, err, tail(append(append([]byte{}, so...), se...)))
 			return
 		}
 	}
-	if err := copyFile(filepath.Join(c.dir, "plugin.json"), filepath.Join(dst, "plugin.json")); err != nil {
+	if err := copyFile(filepath.Join(srcDir, "plugin.json"), filepath.Join(dst, "plugin.json")); err != nil {
 		c.add("build", "%v", err)
 		return
 	}
 	for _, sub := range []string{"files", "contracts"} {
-		if err := copyTree(filepath.Join(c.dir, sub), filepath.Join(dst, sub)); err != nil {
+		if err := copyTree(filepath.Join(srcDir, sub), filepath.Join(dst, sub)); err != nil {
 			c.add("build", "%v", err)
 			return
 		}

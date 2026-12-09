@@ -20,6 +20,9 @@ func TestImports(t *testing.T) {
 		{"third party", "main.go", "github.com/x/y", "_", true},
 		{"x/net", "main.go", "golang.org/x/net", "_", true},
 		{"sdk prefix lookalike", "main.go", "github.com/InfoDiveLabs/" + "trinetra/sdkevil/x", "_", true},
+		{"own testdata package", "main.go", modPath + "/testdata/x", "_", true},
+		{"sdk testdata", "main.go", "github.com/InfoDiveLabs/" + "trinetra/sdk/testdata/x", "_", true},
+		{"stdlib lookalike testdata", "main.go", "testdata/x", "_", true},
 		{"sibling prefix", "main.go", modPath + "x/y", "_", true},
 	}
 	for _, c := range cases {

@@ -132,7 +132,7 @@ type Options struct {
 	Source   SourceFunc
 	Imports  ImportsFunc
 	Outside  OutsideFunc
-	Static   bool   // manifest, lint, capabilities, ownership, imports and embedded manifest only; inherits the caller's environment
+	Static   bool   // manifest, lint, capabilities, ownership, imports and embedded manifest only; applies no module rules, inherits the caller's environment and is not a gate for untrusted directories
 	SDKDir   string // local SDK checkout; overlays it and skips module-sum
 	Base     string // commit from ResolveBase; "" skips the bump rule
 	Out      string // keep the build under Out/<id>/ (plugin.json with hashes, bin/linux-<arch>/, files/, contracts/)

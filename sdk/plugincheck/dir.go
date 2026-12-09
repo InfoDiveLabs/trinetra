@@ -32,6 +32,7 @@ type checker struct {
 	goVersion string
 	env       []string
 	res       Result
+	builtOut  string
 }
 
 func (c *checker) add(rule, format string, a ...any) {
@@ -42,12 +43,32 @@ func (c *checker) skip(step, why string) {
 	c.res.Skipped = append(c.res.Skipped, step+": "+why)
 }
 
+var (
+	ansiRe = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)?|\x1b.?`)
+)
+
+// tail returns the last 2000 bytes of tool output with control characters removed and workflow commands neutralized.
 func tail(b []byte) string {
-	s := strings.TrimSpace(string(b))
+	s := strings.TrimSpace(ansiRe.ReplaceAllString(string(b), ""))
 	if len(s) > 2000 {
-		s = "..." + s[len(s)-2000:]
+		s = "..." + strings.ToValidUTF8(s[len(s)-2000:], "")
 	}
-	return s
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return -1
+		}
+		return r
+	}, s)
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimLeft(l, " \t"), "::") {
+			lines[i] = "> " + l
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func realAbs(p string) (string, error) {
@@ -59,7 +80,7 @@ func realAbs(p string) (string, error) {
 }
 
 func findRegistry(dir string) string {
-	for d := dir; ; d = filepath.Dir(d) {
+	for d := filepath.Dir(dir); ; d = filepath.Dir(d) {
 		if st, err := os.Stat(filepath.Join(d, ".sdk-tool-version")); err == nil && st.Mode().IsRegular() {
 			return d
 		}
@@ -87,6 +108,9 @@ func Dir(dir string, o Options) (Result, error) {
 		if c.goVersion, err = readGoVersion(c.registry); err != nil {
 			return Result{}, err
 		}
+		if want := filepath.Join(c.registry, "plugins", filepath.Base(abs)); abs != want {
+			c.add("registry-layout", "%s must be %s to be checked against the registry at %s", abs, want, c.registry)
+		}
 	}
 	if err := c.runAll(); err != nil {
 		return Result{}, err
@@ -96,28 +120,27 @@ func Dir(dir string, o Options) (Result, error) {
 
 func (c *checker) runAll() error {
 	o := c.o
-	id := c.res.ID
-	if !o.Static {
-		cleanup, err := c.setupEnv()
-		if err != nil {
-			return err
-		}
-		defer cleanup()
-	} else {
+	var err error
+	var cleanup func()
+	if o.Static {
 		c.env = os.Environ()
+		cleanup = func() {}
+	} else if c.env, cleanup, err = c.envFor(c.dir, ""); err != nil {
+		return err
 	}
+	defer cleanup()
 
 	pin := ""
 	if !o.Static {
-		pin = c.moduleFindings(id)
+		n := len(c.res.Findings)
+		pin = c.moduleFindings(c.res.ID)
 		if c.registry == "" {
 			c.skip("module-path, module-go", "no .sdk-tool-version above "+c.dir)
 		}
-		if o.SDKDir == "" {
+		if o.SDKDir == "" && len(c.res.Findings) == n {
 			c.sumFindings()
 		}
 	}
-	moduleClean := len(c.res.Findings) == 0
 
 	raw, err := os.ReadFile(filepath.Join(c.dir, "plugin.json"))
 	if err != nil {
@@ -128,10 +151,7 @@ func (c *checker) runAll() error {
 		c.add("manifest", "%v", merr)
 	} else {
 		c.res.ID = m.ID
-		c.manifestFindings(m, pin, moduleClean)
-	}
-
-	if merr == nil {
+		c.manifestFindings(m, pin)
 		if err := c.lintFindings(); err != nil {
 			return err
 		}
@@ -147,44 +167,106 @@ func (c *checker) runAll() error {
 		return err
 	}
 
-	if !o.Static && len(c.res.Findings) == 0 {
-		c.goVetTest()
-		if len(c.res.Findings) == 0 {
-			c.build(m)
+	if o.Static {
+		if merr == nil {
+			c.embedded(m, c.dir, c.env)
+		}
+		return nil
+	}
+	if len(c.res.Findings) == 0 {
+		if err := c.dynamic(m); err != nil {
+			return err
 		}
 	}
-	if !o.Static && c.registry != "" && o.Base != "" && len(c.res.Findings) == 0 {
+	if len(c.res.Findings) != 0 && o.Out != "" && c.builtOut != "" {
+		os.RemoveAll(c.builtOut)
+	}
+	if c.registry != "" && o.Base != "" && len(c.res.Findings) == 0 {
 		return c.bump()
 	}
 	return nil
 }
 
-func (c *checker) setupEnv() (func(), error) {
+// dynamic builds from a pristine copy first, then lets the author's code run.
+func (c *checker) dynamic(m manifest.Manifest) error {
+	before, err := SourceDigest(c.dir, c.goVersion)
+	if err != nil {
+		c.add("tree-modified", "%v", err)
+		return nil
+	}
+	tmp, err := os.MkdirTemp("", "plugincheck-copy-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if tmp, err = filepath.EvalSymlinks(tmp); err != nil {
+		return err
+	}
+	copyDir := filepath.Join(tmp, "plugin")
+	if err := copyTree(c.dir, copyDir); err != nil {
+		c.add("build", "copying the plugin tree: %v", err)
+		return nil
+	}
+	buildEnv, cleanup, err := c.envFor(copyDir, filepath.Join(tmp, "gocache-build"))
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	c.build(m, copyDir, buildEnv)
+	if len(c.res.Findings) != 0 {
+		return nil
+	}
+	c.embedded(m, copyDir, buildEnv)
+	if len(c.res.Findings) != 0 {
+		return nil
+	}
+	testEnv, tcleanup, err := c.envFor(c.dir, filepath.Join(tmp, "gocache-test"))
+	if err != nil {
+		return err
+	}
+	defer tcleanup()
+	c.goVetTest(testEnv)
+	if after, err := SourceDigest(c.dir, c.goVersion); err != nil || after != before {
+		c.add("tree-modified", "the plugin tree changed while its tests ran; the artifact was built from the tree as reviewed")
+	}
+	return nil
+}
+
+func (c *checker) envFor(dir, gocache string) ([]string, func(), error) {
 	gowork := ""
 	cleanup := func() {}
 	if c.o.SDKDir != "" {
 		sdk, err := realAbs(c.o.SDKDir)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		tmp, err := os.MkdirTemp("", "plugincheck-work-")
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		cleanup = func() { os.RemoveAll(tmp) }
 		ver := c.goVersion
 		if ver == "" {
 			ver = strings.TrimPrefix(runtime.Version(), "go")
 		}
-		work := "go " + ver + "\n\nuse (\n\t" + strconv.Quote(sdk) + "\n\t" + strconv.Quote(c.dir) + "\n)\n"
+		work := "go " + ver + "\n\nuse (\n\t" + strconv.Quote(sdk) + "\n\t" + strconv.Quote(dir) + "\n)\n"
 		gowork = filepath.Join(tmp, "go.work")
 		if err := os.WriteFile(gowork, []byte(work), 0o600); err != nil {
 			cleanup()
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	c.env = Env(c.goVersion, gowork)
-	return cleanup, nil
+	env := Env(c.goVersion, gowork)
+	if gocache != "" {
+		kept := env[:0:0]
+		for _, e := range env {
+			if !strings.HasPrefix(e, "GOCACHE=") {
+				kept = append(kept, e)
+			}
+		}
+		env = append(kept, "GOCACHE="+gocache)
+	}
+	return env, cleanup, nil
 }
 
 func parseAPI(s string) (major, minor int, err error) {
@@ -192,8 +274,8 @@ func parseAPI(s string) (major, minor int, err error) {
 	return
 }
 
-func (c *checker) manifestFindings(m manifest.Manifest, pin string, moduleClean bool) {
-	if !strings.HasPrefix(filepath.Base(c.dir), "_") && filepath.Base(c.dir) != m.ID {
+func (c *checker) manifestFindings(m manifest.Manifest, pin string) {
+	if base := filepath.Base(c.dir); base != m.ID && !(c.o.Static && strings.HasPrefix(base, "_")) {
 		c.add("manifest", "plugin directory %q must be named after the manifest id %q", filepath.Base(c.dir), m.ID)
 	}
 	ceiling := ""
@@ -210,9 +292,6 @@ func (c *checker) manifestFindings(m manifest.Manifest, pin string, moduleClean 
 			c.add("host-api", "host_api %s needs host API %d.%d, the SDK provides %s", m.HostAPI, fmaj, fmin, ceiling)
 		}
 	}
-	if moduleClean {
-		c.embedded(m)
-	}
 }
 
 func (c *checker) lintFindings() error {
@@ -220,7 +299,7 @@ func (c *checker) lintFindings() error {
 	if cat == nil && c.registry != "" {
 		capDir := filepath.Join(c.registry, "capabilities")
 		if st, err := os.Stat(capDir); err != nil || !st.IsDir() {
-			c.skip("capabilities", capDir+" is missing")
+			c.add("catalog", "%s is missing", capDir)
 		} else if cat, err = capability.DirCatalog(capDir, filepath.Join(c.registry, "plugins")); err != nil {
 			c.add("catalog", "%v", err)
 			cat = nil
@@ -267,21 +346,21 @@ func (c *checker) sourceFindings() error {
 	if c.o.Imports != nil {
 		fs, err := c.o.Imports(c.dir, importPathOf(c.dir))
 		if err != nil {
-			return err
+			c.add("imports", "%v", err)
 		}
 		c.res.Findings = append(c.res.Findings, fs...)
 	}
 	if c.o.Outside != nil {
 		fs, err := c.o.Outside(c.dir)
 		if err != nil {
-			return err
+			c.add("outside-dir", "%v", err)
 		}
 		c.res.Findings = append(c.res.Findings, fs...)
 	}
 	return nil
 }
 
-func (c *checker) embedded(m manifest.Manifest) {
+func (c *checker) embedded(m manifest.Manifest, srcDir string, baseEnv []string) {
 	want, err := m.IdentityJSON()
 	if err != nil {
 		c.add("embedded", "%v", err)
@@ -294,19 +373,19 @@ func (c *checker) embedded(m manifest.Manifest) {
 	}
 	defer os.RemoveAll(tmp)
 	bin := filepath.Join(tmp, manifest.BinaryName(m.ID))
-	env := append(append([]string{}, c.env...), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH)
+	env := append(append([]string{}, baseEnv...), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH)
 	if c.o.Static {
 		env = append(env, "CGO_ENABLED=0")
 	}
 	bctx, bcancel := context.WithTimeout(c.ctx, 10*time.Minute)
 	defer bcancel()
-	if so, se, err := run(bctx, "go", []string{"build", "-o", bin, "."}, env, c.dir); err != nil {
-		c.add("embedded", "building %s: %v: %s", c.dir, err, tail(append(so, se...)))
+	if so, se, err := run(bctx, "go", []string{"build", "-buildvcs=false", "-o", bin, "."}, env, srcDir); err != nil {
+		c.add("embedded", "building %s: %v: %s", c.dir, err, tail(append(append([]byte{}, so...), se...)))
 		return
 	}
 	rctx, rcancel := context.WithTimeout(c.ctx, 10*time.Second)
 	defer rcancel()
-	out, _, err := run(rctx, bin, []string{"manifest"}, []string{}, c.dir)
+	out, _, err := run(rctx, bin, []string{"manifest"}, []string{}, tmp)
 	if err != nil {
 		c.add("embedded", "running `manifest`: %v", err)
 		return
@@ -316,17 +395,17 @@ func (c *checker) embedded(m manifest.Manifest) {
 	}
 }
 
-func (c *checker) goVetTest() {
+func (c *checker) goVetTest(env []string) {
 	for _, step := range []struct {
 		rule string
 		args []string
 	}{{"vet", []string{"vet", "./..."}}, {"test", []string{"test", "-count=1", "./..."}}} {
 		ctx, cancel := context.WithTimeout(c.ctx, 15*time.Minute)
-		so, se, err := run(ctx, "go", step.args, c.env, c.dir)
+		so, se, err := run(ctx, "go", step.args, env, c.dir)
 		cancel()
 		c.stream(so, se)
 		if err != nil {
-			c.add(step.rule, "go %s: %v: %s", strings.Join(step.args, " "), err, tail(append(so, se...)))
+			c.add(step.rule, "go %s: %v: %s", strings.Join(step.args, " "), err, tail(append(append([]byte{}, so...), se...)))
 			return
 		}
 	}

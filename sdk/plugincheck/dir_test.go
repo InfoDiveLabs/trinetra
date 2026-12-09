@@ -76,18 +76,24 @@ func goMod(t *testing.T, id, extra string) string {
 // registry writes a registry root holding the plugin demo and returns the root and the plugin directory.
 func registry(t *testing.T) (root, dir string) {
 	t.Helper()
+	return registryNamed(t, "demo")
+}
+
+func registryNamed(t *testing.T, name string) (root, dir string) {
+	t.Helper()
 	root = t.TempDir()
 	put(t, root, ".go-version", goVer(t)+"\n")
 	put(t, root, ".sdk-tool-version", "v0.1.0\n")
 	if err := os.MkdirAll(filepath.Join(root, "capabilities"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	put(t, root, "plugins/demo/plugin.json", pluginJSON)
-	put(t, root, "plugins/demo/main.go", mainGo)
-	put(t, root, "plugins/demo/go.mod", goMod(t, "demo", ""))
-	put(t, root, "plugins/demo/meta.json", metaJSON)
-	put(t, root, "plugins/demo/README.md", "# Demo\n\n## Permissions\n\n<!-- trinetra:permissions -->\n<!-- /trinetra:permissions -->\n")
-	return root, filepath.Join(root, "plugins", "demo")
+	d := "plugins/" + name + "/"
+	put(t, root, d+"plugin.json", pluginJSON)
+	put(t, root, d+"main.go", mainGo)
+	put(t, root, d+"go.mod", goMod(t, name, ""))
+	put(t, root, d+"meta.json", metaJSON)
+	put(t, root, d+"README.md", "# Demo\n\n## Permissions\n\n<!-- trinetra:permissions -->\n<!-- /trinetra:permissions -->\n")
+	return root, filepath.Join(root, "plugins", name)
 }
 
 func opts(t *testing.T) plugincheck.Options {
@@ -162,6 +168,13 @@ func TestModuleRules(t *testing.T) {
 		"go line": {func(t *testing.T, dir string) {
 			put(t, dir, "go.mod", strings.Replace(goMod(t, "demo", ""), "go "+goVer(t), "go 1.26", 1))
 		}, "module-go"},
+		"ignore": {func(t *testing.T, dir string) { put(t, dir, "go.mod", goMod(t, "demo", "\nignore ./hidden\n")) }, "module-directive"},
+		"vendor symlink": {func(t *testing.T, dir string) {
+			put(t, dir, "../../elsewhere/x", "")
+			if err := os.Symlink(filepath.Join(dir, "..", "..", "elsewhere"), filepath.Join(dir, "vendor")); err != nil {
+				t.Fatal(err)
+			}
+		}, "module-nested"},
 		"nested go.mod": {func(t *testing.T, dir string) { put(t, dir, "sub/go.mod", "module x\n") }, "module-nested"},
 		"vendor":        {func(t *testing.T, dir string) { put(t, dir, "vendor/modules.txt", "") }, "module-nested"},
 		"other module path": {func(t *testing.T, dir string) {
@@ -243,11 +256,29 @@ func (c *counter) install(t *testing.T) {
 
 func TestStaticRunsNoTestsAndNoMatrix(t *testing.T) {
 	_, dir := registry(t)
+	m, err := manifest.DecodeSource([]byte(pluginJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, _ := m.IdentityJSON()
 	var c counter
-	c.install(t)
+	t.Cleanup(plugincheck.SetRun(func(ctx context.Context, name string, args, env []string, d string) ([]byte, []byte, error) {
+		c.mu.Lock()
+		c.calls = append(c.calls, append([]string{name}, args...))
+		c.mu.Unlock()
+		if len(args) == 1 && args[0] == "manifest" {
+			return identity, nil, nil
+		}
+		return nil, nil, nil
+	}))
 	o := opts(t)
 	o.Static = true
-	check(t, dir, o)
+	if r := check(t, dir, o); len(r.Findings) != 0 {
+		t.Fatalf("%+v", r.Findings)
+	}
+	if len(c.calls) != 2 {
+		t.Fatalf("static ran %d commands, want the embedded build and run: %v", len(c.calls), c.calls)
+	}
 	for _, call := range c.calls {
 		line := strings.Join(call, " ")
 		if strings.Contains(line, " test") || strings.Contains(line, "vet") || strings.Contains(line, "-trimpath") || strings.Contains(line, "mod ") {
@@ -368,6 +399,24 @@ func TestOutsideRegistrySkips(t *testing.T) {
 	}
 	skipped := strings.Join(r.Skipped, "\n")
 	for _, want := range []string{"meta", "capabilities"} {
+		if !strings.Contains(skipped, want) {
+			t.Fatalf("skipped = %q", skipped)
+		}
+	}
+}
+
+func TestOutsideRegistryNonStaticSkips(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	put(t, dir, "plugin.json", pluginJSON)
+	put(t, dir, "main.go", mainGo)
+	put(t, dir, "go.mod", goMod(t, "demo", ""))
+	put(t, dir, "README.md", "# Demo\n\n## Permissions\n\n<!-- trinetra:permissions -->\n<!-- /trinetra:permissions -->\n")
+	r := check(t, dir, opts(t))
+	if len(r.Findings) != 0 {
+		t.Fatalf("%+v", r.Findings)
+	}
+	skipped := strings.Join(r.Skipped, "\n")
+	for _, want := range []string{"module-path", "module-go", "meta", "capabilities"} {
 		if !strings.Contains(skipped, want) {
 			t.Fatalf("skipped = %q", skipped)
 		}

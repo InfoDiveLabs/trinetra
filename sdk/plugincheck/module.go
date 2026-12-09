@@ -1,12 +1,16 @@
 package plugincheck
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"time"
 )
 
 const (
@@ -17,23 +21,37 @@ const (
 var sdkVersionRe = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 type goMod struct {
-	Module    struct{ Path string }
-	Go        string
+	Module struct {
+		Path       string
+		Deprecated string
+	}
+	Go      string
+	Require []struct {
+		Path, Version string
+		Indirect      bool
+	}
 	Toolchain string
 	GoDebug   []json.RawMessage
-	Require   []struct{ Path, Version string }
 	Exclude   []json.RawMessage
 	Replace   []json.RawMessage
 	Retract   []json.RawMessage
 	Tool      []json.RawMessage
+	Ignore    []json.RawMessage
 }
 
 // moduleFindings applies the go.mod rules and returns the pinned SDK version when it is a tagged release.
 func (c *checker) moduleFindings(id string) (pin string) {
-	stdout, stderr, err := run(c.ctx, "go", []string{"mod", "edit", "-json"}, c.env, c.dir)
+	ctx, cancel := context.WithTimeout(c.ctx, 2*time.Minute)
+	defer cancel()
+	stdout, stderr, err := run(ctx, "go", []string{"mod", "edit", "-json"}, c.env, c.dir)
 	var gm goMod
 	if err == nil {
-		err = json.Unmarshal(stdout, &gm)
+		dec := json.NewDecoder(bytes.NewReader(stdout))
+		dec.DisallowUnknownFields()
+		if err = dec.Decode(&gm); err != nil && strings.Contains(err.Error(), "unknown field") {
+			c.add("module-directive", "go.mod has a directive this tool does not know (%s); only module, go and one require are allowed", tail([]byte(err.Error())))
+			return ""
+		}
 	} else if len(stderr) > 0 {
 		err = fmt.Errorf("%w: %s", err, tail(stderr))
 	}
@@ -61,9 +79,9 @@ func (c *checker) moduleFindings(id string) (pin string) {
 		name string
 		n    int
 	}{{"replace", len(gm.Replace)}, {"exclude", len(gm.Exclude)}, {"retract", len(gm.Retract)}, {"tool", len(gm.Tool)},
-		{"godebug", len(gm.GoDebug)}, {"toolchain", len(gm.Toolchain)}} {
+		{"godebug", len(gm.GoDebug)}, {"toolchain", len(gm.Toolchain)}, {"ignore", len(gm.Ignore)}} {
 		if d.n > 0 {
-			c.add("module-directive", "go.mod has a %s directive; replace, exclude, retract, tool, toolchain and godebug are not allowed", d.name)
+			c.add("module-directive", "go.mod has a %s directive; replace, exclude, retract, tool, toolchain, godebug and ignore are not allowed", d.name)
 		}
 	}
 	if c.registry != "" && gm.Go != c.goVersion {
@@ -80,14 +98,21 @@ func (c *checker) moduleFindings(id string) (pin string) {
 
 func (c *checker) nestedFindings() {
 	filepath.WalkDir(c.dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == c.dir {
+		if err != nil {
+			c.add("module-nested", "cannot read %s: %v", p, err)
+			return nil
+		}
+		if p == c.dir {
 			return nil
 		}
 		rel, _ := filepath.Rel(c.dir, p)
 		switch {
-		case d.IsDir() && rel == "vendor":
-			c.add("module-nested", "vendor/ is not allowed")
-			return filepath.SkipDir
+		case rel == "vendor":
+			c.add("module-nested", "vendor is not allowed")
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		case !d.IsDir() && d.Name() == "go.mod" && rel != "go.mod":
 			c.add("module-nested", "%s: a plugin is one module", filepath.ToSlash(rel))
 		}
@@ -96,9 +121,11 @@ func (c *checker) nestedFindings() {
 }
 
 func (c *checker) sumFindings() {
-	stdout, stderr, err := run(c.ctx, "go", []string{"mod", "tidy", "-diff"}, c.env, c.dir)
+	ctx, cancel := context.WithTimeout(c.ctx, 5*time.Minute)
+	defer cancel()
+	stdout, stderr, err := run(ctx, "go", []string{"mod", "tidy", "-diff"}, c.env, c.dir)
 	if err != nil {
-		c.add("module-sum", "go mod tidy -diff: %v: %s", err, tail(append(stdout, stderr...)))
+		c.add("module-sum", "go mod tidy -diff: %v: %s", err, tail(append(append([]byte{}, stdout...), stderr...)))
 	}
 }
 

@@ -9,3 +9,5 @@ func SetRun(f runFunc) func() {
 	run = f
 	return func() { run = old }
 }
+
+func Sanitize(b []byte) string { return tail(b) }
