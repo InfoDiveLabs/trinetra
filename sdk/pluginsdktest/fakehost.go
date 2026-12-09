@@ -51,6 +51,7 @@ type FakeHost struct {
 	status    protocol.StatusReport
 	logs      []protocol.LogEntry
 	hellos    int
+	declared  string
 	helloErr  string
 	snapshot  protocol.DashboardView
 	fleet     []protocol.NodeSummary
@@ -196,6 +197,14 @@ func (h *FakeHost) SetSeriesCap(n int) {
 }
 
 func (h *FakeHost) gate(p protocol.PublishRequest) protocol.PublishResponse {
+	if len(p.Metrics) > protocol.MaxPublishPerCall {
+		names := make([]string, 0, len(p.Metrics))
+		for n := range p.Metrics {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		return protocol.PublishResponse{Rejected: names[:min(len(names), 20)]}
+	}
 	if h.seriesCap <= 0 {
 		return protocol.PublishResponse{Accepted: len(p.Metrics)}
 	}
@@ -707,6 +716,11 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 	if err := h.spend(req); err != nil {
 		return nil, err
 	}
+	if req.Method != protocol.MethodHello && h.declared != "" {
+		if err := protocol.MethodAllowedFor(req.Method, h.declared); err != nil {
+			return nil, err
+		}
+	}
 	switch req.Method {
 	case protocol.MethodHello:
 		var hr protocol.HelloRequest
@@ -720,6 +734,7 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 			return nil, errors.New(h.helloErr)
 		}
 		h.hellos++
+		h.declared = hr.HostAPI
 		return protocol.HelloResponse{HostAPI: protocol.HostAPIString(), PluginID: h.id, Granted: h.granted, NodeID: "fake-node", TrinetraVersion: "fake", Scope: h.scope}, nil
 	case protocol.MethodGetConfig:
 		return h.cfg, nil
@@ -739,6 +754,9 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 		var r protocol.SeriesRequest
 		if err := decode(req, &r); err != nil {
 			return nil, err
+		}
+		if strings.HasPrefix(r.Metric, "plugin.") && !strings.HasPrefix(r.Metric, "plugin."+h.id+".") {
+			return nil, fmt.Errorf("%w: %s may not read another plugin's series", protocol.ErrPermissionDenied, h.id)
 		}
 		if r.Node != "" && r.Node != protocol.SelfNodeID {
 			if len(manifest.Missing(h.granted, []manifest.Permission{manifest.PermFleetRead})) > 0 {
@@ -885,6 +903,9 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 		var n protocol.NotifyRequest
 		if err := decode(req, &n); err != nil {
 			return nil, err
+		}
+		if len(n.Body) > protocol.MaxNotifyBody {
+			return nil, fmt.Errorf("notify body is larger than %d bytes", protocol.MaxNotifyBody)
 		}
 		h.notified = append(h.notified, n)
 	case protocol.MethodResolveAlert:

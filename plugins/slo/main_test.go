@@ -191,9 +191,9 @@ func TestSeriesErrorDegradesAndKeepsAlertState(t *testing.T) {
 	a.every = 20 * time.Millisecond
 	h.Start(a.p)
 	t.Cleanup(a.stop)
-	waitFor(t, "no-data status", func() bool {
+	waitFor(t, "read-failed status", func() bool {
 		s := h.Status()
-		return s.State == "degraded" && strings.Contains(s.Message, "no data")
+		return s.State == "degraded" && strings.Contains(s.Message, "series read failed")
 	})
 }
 
