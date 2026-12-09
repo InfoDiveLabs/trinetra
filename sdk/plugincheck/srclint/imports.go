@@ -47,14 +47,18 @@ func Imports(dir, importPath string) ([]plugincheck.Finding, error) {
 	err := walkGo(dir, parser.ImportsOnly, func(fset *token.FileSet, f *ast.File) {
 		for _, im := range f.Imports {
 			p, _ := strconv.Unquote(im.Path.Value)
-			first, _, _ := strings.Cut(p, "/")
-			if !strings.Contains(first, ".") || under(p, sdkImportPrefix) || under(p, importPath) {
-				continue
-			}
 			pos := fset.Position(im.Pos())
 			rel, err := filepath.Rel(dir, pos.Filename)
 			if err != nil {
 				rel = filepath.Base(pos.Filename)
+			}
+			if p == "C" {
+				out = append(out, plugincheck.Finding{Rule: "imports", Msg: rel + ":" + strconv.Itoa(pos.Line) + " cgo is not allowed"})
+				continue
+			}
+			first, _, _ := strings.Cut(p, "/")
+			if !strings.Contains(first, ".") || under(p, sdkImportPrefix) || under(p, importPath) {
+				continue
 			}
 			out = append(out, plugincheck.Finding{Rule: "imports",
 				Msg: rel + ":" + strconv.Itoa(pos.Line) + " imports " + p + "; a plugin may import only the standard library, the SDK and its own packages"})

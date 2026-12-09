@@ -24,6 +24,7 @@ func Outside(dir string) ([]plugincheck.Finding, error) {
 	var out []plugincheck.Finding
 	err := walkGo(dir, 0, func(fset *token.FileSet, f *ast.File) {
 		names := map[string]string{}
+		var dots []string
 		for _, im := range f.Imports {
 			p, _ := strconv.Unquote(im.Path.Value)
 			if outsideCalls[p] == nil {
@@ -33,6 +34,10 @@ func Outside(dir string) ([]plugincheck.Finding, error) {
 			if im.Name != nil {
 				name = im.Name.Name
 			}
+			if name == "." {
+				dots = append(dots, p)
+				continue
+			}
 			names[name] = p
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -40,15 +45,34 @@ func Outside(dir string) ([]plugincheck.Finding, error) {
 			if !ok {
 				return true
 			}
-			sel, ok := c.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			id, ok := sel.X.(*ast.Ident)
-			if !ok || !outsideCalls[names[id.Name]][sel.Sel.Name] {
+			var fn, label string
+			switch f := c.Fun.(type) {
+			case *ast.SelectorExpr:
+				id, ok := f.X.(*ast.Ident)
+				if !ok || !outsideCalls[names[id.Name]][f.Sel.Name] {
+					return true
+				}
+				fn, label = f.Sel.Name, id.Name+"."+f.Sel.Name
+			case *ast.Ident:
+				for _, p := range dots {
+					if outsideCalls[p][f.Name] {
+						fn, label = f.Name, f.Name
+					}
+				}
+				if fn == "" {
+					return true
+				}
+			default:
 				return true
 			}
 			for _, a := range c.Args {
+				for {
+					pe, ok := a.(*ast.ParenExpr)
+					if !ok {
+						break
+					}
+					a = pe.X
+				}
 				bl, ok := a.(*ast.BasicLit)
 				if !ok || bl.Kind != token.STRING {
 					continue
@@ -63,7 +87,7 @@ func Outside(dir string) ([]plugincheck.Finding, error) {
 					rel = filepath.Base(pos.Filename)
 				}
 				out = append(out, plugincheck.Finding{Rule: "outside-dir",
-					Msg: rel + ":" + strconv.Itoa(pos.Line) + " " + id.Name + "." + sel.Sel.Name + "(" + strconv.Quote(v) + ") reaches outside the plugin directory"})
+					Msg: rel + ":" + strconv.Itoa(pos.Line) + " " + label + "(" + strconv.Quote(v) + ") reaches outside the plugin directory"})
 			}
 			return true
 		})
