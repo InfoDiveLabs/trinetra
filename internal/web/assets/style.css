@@ -894,3 +894,10 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
   .plugin-panels>.plugin-panel:has(.plugin-slot>.plugin-widget:nth-child(3)) .plugin-slot>.pw-timeseries{grid-column:span 2}
 }
 @media (max-width:640px){.plugin-actions .btn{flex:1 1 auto; justify-content:center}}
+.tier-head{margin:14px 0 4px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted)}
+.perm-row{align-items:flex-start}
+.target-picker{margin:8px 0 4px; padding:10px 12px; border-left:2px solid var(--border-soft)}
+.target-picker .field{margin-top:6px}
+.pw-run{margin:0 0 8px}
+.pw-run code{font-family:var(--mono, ui-monospace, monospace)}
+.pw-typed{display:block; margin:0 0 8px}

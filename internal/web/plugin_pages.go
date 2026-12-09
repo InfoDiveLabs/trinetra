@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"html/template"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
@@ -176,7 +178,10 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			renderNotFound(w, r, d, "no such action")
 			return
 		}
-		if plugin.RoleRank(plugin.Role(currentRole(r))) < plugin.RoleRank(decl.MinRole) {
+		role := plugin.Role(currentRole(r))
+		info := plugin.InfoOf(decl.Permission)
+		ticketed := decl.Permission != "" && info.Ticketed()
+		if plugin.RoleRank(role) < plugin.RoleRank(decl.MinRole) || ticketed && role != plugin.RoleAdmin {
 			renderDenied(w, r, d)
 			return
 		}
@@ -185,17 +190,40 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			http.Error(w, "this action needs confirmation", http.StatusBadRequest)
 			return
 		}
+		sess, _ := sessionFromContext(r)
+		if ticketed && (sess == nil || !actionNonces.take(r.PostForm.Get("nonce"), sess.CSRF)) {
+			http.Error(w, "this page is out of date or the action was already sent; reload it and try again", http.StatusConflict)
+			return
+		}
 		params := map[string]string{}
+		if v := r.PostForm.Get("param.target"); v != "" && len(v) <= plugin.MaxWidgetString {
+			params["target"] = v
+		}
 		for k, v := range r.PostForm {
 			if name, ok := strings.CutPrefix(k, "param."); ok && len(v) > 0 && len(params) < 64 && len(v[0]) <= plugin.MaxWidgetString {
 				params[name] = v[0]
 			}
 		}
 		node, container := r.PostForm.Get("node"), r.PostForm.Get("container")
-		user := plugin.UserContext{Name: auditUser(r), Role: plugin.Role(currentRole(r))}
-		res, err := m.InvokeAction(plugin.UIActionRequest{PluginID: pid, Node: node, Request: plugin.ActionRequest{
-			Action: aid, Context: plugin.SlotContext{Node: node, Container: container}, User: user, Params: params, Confirmed: confirmed,
-		}})
+		data := PluginActionPageData{PageData: newPageData(r, d, decl.Label, st.Manifest.Name), Label: decl.Label, Back: actionBackPath(r)}
+		var reauth int64
+		var err2 error
+		if info.Tier == plugin.TierCritical && ticketed {
+			if a := r.PostForm.Get("reauth_assertion"); a != "" {
+				if err2 = consumeReauth(d, r, sess, r.PostForm.Get("reauth_ceremony"), a, reauthBind(r.PostForm)); err2 == nil {
+					reauth = time.Now().Unix()
+				}
+			}
+		}
+		var res plugin.ActionResult
+		if err2 == nil {
+			user := plugin.UserContext{Name: auditUser(r), Role: role}
+			res, err = m.InvokeAction(plugin.UIActionRequest{PluginID: pid, Node: node, Reauth: reauth, TypedHost: r.PostForm.Get("typed_host"), Request: plugin.ActionRequest{
+				Action: aid, Context: plugin.SlotContext{Node: node, Container: container}, User: user, Params: params, Confirmed: confirmed,
+			}})
+		} else {
+			err = err2
+		}
 		if decl.Mutating {
 			target := ""
 			if node != "" {
@@ -204,26 +232,52 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			if container != "" {
 				target = strings.TrimSpace(target + " container " + container)
 			}
+			if ticketed {
+				outcome := "ran"
+				switch {
+				case errors.Is(err, errReauth), errors.Is(err, plugin.ErrReauthRequired):
+					outcome = "reauth-failed"
+				case err != nil:
+					outcome = "refused"
+				}
+				target = strings.TrimSpace(fmt.Sprintf("%s %s %s %s [%s]", decl.Permission, decl.Verb, actionTarget(info, container, params), target, outcome))
+			}
 			logAudit(d, r, "plugin.action", pid+"/"+aid, "", target)
 		}
-		data := PluginActionPageData{PageData: newPageData(r, d, decl.Label, st.Manifest.Name), Label: decl.Label, Back: actionBackPath(r)}
 		if err != nil {
 			log.Printf("web: plugin %s action %s: %v", pid, aid, err)
 			data.Message = "The action failed. Details are in the plugin's log."
+			if msg, shown := actionRefusal(err); shown {
+				data.Message = msg
+			}
+			if errors.Is(err, plugin.ErrReauthRequired) || errors.Is(err, plugin.ErrTypedHost) || errors.Is(err, errReauth) {
+				data.Widgets = renderWidgets(st, []plugin.Widget{{Kind: plugin.WidgetAction, Action: &plugin.ActionWidget{Action: aid, Params: params}}},
+					widgetCtx{CSRF: sess.CSRF, Node: node, Container: container, Role: role, NodeName: nodeDisplayName(r, d, node), IDPrefix: "pa-" + pid + "-" + aid})
+			}
 		} else {
 			data.OK, data.Message = res.OK, res.Message
 			if len(res.Widgets) > 0 && validateRender(plugin.RenderResult{Widgets: res.Widgets}, st) == nil {
 				csrf := ""
-				if sess, ok := sessionFromContext(r); ok {
+				if sess != nil {
 					csrf = sess.CSRF
 				}
-				data.Widgets = renderWidgets(st, res.Widgets, widgetCtx{CSRF: csrf, Node: node, Container: container, IDPrefix: "pa-" + pid + "-" + aid})
+				data.Widgets = renderWidgets(st, res.Widgets, widgetCtx{CSRF: csrf, Node: node, Container: container, Role: role, NodeName: nodeDisplayName(r, d, node), IDPrefix: "pa-" + pid + "-" + aid})
 			}
 		}
 		if err := renderIntegrationsPageStatus(w, "plugin_action.html", data, http.StatusOK); err != nil {
 			log.Printf("web: render plugin action: %v", err)
 		}
 	}
+}
+
+// actionRefusal returns the host's own reason for an action it refused, which the admin should see.
+func actionRefusal(err error) (string, bool) {
+	for _, e := range []error{plugin.ErrBusy, plugin.ErrTicket, plugin.ErrRateLimited, plugin.ErrReauthRequired, plugin.ErrTypedHost, plugin.ErrPermissionDenied, plugin.ErrNeedsRoot, plugin.ErrNotAvailable, errReauth} {
+		if errors.Is(err, e) {
+			return flashReason(err), true
+		}
+	}
+	return "", false
 }
 
 func pluginFileHandler(d Deps) http.HandlerFunc {

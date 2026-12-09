@@ -180,3 +180,28 @@ func TestSetTargetsEmptyIsNoop(t *testing.T) {
 		t.Fatalf("err %v audits %d -> %d", err, n, len(e.auditActions()))
 	}
 }
+
+func TestLocalInstallWithConsentNeedsTypedIDForUnverifiedHigh(t *testing.T) {
+	for _, typed := range []string{"", "demo"} {
+		e := newEnv(t)
+		grantable(t, plugin.PermDockerControl)
+		m := testManifest("demo", func(m *plugin.Manifest) {
+			m.HostAPI, m.Permissions, m.PermScopes = "^1.3", []plugin.Permission{plugin.PermDockerControl}, dockerScope
+		})
+		raw := buildPackage(t, packageFiles(t, m, false))
+		sum := sha256.Sum256(raw)
+		sha := hex.EncodeToString(sum[:])
+		consent := plugin.ConsentRecord{Unverified: true, Permissions: m.Permissions, Digest: plugin.ConsentDigest(m, m.Permissions, sha)}
+		_, err := e.m.Install(plugin.InstallRequest{Ref: writeTar(t, raw), Actor: "root", Via: "cli", ExpectSHA256: sha, Consent: &consent, TypedID: typed})
+		rec, _ := e.store.Load("demo")
+		if typed == "" {
+			if !errors.Is(err, plugin.ErrConsentRequired) || rec.State == plugin.StateEnabled {
+				t.Fatalf("without typed id: %v %+v", err, rec)
+			}
+			continue
+		}
+		if err != nil || rec.State != plugin.StateEnabled {
+			t.Fatalf("with typed id: %v %+v", err, rec)
+		}
+	}
+}

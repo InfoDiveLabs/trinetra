@@ -26,6 +26,7 @@ type fakePluginMgr struct {
 	plan     plugin.InstallPlan
 	disabled []string
 	forced   []string
+	targets  []plugin.SetTargetsRequest
 }
 
 func (f *fakePluginMgr) Plan(ref string) (plugin.InstallPlan, error) {
@@ -43,8 +44,11 @@ func (f *fakePluginMgr) RemoveForce(id, _, _ string) ([]string, error) {
 	return []string{"slo"}, nil
 }
 
-func (f *fakePluginMgr) Get(string) (plugin.Status, error)         { return f.status, nil }
-func (f *fakePluginMgr) SetTargets(plugin.SetTargetsRequest) error { return nil }
+func (f *fakePluginMgr) Get(string) (plugin.Status, error) { return f.status, nil }
+func (f *fakePluginMgr) SetTargets(r plugin.SetTargetsRequest) error {
+	f.targets = append(f.targets, r)
+	return nil
+}
 
 func (f *fakePluginMgr) Enable(r plugin.EnableRequest) error {
 	f.enabled = append(f.enabled, r)

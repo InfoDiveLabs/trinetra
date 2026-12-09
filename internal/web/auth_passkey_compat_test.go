@@ -49,7 +49,7 @@ func TestLoginAcceptsAuthenticatorThatStoppedCounting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, []byte(u.ID), 0)
+	body := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, []byte(u.ID), 0, 0x01)
 	req := httptest.NewRequest(http.MethodPost, "/login/finish", bytes.NewReader(body))
 	req.AddCookie(cookieFrom(t, beginRR, loginCeremonyCookie))
 	if err := finishLogin(httptest.NewRecorder(), req, wa, store, ceremonies, sessions, time.Hour); err != nil {
@@ -76,7 +76,7 @@ func TestLoginByNameWorksForNonDiscoverableCredential(t *testing.T) {
 	if len(allowed) != 1 || !bytes.Equal(allowed[0].CredentialID, credID) {
 		t.Fatalf("allowCredentials = %+v, want the user's credential", allowed)
 	}
-	body := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, nil, 2)
+	body := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, nil, 2, 0x01)
 	req := httptest.NewRequest(http.MethodPost, "/login/finish", bytes.NewReader(body))
 	req.AddCookie(cookieFrom(t, beginRR, loginCeremonyCookie))
 	if err := finishLogin(httptest.NewRecorder(), req, wa, store, ceremonies, sessions, time.Hour); err != nil {

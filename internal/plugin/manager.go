@@ -16,6 +16,8 @@ type InstallRequest struct {
 	ExpectSHA256    string         `json:"expect_sha256,omitempty"`
 	Consent         *ConsentRecord `json:"consent,omitempty"`
 	RequireVerified bool           `json:"require_verified,omitempty"`
+	// TypedID is the plugin id the admin typed to confirm Consent for an unverified plugin with a high or critical permission.
+	TypedID string `json:"typed_id,omitempty"`
 }
 
 type InstallResult struct {

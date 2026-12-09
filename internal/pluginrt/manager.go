@@ -582,6 +582,7 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 	if req.Consent.Via != "" {
 		er.Via = req.Consent.Via
 	}
+	er.TypedID = req.TypedID
 	if strings.HasPrefix(er.Via, "fleet:") {
 		er.TypedID = mf.ID
 	}
