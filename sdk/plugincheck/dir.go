@@ -332,6 +332,10 @@ func (c *checker) lintFindings() error {
 		return nil
 	}
 	for _, f := range fs {
+		if f.Rule == "cap-catalog" && c.registry == "" {
+			c.skip("cap-catalog", "no .sdk-tool-version above "+c.dir)
+			continue
+		}
 		f.Warn = false
 		c.res.Findings = append(c.res.Findings, f)
 	}

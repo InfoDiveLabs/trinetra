@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,23 +117,41 @@ func chdir(t *testing.T, dir string) {
 }
 
 type harness struct {
-	execCalls [][]string
-	execEnv   [][]string
-	execCode  int
-	execErr   error
-	checked   []string
-	checkFn   func(dir string, o plugincheck.Options) (plugincheck.Result, error)
+	execCalls  [][]string
+	execEnv    [][]string
+	execBin    []string
+	execCode   int
+	execErr    error
+	buildCalls []string
+	buildEnv   [][]string
+	buildErr   error
+	checked    []string
+	checkFn    func(dir string, o plugincheck.Options) (plugincheck.Result, error)
 }
 
 func install(t *testing.T, version string) *harness {
 	t.Helper()
 	h := &harness{}
-	oldExec, oldCheck, oldInfo := execGo, checkDir, readBuildInfo
-	t.Cleanup(func() { execGo, checkDir, readBuildInfo = oldExec, oldCheck, oldInfo })
-	execGo = func(args, env []string) (int, error) {
+	oldExec, oldBuild, oldCheck, oldInfo := execTool, buildTool, checkDir, readBuildInfo
+	t.Cleanup(func() { execTool, buildTool, checkDir, readBuildInfo = oldExec, oldBuild, oldCheck, oldInfo })
+	execTool = func(bin string, args, env []string) (int, error) {
+		h.execBin = append(h.execBin, bin)
 		h.execCalls = append(h.execCalls, args)
 		h.execEnv = append(h.execEnv, env)
 		return h.execCode, h.execErr
+	}
+	buildTool = func(out, pkg string, env []string, stderr io.Writer) error {
+		h.buildCalls = append(h.buildCalls, pkg)
+		h.buildEnv = append(h.buildEnv, env)
+		if h.buildErr == nil {
+			if st, err := os.Stat(filepath.Dir(out)); err != nil || st.Mode().Perm() != 0o700 {
+				return errors.New("output directory is not private")
+			}
+		}
+		if h.buildErr != nil {
+			fmt.Fprintln(stderr, "go: module lookup failed")
+		}
+		return h.buildErr
 	}
 	checkDir = func(dir string, o plugincheck.Options) (plugincheck.Result, error) {
 		h.checked = append(h.checked, dir)
@@ -172,13 +193,23 @@ func TestPinGrammar(t *testing.T) {
 }
 
 func TestReexecFailureDoesNotFallBack(t *testing.T) {
-	h := install(t, "v0.9.0")
-	h.execErr = os.ErrNotExist
-	root := registryWith(t, "v0.1.0\n", "demo")
-	chdir(t, filepath.Join(root, "plugins", "demo"))
-	code, _, stderr := do("check")
-	if code != 1 || !strings.Contains(stderr, "cannot run the registry's pinned tool v0.1.0: ") || len(h.checked) != 0 {
-		t.Fatalf("%d %q %v", code, stderr, h.checked)
+	for _, stage := range []string{"build", "exec"} {
+		h := install(t, "v0.9.0")
+		if stage == "build" {
+			h.buildErr = os.ErrNotExist
+		} else {
+			h.execErr = os.ErrNotExist
+		}
+		root := registryWith(t, "v0.1.0\n", "demo")
+		chdir(t, filepath.Join(root, "plugins", "demo"))
+		code, _, stderr := do("check")
+		first, _, _ := strings.Cut(stderr, "\n")
+		if code != 2 || first != "cannot run the registry's pinned tool v0.1.0" || len(h.checked) != 0 {
+			t.Fatalf("%s: %d %q %v", stage, code, stderr, h.checked)
+		}
+		if stage == "build" && (!strings.Contains(stderr, "module lookup failed") || len(h.execCalls) != 0) {
+			t.Fatalf("%q %v", stderr, h.execCalls)
+		}
 	}
 }
 
@@ -196,11 +227,14 @@ func TestReexecPassesArgsAndStatus(t *testing.T) {
 	if code != 3 || len(h.checked) != 0 || len(h.execCalls) != 1 {
 		t.Fatalf("%d %v %v", code, h.checked, h.execCalls)
 	}
-	want := []string{"run", "github.com/InfoDiveLabs/trinetra/sdk/cmd/trinetra-plugin@v0.1.0", "check", "--all", "--sdk-dir", "/x"}
+	want := []string{"check", "--all", "--sdk-dir", "/x"}
 	if strings.Join(h.execCalls[0], "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("%q", h.execCalls[0])
 	}
-	env := strings.Join(h.execEnv[0], "\n")
+	if len(h.buildCalls) != 1 || h.buildCalls[0] != "github.com/InfoDiveLabs/trinetra/sdk/cmd/trinetra-plugin@v0.1.0" || filepath.Base(h.execBin[0]) != "trinetra-plugin" {
+		t.Fatalf("%v %v", h.buildCalls, h.execBin)
+	}
+	env := strings.Join(append(append([]string{}, h.execEnv[0]...), h.buildEnv[0]...), "\n")
 	for _, bad := range []string{"GONOSUMDB", "GOPRIVATE", "GOSUMDB", "GONOPROXY", "GOINSECURE", "GONOSUMCHECK", "-mod=mod", "/evil"} {
 		if strings.Contains(env, bad) {
 			t.Fatalf("env leaks %s: %q", bad, env)

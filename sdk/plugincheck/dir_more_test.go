@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -132,5 +133,20 @@ func TestBumpRule(t *testing.T) {
 	put(t, dir, "plugin.json", strings.Replace(pluginJSON, `"1.0.0"`, `"1.0.1"`, 1))
 	if r := check(t, dir, o); len(r.Findings) != 0 {
 		t.Fatalf("%+v", r.Findings)
+	}
+}
+
+func TestCapCatalogSkippedOutsideRegistry(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	put(t, dir, "plugin.json", strings.Replace(strings.Replace(pluginJSON, `"^1.0"`, `"^1.2"`, 1), `"contributes": {}`, `"requires": [{"capability": "checks@1", "optional": true}], "contributes": {}`, 1))
+	put(t, dir, "main.go", mainGo)
+	put(t, dir, "go.mod", goMod(t, "demo", ""))
+	put(t, dir, "README.md", "# Demo\n\n## Permissions\n\n<!-- trinetra:permissions -->\n<!-- /trinetra:permissions -->\n")
+	r := check(t, dir, opts(t))
+	if strings.Contains(ruleList(r), "cap-catalog") {
+		t.Fatalf("%+v", r.Findings)
+	}
+	if !strings.Contains(strings.Join(r.Skipped, "\n"), "cap-catalog") {
+		t.Fatalf("skipped = %q findings %+v", r.Skipped, r.Findings)
 	}
 }
