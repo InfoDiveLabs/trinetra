@@ -52,6 +52,7 @@ func cmdDocsCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	var docs strings.Builder
 	var perms []string
+	permFiles := 0
 	err := filepath.WalkDir(pos[0], func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -65,6 +66,7 @@ func cmdDocsCheck(args []string, stdout, stderr io.Writer) int {
 		}
 		docs.Write(b)
 		if d.Name() == "permissions.md" {
+			permFiles++
 			perms = append(perms, strings.Split(string(b), "\n")...)
 		}
 		return nil
@@ -75,6 +77,10 @@ func cmdDocsCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	if docs.Len() == 0 {
 		fmt.Fprintf(stderr, "trinetra-plugin docs-check: no *.md files under %s\n", pos[0])
+		return 1
+	}
+	if permFiles != 1 {
+		fmt.Fprintf(stderr, "trinetra-plugin docs-check: %s needs exactly one permissions.md, found %d\n", pos[0], permFiles)
 		return 1
 	}
 	text := docs.String()
@@ -93,19 +99,17 @@ func cmdDocsCheck(args []string, stdout, stderr io.Writer) int {
 			miss("the docs do not document manifest field `%s`", f)
 		}
 	}
-	if perms != nil {
-		for _, p := range manifest.Permissions {
-			row := "| `" + string(p) + "` | " + manifest.InfoOf(p).Tier.String() + " |"
-			found := false
-			for _, l := range perms {
-				if strings.HasPrefix(l, row) {
-					found = true
-					break
-				}
+	for _, p := range manifest.Permissions {
+		row := "| `" + string(p) + "` | " + manifest.InfoOf(p).Tier.String() + " |"
+		found := false
+		for _, l := range perms {
+			if strings.HasPrefix(l, row) {
+				found = true
+				break
 			}
-			if !found {
-				miss("permissions.md has no row for %s with tier %s", p, manifest.InfoOf(p).Tier)
-			}
+		}
+		if !found {
+			miss("permissions.md has no row for %s with tier %s", p, manifest.InfoOf(p).Tier)
 		}
 	}
 	if bad {

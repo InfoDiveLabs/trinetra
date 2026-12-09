@@ -20,8 +20,6 @@ import (
 // defaultGo is the Go release a new plugin outside a registry is written for.
 const defaultGo = "1.27.5"
 
-const advisoriesURL = "https://github.com/InfoDiveLabs/trinetra-plugins/security/advisories/new"
-
 //go:embed template/*.tmpl
 var templates embed.FS
 
@@ -67,13 +65,24 @@ func cmdNew(args []string, stdout, stderr io.Writer) int {
 	if !manifest.IDPattern.MatchString(id) {
 		return fail(fmt.Errorf("id %q must match %s", safeID(id), manifest.IDPattern))
 	}
+	root := cwdRoot()
 	ver := *sdkVersion
-	if ver == "" {
+	switch {
+	case ver != "" && !pinRe.MatchString(ver):
+		return fail(fmt.Errorf("--sdk-version %q must be vX.Y.Z", safeID(ver)))
+	case root != "":
+		pin, err := pinned(root)
+		if err != nil {
+			return fail(fmt.Errorf(".sdk-tool-version: %w", err))
+		}
+		if ver != "" && ver != pin {
+			return fail(fmt.Errorf("--sdk-version %s differs from the registry's .sdk-tool-version %s", ver, pin))
+		}
+		ver = pin
+	case ver == "":
 		if ver = selfVersion(); !pinRe.MatchString(ver) {
 			return fail(errors.New("this is a development build: pass --sdk-version vX.Y.Z"))
 		}
-	} else if !pinRe.MatchString(ver) {
-		return fail(fmt.Errorf("--sdk-version %q must be vX.Y.Z", safeID(ver)))
 	}
 	if !maintainerRe.MatchString(*maintainer) {
 		return fail(fmt.Errorf("--maintainer %q must be a GitHub handle", safeID(*maintainer)))
@@ -84,7 +93,7 @@ func cmdNew(args []string, stdout, stderr io.Writer) int {
 
 	goVer := defaultGo
 	dst := id
-	if root := cwdRoot(); root != "" {
+	if root != "" {
 		v, err := readGoVersion(root)
 		if err != nil {
 			return fail(err)

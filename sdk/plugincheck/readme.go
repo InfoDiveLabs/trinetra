@@ -72,8 +72,15 @@ func Fix(dir string) error {
 		return err
 	}
 	path := filepath.Join(dir, "README.md")
-	cur, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	var cur []byte
+	if st, err := os.Lstat(path); err == nil {
+		if !st.Mode().IsRegular() {
+			return errors.New("README.md is not a regular file")
+		}
+		if cur, err = os.ReadFile(path); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	text, block := string(cur), PermissionsBlock(m)
@@ -88,5 +95,5 @@ func Fix(dir string) error {
 		}
 		text += "## Permissions\n\n" + block + "\n"
 	}
-	return os.WriteFile(path, []byte(text), 0o644)
+	return WriteFileAtomic(path, []byte(text), 0o644)
 }

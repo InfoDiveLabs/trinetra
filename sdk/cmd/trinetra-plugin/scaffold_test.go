@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func noTidy(t *testing.T) {
@@ -70,8 +72,8 @@ func TestNewRefuses(t *testing.T) {
 		{"bad id", []string{"new", "Bad_ID", "--sdk-version", "v0.1.0"}},
 		{"traversal", []string{"new", "../x", "--sdk-version", "v0.1.0"}},
 		{"no id", []string{"new", "--sdk-version", "v0.1.0"}},
-		{"devel without version", []string{"new", "fresh"}},
 		{"bad version", []string{"new", "fresh", "--sdk-version", "latest"}},
+		{"differs from the pin", []string{"new", "fresh", "--sdk-version", "v0.2.0"}},
 	} {
 		before := snapshot(t, filepath.Join(root, "plugins"))
 		if code, _, _ := do(c.args...); code == 0 {
@@ -205,7 +207,6 @@ func TestBumpMinorMajor(t *testing.T) {
 	for _, c := range []struct{ flag, want string }{{"--minor", "1.3.0"}, {"--major", "2.0.0"}, {"", "1.2.4"}} {
 		dir := filepath.Join(t.TempDir(), "demo")
 		writePlugin(t, dir, "demo")
-		put(t, dir, "plugin.json", strings.Replace(pluginJSON, "1.2.3", "1.2.3", 1))
 		args := []string{"bump", dir}
 		if c.flag != "" {
 			args = []string{"bump", c.flag, dir}
@@ -384,6 +385,11 @@ func TestDocsCheck(t *testing.T) {
 		all.WriteString("`" + f + "`\n")
 	}
 	put(t, dir, "sub/a.md", all.String())
+	var rows strings.Builder
+	for _, p := range manifest.Permissions {
+		rows.WriteString("| `" + string(p) + "` | " + manifest.InfoOf(p).Tier.String() + " |\n")
+	}
+	put(t, dir, "sub/permissions.md", rows.String())
 	if code, out, se := do("docs-check", dir); code != 0 {
 		t.Fatalf("%d %s %s", code, out, se)
 	}
@@ -450,5 +456,205 @@ func TestUsageListsScaffoldCommands(t *testing.T) {
 	}
 	if strings.Contains(out, "codeowners") || strings.Contains(out, "docs-check") {
 		t.Fatal("hidden command in usage")
+	}
+}
+
+func TestNewOutsideRegistryNeedsVersionInDevBuild(t *testing.T) {
+	noTidy(t)
+	chdir(t, t.TempDir())
+	if code, _, _ := do("new", "fresh"); code == 0 {
+		t.Fatal("accepted")
+	}
+}
+
+func TestNewInRegistryPinsToolVersion(t *testing.T) {
+	noTidy(t)
+	install(t, "")
+	root := registryWith(t, "v0.4.7\n")
+	chdir(t, root)
+	if code, _, se := do("new", "fresh"); code != 0 {
+		t.Fatal(se)
+	}
+	gm, _ := os.ReadFile(filepath.Join(root, "plugins", "fresh", "go.mod"))
+	if !strings.Contains(string(gm), sdkPath+" v0.4.7\n") {
+		t.Fatalf("%s", gm)
+	}
+	install(t, "v0.9.9")
+	if code, _, se := do("new", "other"); code != 0 {
+		t.Fatal(se)
+	}
+	gm, _ = os.ReadFile(filepath.Join(root, "plugins", "other", "go.mod"))
+	if !strings.Contains(string(gm), sdkPath+" v0.4.7\n") {
+		t.Fatalf("%s", gm)
+	}
+}
+
+func TestCodeownersRefusesBadDirNames(t *testing.T) {
+	for _, name := range []string{"bad\nname", "star*", "has space", "Upper"} {
+		root := registryWith(t, "v0.1.0\n", "alpha")
+		put(t, root, "plugins/alpha/meta.json", metaFor(`"ann"`))
+		put(t, root, ".github/CODEOWNERS", codeownersHead)
+		if err := os.Mkdir(filepath.Join(root, "plugins", name), 0o755); err != nil {
+			t.Skip(err)
+		}
+		chdir(t, root)
+		if code, _, se := do("codeowners"); code != 1 || !strings.Contains(se, "plugin id") {
+			t.Fatalf("%q: %d %q", name, code, se)
+		}
+	}
+}
+
+func TestCodeownersRefusesSymlinkedMeta(t *testing.T) {
+	root := registryWith(t, "v0.1.0\n", "alpha")
+	outside := filepath.Join(t.TempDir(), "meta.json")
+	os.WriteFile(outside, []byte(metaFor(`"ann"`)), 0o644)
+	mp := filepath.Join(root, "plugins", "alpha", "meta.json")
+	os.Remove(mp)
+	if err := os.Symlink(outside, mp); err != nil {
+		t.Skip(err)
+	}
+	put(t, root, ".github/CODEOWNERS", codeownersHead)
+	chdir(t, root)
+	if code, _, _ := do("codeowners"); code != 1 {
+		t.Fatalf("%d", code)
+	}
+}
+
+func TestCodeownersRefusesDoubleAt(t *testing.T) {
+	root := registryWith(t, "v0.1.0\n", "alpha")
+	put(t, root, "plugins/alpha/meta.json", metaFor(`"@@ann"`))
+	put(t, root, ".github/CODEOWNERS", codeownersHead)
+	chdir(t, root)
+	if code, _, _ := do("codeowners"); code != 1 {
+		t.Fatalf("%d", code)
+	}
+}
+
+func TestCodeownersWriteReplacesSymlink(t *testing.T) {
+	root := registryWith(t, "v0.1.0\n", "alpha")
+	put(t, root, "plugins/alpha/meta.json", metaFor(`"ann"`))
+	outside := filepath.Join(t.TempDir(), "target")
+	os.WriteFile(outside, []byte(codeownersHead), 0o644)
+	os.MkdirAll(filepath.Join(root, ".github"), 0o755)
+	if err := os.Symlink(outside, filepath.Join(root, ".github", "CODEOWNERS")); err != nil {
+		t.Skip(err)
+	}
+	chdir(t, root)
+	if code, _, _ := do("codeowners"); code != 1 {
+		t.Fatalf("%d", code)
+	}
+	if b, _ := os.ReadFile(outside); string(b) != codeownersHead {
+		t.Fatal("symlink target written")
+	}
+}
+
+func TestFmtRefusesSymlinkedReadme(t *testing.T) {
+	install(t, "")
+	dir := filepath.Join(t.TempDir(), "demo")
+	writePlugin(t, dir, "demo")
+	outside := filepath.Join(t.TempDir(), "victim.md")
+	os.WriteFile(outside, []byte("victim\n"), 0o644)
+	os.Remove(filepath.Join(dir, "README.md"))
+	if err := os.Symlink(outside, filepath.Join(dir, "README.md")); err != nil {
+		t.Skip(err)
+	}
+	if code, _, _ := do("fmt", dir); code != 1 {
+		t.Fatalf("%d", code)
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "victim\n" {
+		t.Fatalf("target changed: %q", b)
+	}
+}
+
+func TestBumpFoldsKeyCase(t *testing.T) {
+	install(t, "")
+	dir := filepath.Join(t.TempDir(), "demo")
+	put(t, dir, "plugin.json", `{"id": "demo", "Version": "1.0.0"}`)
+	if code, _, se := do("bump", dir); code != 0 {
+		t.Fatal(se)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "plugin.json")); string(b) != `{"id": "demo", "Version": "1.0.1"}` {
+		t.Fatalf("%s", b)
+	}
+	put(t, dir, "plugin.json", `{"version": "1.0.0", "VERSION": "2.0.0"}`)
+	if code, _, _ := do("bump", dir); code == 0 {
+		t.Fatal("two version keys accepted")
+	}
+}
+
+func buildInfoRegistry(t *testing.T, gomod, meta string) (root, out string) {
+	t.Helper()
+	root = registryWith(t, "v0.1.0\n", "alpha")
+	put(t, root, ".go-version", "1.27.5\n")
+	put(t, root, "plugins/alpha/go.mod", gomod)
+	put(t, root, "plugins/alpha/meta.json", meta)
+	chdir(t, root)
+	return root, filepath.Join(t.TempDir(), "bi")
+}
+
+func TestBuildInfoSDKVersionFromRequire(t *testing.T) {
+	gm := "module github.com/InfoDiveLabs/trinetra-plugins/plugins/alpha\n\ngo 1.27.5\n\nexclude " + sdkPath + " v9.9.9\n\nrequire (\n\t// " + sdkPath + " v8.8.8\n\t" + sdkPath + " v0.1.0 // pinned\n)\n"
+	_, out := buildInfoRegistry(t, gm, metaJSON)
+	if code, _, se := do("build-info", "--out", out, "--tool-ref", "v0.7.0", "--tool-commit", strings.Repeat("ab", 20)); code != 0 {
+		t.Fatal(se)
+	}
+	b, _ := os.ReadFile(filepath.Join(out, "alpha.json"))
+	if !strings.Contains(string(b), `"sdk":"v0.1.0"`) {
+		t.Fatalf("%s", b)
+	}
+	gm = "module github.com/InfoDiveLabs/trinetra-plugins/plugins/alpha\n\ngo 1.27.5\n\nexclude " + sdkPath + " v9.9.9\n"
+	buildInfoRegistry(t, gm, metaJSON)
+	if code, _, _ := do("build-info", "--out", out+"2", "--tool-ref", "v0.7.0", "--tool-commit", strings.Repeat("ab", 20)); code == 0 {
+		t.Fatal("exclude line taken as the SDK version")
+	}
+}
+
+func TestBuildInfoRequiresKnownOrigin(t *testing.T) {
+	gm := "module github.com/InfoDiveLabs/trinetra-plugins/plugins/alpha\n\ngo 1.27.5\n\nrequire " + sdkPath + " v0.1.0\n"
+	_, out := buildInfoRegistry(t, gm, `{"origin": "weird", "maintainers": ["a"], "security_contact": "https://example.com/x"}`)
+	if code, _, _ := do("build-info", "--out", out, "--tool-ref", "v0.7.0", "--tool-commit", strings.Repeat("ab", 20)); code == 0 {
+		t.Fatal("origin accepted")
+	}
+}
+
+func TestBuildInfoToolRefAllowlist(t *testing.T) {
+	gm := "module github.com/InfoDiveLabs/trinetra-plugins/plugins/alpha\n\ngo 1.27.5\n\nrequire " + sdkPath + " v0.1.0\n"
+	_, out := buildInfoRegistry(t, gm, metaJSON)
+	for _, ref := range []string{"v0.7.0", "refs/tags/v0.7.0", "feat/x_y-1.2"} {
+		if code, _, se := do("build-info", "--out", out, "--tool-ref", ref, "--tool-commit", strings.Repeat("ab", 20)); code != 0 {
+			t.Fatalf("%q: %s", ref, se)
+		}
+	}
+	for _, ref := range []string{"a b", "a\u200bb", "a\"b", "é", strings.Repeat("a", 201), "a$b"} {
+		if code, _, _ := do("build-info", "--out", out, "--tool-ref", ref, "--tool-commit", strings.Repeat("ab", 20)); code == 0 {
+			t.Fatalf("%q accepted", ref)
+		}
+	}
+}
+
+func TestDocsCheckNeedsOnePermissionsDoc(t *testing.T) {
+	dir := t.TempDir()
+	var all strings.Builder
+	for _, term := range docTerms() {
+		all.WriteString(term + "\n")
+	}
+	for _, f := range docFields {
+		all.WriteString("`" + f + "`\n")
+	}
+	put(t, dir, "a.md", all.String())
+	if code, _, se := do("docs-check", dir); code != 1 || !strings.Contains(se, "permissions.md") {
+		t.Fatalf("%d %q", code, se)
+	}
+	var rows strings.Builder
+	for _, p := range manifest.Permissions {
+		rows.WriteString("| `" + string(p) + "` | " + manifest.InfoOf(p).Tier.String() + " |\n")
+	}
+	put(t, dir, "x/permissions.md", rows.String())
+	if code, _, se := do("docs-check", dir); code != 0 {
+		t.Fatal(se)
+	}
+	put(t, dir, "y/permissions.md", rows.String())
+	if code, _, se := do("docs-check", dir); code != 1 || !strings.Contains(se, "permissions.md") {
+		t.Fatalf("%d %q", code, se)
 	}
 }

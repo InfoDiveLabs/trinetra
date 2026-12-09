@@ -16,7 +16,7 @@ import (
 
 var maintainerRe = regexp.MustCompile(`^@?[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
 
-var sdkRequireRe = regexp.MustCompile(`(?m)^[ \t]*(?:require[ \t]+)?github\.com/InfoDiveLabs/trinetra/sdk[ \t]+(v[0-9]+\.[0-9]+\.[0-9]+)[ \t]*$`)
+var toolRefRe = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,200}$`)
 
 const (
 	ownersBegin = "# BEGIN generated from plugins/*/meta.json"
@@ -55,6 +55,11 @@ func cleanPlugins(root string) ([]string, error) {
 	if len(bad) > 0 {
 		return nil, errors.New(strings.Join(bad, "; "))
 	}
+	for _, d := range dirs {
+		if id := filepath.Base(d); !manifest.IDPattern.MatchString(id) {
+			return nil, fmt.Errorf("plugin id %q under plugins/ must match %s", safeID(id), manifest.IDPattern)
+		}
+	}
 	return dirs, nil
 }
 
@@ -75,10 +80,10 @@ func ownersLines(root string) (string, error) {
 		}
 		fmt.Fprintf(&b, "/plugins/%s/", id)
 		for _, mt := range m.Maintainers {
-			h := strings.TrimPrefix(mt, "@")
-			if !maintainerRe.MatchString(h) {
+			if !maintainerRe.MatchString(mt) {
 				return "", fmt.Errorf("%s: maintainer %q is not a GitHub handle", safeID(id), safeID(mt))
 			}
+			h := strings.TrimPrefix(mt, "@")
 			if strings.EqualFold(h, placeholder) {
 				return "", fmt.Errorf("%s: maintainer is still the placeholder %s", safeID(id), placeholder)
 			}
@@ -109,7 +114,14 @@ func cmdCodeowners(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	path := filepath.Join(root, ".github", "CODEOWNERS")
-	cur, err := os.ReadFile(path)
+	st, err := os.Lstat(path)
+	if err == nil && !st.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", path)
+	}
+	var cur []byte
+	if err == nil {
+		cur, err = os.ReadFile(path)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "trinetra-plugin codeowners: %v\n", err)
 		return 1
@@ -129,7 +141,7 @@ func cmdCodeowners(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "trinetra-plugin codeowners: .github/CODEOWNERS is stale; run `trinetra-plugin codeowners`")
 		return 1
 	}
-	if err := os.WriteFile(path, []byte(next), 0o644); err != nil {
+	if err := plugincheck.WriteFileAtomic(path, []byte(next), 0o644); err != nil {
 		fmt.Fprintf(stderr, "trinetra-plugin codeowners: %v\n", err)
 		return 1
 	}
@@ -185,8 +197,8 @@ func cmdBuildInfo(args []string, stdout, stderr io.Writer) int {
 		return fail(errors.New("--out and --tool-ref are required"))
 	case !commitRe.MatchString(*commit):
 		return fail(errors.New("--tool-commit must be a full lowercase hex commit id"))
-	case strings.ContainsFunc(*ref, func(r rune) bool { return r < 0x20 || r == 0x7f }):
-		return fail(errors.New("--tool-ref holds control characters"))
+	case !toolRefRe.MatchString(*ref):
+		return fail(errors.New("--tool-ref must match " + toolRefRe.String()))
 	}
 	root, err := registryOnly()
 	if err != nil {
@@ -234,13 +246,16 @@ func buildInfo(dir, goVer, ref, commit string) (doc []byte, id string, err error
 	if err != nil {
 		return nil, "", err
 	}
+	if meta.Origin != "first-party" && meta.Origin != "community" {
+		return nil, "", fmt.Errorf("meta.json origin %q must be first-party or community", safeID(meta.Origin))
+	}
 	gm, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 	if err != nil {
 		return nil, "", err
 	}
-	sdk := sdkRequireRe.FindSubmatch(gm)
-	if sdk == nil {
-		return nil, "", errors.New("go.mod does not require the SDK at a tagged version")
+	sdk, err := plugincheck.SDKRequire(gm)
+	if err != nil {
+		return nil, "", err
 	}
 	dg, err := digestOf(dir, goVer)
 	if err != nil {
@@ -248,7 +263,7 @@ func buildInfo(dir, goVer, ref, commit string) (doc []byte, id string, err error
 	}
 	doc, err = json.Marshal(map[string]any{
 		"go": "go" + goVer, "id": m.ID, "origin": meta.Origin, "schema": plugincheck.DigestSchema,
-		"sdk": string(sdk[1]), "source_sha256": dg, "trinetra_commit": commit, "trinetra_ref": ref, "version": m.Version,
+		"sdk": sdk, "source_sha256": dg, "trinetra_commit": commit, "trinetra_ref": ref, "version": m.Version,
 	})
 	return append(doc, '\n'), m.ID, err
 }

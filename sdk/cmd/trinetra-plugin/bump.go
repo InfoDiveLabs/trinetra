@@ -55,12 +55,13 @@ func versionSpan(raw []byte) (start, end int, cur string, err error) {
 			return 0, 0, "", err
 		}
 		key, _ := kt.(string)
+		isVersion := strings.EqualFold(key, "version")
 		from := int(dec.InputOffset())
 		var v json.RawMessage
 		if err := dec.Decode(&v); err != nil {
 			return 0, 0, "", err
 		}
-		if key != "version" {
+		if !isVersion {
 			continue
 		}
 		if found {
@@ -123,7 +124,7 @@ func bumpFile(dir, level string) (from, to string, err error) {
 	}
 	lit, _ := json.Marshal(next)
 	out := append(append(append([]byte{}, raw[:s]...), lit...), raw[e:]...)
-	return cur, next, os.WriteFile(path, out, st.Mode().Perm())
+	return cur, next, plugincheck.WriteFileAtomic(path, out, st.Mode().Perm())
 }
 
 func cmdBump(args []string, stdout, stderr io.Writer) int {
