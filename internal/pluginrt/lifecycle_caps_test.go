@@ -247,3 +247,20 @@ func TestRestoreAuditsConsumerThatCannotBeLoaded(t *testing.T) {
 }
 
 func (e *env) restoreFor(id string) { e.m.restoreConsumers([]string{id}, "up", "root", "cli") }
+
+func TestBrokenProviderUpdateIsNotPending(t *testing.T) {
+	for _, st := range []plugin.State{plugin.StateRevoked, plugin.StateIncompatible} {
+		e := newEnv(t)
+		e.consumersOn("up")
+		rec, _ := e.store.Load("up")
+		rec.State, rec.Reason = st, "test"
+		if err := e.store.Save(rec); err != nil {
+			t.Fatal(err)
+		}
+		e.installCap("up", capSpec{signed: true, version: "1.1.0"})
+		rec, _ = e.store.Load("up")
+		if rec.Version != "1.1.0" || rec.Pending != nil || rec.State != plugin.StateInstalled {
+			t.Fatalf("%s: %s %s %+v", st, rec.Version, rec.State, rec.Pending)
+		}
+	}
+}

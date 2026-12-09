@@ -28,6 +28,9 @@ delivery outcomes in alert history.
   as failed. `trinetra plugin update` fetches the new versions; a plugin that
   was not running when it is updated stays stopped, and the update says
   "updated; enable to start". Run `trinetra plugin enable <id>` for each.
+  A fresh install of those first releases is refused by the manifest check
+  (for example "config_schema property ... needs a title"); install the
+  latest version instead.
 - **Plugins can no longer open `/var/log` directly** on systemd hosts. Reading
   host logs is now the `logs.files` permission.
 - **beta.2 hosts cannot run the new plugin versions.** Plugins that need host

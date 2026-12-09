@@ -629,6 +629,9 @@ func (m *Manager) needsConsent(cur plugin.Installed, mf plugin.Manifest, trust p
 	if needsConsent(cur, mf, trust) {
 		return true
 	}
+	if cur.State == plugin.StateRevoked || cur.State == plugin.StateIncompatible {
+		return false
+	}
 	d := m.capDelta(cur, mf, trust)
 	if len(d.affected) > 0 || len(d.rebind) > 0 {
 		return true
