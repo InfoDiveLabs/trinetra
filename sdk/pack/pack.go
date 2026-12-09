@@ -44,9 +44,24 @@ func Write(buildDir, goos, goarch, out string, extra []string) (string, int64, e
 		return "", 0, err
 	}
 	var sigs []packEntry
+	seen := map[string]bool{}
 	for _, name := range extra {
 		if name == "" || name == "." || filepath.IsAbs(name) || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) || filepath.Base(name) != name {
 			return "", 0, &ExtraError{name, fmt.Errorf("must name a file directly inside the build directory")}
+		}
+		if seen[name] {
+			return "", 0, &ExtraError{name, fmt.Errorf("listed twice")}
+		}
+		seen[name] = true
+		if name == "plugin.json" || strings.HasPrefix(name, "files/") || strings.HasPrefix(name, "contracts/") {
+			return "", 0, &ExtraError{name, fmt.Errorf("collides with an archive entry")}
+		}
+		st, err := os.Lstat(filepath.Join(buildDir, name))
+		if err != nil {
+			return "", 0, &ExtraError{name, err}
+		}
+		if !st.Mode().IsRegular() {
+			return "", 0, &ExtraError{name, fmt.Errorf("not a regular file")}
 		}
 		b, err := os.ReadFile(filepath.Join(buildDir, name))
 		if err != nil {
@@ -59,6 +74,9 @@ func Write(buildDir, goos, goarch, out string, extra []string) (string, int64, e
 		return "", 0, fmt.Errorf("regtool: manifest has no binary for %s/%s", goos, goarch)
 	}
 	binRel := manifest.BinaryPath(goos, goarch, m.ID)
+	if seen[binRel] {
+		return "", 0, &ExtraError{binRel, fmt.Errorf("collides with an archive entry")}
+	}
 	bin, err := os.ReadFile(filepath.Join(buildDir, filepath.FromSlash(binRel)))
 	if err != nil {
 		return "", 0, err
@@ -155,5 +173,10 @@ func writeAtomic(path string, data []byte) error {
 		os.Remove(tmp)
 		return err
 	}
-	return nil
+	d, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }

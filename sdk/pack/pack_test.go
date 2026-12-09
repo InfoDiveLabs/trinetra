@@ -3,11 +3,14 @@ package pack
 import (
 	"archive/tar"
 	"compress/gzip"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const manifestSrc = `{
@@ -108,17 +111,91 @@ func TestWriteRefusesExtraOutsideBuildDir(t *testing.T) {
 	}
 }
 
-func TestWriteLeavesNoTempFile(t *testing.T) {
+func TestWriteLeavesNoTempFileWhenRenameFails(t *testing.T) {
 	dir := hashedBuild(t)
 	out := t.TempDir()
-	if _, _, err := Write(dir, "linux", "arm64", filepath.Join(out, "p.tgz"), nil); err == nil {
-		t.Fatal("accepted a platform without a binary")
-	}
-	if _, _, err := Write(dir, "linux", "amd64", filepath.Join(out, "p.tgz"), nil); err != nil {
+	target := filepath.Join(out, "existing")
+	if err := os.Mkdir(target, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := Write(dir, "linux", "amd64", target, nil); err == nil {
+		t.Fatal("wrote over a directory")
+	}
 	ents, _ := os.ReadDir(out)
-	if len(ents) != 1 {
+	if len(ents) != 1 || ents[0].Name() != "existing" {
 		t.Fatalf("%v", ents)
+	}
+}
+
+func TestWriteRefusesBadExtras(t *testing.T) {
+	dir := hashedBuild(t)
+	writeFile(t, filepath.Join(dir, "a.sig"), "x", 0o644)
+	if err := os.Symlink("a.sig", filepath.Join(dir, "link.sig")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "adir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range [][]string{{"link.sig"}, {"adir"}, {"a.sig", "a.sig"}, {"plugin.json"}, {"files"}} {
+		out := filepath.Join(t.TempDir(), "p.tgz")
+		_, _, err := Write(dir, "linux", "amd64", out, extra)
+		var ee *ExtraError
+		if !errors.As(err, &ee) {
+			t.Errorf("%v: %v", extra, err)
+		}
+		if _, err := os.Stat(out); err == nil {
+			t.Errorf("%v: output written", extra)
+		}
+	}
+}
+
+func TestHashFillsBinaries(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "plugin.json"), manifestSrc, 0o644)
+	writeFile(t, filepath.Join(dir, "bin/linux-amd64/trinetra-plugin-hello"), "amd64", 0o755)
+	writeFile(t, filepath.Join(dir, "bin/linux-arm64/trinetra-plugin-hello"), "arm64", 0o755)
+	m, err := FillHashes(dir, "plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Binaries) != 2 || m.Binaries[0].Arch != "amd64" || m.Binaries[1].Arch != "arm64" || m.Binaries[0].Size != 5 {
+		t.Fatalf("binaries = %+v", m.Binaries)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "plugin.json"))
+	if _, err := manifest.Decode(b); err != nil {
+		t.Fatalf("rewritten manifest invalid: %v", err)
+	}
+	os.RemoveAll(filepath.Join(dir, "bin"))
+	if _, err := FillHashes(dir, "plugin.json"); err == nil {
+		t.Fatal("manifest without binaries accepted")
+	}
+}
+
+func TestWriteDeterministic(t *testing.T) {
+	dir := hashedBuild(t)
+	out := t.TempDir()
+	s1, n1, err := Write(dir, "linux", "amd64", filepath.Join(out, "a.tgz"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, n2, err := Write(dir, "linux", "amd64", filepath.Join(out, "b.tgz"), nil)
+	if err != nil || s1 != s2 || n1 != n2 || n1 == 0 {
+		t.Fatalf("not deterministic: %s %s %v", s1, s2, err)
+	}
+	a, _ := os.ReadFile(filepath.Join(out, "a.tgz"))
+	b, _ := os.ReadFile(filepath.Join(out, "b.tgz"))
+	if string(a) != string(b) {
+		t.Fatal("bytes differ")
+	}
+}
+
+func TestWriteRefusesStaleBinary(t *testing.T) {
+	dir := hashedBuild(t)
+	writeFile(t, filepath.Join(dir, "bin/linux-amd64/trinetra-plugin-hello"), "changed", 0o755)
+	if _, _, err := Write(dir, "linux", "amd64", filepath.Join(t.TempDir(), "x.tgz"), nil); err == nil {
+		t.Fatal("stale binary packaged")
+	}
+	if _, _, err := Write(dir, "linux", "arm", filepath.Join(t.TempDir(), "x.tgz"), nil); err == nil {
+		t.Fatal("missing platform packaged")
 	}
 }
