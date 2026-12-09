@@ -160,7 +160,7 @@ trap on_signal INT TERM
 
 gofmt_check() {
 	local bad
-	bad=$(gofmt -l internal cmd test)
+	bad=$(gofmt -l internal cmd test sdk)
 	[ -z "$bad" ] || { echo "unformatted files:"; echo "$bad"; return 1; }
 }
 

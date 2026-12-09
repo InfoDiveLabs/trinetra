@@ -6,7 +6,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
 fail=0
 
-if grep -nE '^[[:space:]]*(require|replace|toolchain)\b' sdk/go.mod; then
+if grep -nE '^[[:space:]]*(require|replace|toolchain)([[:space:]]|$)' sdk/go.mod; then
 	echo "sdk/go.mod must not contain require, replace or toolchain lines" >&2
 	fail=1
 fi
