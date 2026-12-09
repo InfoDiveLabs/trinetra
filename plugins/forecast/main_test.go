@@ -3,13 +3,11 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -22,10 +20,7 @@ func TestManifestValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, _ := filepath.Abs(".")
-	if err := regtool.Check(dir); err != nil {
-		t.Fatalf("regtool.Check: %v", err)
-	}
+	pluginsdktest.Check(t)
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
 	m, err := manifest.Decode([]byte(loose))

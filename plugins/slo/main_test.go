@@ -3,13 +3,10 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
-	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
@@ -18,14 +15,17 @@ import (
 
 var perms = []manifest.Permission{manifest.PermMetricsRead, manifest.PermAlertsRaise, manifest.PermMetricsPublish}
 
+func TestPluginCheck(t *testing.T) {
+	if len(pluginsdktest.Catalog(t).Providers("checks@1")) == 0 {
+		t.Fatal("registry catalog has no checks@1 provider")
+	}
+	pluginsdktest.Check(t)
+}
+
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("plugin.json")
 	if err != nil {
 		t.Fatal(err)
-	}
-	dir, _ := filepath.Abs(".")
-	if err := regtool.CheckWith(dir, checksCatalog(t)); err != nil {
-		t.Fatalf("regtool.Check: %v", err)
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
@@ -237,27 +237,4 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-}
-
-func checksCatalog(t *testing.T) capability.Catalog {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "checks@1")
-	b, err := os.ReadFile("../uptime/contracts/checks@1.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "0.json"), b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"default_provider":"uptime"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cat, err := capability.DirCatalog(filepath.Dir(dir), "..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cat
 }
