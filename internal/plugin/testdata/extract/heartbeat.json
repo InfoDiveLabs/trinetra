@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "id": "heartbeat",
+  "name": "Heartbeat",
+  "version": "0.2.0",
+  "publisher": "InfoDiveLabs",
+  "description": "Cron jobs, scripts and backups check in over HTTP. Alerts when a check-in is late or reports a failure, with the last output.",
+  "host_api": "^1.0",
+  "permissions": ["net.listen", "metrics.publish", "alerts.raise"],
+  "permission_reasons": {
+    "net.listen": "Opens the HTTP port that cron jobs and scripts call to check in.",
+    "metrics.publish": "Publishes check status and age as metric series.",
+    "alerts.raise": "Raises an alert when a check-in is late or reports a failure."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/heartbeat",
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "required": ["token_secret"],
+    "x-order": ["listen", "token_secret", "checks", "public_url"],
+    "properties": {
+      "listen": {
+        "type": "string",
+        "title": "Listen address",
+        "description": "host:port that receives check-ins. Use 0.0.0.0:9470 to accept them from other machines.",
+        "pattern": "^[A-Za-z0-9.:\\[\\]-]*:[0-9]{1,5}$",
+        "default": "0.0.0.0:9470"
+      },
+      "token_secret": {
+        "type": "string",
+        "format": "secret",
+        "title": "Token secret",
+        "description": "At least 16 characters. Each check's ping URL contains a token derived from this secret and the check name. Changing it changes every URL."
+      },
+      "checks": {
+        "type": "array",
+        "title": "Checks",
+        "description": "One per line: <name> every=<duration> grace=<duration>, or <name> cron=\"<5 fields or @daily>\" tz=<IANA zone> grace=<duration>. Grace defaults to 1m, tz to UTC.",
+        "items": {"type": "string", "title": "Check"},
+        "maxItems": 100,
+        "default": []
+      },
+      "public_url": {
+        "type": "string",
+        "title": "Public URL",
+        "description": "Base URL shown in the copy-paste snippets, for example https://hb.example.com. Optional.",
+        "default": ""
+      }
+    }
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "settings.form", "id": "settings", "title": "Heartbeat settings", "min_role": "admin"},
+      {"slot": "nav.page", "id": "checks", "title": "Heartbeat", "min_role": "admin"}
+    ]
+  }
+}

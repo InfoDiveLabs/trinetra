@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "id": "proxmox",
+  "name": "Proxmox",
+  "version": "0.2.0",
+  "publisher": "InfoDiveLabs",
+  "description": "Proxmox VE nodes, VMs, containers, storage and optional Backup Server status, with graphs and alerts for stopped guests, full storage and failed backups.",
+  "host_api": "^1.0",
+  "permissions": ["net.outbound", "metrics.publish", "alerts.raise"],
+  "permission_reasons": {
+    "net.outbound": "Calls the Proxmox VE and Proxmox Backup Server HTTPS APIs.",
+    "metrics.publish": "Publishes node, guest, storage and backup readings as metric series.",
+    "alerts.raise": "Raises alerts for stopped guests, offline nodes, full storage and failed or missing backups."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/proxmox",
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "x-order": ["url", "token_id", "token_secret", "verify_tls", "ca_pem", "interval", "watch", "storage_full_pct", "pbs_url", "pbs_token_id", "pbs_token_secret", "backup_max_age"],
+    "properties": {
+      "url": {
+        "type": "string",
+        "title": "Proxmox VE URL",
+        "description": "Address of any cluster node, for example https://pve.example.com:8006. Leave empty to monitor only a Backup Server."
+      },
+      "token_id": {
+        "type": "string",
+        "title": "API token id",
+        "description": "Format user@realm!tokenname, for example monitor@pve!trinetra. Give the token the PVEAuditor role (read only)."
+      },
+      "token_secret": {
+        "type": "string",
+        "format": "secret",
+        "title": "API token secret",
+        "description": "Secret of the Proxmox VE API token."
+      },
+      "verify_tls": {
+        "type": "boolean",
+        "title": "Verify TLS certificates",
+        "description": "Proxmox ships with a self-signed certificate. Either paste its CA below, or turn this off for a trusted network.",
+        "default": true
+      },
+      "ca_pem": {
+        "type": "string",
+        "title": "CA certificate (PEM)",
+        "description": "Optional. A PEM certificate to trust instead of the system roots, for example /etc/pve/pve-root-ca.pem from the cluster. Used for both servers."
+      },
+      "interval": {
+        "type": "string",
+        "format": "duration",
+        "title": "Poll interval",
+        "description": "How often to poll Proxmox, for example 30s. Defaults to 30s.",
+        "minimum": 10,
+        "default": "30s"
+      },
+      "watch": {
+        "type": "array",
+        "title": "Only alert on these guests (vmids)",
+        "description": "Leave empty to alert when any guest that was running stops. List vmids to limit stopped-guest alerts and to always graph those guests.",
+        "items": {"type": "string", "title": "vmid"},
+        "maxItems": 100,
+        "default": []
+      },
+      "storage_full_pct": {
+        "type": "integer",
+        "title": "Storage full alert at (%)",
+        "description": "Warning at this level, critical at 97% or above.",
+        "minimum": 50,
+        "maximum": 99,
+        "default": 90
+      },
+      "pbs_url": {
+        "type": "string",
+        "title": "Backup Server URL",
+        "description": "Optional, for example https://pbs.example.com:8007."
+      },
+      "pbs_token_id": {
+        "type": "string",
+        "title": "Backup Server token id",
+        "description": "Format user@realm!tokenname, for example monitor@pbs!trinetra. Give the token the DatastoreAudit role on /datastore and the Audit role on /system/tasks (Sys.Audit); without the latter failed backups are not reported."
+      },
+      "pbs_token_secret": {
+        "type": "string",
+        "format": "secret",
+        "title": "Backup Server token secret",
+        "description": "Secret of the Proxmox Backup Server API token."
+      },
+      "backup_max_age": {
+        "type": "string",
+        "format": "duration",
+        "title": "Backup is stale after",
+        "description": "Alert when a guest's newest backup is older than this.",
+        "minimum": 3600,
+        "default": "26h"
+      }
+    }
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "settings.form", "id": "settings", "title": "Proxmox settings", "min_role": "admin"},
+      {"slot": "nav.page", "id": "cluster", "title": "Proxmox", "min_role": "viewer"},
+      {"slot": "dashboard.panel", "id": "overview", "title": "Proxmox overview", "min_role": "viewer"}
+    ]
+  }
+}
