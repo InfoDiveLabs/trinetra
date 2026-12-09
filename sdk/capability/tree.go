@@ -165,7 +165,7 @@ func readEntry(dir, key string, providers []string) (Entry, error) {
 
 type dirCatalog []Entry
 
-// DirCatalog reads a capabilities source tree as an unsigned Catalog; a default provider counts as verified when its source is one of the plugins in pluginsDir.
+// DirCatalog reads a capabilities source tree as an unsigned Catalog within the limits of the signed one; a default provider counts as verified when its source is one of the plugins in pluginsDir.
 func DirCatalog(capDir, pluginsDir string) (Catalog, error) {
 	providers, err := ProvidersIn(pluginsDir)
 	if err != nil {
@@ -173,6 +173,9 @@ func DirCatalog(capDir, pluginsDir string) (Catalog, error) {
 	}
 	ents, err := ReadTree(capDir, providers)
 	if err != nil {
+		return nil, err
+	}
+	if err := CheckEntries(ents); err != nil {
 		return nil, err
 	}
 	return dirCatalog(ents), nil

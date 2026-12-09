@@ -24,7 +24,7 @@ const pluginUsage = `usage:
   trinetra plugin scope <id> [--containers a,b | --projects ... | --units ... | --processes ... | --guests ... | --folders ...]
   trinetra plugin push <id> (--nodes a,b | --tag T) [--remove] [target flags] [--confirm-id <id>]
   trinetra plugin dev <dir>
-  trinetra plugin lint [--fix] [--registry] <dir>`
+  trinetra plugin lint   (moved to the developer CLI: trinetra-plugin check, trinetra-plugin fmt)`
 
 var (
 	pluginCatalogHandler = cmdPluginCatalog

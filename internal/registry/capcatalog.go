@@ -20,12 +20,7 @@ import (
 )
 
 const (
-	CapCatalogSchema   = 1
-	MaxCapCatalogBytes = 4 << 20
-
-	maxCapEntries   = 256
-	maxCapProviders = 64
-	maxCapMinors    = 64
+	CapCatalogSchema = 1
 )
 
 var (
@@ -93,8 +88,8 @@ func SaveCapState(path string, st CapState) error {
 // DecodeCapCatalog strictly decodes and validates a catalog document.
 func DecodeCapCatalog(b []byte) (CapCatalog, error) {
 	var c CapCatalog
-	if len(b) > MaxCapCatalogBytes {
-		return c, fmt.Errorf("registry: capability catalog larger than %d bytes", MaxCapCatalogBytes)
+	if len(b) > capability.MaxCapCatalogBytes {
+		return c, fmt.Errorf("registry: capability catalog larger than %d bytes", capability.MaxCapCatalogBytes)
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -128,8 +123,8 @@ func (c CapCatalog) validate() error {
 	if !expires.After(issued) {
 		return errors.New("registry: capability catalog expires before it is issued")
 	}
-	if len(c.Capabilities) > maxCapEntries {
-		return fmt.Errorf("registry: capability catalog lists more than %d capabilities", maxCapEntries)
+	if len(c.Capabilities) > capability.MaxCapEntries {
+		return fmt.Errorf("registry: capability catalog lists more than %d capabilities", capability.MaxCapEntries)
 	}
 	seen := map[string]bool{}
 	for _, e := range c.Capabilities {
@@ -148,8 +143,8 @@ func (e CapEntry) validate() error {
 	if _, err := manifest.ParseCapKey(e.Capability); err != nil {
 		return err
 	}
-	if len(e.Providers) == 0 || len(e.Providers) > maxCapProviders {
-		return fmt.Errorf("needs between 1 and %d providers", maxCapProviders)
+	if len(e.Providers) == 0 || len(e.Providers) > capability.MaxCapProviders {
+		return fmt.Errorf("needs between 1 and %d providers", capability.MaxCapProviders)
 	}
 	seen := map[string]bool{}
 	for _, p := range e.Providers {
@@ -164,8 +159,8 @@ func (e CapEntry) validate() error {
 	if !seen[e.DefaultProvider] {
 		return fmt.Errorf("default provider %q is not a listed provider", e.DefaultProvider)
 	}
-	if len(e.Minors) == 0 || len(e.Minors) > maxCapMinors {
-		return fmt.Errorf("needs between 1 and %d contract minors", maxCapMinors)
+	if len(e.Minors) == 0 || len(e.Minors) > capability.MaxCapMinors {
+		return fmt.Errorf("needs between 1 and %d contract minors", capability.MaxCapMinors)
 	}
 	prev := -1
 	for _, m := range e.Minors {
@@ -179,15 +174,8 @@ func (e CapEntry) validate() error {
 		if !sha256Hex.MatchString(m.SHA256) {
 			return fmt.Errorf("minor %d: sha256 must be 64 lowercase hex characters", m.Minor)
 		}
-		raw, err := json.Marshal(m.Contract)
-		if err != nil {
-			return err
-		}
-		if _, err := capability.ParseContract(raw); err != nil {
+		if err := capability.VerifyMinor(m.Contract, m.SHA256); err != nil {
 			return fmt.Errorf("minor %d: %w", m.Minor, err)
-		}
-		if got := m.Contract.Hash(); got != m.SHA256 {
-			return fmt.Errorf("minor %d: sha256 %s does not match the contract's hash %s", m.Minor, m.SHA256, got)
 		}
 	}
 	return nil

@@ -53,10 +53,10 @@ func readmeFindings(dir string, m manifest.Manifest) ([]Finding, error) {
 	}
 	s, e, ok := blockSpan(string(raw))
 	if !ok {
-		return []Finding{{Rule: "readme-perms", Msg: "README.md has no generated permissions block; run `trinetra plugin lint --fix`"}}, nil
+		return []Finding{{Rule: "readme-perms", Msg: "README.md has no generated permissions block; run `trinetra-plugin fmt`"}}, nil
 	}
 	if string(raw)[s:e] != PermissionsBlock(m) {
-		return []Finding{{Rule: "readme-perms", Msg: "README.md permissions block does not match plugin.json; run `trinetra plugin lint --fix`"}}, nil
+		return []Finding{{Rule: "readme-perms", Msg: "README.md permissions block does not match plugin.json; run `trinetra-plugin fmt`"}}, nil
 	}
 	return nil, nil
 }
@@ -72,8 +72,15 @@ func Fix(dir string) error {
 		return err
 	}
 	path := filepath.Join(dir, "README.md")
-	cur, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	var cur []byte
+	if st, err := os.Lstat(path); err == nil {
+		if !st.Mode().IsRegular() {
+			return errors.New("README.md is not a regular file")
+		}
+		if cur, err = os.ReadFile(path); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	text, block := string(cur), PermissionsBlock(m)
@@ -88,5 +95,5 @@ func Fix(dir string) error {
 		}
 		text += "## Permissions\n\n" + block + "\n"
 	}
-	return os.WriteFile(path, []byte(text), 0o644)
+	return WriteFileAtomic(path, []byte(text), 0o644)
 }
