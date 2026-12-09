@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/pack"
 )
 
 const (
@@ -26,7 +27,7 @@ func goldenBuild(t *testing.T) string {
 	writeFile(t, filepath.Join(dir, "contracts/checks@1.json"), helloContract, 0o644)
 	writeFile(t, filepath.Join(dir, plugin.ManifestCISigName), "ci-signature-bytes\n", 0o644)
 	writeFile(t, filepath.Join(dir, plugin.ManifestMaintSigName), "maint-signature-bytes\n", 0o644)
-	if _, err := FillHashes(dir, "plugin.json"); err != nil {
+	if _, err := pack.FillHashes(dir, "plugin.json"); err != nil {
 		t.Fatal(err)
 	}
 	return dir

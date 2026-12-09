@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
+	"github.com/InfoDiveLabs/trinetra/sdk/pack"
 )
 
 func TestIndexUnchangedByCatalog(t *testing.T) {
 	dir := newBuild(t, "1.0.0")
-	if _, err := FillHashes(dir, "plugin.json"); err != nil {
+	if _, err := pack.FillHashes(dir, "plugin.json"); err != nil {
 		t.Fatal(err)
 	}
 	pk := t.TempDir()

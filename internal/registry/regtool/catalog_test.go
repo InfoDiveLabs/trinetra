@@ -11,6 +11,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -150,7 +151,7 @@ func TestBuildCatalogLifetimeAndSerial(t *testing.T) {
 
 func TestDirCatalogDefaultProviderIsVerifiedWhenItsSourceIsListed(t *testing.T) {
 	dir, plugins := catalogTree(t)
-	cat, err := DirCatalog(dir, plugins)
+	cat, err := capability.DirCatalog(dir, plugins)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestDirCatalogDefaultProviderIsVerifiedWhenItsSourceIsListed(t *testing.T) 
 
 func TestDirCatalog(t *testing.T) {
 	dir, plugins := catalogTree(t)
-	cat, err := DirCatalog(dir, plugins)
+	cat, err := capability.DirCatalog(dir, plugins)
 	if err != nil {
 		t.Fatal(err)
 	}

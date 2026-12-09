@@ -1,4 +1,4 @@
-package regtool
+package pack
 
 import (
 	"os"
@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
@@ -66,14 +65,12 @@ func TestPackageCarriesContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "p.tgz")
-	if _, _, err := PackageUnsigned(dir, "linux", "amd64", out); err != nil {
+	if _, _, err := Write(dir, "linux", "amd64", out, nil); err != nil {
 		t.Fatal(err)
 	}
-	f, _ := os.Open(out)
-	defer f.Close()
-	p, err := pluginrt.ReadPackage(f, t.TempDir())
-	if err != nil || len(p.Contracts) != 1 {
-		t.Fatalf("%v %v", p.Contracts, err)
+	names := tarNames(t, out)
+	if len(names) != 4 || names[1] != "contracts/checks@1.json" {
+		t.Fatalf("%v", names)
 	}
 }
 
@@ -83,7 +80,7 @@ func TestPackageRefusesContractHashMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(dir, "contracts/checks@1.json"), strings.Replace(helloContract, "check.<name>.up", "check.<name>.down", 1), 0o644)
-	if _, _, err := PackageUnsigned(dir, "linux", "amd64", filepath.Join(t.TempDir(), "p.tgz")); err == nil || !strings.Contains(err.Error(), "checks@1") {
+	if _, _, err := Write(dir, "linux", "amd64", filepath.Join(t.TempDir(), "p.tgz"), nil); err == nil || !strings.Contains(err.Error(), "checks@1") {
 		t.Fatalf("%v", err)
 	}
 }
