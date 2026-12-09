@@ -50,8 +50,8 @@ func newTkRig(t *testing.T) *tkRig {
 	return r
 }
 
-func (r *tkRig) req(action string, role manifest.Role) plugin.UIActionRequest {
-	q := plugin.UIActionRequest{PluginID: "p", Request: protocol.ActionRequest{
+func (r *tkRig) req(action string, role manifest.Role) protocol.UIActionRequest {
+	q := protocol.UIActionRequest{PluginID: "p", Request: protocol.ActionRequest{
 		Action: action, Confirmed: true, User: protocol.UserContext{Name: "alice", Role: role},
 		Context: protocol.SlotContext{Container: "web-1"},
 	}}
@@ -351,13 +351,13 @@ func TestHostPermissionTargetIsHost(t *testing.T) {
 }
 
 func TestRelayedActionMustMatchWhatWasShown(t *testing.T) {
-	cases := map[string]func(q *plugin.UIActionRequest){
-		"verb":       func(q *plugin.UIActionRequest) { q.Verb = "kill" },
-		"permission": func(q *plugin.UIActionRequest) { q.Permission = manifest.PermHostPower },
-		"target":     func(q *plugin.UIActionRequest) { q.Target = "db" },
-		"empty":      func(q *plugin.UIActionRequest) { q.Permission, q.Verb, q.Target = "", "", "" },
-		"no target":  func(q *plugin.UIActionRequest) { q.Target = "" },
-		"no verb":    func(q *plugin.UIActionRequest) { q.Verb = "" },
+	cases := map[string]func(q *protocol.UIActionRequest){
+		"verb":       func(q *protocol.UIActionRequest) { q.Verb = "kill" },
+		"permission": func(q *protocol.UIActionRequest) { q.Permission = manifest.PermHostPower },
+		"target":     func(q *protocol.UIActionRequest) { q.Target = "db" },
+		"empty":      func(q *protocol.UIActionRequest) { q.Permission, q.Verb, q.Target = "", "", "" },
+		"no target":  func(q *protocol.UIActionRequest) { q.Target = "" },
+		"no verb":    func(q *protocol.UIActionRequest) { q.Verb = "" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

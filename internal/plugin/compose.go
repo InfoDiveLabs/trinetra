@@ -57,7 +57,7 @@ func (m *composed) RenderSlot(r UIRequest) (protocol.RenderResult, error) {
 	return m.fleet.RelayRender(r)
 }
 
-func (m *composed) InvokeAction(r UIActionRequest) (protocol.ActionResult, error) {
+func (m *composed) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	if IsLocalNode(r.Node) {
 		if m.ui == nil {
 			return protocol.ActionResult{}, protocol.ErrUnavailable

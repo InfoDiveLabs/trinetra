@@ -8,10 +8,12 @@ import (
 )
 
 const (
-	MaxMessageBytes       = 1 << 20
-	PluginHelloMagic      = "trinetra-plugin"
-	PluginProtocolVersion = 1
-	StreamID              = -1
+	ControlHelloMagic      = "serverwatch-control"
+	ControlProtocolVersion = 1
+	MaxMessageBytes        = 1 << 20
+	PluginHelloMagic       = "trinetra-plugin"
+	PluginProtocolVersion  = 1
+	StreamID               = -1
 )
 
 // Env vars set on every plugin process.

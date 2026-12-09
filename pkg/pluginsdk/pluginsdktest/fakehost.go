@@ -21,7 +21,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -507,16 +506,16 @@ func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.Ren
 
 // Invoke calls the plugin's InvokeAction.
 func (h *FakeHost) Invoke(req protocol.ActionRequest) (protocol.ActionResult, error) {
-	return h.invoke(plugin.UIActionRequest{Request: req}, true)
+	return h.invoke(protocol.UIActionRequest{Request: req}, true)
 }
 
 // InvokeUI is Invoke with the passkey time and typed host name a critical action needs.
 // Callers must set Permission, Verb and Target on a ticketed action, as the web does; otherwise it is refused.
-func (h *FakeHost) InvokeUI(r plugin.UIActionRequest) (protocol.ActionResult, error) {
+func (h *FakeHost) InvokeUI(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	return h.invoke(r, false)
 }
 
-func (h *FakeHost) invoke(r plugin.UIActionRequest, fill bool) (protocol.ActionResult, error) {
+func (h *FakeHost) invoke(r protocol.UIActionRequest, fill bool) (protocol.ActionResult, error) {
 	req := r.Request
 	if req.User.Role == "" {
 		req.User = protocol.UserContext{Name: "tester", Role: manifest.RoleAdmin}
@@ -600,11 +599,11 @@ func (h *FakeHost) serve(c net.Conn) {
 	if protocol.ReadFrame(r, &hello) != nil {
 		return
 	}
-	if hello.Hello != plugin.ControlHelloMagic || subtle.ConstantTimeCompare([]byte(hello.Token), []byte(fakeToken)) != 1 {
+	if hello.Hello != protocol.ControlHelloMagic || subtle.ConstantTimeCompare([]byte(hello.Token), []byte(fakeToken)) != 1 {
 		_ = protocol.WriteFrame(c, protocol.Response{Error: "control: invalid token"})
 		return
 	}
-	_ = protocol.WriteFrame(c, protocol.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion})
+	_ = protocol.WriteFrame(c, protocol.Hello{Hello: protocol.ControlHelloMagic, Version: protocol.ControlProtocolVersion})
 	for {
 		var req protocol.Request
 		if protocol.ReadFrame(r, &req) != nil {
@@ -974,7 +973,7 @@ type fakeTicket struct {
 	at           time.Time
 }
 
-func (h *FakeHost) gateAction(req *protocol.ActionRequest, r plugin.UIActionRequest, fill bool) error {
+func (h *FakeHost) gateAction(req *protocol.ActionRequest, r protocol.UIActionRequest, fill bool) error {
 	decl, ok := h.manifest.ActionDecl(req.Action)
 	if !ok {
 		return nil
@@ -1032,7 +1031,7 @@ func (h *FakeHost) gateAction(req *protocol.ActionRequest, r plugin.UIActionRequ
 	}
 	if info.Tier == manifest.TierCritical {
 		age := now.Sub(time.Unix(r.Reauth, 0))
-		if r.Reauth <= 0 || age > plugin.ReauthWindow || age < -5*time.Second {
+		if r.Reauth <= 0 || age > protocol.ReauthWindow || age < -5*time.Second {
 			return protocol.ErrReauthRequired
 		}
 		name := h.nodeName

@@ -54,7 +54,7 @@ func TestRelayRenderRoundTrip(t *testing.T) {
 		t.Fatalf("slots = %+v err %v", offers, err)
 	}
 
-	act, err := relay.RelayAction(plugin.UIActionRequest{PluginID: "p", Node: nodeID, Request: protocol.ActionRequest{Action: "go"}})
+	act, err := relay.RelayAction(protocol.UIActionRequest{PluginID: "p", Node: nodeID, Request: protocol.ActionRequest{Action: "go"}})
 	if err != nil || !act.OK || act.Message != "done" || ui.gotAct[0].Node != "" {
 		t.Fatalf("action = %+v err %v", act, err)
 	}
@@ -121,7 +121,7 @@ func TestRelayedActionIsMarkedFleet(t *testing.T) {
 	nodeID := connectRelayChild(t, m, "web-1")
 	relay := &pluginRelay{hub: m.hub, rpc: m.reg}
 
-	_, err := relay.RelayAction(plugin.UIActionRequest{PluginID: "p", Node: nodeID, Via: "web", Reauth: 1234, TypedHost: "web-1",
+	_, err := relay.RelayAction(protocol.UIActionRequest{PluginID: "p", Node: nodeID, Via: "web", Reauth: 1234, TypedHost: "web-1",
 		Request: protocol.ActionRequest{Action: "go", Ticket: "forged"}})
 	if err != nil {
 		t.Fatal(err)

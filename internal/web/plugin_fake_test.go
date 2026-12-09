@@ -27,7 +27,7 @@ type fakeManager struct {
 	nodes    []plugin.NodeState
 
 	renderFn func(plugin.UIRequest) (protocol.RenderResult, error)
-	actionFn func(plugin.UIActionRequest) (protocol.ActionResult, error)
+	actionFn func(protocol.UIActionRequest) (protocol.ActionResult, error)
 	delay    map[string]time.Duration
 
 	installed []plugin.InstallRequest
@@ -39,7 +39,7 @@ type fakeManager struct {
 	pushed    []plugin.PushRequest
 	pushDeps  []plugin.PlanStep
 	renders   []plugin.UIRequest
-	actions   []plugin.UIActionRequest
+	actions   []protocol.UIActionRequest
 	slotNodes []string
 	refreshed int
 
@@ -244,7 +244,7 @@ func (f *fakeManager) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, err
 	return fn(r)
 }
 
-func (f *fakeManager) InvokeAction(r plugin.UIActionRequest) (protocol.ActionResult, error) {
+func (f *fakeManager) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.mu.Lock()
 	f.actions = append(f.actions, r)
 	fn := f.actionFn

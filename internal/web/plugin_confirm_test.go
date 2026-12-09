@@ -103,7 +103,7 @@ func nonceFrom(t *testing.T, body string) string {
 
 func TestActionRefusalIsShown(t *testing.T) {
 	e, m := actionSlotEnv(t, manifest.PermDockerControl, "restart")
-	m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
 		return protocol.ActionResult{}, fmt.Errorf("%w: restart is already running on web-1", protocol.ErrBusy)
 	}
 	a := e.as(RoleAdmin)
@@ -134,7 +134,7 @@ func TestActionNonceRefusesReplay(t *testing.T) {
 
 func TestTypedHostErrorReprompts(t *testing.T) {
 	e, m := actionSlotEnv(t, manifest.PermHostPower, "reboot")
-	m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
 		return protocol.ActionResult{}, fmt.Errorf("%w: type the host name \"attic-pi\" to confirm", protocol.ErrTypedHost)
 	}
 	a := e.as(RoleAdmin)
@@ -160,7 +160,7 @@ func TestCriticalFormAsksForHostAndPasskey(t *testing.T) {
 
 func TestNonAuthErrorStaysGeneric(t *testing.T) {
 	e, m := actionSlotEnv(t, manifest.PermDockerControl, "restart")
-	m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
 		return protocol.ActionResult{}, errors.New("LEAKY")
 	}
 	a := e.as(RoleAdmin)
@@ -189,7 +189,7 @@ func TestRepromptNamesNodeFromRoster(t *testing.T) {
 	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
 		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetAction, Action: &protocol.ActionWidget{Action: "act"}}}}, nil
 	}
-	m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
 		return protocol.ActionResult{}, protocol.ErrTypedHost
 	}
 	d := fleetAdminDeps(t, &fakeFleet{nodes: []protocol.NodeSummary{{ID: "self", Name: "self", Self: true}, {ID: "n-7f", Name: "web seven", State: "online"}}})
@@ -206,7 +206,7 @@ func TestTicketedAuditRecordsOutcome(t *testing.T) {
 	e, m := actionSlotEnv(t, manifest.PermDockerControl, "restart")
 	a := e.as(RoleAdmin)
 	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}})
-	m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
 		return protocol.ActionResult{}, protocol.ErrBusy
 	}
 	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}})
@@ -224,8 +224,8 @@ func TestWebInstallPassesTypedID(t *testing.T) {
 
 func TestWebSendsWhatItShowedForTicketedAction(t *testing.T) {
 	e, m := actionSlotEnv(t, manifest.PermDockerControl, "restart")
-	var got plugin.UIActionRequest
-	m.actionFn = func(r plugin.UIActionRequest) (protocol.ActionResult, error) {
+	var got protocol.UIActionRequest
+	m.actionFn = func(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 		got = r
 		return protocol.ActionResult{OK: true}, nil
 	}

@@ -409,3 +409,19 @@ type DeliverAlert struct {
 
 // DeliverResponse is the empty success reply to a deliver call; failures are call errors.
 type DeliverResponse struct{}
+
+type UIActionRequest struct {
+	PluginID  string        `json:"plugin_id"`
+	Node      string        `json:"node,omitempty"`
+	Request   ActionRequest `json:"request"`
+	Reauth    int64         `json:"reauth,omitempty"`
+	TypedHost string        `json:"typed_host,omitempty"`
+	// Permission, Verb and Target record what the web showed the admin; a ticketed action is refused when the node's own reading differs.
+	Permission manifest.Permission `json:"permission,omitempty"`
+	Verb       string              `json:"verb,omitempty"`
+	Target     string              `json:"target,omitempty"`
+	Via        string              `json:"-"`
+}
+
+// ReauthWindow is how long a passkey assertion stays fresh for a critical action.
+const ReauthWindow = 120 * time.Second

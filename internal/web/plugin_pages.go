@@ -220,7 +220,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 		var res protocol.ActionResult
 		if err2 == nil {
 			user := protocol.UserContext{Name: auditUser(r), Role: role}
-			ur := plugin.UIActionRequest{PluginID: pid, Node: node, Reauth: reauth, TypedHost: r.PostForm.Get("typed_host"), Request: protocol.ActionRequest{
+			ur := protocol.UIActionRequest{PluginID: pid, Node: node, Reauth: reauth, TypedHost: r.PostForm.Get("typed_host"), Request: protocol.ActionRequest{
 				Action: aid, Context: protocol.SlotContext{Node: node, Container: container}, User: user, Params: params, Confirmed: confirmed,
 			}}
 			if ticketed {

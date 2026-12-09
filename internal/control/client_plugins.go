@@ -151,7 +151,7 @@ func (p pluginsClient) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, er
 	return out, err
 }
 
-func (p pluginsClient) InvokeAction(r plugin.UIActionRequest) (protocol.ActionResult, error) {
+func (p pluginsClient) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	var out protocol.ActionResult
 	err := p.callFresh("Plugins.InvokeAction", pluginsParams{Action: r}, &out)
 	return out, err

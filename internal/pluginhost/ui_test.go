@@ -81,8 +81,8 @@ func TestRenderSlotRefusesHostRendered(t *testing.T) {
 	}
 }
 
-func actReq(action string, role manifest.Role, confirmed bool) plugin.UIActionRequest {
-	return plugin.UIActionRequest{PluginID: "probe", Request: protocol.ActionRequest{Action: action, Confirmed: confirmed, User: protocol.UserContext{Role: role}}}
+func actReq(action string, role manifest.Role, confirmed bool) protocol.UIActionRequest {
+	return protocol.UIActionRequest{PluginID: "probe", Request: protocol.ActionRequest{Action: action, Confirmed: confirmed, User: protocol.UserContext{Role: role}}}
 }
 
 func TestInvokeActionChecksRolePermissionConfirm(t *testing.T) {

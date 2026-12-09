@@ -35,7 +35,7 @@ func (f *fakeFleetOps) RelaySlots(string, manifest.Slot) ([]plugin.SlotOffer, er
 func (f *fakeFleetOps) RelayRender(plugin.UIRequest) (protocol.RenderResult, error) {
 	return protocol.RenderResult{}, nil
 }
-func (f *fakeFleetOps) RelayAction(plugin.UIActionRequest) (protocol.ActionResult, error) {
+func (f *fakeFleetOps) RelayAction(protocol.UIActionRequest) (protocol.ActionResult, error) {
 	return protocol.ActionResult{}, nil
 }
 

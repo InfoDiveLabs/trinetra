@@ -26,7 +26,7 @@ type pluginsParams struct {
 	SetConfig plugin.SetConfigRequest  `json:"set_config"`
 	Dev       plugin.DevRequest        `json:"dev"`
 	UI        plugin.UIRequest         `json:"ui"`
-	Action    plugin.UIActionRequest   `json:"action"`
+	Action    protocol.UIActionRequest `json:"action"`
 	Push      plugin.PushRequest       `json:"push"`
 	Bind      plugin.BindRequest       `json:"bind"`
 	Ref       string                   `json:"ref,omitempty"`

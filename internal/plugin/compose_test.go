@@ -18,7 +18,7 @@ func (f *fakeUI) RenderSlot(r UIRequest) (protocol.RenderResult, error) {
 	f.rendered = append(f.rendered, r.Node)
 	return protocol.RenderResult{}, nil
 }
-func (f *fakeUI) InvokeAction(r UIActionRequest) (protocol.ActionResult, error) {
+func (f *fakeUI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.acted = append(f.acted, r.Node)
 	return protocol.ActionResult{}, nil
 }
@@ -35,7 +35,7 @@ func (f *fakeFleet) RelayRender(r UIRequest) (protocol.RenderResult, error) {
 	f.rendered = append(f.rendered, r.Node)
 	return protocol.RenderResult{}, nil
 }
-func (f *fakeFleet) RelayAction(r UIActionRequest) (protocol.ActionResult, error) {
+func (f *fakeFleet) RelayAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.acted = append(f.acted, r.Node)
 	return protocol.ActionResult{}, nil
 }
@@ -61,8 +61,8 @@ func TestComposeNilPartsReturnUnavailable(t *testing.T) {
 		"SlotsRemote":  func() error { _, e := m.Slots("abc", manifest.SlotNavPage); return e },
 		"RenderSlot":   func() error { _, e := m.RenderSlot(UIRequest{}); return e },
 		"RenderRemote": func() error { _, e := m.RenderSlot(UIRequest{Node: "abc"}); return e },
-		"InvokeAction": func() error { _, e := m.InvokeAction(UIActionRequest{}); return e },
-		"ActionRemote": func() error { _, e := m.InvokeAction(UIActionRequest{Node: "abc"}); return e },
+		"InvokeAction": func() error { _, e := m.InvokeAction(protocol.UIActionRequest{}); return e },
+		"ActionRemote": func() error { _, e := m.InvokeAction(protocol.UIActionRequest{Node: "abc"}); return e },
 		"Push":         func() error { _, e := m.Push(PushRequest{}); return e },
 		"NodeStates":   func() error { _, e := m.NodeStates("x"); return e },
 	}
@@ -80,7 +80,7 @@ func TestComposeRoutesRemoteNodeToFleet(t *testing.T) {
 		if _, err := m.RenderSlot(UIRequest{Node: n}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.InvokeAction(UIActionRequest{Node: n}); err != nil {
+		if _, err := m.InvokeAction(protocol.UIActionRequest{Node: n}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := m.Slots(n, manifest.SlotNavPage); err != nil {

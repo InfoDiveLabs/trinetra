@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -133,7 +132,7 @@ func TestCriticalAssertionBoundToAction(t *testing.T) {
 
 func TestCriticalWithoutAssertionSendsNoReauth(t *testing.T) {
 	r := newReauthRig(t)
-	r.m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+	r.m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
 		return protocol.ActionResult{}, protocol.ErrReauthRequired
 	}
 	rr := r.act(r.nonce(t), "", "")

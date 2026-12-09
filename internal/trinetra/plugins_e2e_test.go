@@ -303,7 +303,7 @@ func dialHostRaw(t *testing.T, sock, token string) (*rawHostConn, error) {
 	}
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 	h := &rawHostConn{c: c, r: bufio.NewReader(c)}
-	if err := protocol.WriteFrame(c, protocol.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion, Token: token}); err != nil {
+	if err := protocol.WriteFrame(c, protocol.Hello{Hello: protocol.ControlHelloMagic, Version: protocol.ControlProtocolVersion, Token: token}); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -315,7 +315,7 @@ func dialHostRaw(t *testing.T, sock, token string) (*rawHostConn, error) {
 		c.Close()
 		return nil, err
 	}
-	if rep.Hello != plugin.ControlHelloMagic {
+	if rep.Hello != protocol.ControlHelloMagic {
 		c.Close()
 		return nil, errors.New("hello refused: " + rep.Error)
 	}

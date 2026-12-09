@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -162,22 +161,6 @@ type UIRequest struct {
 	Request  protocol.SlotRequest `json:"request"`
 }
 
-type UIActionRequest struct {
-	PluginID  string                 `json:"plugin_id"`
-	Node      string                 `json:"node,omitempty"`
-	Request   protocol.ActionRequest `json:"request"`
-	Reauth    int64                  `json:"reauth,omitempty"`
-	TypedHost string                 `json:"typed_host,omitempty"`
-	// Permission, Verb and Target record what the web showed the admin; a ticketed action is refused when the node's own reading differs.
-	Permission manifest.Permission `json:"permission,omitempty"`
-	Verb       string              `json:"verb,omitempty"`
-	Target     string              `json:"target,omitempty"`
-	Via        string              `json:"-"`
-}
-
-// ReauthWindow is how long a passkey assertion stays fresh for a critical action.
-const ReauthWindow = 120 * time.Second
-
 type SlotOffer struct {
 	PluginID   string        `json:"plugin_id"`
 	PluginName string        `json:"plugin_name"`
@@ -284,7 +267,7 @@ type Lifecycle interface {
 type UI interface {
 	Slots(slot manifest.Slot) ([]SlotOffer, error)
 	RenderSlot(UIRequest) (protocol.RenderResult, error)
-	InvokeAction(UIActionRequest) (protocol.ActionResult, error)
+	InvokeAction(protocol.UIActionRequest) (protocol.ActionResult, error)
 }
 
 // CatalogSource reads the signed registry index (registry track).
@@ -298,7 +281,7 @@ type FleetOps interface {
 	NodeStates(id string) ([]NodeState, error)
 	RelaySlots(node string, slot manifest.Slot) ([]SlotOffer, error)
 	RelayRender(UIRequest) (protocol.RenderResult, error)
-	RelayAction(UIActionRequest) (protocol.ActionResult, error)
+	RelayAction(protocol.UIActionRequest) (protocol.ActionResult, error)
 }
 
 // Manager is the Plugins.* management surface.
@@ -307,7 +290,7 @@ type Manager interface {
 	CatalogSource
 	Slots(node string, slot manifest.Slot) ([]SlotOffer, error)
 	RenderSlot(UIRequest) (protocol.RenderResult, error)
-	InvokeAction(UIActionRequest) (protocol.ActionResult, error)
+	InvokeAction(protocol.UIActionRequest) (protocol.ActionResult, error)
 	Push(PushRequest) (PushResult, error)
 	NodeStates(id string) ([]NodeState, error)
 }

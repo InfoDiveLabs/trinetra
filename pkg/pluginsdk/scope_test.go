@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -186,9 +185,9 @@ func TestFakeCriticalNeedsReauthAndTypedHost(t *testing.T) {
 	now := time.Unix(5000, 0)
 	h.SetClock(func() time.Time { return now })
 	req := protocol.ActionRequest{Action: "reboot", Confirmed: true}
-	ui := plugin.UIActionRequest{Request: req, Permission: manifest.PermHostPower, Verb: "reboot", Target: "host", Reauth: now.Unix(), TypedHost: "test-host"}
+	ui := protocol.UIActionRequest{Request: req, Permission: manifest.PermHostPower, Verb: "reboot", Target: "host", Reauth: now.Unix(), TypedHost: "test-host"}
 	stale := ui
-	stale.Reauth = now.Add(-plugin.ReauthWindow - time.Second).Unix()
+	stale.Reauth = now.Add(-protocol.ReauthWindow - time.Second).Unix()
 	if _, err := h.InvokeUI(stale); !errors.Is(err, protocol.ErrReauthRequired) {
 		t.Fatalf("%v", err)
 	}
@@ -213,12 +212,12 @@ func TestFakeCriticalNeedsReauthAndTypedHost(t *testing.T) {
 func TestFakeRelayedActionMustMatchWhatWasShown(t *testing.T) {
 	h, _ := ticketHost(t, dockerCtl, grantAll)
 	req := protocol.ActionRequest{Action: "restart", Confirmed: true, Context: protocol.SlotContext{Container: "web"}}
-	good := plugin.UIActionRequest{Request: req, Permission: manifest.PermDockerControl, Verb: "restart", Target: "web"}
-	for name, mut := range map[string]func(*plugin.UIActionRequest){
-		"verb":       func(r *plugin.UIActionRequest) { r.Verb = "stop" },
-		"permission": func(r *plugin.UIActionRequest) { r.Permission = manifest.PermHostPower },
-		"target":     func(r *plugin.UIActionRequest) { r.Target = "db" },
-		"empty":      func(r *plugin.UIActionRequest) { r.Permission, r.Verb, r.Target = "", "", "" },
+	good := protocol.UIActionRequest{Request: req, Permission: manifest.PermDockerControl, Verb: "restart", Target: "web"}
+	for name, mut := range map[string]func(*protocol.UIActionRequest){
+		"verb":       func(r *protocol.UIActionRequest) { r.Verb = "stop" },
+		"permission": func(r *protocol.UIActionRequest) { r.Permission = manifest.PermHostPower },
+		"target":     func(r *protocol.UIActionRequest) { r.Target = "db" },
+		"empty":      func(r *protocol.UIActionRequest) { r.Permission, r.Verb, r.Target = "", "", "" },
 	} {
 		q := good
 		mut(&q)
@@ -234,7 +233,7 @@ func TestFakeRelayedActionMustMatchWhatWasShown(t *testing.T) {
 func TestFakeUserNameRule(t *testing.T) {
 	for name, ok := range map[string]bool{"सूरज": true, strings.Repeat("a", 64): true, strings.Repeat("a", 65): false, "a\nb": false, "a‮b": false} {
 		h, _ := ticketHost(t, dockerCtl, grantAll)
-		_, err := h.InvokeUI(plugin.UIActionRequest{Permission: manifest.PermDockerControl, Verb: "restart", Target: "web",
+		_, err := h.InvokeUI(protocol.UIActionRequest{Permission: manifest.PermDockerControl, Verb: "restart", Target: "web",
 			Request: protocol.ActionRequest{Action: "restart", Confirmed: true, Context: protocol.SlotContext{Container: "web"},
 				User: protocol.UserContext{Name: name, Role: manifest.RoleAdmin}}})
 		if (err == nil) != ok {

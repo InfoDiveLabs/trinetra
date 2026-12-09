@@ -144,7 +144,7 @@ type fleetFakeUI struct {
 	action  protocol.ActionResult
 	err     error
 	gotRend []plugin.UIRequest
-	gotAct  []plugin.UIActionRequest
+	gotAct  []protocol.UIActionRequest
 	gotSlot []manifest.Slot
 }
 
@@ -162,7 +162,7 @@ func (u *fleetFakeUI) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, err
 	return u.render, u.err
 }
 
-func (u *fleetFakeUI) InvokeAction(r plugin.UIActionRequest) (protocol.ActionResult, error) {
+func (u *fleetFakeUI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.gotAct = append(u.gotAct, r)

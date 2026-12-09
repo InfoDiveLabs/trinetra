@@ -91,7 +91,7 @@ func (m *fakeManager) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, err
 	m.rec("RenderSlot", r)
 	return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetText}}}, nil
 }
-func (m *fakeManager) InvokeAction(r plugin.UIActionRequest) (protocol.ActionResult, error) {
+func (m *fakeManager) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	m.rec("InvokeAction", r)
 	return protocol.ActionResult{OK: true}, nil
 }
@@ -162,7 +162,7 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 	dev := plugin.DevRequest{Dir: "/tmp/x", Actor: "a"}
 	ui := plugin.UIRequest{PluginID: "demo", Node: "n1", Request: protocol.SlotRequest{Slot: manifest.SlotNavPage, SlotID: "main",
 		Context: protocol.SlotContext{Container: "c"}, User: protocol.UserContext{Name: "u", Role: manifest.RoleAdmin}}}
-	act := plugin.UIActionRequest{PluginID: "demo", Request: protocol.ActionRequest{Action: "go", Params: map[string]string{"a": "b"}, Confirmed: true}}
+	act := protocol.UIActionRequest{PluginID: "demo", Request: protocol.ActionRequest{Action: "go", Params: map[string]string{"a": "b"}, Confirmed: true}}
 	st := plugin.SetTargetsRequest{ID: "demo", Targets: map[manifest.Permission][]string{"docker.control": {"web-*"}}, Actor: "a", Via: "cli"}
 	bind := plugin.BindRequest{Consumer: "slo", Capability: "checks@1", Provider: "uptime", Actor: "a", Via: "cli"}
 	push := plugin.PushRequest{ID: "demo", Nodes: []string{"a", "b"}, Tag: "t", Actor: "a", Via: "cli", Remove: true, AcknowledgedRisk: true}

@@ -29,7 +29,7 @@ func dialHost(t *testing.T, sock, token string) (*rawHostConn, string) {
 	}
 	t.Cleanup(func() { conn.Close() })
 	c := &rawHostConn{conn: conn, r: bufio.NewReader(conn)}
-	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion, Token: token}); err != nil {
+	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: protocol.ControlHelloMagic, Version: protocol.ControlProtocolVersion, Token: token}); err != nil {
 		t.Fatal(err)
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))

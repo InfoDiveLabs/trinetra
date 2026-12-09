@@ -92,7 +92,7 @@ func dispatchPluginRPC(req rpcFrameData) (rpcResultData, bool) {
 		}
 		return rpcJSONResult(res), true
 	default:
-		var r plugin.UIActionRequest
+		var r protocol.UIActionRequest
 		if json.Unmarshal(req.Args, &r) != nil {
 			return rpcResultData{OK: false, Error: "bad args"}, true
 		}
@@ -164,7 +164,7 @@ func (r *pluginRelay) RelayRender(req plugin.UIRequest) (protocol.RenderResult, 
 }
 
 // RelayAction runs a plugin action on a child node.
-func (r *pluginRelay) RelayAction(req plugin.UIActionRequest) (protocol.ActionResult, error) {
+func (r *pluginRelay) RelayAction(req protocol.UIActionRequest) (protocol.ActionResult, error) {
 	node := req.Node
 	req.Node = ""
 	var out protocol.ActionResult

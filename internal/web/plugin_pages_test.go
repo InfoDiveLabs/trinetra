@@ -184,7 +184,7 @@ func TestActionRequiresConfirmForMutating(t *testing.T) {
 	}
 	base["confirmed"] = []string{"1"}
 	base["param.svc"] = []string{"nginx"}
-	m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
 		return protocol.ActionResult{OK: true, Message: "restarted <b>x</b>", Widgets: []protocol.Widget{statW("RESULTVAL")}}, nil
 	}
 	rr = e.post(RoleAdmin, "/plugins/action", base)
@@ -225,7 +225,7 @@ func TestActionAudited(t *testing.T) {
 
 func TestActionErrorShowsGenericMessage(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
 		return protocol.ActionResult{}, errors.New("LEAKY-INTERNAL")
 	}
 	e := newPluginEnv(t, m)

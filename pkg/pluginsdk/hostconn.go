@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -40,7 +39,7 @@ func handshake(ctx context.Context, path, token string) (net.Conn, *bufio.Reader
 		return nil, nil, err
 	}
 	_ = conn.SetDeadline(time.Now().Add(hostCallTimeout))
-	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion, Token: token}); err != nil {
+	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: protocol.ControlHelloMagic, Version: protocol.ControlProtocolVersion, Token: token}); err != nil {
 		conn.Close()
 		return nil, nil, err
 	}
@@ -50,7 +49,7 @@ func handshake(ctx context.Context, path, token string) (net.Conn, *bufio.Reader
 		conn.Close()
 		return nil, nil, err
 	}
-	if rep.Hello != plugin.ControlHelloMagic {
+	if rep.Hello != protocol.ControlHelloMagic {
 		conn.Close()
 		if rep.Error != "" {
 			return nil, nil, errors.New(rep.Error)

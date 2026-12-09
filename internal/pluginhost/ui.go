@@ -105,7 +105,7 @@ func (u *UI) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {
 }
 
 // InvokeAction runs a declared action after role, permission and confirmation checks.
-func (u *UI) InvokeAction(r plugin.UIActionRequest) (protocol.ActionResult, error) {
+func (u *UI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	p, err := u.enabled(r.PluginID)
 	if err != nil {
 		return protocol.ActionResult{}, err
@@ -175,7 +175,7 @@ func printable(s string) bool {
 }
 
 // auditRefusedMint records a relayed click this node refused, under the same cap as the other refusals.
-func (u *UI) auditRefusedMint(r plugin.UIActionRequest, decl *manifest.ActionDecl, err error) {
+func (u *UI) auditRefusedMint(r protocol.UIActionRequest, decl *manifest.ActionDecl, err error) {
 	name := r.Request.User.Name
 	if !validUserName(name) {
 		name = "unknown"
@@ -183,7 +183,7 @@ func (u *UI) auditRefusedMint(r plugin.UIActionRequest, decl *manifest.ActionDec
 	u.actions.refused(Call{Plugin: r.PluginID, Perm: decl.Permission, Verb: decl.Verb, Target: r.Target}, name, "fleet", err, u.actions.d.Now())
 }
 
-func (u *UI) mint(r *plugin.UIActionRequest, decl *manifest.ActionDecl, info manifest.PermInfo) error {
+func (u *UI) mint(r *protocol.UIActionRequest, decl *manifest.ActionDecl, info manifest.PermInfo) error {
 	req := &r.Request
 	if req.User.Role != manifest.RoleAdmin || req.User.Name == "" {
 		return denied("action %s needs an admin", decl.ID)
@@ -218,7 +218,7 @@ func (u *UI) mint(r *plugin.UIActionRequest, decl *manifest.ActionDecl, info man
 	}
 	if info.Tier == manifest.TierCritical {
 		age := now.Sub(time.Unix(r.Reauth, 0))
-		if r.Reauth <= 0 || age > plugin.ReauthWindow || age < -5*time.Second {
+		if r.Reauth <= 0 || age > protocol.ReauthWindow || age < -5*time.Second {
 			return protocol.ErrReauthRequired
 		}
 		name := ""
