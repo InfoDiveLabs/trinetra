@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 const emptyHint = "No reports yet. A report is written about 5 minutes after each new alert, once the 5 minutes after it can be compared with the 24 hours before."

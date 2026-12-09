@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
 )
 
 func rdapServer(t *testing.T, expiry string) *httptest.Server {

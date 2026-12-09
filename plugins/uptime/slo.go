@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 // Multiwindow burn-rate thresholds from the Google SRE workbook chapter "Alerting on SLOs":

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 	"github.com/InfoDiveLabs/trinetra/test/sandboxprobe/probekit"
 )

@@ -396,7 +396,7 @@ func TestCheckRefusesInternalImports(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "hello")
 	writeFile(t, filepath.Join(dir, "plugin.json"), manifestSrc, 0o644)
-	writeFile(t, filepath.Join(dir, "main.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk\"\n\nfunc main() {}\n", 0o644)
+	writeFile(t, filepath.Join(dir, "main.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk\"\n\nfunc main() {}\n", 0o644)
 	writeFile(t, filepath.Join(dir, "main_test.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/internal/plugin\"\n", 0o644)
 	if err := CheckBasic(dir); err != nil {
 		t.Fatalf("SDK import, internal only in a test: %v", err)

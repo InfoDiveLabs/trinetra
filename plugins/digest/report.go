@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 // MaxReport is the largest report body in bytes.

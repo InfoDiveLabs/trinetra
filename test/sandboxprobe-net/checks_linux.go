@@ -12,7 +12,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 const mptcp = 262

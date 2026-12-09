@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 

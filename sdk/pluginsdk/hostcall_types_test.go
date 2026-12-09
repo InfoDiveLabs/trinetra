@@ -3,7 +3,7 @@ package pluginsdk_test
 import (
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 // TestHostCallTypesNameable keeps the request and response types of the ping and log file calls usable without importing an internal package.
