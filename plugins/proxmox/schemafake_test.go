@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/test/fakeproxmox"
+	"github.com/InfoDiveLabs/trinetra/plugins/proxmox/internal/fakeproxmox"
 )
 
 func schemaCfg(pveURL, pbsURL string) map[string]any {

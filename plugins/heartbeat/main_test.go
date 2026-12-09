@@ -3,12 +3,10 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -32,10 +30,7 @@ func loadManifest(t *testing.T) manifest.Manifest {
 }
 
 func TestManifestValid(t *testing.T) {
-	dir, _ := filepath.Abs(".")
-	if err := regtool.Check(dir); err != nil {
-		t.Fatalf("regtool.Check: %v", err)
-	}
+	pluginsdktest.Check(t)
 	m := loadManifest(t)
 	if m.ID != "heartbeat" || m.HostAPI != "^1.0" {
 		t.Fatalf("id %q host_api %q", m.ID, m.HostAPI)

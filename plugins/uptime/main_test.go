@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck/srclint"
 	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -25,14 +26,47 @@ func raw1(s string) jsonRaw { return jsonRaw(s) }
 
 var perms = []manifest.Permission{manifest.PermNetOutbound, manifest.PermMetricsPublish, manifest.PermAlertsRaise}
 
-func TestManifestValid(t *testing.T) {
-	raw, err := os.ReadFile("plugin.json")
+func TestPluginCheck(t *testing.T) {
+	root := t.TempDir()
+	cc := filepath.Join(root, "capabilities", "checks@1")
+	pd := filepath.Join(root, "plugins", "uptime")
+	for _, d := range []string{cc, pd} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for src, dst := range map[string]string{"contracts/checks@1.json": filepath.Join(cc, "0.json"), "plugin.json": filepath.Join(pd, "plugin.json")} {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cc, "meta.json"), []byte(`{"default_provider":"uptime"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := capability.DirCatalog(filepath.Dir(cc), filepath.Dir(pd))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir, _ := filepath.Abs(".")
-	if err := regtool.CheckWith(dir, checksCatalog(t)); err != nil {
-		t.Fatalf("regtool.Check: %v", err)
+	res, err := plugincheck.Dir(dir, plugincheck.Options{
+		Static: true, Catalog: cat, Source: srclint.Source, Imports: srclint.Imports, Outside: srclint.Outside,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range res.Findings {
+		t.Errorf("%s", f)
+	}
+}
+
+func TestManifestValid(t *testing.T) {
+	raw, err := os.ReadFile("plugin.json")
+	if err != nil {
+		t.Fatal(err)
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
@@ -257,27 +291,4 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-}
-
-func checksCatalog(t *testing.T) capability.Catalog {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "checks@1")
-	b, err := os.ReadFile("contracts/checks@1.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "0.json"), b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"default_provider":"uptime"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cat, err := capability.DirCatalog(filepath.Dir(dir), "..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cat
 }
