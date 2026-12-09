@@ -53,10 +53,10 @@ func readmeFindings(dir string, m manifest.Manifest) ([]Finding, error) {
 	}
 	s, e, ok := blockSpan(string(raw))
 	if !ok {
-		return []Finding{{Rule: "readme-perms", Msg: "README.md has no generated permissions block; run `trinetra plugin lint --fix`"}}, nil
+		return []Finding{{Rule: "readme-perms", Msg: "README.md has no generated permissions block; run `trinetra-plugin fmt`"}}, nil
 	}
 	if string(raw)[s:e] != PermissionsBlock(m) {
-		return []Finding{{Rule: "readme-perms", Msg: "README.md permissions block does not match plugin.json; run `trinetra plugin lint --fix`"}}, nil
+		return []Finding{{Rule: "readme-perms", Msg: "README.md permissions block does not match plugin.json; run `trinetra-plugin fmt`"}}, nil
 	}
 	return nil, nil
 }
