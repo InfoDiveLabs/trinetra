@@ -71,6 +71,7 @@ type ActionRequest struct {
 	User      UserContext       `json:"user"`
 	Params    map[string]string `json:"params,omitempty"`
 	Confirmed bool              `json:"confirmed,omitempty"`
+	Ticket    string            `json:"ticket,omitempty"`
 }
 
 type ActionResult struct {

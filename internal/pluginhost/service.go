@@ -32,6 +32,7 @@ type ServiceDeps struct {
 	Fleet       func() core.FleetAPI
 	NodeAPI     func(id string) (core.API, error)
 	NodeID      string
+	NodeName    string
 	CoreVersion string
 	Submit      func(ts int64, ms map[string]float64) bool
 	Deliver     func(AlertOut)
@@ -110,7 +111,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
 		LogRoots: d.LogRoots,
 	})
-	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg), Caller: caller, Registrar: reg, Alerts: book,
+	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg, actions, func() string { return d.NodeName }), Caller: caller, Registrar: reg, Alerts: book,
 		Series: series, Logs: logs, Actions: actions, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
 	return svc, nil
 }

@@ -1,0 +1,284 @@
+package pluginhost
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/internal/control"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+)
+
+type tkRig struct {
+	u    *UI
+	e    *actEnv
+	fp   *fakePlugin
+	got  chan plugin.ActionRequest
+	node string
+}
+
+func newTkRig(t *testing.T) *tkRig {
+	inv := newFakeInv()
+	fp := startFakePlugin(t, inv, "p")
+	perms := []plugin.Permission{plugin.PermMetricsRead, plugin.PermDockerControl, plugin.PermHostPower}
+	p := enabledPlugin("p", perms...)
+	p.Manifest.Contributes.Actions = []plugin.ActionDecl{
+		{ID: "restart", Label: "Restart", MinRole: plugin.RoleResponder, Permission: plugin.PermDockerControl, Mutating: true, Verb: "restart"},
+		{ID: "reboot", Label: "Reboot", MinRole: plugin.RoleAdmin, Permission: plugin.PermHostPower, Mutating: true, Verb: "reboot"},
+		{ID: "read", Label: "Read", MinRole: plugin.RoleViewer, Permission: plugin.PermMetricsRead},
+		{ID: "noverb", Label: "NoVerb", MinRole: plugin.RoleAdmin, Permission: plugin.PermDockerControl, Mutating: true},
+	}
+	inv.add(p)
+	e := newActEnv(t)
+	e.scope["p"] = plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{
+		plugin.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web-1", "db"}},
+		plugin.PermHostPower:     {Verbs: []string{"reboot"}},
+	}}
+	reg := NewRegistrar(control.NewTokens())
+	_, _ = reg.Register("p", perms, false)
+	r := &tkRig{e: e, fp: fp, got: make(chan plugin.ActionRequest, 8), node: "alpha"}
+	fp.handler = func(req plugin.Request) (any, string) {
+		var ar plugin.ActionRequest
+		_ = json.Unmarshal(req.Params, &ar)
+		r.got <- ar
+		return plugin.ActionResult{OK: true}, ""
+	}
+	r.u = NewUI(func() plugin.Inventory { return inv }, NewCaller(func() plugin.Inventory { return inv }), reg, e.a, func() string { return r.node })
+	return r
+}
+
+func (r *tkRig) req(action string, role plugin.Role) plugin.UIActionRequest {
+	return plugin.UIActionRequest{PluginID: "p", Request: plugin.ActionRequest{
+		Action: action, Confirmed: true, User: plugin.UserContext{Name: "alice", Role: role},
+		Context: plugin.SlotContext{Container: "web-1"},
+	}}
+}
+
+func (r *tkRig) mustGet(t *testing.T) plugin.ActionRequest {
+	t.Helper()
+	select {
+	case ar := <-r.got:
+		return ar
+	default:
+		t.Fatal("plugin was not called")
+		return plugin.ActionRequest{}
+	}
+}
+
+func TestTicketedActionNeedsAdmin(t *testing.T) {
+	r := newTkRig(t)
+	if _, err := r.u.InvokeAction(r.req("restart", plugin.RoleResponder)); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("responder: %v", err)
+	}
+	if _, err := r.u.InvokeAction(r.req("restart", plugin.RoleViewer)); err == nil {
+		t.Fatal("viewer allowed")
+	}
+	if r.fp.calls.Load() != 0 {
+		t.Fatal("plugin called")
+	}
+}
+
+func TestTicketedActionMintsTicket(t *testing.T) {
+	r := newTkRig(t)
+	if _, err := r.u.InvokeAction(r.req("restart", plugin.RoleAdmin)); err != nil {
+		t.Fatal(err)
+	}
+	ar := r.mustGet(t)
+	if len(ar.Ticket) != 32 {
+		t.Fatalf("ticket %q", ar.Ticket)
+	}
+	run, err := r.e.a.Begin(Call{Plugin: "p", Perm: plugin.PermDockerControl, Verb: "restart", Target: "web-1", Kind: KindContainer, Ticket: ar.Ticket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.User != "alice" {
+		t.Fatalf("user %q", run.User)
+	}
+	run.End(nil)
+}
+
+func TestTicketFromCallerIsOverwritten(t *testing.T) {
+	r := newTkRig(t)
+	q := r.req("restart", plugin.RoleAdmin)
+	q.Request.Ticket = "x"
+	if _, err := r.u.InvokeAction(q); err != nil {
+		t.Fatal(err)
+	}
+	if tk := r.mustGet(t).Ticket; tk == "x" || len(tk) != 32 {
+		t.Fatalf("ticket %q", tk)
+	}
+	q = r.req("read", plugin.RoleAdmin)
+	q.Request.Ticket = "x"
+	if _, err := r.u.InvokeAction(q); err != nil {
+		t.Fatal(err)
+	}
+	if tk := r.mustGet(t).Ticket; tk != "" {
+		t.Fatalf("non-ticketed kept %q", tk)
+	}
+}
+
+func TestTargetResolutionOrder(t *testing.T) {
+	r := newTkRig(t)
+	q := r.req("restart", plugin.RoleAdmin)
+	q.Request.Params = map[string]string{"target": "db"}
+	run := func(want string) {
+		t.Helper()
+		if _, err := r.u.InvokeAction(q); err != nil {
+			t.Fatalf("%s: %v", want, err)
+		}
+		ar := r.mustGet(t)
+		b, err := r.e.a.Begin(Call{Plugin: "p", Perm: plugin.PermDockerControl, Verb: "restart", Target: want, Kind: KindContainer, Ticket: ar.Ticket})
+		if err != nil {
+			t.Fatalf("%s: %v", want, err)
+		}
+		b.End(nil)
+	}
+	run("web-1")
+	q.Request.Context.Container = ""
+	run("db")
+	q.Request.Params = nil
+	q = r.req("reboot", plugin.RoleAdmin)
+	q.Request.Context.Container = ""
+	q.Reauth, q.TypedHost = r.e.now.Unix(), "alpha"
+	if _, err := r.u.InvokeAction(q); err != nil {
+		t.Fatal(err)
+	}
+	ar := r.mustGet(t)
+	b, err := r.e.a.Begin(Call{Plugin: "p", Perm: plugin.PermHostPower, Verb: "reboot", Target: "host", Kind: KindHost, Ticket: ar.Ticket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.End(nil)
+}
+
+func TestTargetShapeRefused(t *testing.T) {
+	r := newTkRig(t)
+	for _, tg := range []string{strings.Repeat("a", 201), "web\x01", "wéb", "web\n1"} {
+		q := r.req("restart", plugin.RoleAdmin)
+		q.Request.Context.Container = tg
+		if _, err := r.u.InvokeAction(q); err == nil {
+			t.Errorf("%q accepted", tg)
+		}
+	}
+	if r.fp.calls.Load() != 0 || len(r.e.a.tickets) != 0 {
+		t.Fatal("call or mint happened")
+	}
+}
+
+func TestTicketedActionChecksGrant(t *testing.T) {
+	r := newTkRig(t)
+	q := r.req("restart", plugin.RoleAdmin)
+	q.Request.Context.Container = "other"
+	if _, err := r.u.InvokeAction(q); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("target outside grant: %v", err)
+	}
+	if _, err := r.u.InvokeAction(r.req("noverb", plugin.RoleAdmin)); err == nil {
+		t.Fatal("verbless ticketed action allowed")
+	}
+	r.e.scope["p"] = plugin.Scope{}
+	if _, err := r.u.InvokeAction(r.req("restart", plugin.RoleAdmin)); err == nil {
+		t.Fatal("ungranted")
+	}
+	if r.fp.calls.Load() != 0 || len(r.e.a.tickets) != 0 {
+		t.Fatal("call or mint happened")
+	}
+}
+
+func TestNonTicketedActionGetsNoTicket(t *testing.T) {
+	r := newTkRig(t)
+	if _, err := r.u.InvokeAction(r.req("read", plugin.RoleViewer)); err != nil {
+		t.Fatal(err)
+	}
+	if tk := r.mustGet(t).Ticket; tk != "" || len(r.e.a.tickets) != 0 {
+		t.Fatalf("ticket %q", tk)
+	}
+}
+
+func TestCriticalNeedsReauthAndTypedHost(t *testing.T) {
+	r := newTkRig(t)
+	now := r.e.now.Unix()
+	cases := []struct {
+		name   string
+		reauth int64
+		typed  string
+		ok     bool
+		msg    string
+	}{
+		{"missing", 0, "alpha", false, "this action needs a fresh passkey confirmation"},
+		{"stale", now - 121, "alpha", false, "this action needs a fresh passkey confirmation"},
+		{"future", now + 10, "alpha", false, "this action needs a fresh passkey confirmation"},
+		{"wrong host", now, "beta", false, `type the host name "alpha" to confirm`},
+		{"no host", now, "", false, `type the host name "alpha" to confirm`},
+		{"fresh", now - 119, "alpha", true, ""},
+		{"slight skew", now + 3, "alpha", true, ""},
+	}
+	for _, c := range cases {
+		q := r.req("reboot", plugin.RoleAdmin)
+		q.Reauth, q.TypedHost = c.reauth, c.typed
+		_, err := r.u.InvokeAction(q)
+		if c.ok {
+			if err != nil {
+				t.Errorf("%s: %v", c.name, err)
+			}
+			r.mustGet(t)
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.msg) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	if r.fp.calls.Load() != 2 || len(r.e.a.tickets) != 2 {
+		t.Fatalf("calls %d tickets %d", r.fp.calls.Load(), len(r.e.a.tickets))
+	}
+}
+
+func TestUnconfirmedTicketedActionRefused(t *testing.T) {
+	r := newTkRig(t)
+	q := r.req("restart", plugin.RoleAdmin)
+	q.Request.Confirmed = false
+	if _, err := r.u.InvokeAction(q); err == nil || err.Error() != "confirmation required" {
+		t.Fatalf("%v", err)
+	}
+	if r.fp.calls.Load() != 0 || len(r.e.a.tickets) != 0 {
+		t.Fatal("call or mint happened")
+	}
+}
+
+func TestViaIsRecordedOnTicket(t *testing.T) {
+	r := newTkRig(t)
+	for _, via := range []string{"", "fleet"} {
+		q := r.req("restart", plugin.RoleAdmin)
+		q.Via = via
+		if _, err := r.u.InvokeAction(q); err != nil {
+			t.Fatal(err)
+		}
+		ar := r.mustGet(t)
+		b, err := r.e.a.Begin(Call{Plugin: "p", Perm: plugin.PermDockerControl, Verb: "restart", Target: "web-1", Kind: KindContainer, Ticket: ar.Ticket})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.End(nil)
+		want := via
+		if want == "" {
+			want = "web"
+		}
+		if l := r.e.lines[len(r.e.lines)-1]; l.Via != want || l.Actor != "alice" {
+			t.Fatalf("via %q: %+v", via, l)
+		}
+	}
+}
+
+func TestRelayedCriticalCarriesReauth(t *testing.T) {
+	r := newTkRig(t)
+	q := r.req("reboot", plugin.RoleAdmin)
+	q.Via, q.TypedHost = "fleet", "alpha"
+	q.Reauth = r.e.now.Unix() - 121
+	if _, err := r.u.InvokeAction(q); err == nil || !strings.Contains(err.Error(), "fresh passkey") {
+		t.Fatalf("stale: %v", err)
+	}
+	q.Reauth = r.e.now.Unix()
+	if _, err := r.u.InvokeAction(q); err != nil {
+		t.Fatal(err)
+	}
+}

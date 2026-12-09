@@ -33,7 +33,7 @@ func uiRig(t *testing.T) (*UI, *fakePlugin, *Registrar) {
 	inv.add(off)
 	reg := NewRegistrar(control.NewTokens())
 	_, _ = reg.Register("probe", []plugin.Permission{plugin.PermMetricsRead}, false)
-	return NewUI(func() plugin.Inventory { return inv }, NewCaller(func() plugin.Inventory { return inv }), reg), fp, reg
+	return NewUI(func() plugin.Inventory { return inv }, NewCaller(func() plugin.Inventory { return inv }), reg, nil, nil), fp, reg
 }
 
 func slotReq(slot plugin.Slot, id string, role plugin.Role) plugin.UIRequest {

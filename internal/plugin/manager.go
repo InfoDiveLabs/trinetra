@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"time"
 )
 
 type InstallRequest struct {
@@ -157,10 +158,16 @@ type UIRequest struct {
 }
 
 type UIActionRequest struct {
-	PluginID string        `json:"plugin_id"`
-	Node     string        `json:"node,omitempty"`
-	Request  ActionRequest `json:"request"`
+	PluginID  string        `json:"plugin_id"`
+	Node      string        `json:"node,omitempty"`
+	Request   ActionRequest `json:"request"`
+	Reauth    int64         `json:"reauth,omitempty"`
+	TypedHost string        `json:"typed_host,omitempty"`
+	Via       string        `json:"-"`
 }
+
+// ReauthWindow is how long a passkey assertion stays fresh for a critical action.
+const ReauthWindow = 120 * time.Second
 
 type SlotOffer struct {
 	PluginID   string `json:"plugin_id"`

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
@@ -14,13 +16,15 @@ type UI struct {
 	inventory func() plugin.Inventory
 	caller    *Caller
 	reg       *Registrar
+	actions   *Actions
+	node      func() string
 }
 
 var _ plugin.UI = (*UI)(nil)
 
 // NewUI returns a UI over the inventory, caller and registrar.
-func NewUI(inv func() plugin.Inventory, c *Caller, r *Registrar) *UI {
-	return &UI{inventory: inv, caller: c, reg: r}
+func NewUI(inv func() plugin.Inventory, c *Caller, r *Registrar, a *Actions, node func() string) *UI {
+	return &UI{inventory: inv, caller: c, reg: r, actions: a, node: node}
 }
 
 func (u *UI) enabled(id string) (plugin.Installed, error) {
@@ -108,6 +112,7 @@ func (u *UI) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResult, error)
 			decl = &p.Manifest.Contributes.Actions[i]
 		}
 	}
+	r.Request.Ticket = ""
 	if decl == nil {
 		return plugin.ActionResult{}, fmt.Errorf("%w: %s does not declare action %s", plugin.ErrPermissionDenied, r.PluginID, r.Request.Action)
 	}
@@ -126,5 +131,79 @@ func (u *UI) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResult, error)
 	if decl.Mutating && !r.Request.Confirmed {
 		return plugin.ActionResult{}, errors.New("confirmation required")
 	}
+	if info := plugin.InfoOf(decl.Permission); info.Ticketed() {
+		if err := u.mint(&r, decl, info); err != nil {
+			return plugin.ActionResult{}, err
+		}
+	}
 	return u.caller.InvokeAction(context.Background(), r.PluginID, r.Request)
+}
+
+func printable(s string) bool {
+	if s == "" || len(s) > maxFieldLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func (u *UI) mint(r *plugin.UIActionRequest, decl *plugin.ActionDecl, info plugin.PermInfo) error {
+	req := &r.Request
+	if req.User.Role != plugin.RoleAdmin || req.User.Name == "" {
+		return denied("action %s needs an admin", decl.ID)
+	}
+	if !req.Confirmed {
+		return errors.New("confirmation required")
+	}
+	target := req.Context.Container
+	if target == "" {
+		target = req.Params["target"]
+	}
+	if target == "" {
+		target = "host"
+	}
+	if !printable(target) {
+		return denied("action %s has a target that is empty, too long or not printable ASCII", decl.ID)
+	}
+	if u.actions == nil || decl.Verb == "" {
+		return denied("action %s cannot be authorised", decl.ID)
+	}
+	var sc plugin.Scope
+	var ok bool
+	if u.actions.d.Scope != nil {
+		sc, ok = u.actions.d.Scope(r.PluginID)
+	}
+	granted, has := sc.Perms[decl.Permission]
+	if !ok || !has || len(info.Verbs) > 0 && (!slices.Contains(info.Verbs, decl.Verb) || !granted.AllowsVerb(decl.Verb)) ||
+		info.Targets != "" && target != "host" && !plugin.TargetMatch(granted.Targets, target, true) {
+		return denied("action %s is outside what %s was granted", decl.ID, r.PluginID)
+	}
+	if info.Tier == plugin.TierCritical {
+		now := u.actions.d.Now()
+		age := now.Sub(time.Unix(r.Reauth, 0))
+		if r.Reauth <= 0 || age > plugin.ReauthWindow || age < -5*time.Second {
+			return errors.New("this action needs a fresh passkey confirmation")
+		}
+		name := ""
+		if u.node != nil {
+			name = u.node()
+		}
+		if name == "" || r.TypedHost != name {
+			return fmt.Errorf("type the host name %q to confirm", name)
+		}
+	}
+	via := r.Via
+	if via == "" {
+		via = "web"
+	}
+	tok, err := u.actions.Mint(Ticket{Plugin: r.PluginID, Perm: decl.Permission, Verb: decl.Verb, Target: target, User: req.User.Name, Via: via})
+	if err != nil {
+		return err
+	}
+	req.Ticket = tok
+	return nil
 }

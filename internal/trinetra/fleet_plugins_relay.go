@@ -95,6 +95,7 @@ func dispatchPluginRPC(req rpcFrameData) (rpcResultData, bool) {
 			return rpcResultData{OK: false, Error: "bad args"}, true
 		}
 		r.Node = ""
+		r.Via = "fleet"
 		res, err := h.ui.InvokeAction(r)
 		if err != nil {
 			return rpcPluginError(err), true
