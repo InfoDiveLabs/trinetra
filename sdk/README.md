@@ -19,7 +19,7 @@ go get github.com/InfoDiveLabs/trinetra/sdk@v0.1.0
 | `plugincheck/srclint` | Source lint rules; the only package that imports `go/ast` |
 | `cmd/trinetra-plugin` | The developer CLI |
 
-Plugin tests import only the standard library, `pluginsdk` and `pluginsdktest`.
+Plugin tests may import the standard library and any `sdk/` package, normally `pluginsdk` and `pluginsdktest`, and never Trinetra `internal/` or `test/`.
 
 ## SDK version and `host_api`
 
