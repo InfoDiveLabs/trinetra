@@ -44,8 +44,13 @@ func gatedCalls(r *hostRig) map[string]func() error {
 			return err
 		},
 		plugin.MethodLogFiles: func() error { _, err := r.h.LogFiles(id); return err },
+		plugin.MethodProbe:    func() error { _, err := r.h.Probe(id, plugin.ProbeRequest{Name: "no.such.probe"}); return err },
 		plugin.MethodReadLogFile: func() error {
 			_, err := r.h.ReadLogFile(id, plugin.ReadLogFileRequest{Path: "/var/log/a.log"})
+			return err
+		},
+		plugin.MethodJobStatus: func() error {
+			_, err := r.h.JobStatus(id, plugin.JobStatusRequest{ID: "x"})
 			return err
 		},
 		plugin.MethodActiveAlerts: func() error { _, err := r.h.ActiveAlerts(id); return err },
@@ -100,14 +105,14 @@ func TestMethodsAllowedAfterHello(t *testing.T) {
 	r := newHostRig(t)
 	r.enableNoHello(t, "probe", allPerms()...)
 	p, _ := r.inv.Get("probe")
-	p.Manifest.HostAPI = "^1.2"
+	p.Manifest.HostAPI = "^1.3"
 	p.GrantedScope.LogFiles = []string{"/var/log/*.log"}
 	r.inv.add(p)
 	if _, err := r.h.Hello("probe", identityReq(t, p.Manifest)); err != nil {
 		t.Fatal(err)
 	}
 	for m, f := range gatedCalls(r) {
-		if err := f(); errors.Is(err, plugin.ErrPermissionDenied) {
+		if err := f(); errors.Is(err, plugin.ErrPermissionDenied) && !(m == plugin.MethodProbe && strings.Contains(err.Error(), "unknown probe")) {
 			t.Errorf("%s after hello: %v", m, err)
 		}
 	}
