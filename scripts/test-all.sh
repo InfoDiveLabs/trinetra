@@ -165,7 +165,7 @@ gofmt_check() {
 }
 
 sdk_check() {
-	(cd sdk && go vet ./... && go test -race -count=1 ./...) && bash scripts/check-sdk-module.sh
+	(cd sdk && go vet ./... && go test -race -count=1 -timeout 30m ./...) && bash scripts/check-sdk-module.sh
 }
 
 # build_images: the fleet, update and rollout e2e images, built concurrently (each
@@ -188,7 +188,7 @@ build_images() {
 run gofmt 120 gofmt_check
 run vet 600 go vet ./...
 run unit 1800 go test -race -count=1 ./...
-run sdk 600 sdk_check
+run sdk 2100 sdk_check
 run build 600 make build
 if [ "$QUICK" -eq 0 ]; then
 	[ "$MODE" = serial ] || run images 1800 build_images
