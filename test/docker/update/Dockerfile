@@ -11,7 +11,7 @@
 #
 #   docker build -f test/docker/update/Dockerfile -t swupdate-e2e:latest .
 
-FROM golang:1.24-bookworm AS builder
+FROM golang:1.27-bookworm AS builder
 WORKDIR /src
 COPY . .
 # Cache mounts (not layer caching -- COPY . . above invalidates on ANY repo

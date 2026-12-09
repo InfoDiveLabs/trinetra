@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds every signed-release fixture the update-e2e harness (run.sh) needs,
 # at image build time (see the Dockerfile next to this file). Run from the
-# repository root inside the golang:1.24-bookworm builder stage, with GOPATH
+# repository root inside the golang:1.27-bookworm builder stage, with GOPATH
 # build caches already warm from the tool builds above it.
 #
 # Produces, under $RELEASES_DIR (default /releases):

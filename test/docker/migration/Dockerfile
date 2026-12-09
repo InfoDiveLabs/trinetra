@@ -14,7 +14,7 @@
 
 # Legacy serverwatch build (module "serverwatch", cmd/serverwatch*), the way a
 # v0.4.x user has it installed.
-FROM golang:1.24-bookworm AS legacy
+FROM golang:1.27-bookworm AS legacy
 WORKDIR /legacy
 COPY --from=legacysrc . .
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
@@ -23,7 +23,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
  && go build -o /out/serverwatch-web ./cmd/serverwatch-web
 
 # Current trinetra build plus the mock Telegram API.
-FROM golang:1.24-bookworm AS current
+FROM golang:1.27-bookworm AS current
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \

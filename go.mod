@@ -1,6 +1,6 @@
 module github.com/InfoDiveLabs/trinetra
 
-go 1.24.2
+go 1.27.5
 
 require (
 	github.com/charmbracelet/bubbles v1.0.0
