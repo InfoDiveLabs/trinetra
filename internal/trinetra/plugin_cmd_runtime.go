@@ -880,10 +880,17 @@ func installedManifest(m plugin.Manager, res plugin.InstallResult) (plugin.Manif
 }
 
 func printConsentLines(mf plugin.Manifest, perms []plugin.Permission) {
+	tier, started := "", false
 	for _, l := range plugin.ConsentLines(mf, perms) {
-		fmt.Fprintf(stdout, "  - %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))
+		if !started || l.Tier != tier {
+			tier, started = l.Tier, true
+			if tier != "" {
+				fmt.Fprintf(stdout, "  %s:\n", strings.ToUpper(tier[:1])+tier[1:])
+			}
+		}
+		fmt.Fprintf(stdout, "    - %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))
 		for _, d := range l.Details {
-			fmt.Fprintf(stdout, "      %s\n", plugin.SanitizePrintable(d))
+			fmt.Fprintf(stdout, "        %s\n", plugin.SanitizePrintable(d))
 		}
 	}
 }
