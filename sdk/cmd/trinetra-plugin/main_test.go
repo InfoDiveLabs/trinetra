@@ -140,11 +140,11 @@ func install(t *testing.T, version string) *harness {
 		h.execEnv = append(h.execEnv, env)
 		return h.execCode, h.execErr
 	}
-	buildTool = func(out, pkg string, env []string, stderr io.Writer) error {
+	buildTool = func(binDir, pkg string, env []string, stderr io.Writer) error {
 		h.buildCalls = append(h.buildCalls, pkg)
 		h.buildEnv = append(h.buildEnv, env)
 		if h.buildErr == nil {
-			if st, err := os.Stat(filepath.Dir(out)); err != nil || st.Mode().Perm() != 0o700 {
+			if st, err := os.Stat(binDir); err != nil || st.Mode().Perm() != 0o700 {
 				return errors.New("output directory is not private")
 			}
 		}
@@ -186,8 +186,8 @@ func TestPinGrammar(t *testing.T) {
 		}
 		chdir(t, filepath.Join(root, "plugins", "demo"))
 		code, _, _ := do("check")
-		if code != 1 || len(h.execCalls) != 0 || len(h.checked) != 0 {
-			t.Fatalf("%q: code %d, exec %v, checked %v", bad, code, h.execCalls, h.checked)
+		if code != 2 || len(h.execCalls) != 0 || len(h.buildCalls) != 0 || len(h.checked) != 0 {
+			t.Fatalf("%q: code %d, exec %v, build %v, checked %v", bad, code, h.execCalls, h.buildCalls, h.checked)
 		}
 	}
 }
@@ -266,18 +266,18 @@ func TestReexecLoopIsRefused(t *testing.T) {
 	t.Setenv("TRINETRA_PLUGIN_REEXEC", "1")
 	root := registryWith(t, "v0.1.0\n", "demo")
 	chdir(t, filepath.Join(root, "plugins", "demo"))
-	if code, _, _ := do("check"); code != 1 || len(h.execCalls) != 0 || len(h.checked) != 0 {
+	if code, _, _ := do("check"); code != 2 || len(h.execCalls) != 0 || len(h.buildCalls) != 0 || len(h.checked) != 0 {
 		t.Fatalf("%d %v", code, h.execCalls)
 	}
 }
 
 func TestDevelNeverReexecs(t *testing.T) {
-	for _, v := range []string{"", "(devel)"} {
+	for _, v := range []string{"", "(devel)", "v0.1.1-0.20260101000000-abcdef123456", "v0.2.0+dirty", "v0.1.0+dirty", "v0.2.0-rc.1", "v0.1.1-0.20260101000000-abcdef123456+dirty"} {
 		h := install(t, v)
 		root := registryWith(t, "v0.1.0\n", "demo")
 		chdir(t, filepath.Join(root, "plugins", "demo"))
 		code, _, stderr := do("check")
-		if code != 0 || len(h.execCalls) != 0 || len(h.checked) != 1 || !strings.Contains(stderr, "note: development build; the registry runs v0.1.0") {
+		if code != 0 || len(h.execCalls) != 0 || len(h.buildCalls) != 0 || len(h.checked) != 1 || !strings.Contains(stderr, "note: development build; the registry runs v0.1.0") {
 			t.Fatalf("%q: %d %q %v", v, code, stderr, h.execCalls)
 		}
 	}
@@ -332,7 +332,7 @@ func TestUsage(t *testing.T) {
 }
 
 func TestPinMayNotGoDown(t *testing.T) {
-	h := install(t, "")
+	h := install(t, "v0.9.0")
 	root := registryWith(t, "v0.2.0\n", "demo")
 	git(t, root, "init", "-q")
 	git(t, root, "add", ".")
@@ -340,12 +340,37 @@ func TestPinMayNotGoDown(t *testing.T) {
 	put(t, root, ".sdk-tool-version", "v0.1.0\n")
 	chdir(t, root)
 	code, out, _ := do("check", "--base", "HEAD", "demo")
-	if code != 1 || !strings.Contains(out, "registry: pin: .sdk-tool-version may not go down (v0.2.0 to v0.1.0)\n") || len(h.checked) != 1 {
+	if code != 1 || !strings.Contains(out, "registry: pin: .sdk-tool-version may not go down (v0.2.0 to v0.1.0)\n") {
 		t.Fatalf("%d %q", code, out)
 	}
+	if len(h.checked) != 0 || len(h.buildCalls) != 0 || len(h.execCalls) != 0 {
+		t.Fatalf("ran: %v %v %v", h.checked, h.buildCalls, h.execCalls)
+	}
+	readBuildInfo = func() (*debug.BuildInfo, bool) { return &debug.BuildInfo{Main: debug.Module{Version: "v0.3.0"}}, true }
 	put(t, root, ".sdk-tool-version", "v0.3.0\n")
 	if code, out, _ := do("check", "--base", "HEAD", "demo"); code != 0 {
 		t.Fatalf("%d %q", code, out)
+	}
+}
+
+func TestPinCheckFailsClosed(t *testing.T) {
+	h := install(t, "v0.3.0")
+	root := registryWith(t, "latest\n", "demo")
+	git(t, root, "init", "-q")
+	git(t, root, "add", ".")
+	git(t, root, "commit", "-q", "-m", "base")
+	put(t, root, ".sdk-tool-version", "v0.3.0\n")
+	chdir(t, root)
+	if code, out, errOut := do("check", "--base", "HEAD", "demo"); code != 1 || len(h.checked) != 0 {
+		t.Fatalf("bad base pin: %d %q %q", code, out, errOut)
+	}
+	if _, _, err := pinCheck(root, "0000000000000000000000000000000000000000"); err == nil {
+		t.Fatal("unreadable base accepted")
+	}
+	git(t, root, "rm", "-q", "--cached", ".sdk-tool-version")
+	git(t, root, "commit", "-q", "-m", "no pin")
+	if code, out, errOut := do("check", "--base", "HEAD", "demo"); code != 0 {
+		t.Fatalf("base without a pin must pass: %d %q %q", code, out, errOut)
 	}
 }
 
@@ -407,7 +432,20 @@ func fakeOutput(t *testing.T, out, id string) {
 	}
 }
 
-func TestOutIsClearedAndReverified(t *testing.T) {
+func TestOutTakesOnePlugin(t *testing.T) {
+	h := install(t, "")
+	root := registryWith(t, "v0.1.0\n", "alpha", "beta")
+	out := filepath.Join(t.TempDir(), "out")
+	chdir(t, root)
+	for _, args := range [][]string{{"--all"}, {"alpha", "beta"}} {
+		code, _, stderr := do(append([]string{"check", "--out", out}, args...)...)
+		if code != 2 || !strings.Contains(stderr, "--out takes one plugin; run one job per plugin") || len(h.checked) != 0 {
+			t.Fatalf("%v: %d %q", args, code, stderr)
+		}
+	}
+}
+
+func TestOutIsClearedAndVerified(t *testing.T) {
 	h := install(t, "")
 	root := registryWith(t, "v0.1.0\n", "alpha", "beta")
 	out := filepath.Join(t.TempDir(), "out")
@@ -417,42 +455,63 @@ func TestOutIsClearedAndReverified(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(out, "alpha", "stale")); err == nil {
 			t.Error("stale output survived")
 		}
-		id := filepath.Base(dir)
-		fakeOutput(t, o.Out, id)
-		if id == "beta" {
-			if err := os.WriteFile(filepath.Join(out, "alpha", "bin", "linux-amd64", "trinetra-plugin-alpha"), []byte("evil"), 0o755); err != nil {
-				t.Error(err)
-			}
-		}
-		return plugincheck.Result{ID: id}, nil
+		fakeOutput(t, o.Out, "alpha")
+		return plugincheck.Result{ID: "alpha"}, nil
 	}
 	chdir(t, root)
-	code, stdout, _ := do("check", "--all", "--out", out)
-	if code != 1 || !strings.Contains(stdout, "alpha: output-modified:") {
+	if code, stdout, _ := do("check", "alpha", "--out", out); code != 0 {
 		t.Fatalf("%d %q", code, stdout)
 	}
-	if _, err := os.Stat(filepath.Join(out, "alpha")); err == nil {
-		t.Fatal("tampered output kept")
-	}
-	if _, err := os.Stat(filepath.Join(out, "beta", "plugin.json")); err != nil {
-		t.Fatalf("clean output removed: %v", err)
+	if _, err := os.Stat(filepath.Join(out, "alpha", "plugin.json")); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(out, "keep", "file")); err != nil {
 		t.Fatal("unrelated output removed")
 	}
 }
 
-func TestOutCleanPasses(t *testing.T) {
+func TestOutRemovedWhenSkipFails(t *testing.T) {
 	h := install(t, "")
-	root := registryWith(t, "v0.1.0\n", "alpha", "beta")
+	root := registryWith(t, "v0.1.0\n", "alpha")
 	out := filepath.Join(t.TempDir(), "out")
 	h.checkFn = func(dir string, o plugincheck.Options) (plugincheck.Result, error) {
-		fakeOutput(t, o.Out, filepath.Base(dir))
-		return plugincheck.Result{ID: filepath.Base(dir)}, nil
+		fakeOutput(t, o.Out, "alpha")
+		return plugincheck.Result{ID: "alpha", Skipped: []string{"bump: x"}}, nil
 	}
 	chdir(t, root)
-	if code, stdout, _ := do("check", "--all", "--out", out); code != 0 {
-		t.Fatalf("%d %q", code, stdout)
+	if code, _, _ := do("check", "alpha", "--out", out); code != 1 {
+		t.Fatalf("%d", code)
+	}
+	if _, err := os.Stat(filepath.Join(out, "alpha")); err == nil {
+		t.Fatal("output kept after a failed run")
+	}
+}
+
+func TestReverifyCatchesTamperingAndModes(t *testing.T) {
+	out := t.TempDir()
+	fakeOutput(t, out, "alpha")
+	dir := filepath.Join(out, "alpha")
+	dg, err := treeDigest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := publishedOut{id: "alpha", dir: dir, digest: dg}
+	if err := reverify(p); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "bin", "linux-amd64", "trinetra-plugin-alpha")
+	if err := os.Chmod(bin, 0o4755); err != nil {
+		t.Fatal(err)
+	}
+	if err := reverify(p); err == nil {
+		t.Fatal("mode change not caught")
+	}
+	os.Chmod(bin, 0o644)
+	if err := os.WriteFile(bin, []byte("evil"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := reverify(p); err == nil {
+		t.Fatal("content change not caught")
 	}
 }
 
@@ -531,3 +590,152 @@ func TestTestSubcommand(t *testing.T) {
 }
 
 var _ = context.Background
+
+func TestBuildToolRealFetchFailureIsALookup(t *testing.T) {
+	goVer(t)
+	env := append(reexecEnv(), "GOPROXY=off", "GOMODCACHE="+t.TempDir(), "GOFLAGS=")
+	var buf bytes.Buffer
+	dir := t.TempDir()
+	err := buildTool(dir, toolPackage+"@v0.1.0", env, &buf)
+	if err == nil {
+		t.Fatal("fetched with GOPROXY=off")
+	}
+	low := strings.ToLower(buf.String())
+	if !strings.Contains(low, "goproxy=off") && !strings.Contains(low, "module lookup disabled") {
+		t.Fatalf("not a module lookup failure: %q", buf.String())
+	}
+	for _, bad := range []string{"can only be used", "not allowed", "invalid"} {
+		if strings.Contains(low, bad) {
+			t.Fatalf("path@version refused: %q", buf.String())
+		}
+	}
+}
+
+func TestToolFetchEnvPassesProxyVars(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://p:1")
+	t.Setenv("SSL_CERT_FILE", "/c.pem")
+	t.Setenv("GOSUMDB", "off")
+	env := strings.Join(reexecEnv(), "\n")
+	if !strings.Contains(env, "HTTPS_PROXY=http://p:1") || !strings.Contains(env, "SSL_CERT_FILE=/c.pem") || strings.Contains(env, "GOSUMDB") {
+		t.Fatalf("%q", env)
+	}
+}
+
+func TestGateRootIsCheckRoot(t *testing.T) {
+	h := install(t, "")
+	root := registryWith(t, "v0.1.0\n", "demo")
+	put(t, root, "plugins/demo/.sdk-tool-version", "v9.9.9\n")
+	put(t, root, "plugins/demo/.go-version", "1.0.0\n")
+	chdir(t, filepath.Join(root, "plugins", "demo"))
+	code, out, stderr := do("check")
+	if !strings.Contains(stderr, "the registry runs v0.1.0") || strings.Contains(stderr, "v9.9.9") {
+		t.Fatalf("%q", stderr)
+	}
+	if code != 1 || !strings.Contains(out, "registry: nested-config: plugins/demo/.sdk-tool-version") || !strings.Contains(out, "plugins/demo/.go-version") {
+		t.Fatalf("%d %q", code, out)
+	}
+	if len(h.checked) != 1 || h.checked[0] != filepath.Join(root, "plugins", "demo") {
+		t.Fatalf("%v", h.checked)
+	}
+}
+
+func TestPluginsEntriesMustBeDirectories(t *testing.T) {
+	h := install(t, "")
+	root := registryWith(t, "v0.1.0\n", "alpha")
+	git(t, root, "init", "-q")
+	git(t, root, "add", ".")
+	git(t, root, "commit", "-q", "-m", "base")
+	if err := os.Symlink("alpha", filepath.Join(root, "plugins", "evil")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "plugins/notes.txt", "x")
+	if err := os.Symlink("alpha", filepath.Join(root, "plugins", "_link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "plugins", "_template"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, root)
+	for _, args := range [][]string{{"--all"}, {"--changed", "--base", "HEAD"}} {
+		code, out, _ := do(append([]string{"check"}, args...)...)
+		for _, want := range []string{"registry: plugins-entry: plugins/evil", "plugins/notes.txt", "plugins/_link"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%v: missing %q in %q", args, want, out)
+			}
+		}
+		if strings.Contains(out, "_template") || code != 1 {
+			t.Fatalf("%v: %d %q", args, code, out)
+		}
+	}
+	ids, all, err := plugincheck.Changed(root, git(t, root, "rev-parse", "HEAD")[:40])
+	if err != nil || !all || len(ids) != 0 {
+		t.Fatalf("%v %v %v", ids, all, err)
+	}
+	if code, _, stderr := do("check", "evil"); code != 2 || !strings.Contains(stderr, "plain directory") {
+		t.Fatalf("%d %q", code, stderr)
+	}
+	_ = h
+}
+
+func TestPathOutsideCheckoutIsRefused(t *testing.T) {
+	h := install(t, "")
+	root := registryWith(t, "v0.1.0\n", "alpha")
+	outside := filepath.Join(t.TempDir(), "demo")
+	writePlugin(t, outside, "demo")
+	chdir(t, root)
+	code, _, stderr := do("check", outside)
+	if code != 2 || !strings.Contains(stderr, "outside the registry checkout") || len(h.checked) != 0 {
+		t.Fatalf("%d %q %v", code, stderr, h.checked)
+	}
+	chdir(t, filepath.Dir(outside))
+	if code, _, _ := do("check", outside); code != 0 {
+		t.Fatalf("outside mode from outside: %d", code)
+	}
+}
+
+func TestDoubleDashEndsFlags(t *testing.T) {
+	flags := newFlags("x")
+	all := flags.Bool("all", false, "")
+	pos, err := parseFlags(flags, []string{"a", "--", "--all", "-x"})
+	if err != nil || *all || strings.Join(pos, ",") != "a,--all,-x" {
+		t.Fatalf("%v %v %v", pos, *all, err)
+	}
+}
+
+func TestBuildRefusesDistSymlinkAndIDMismatch(t *testing.T) {
+	goVer(t)
+	install(t, "")
+	dir := filepath.Join(t.TempDir(), "demo")
+	writePlugin(t, dir, "demo")
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "dist")); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := do("build", dir); code != 1 || !strings.Contains(stderr, "dist") {
+		t.Fatalf("%d %q", code, stderr)
+	}
+	os.Remove(filepath.Join(dir, "dist"))
+	other := filepath.Join(t.TempDir(), "other")
+	writePlugin(t, other, "demo")
+	if code, _, stderr := do("build", other); code != 1 || !strings.Contains(stderr, "directory name") {
+		t.Fatalf("%d %q", code, stderr)
+	}
+}
+
+func TestPackageRefusesMismatchedBuild(t *testing.T) {
+	install(t, "")
+	dir := filepath.Join(t.TempDir(), "demo")
+	writePlugin(t, dir, "demo")
+	fakeOutput(t, filepath.Join(dir, "dist"), "demo")
+	if code, out, stderr := do("package", "--os", "linux", "--arch", "amd64", dir); code != 0 {
+		t.Fatalf("%d %q %q", code, out, stderr)
+	}
+	put(t, dir, "dist/demo/bin/linux-arm64/trinetra-plugin-demo", "unlisted")
+	if code, _, stderr := do("package", "--os", "linux", "--arch", "amd64", dir); code != 1 || !strings.Contains(stderr, "linux-arm64") {
+		t.Fatalf("%d %q", code, stderr)
+	}
+	os.RemoveAll(filepath.Join(dir, "dist", "demo", "bin", "linux-arm64"))
+	put(t, dir, "dist/demo/bin/linux-amd64/trinetra-plugin-demo", "tampered")
+	if code, _, _ := do("package", "--os", "linux", "--arch", "amd64", dir); code != 1 {
+		t.Fatalf("%d", code)
+	}
+}

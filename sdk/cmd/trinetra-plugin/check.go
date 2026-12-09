@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/internal/semver"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck"
@@ -35,6 +34,22 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	if perr == nil && !*all && !*changed {
 		gr = gateRoot(pos)
 	}
+	if perr == nil && *base != "" && gr != "" {
+		if _, err := pinned(gr); err == nil {
+			sha, err := plugincheck.ResolveBase(gr, *base)
+			if err == nil {
+				var msg string
+				if msg, _, err = pinCheck(gr, sha); msg != "" {
+					fmt.Fprintf(stdout, "registry: pin: %s\n", msg)
+					return 1
+				}
+			}
+			if err != nil {
+				fmt.Fprintf(stderr, "trinetra-plugin check: %v\n", err)
+				return 1
+			}
+		}
+	}
 	if code, done := gate("check", args, gr, stderr); done {
 		return code
 	}
@@ -49,6 +64,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		return fail(errors.New("--all and --changed take no plugin arguments and exclude each other"))
 	}
 
+	failed := false
 	var dirs []string
 	var root string
 	var err error
@@ -57,8 +73,13 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		if root = cwdRoot(); root == "" {
 			return fail(errors.New("--all and --changed need a registry checkout (no .sdk-tool-version above the working directory)"))
 		}
-		if dirs, err = registryPlugins(root); err != nil {
+		var bad []string
+		if dirs, bad, err = registryPlugins(root); err != nil {
 			return fail(err)
+		}
+		for _, b := range bad {
+			fmt.Fprintf(stdout, "registry: plugins-entry: %s\n", b)
+			failed = true
 		}
 	default:
 		if dirs, err = resolveAll(pos); err != nil {
@@ -70,6 +91,12 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 			} else if r != root {
 				return fail(errors.New("the plugins belong to different registries"))
 			}
+		}
+	}
+	if root != "" {
+		for _, n := range nestedConfig(root) {
+			fmt.Fprintf(stdout, "registry: nested-config: %s (only the registry root may hold it)\n", n)
+			failed = true
 		}
 	}
 
@@ -106,6 +133,9 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "note: no plugin changed since the base")
 		}
 	}
+	if *out != "" && len(dirs) > 1 {
+		return fail(errors.New("--out takes one plugin; run one job per plugin"))
+	}
 
 	sdkAbs := ""
 	if *sdk != "" {
@@ -129,13 +159,6 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	failed := false
-	if baseSHA != "" {
-		if msg := pinFinding(root, baseSHA); msg != "" {
-			fmt.Fprintf(stdout, "registry: pin: %s\n", msg)
-			failed = true
-		}
-	}
 	var published []publishedOut
 	for _, d := range dirs {
 		o := plugincheck.Options{
@@ -152,6 +175,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		if res.ID != "" {
 			id = safeID(res.ID)
 		}
+		skipFailed := false
 		for _, f := range res.Findings {
 			fmt.Fprintf(stdout, "%s: %s: %s\n", id, safeID(f.Rule), f.Msg)
 			failed = true
@@ -160,9 +184,14 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 			if root != "" {
 				fmt.Fprintf(stdout, "%s: skipped: %s\n", id, s)
 				failed = true
+				skipFailed = true
 			} else {
 				fmt.Fprintf(stderr, "note: %s: skipped %s\n", id, s)
 			}
+		}
+		if outAbs != "" && skipFailed && manifest.IDPattern.MatchString(res.ID) {
+			os.RemoveAll(filepath.Join(outAbs, res.ID))
+			continue
 		}
 		if outAbs != "" && len(res.Findings) == 0 && manifest.IDPattern.MatchString(res.ID) {
 			pdir := filepath.Join(outAbs, res.ID)
@@ -193,27 +222,36 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// pinFinding reports a pin that is lower than the base's.
-func pinFinding(root, baseSHA string) string {
+// pinCheck compares the pin at the base with the head's. It returns a finding when the pin went down and an error when either pin cannot be read; a base without a pin passes.
+func pinCheck(root, baseSHA string) (finding string, baseHasPin bool, err error) {
 	baseDir, cleanup, err := plugincheck.BaseTree(root, baseSHA)
 	if err != nil {
-		return ""
+		return "", false, err
 	}
 	defer cleanup()
+	if _, err := os.Lstat(filepath.Join(baseDir, ".sdk-tool-version")); errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
 	bp, err := pinned(baseDir)
 	if err != nil {
-		return ""
+		return "", true, fmt.Errorf("at the base: %w", err)
 	}
 	hp, err := pinned(root)
 	if err != nil {
-		return ""
+		return "", true, err
 	}
-	bv, err1 := semver.Parse(bp)
-	hv, err2 := semver.Parse(hp)
-	if err1 != nil || err2 != nil || semver.Compare(hv, bv) >= 0 {
-		return ""
+	bv, err := semver.Parse(bp)
+	if err != nil {
+		return "", true, err
 	}
-	return fmt.Sprintf(".sdk-tool-version may not go down (%s to %s)", bp, hp)
+	hv, err := semver.Parse(hp)
+	if err != nil {
+		return "", true, err
+	}
+	if semver.Compare(hv, bv) < 0 {
+		return fmt.Sprintf(".sdk-tool-version may not go down (%s to %s)", bp, hp), true, nil
+	}
+	return "", true, nil
 }
 
 func treeDigest(root string) (string, error) {
@@ -238,24 +276,17 @@ func treeDigest(root string) (string, error) {
 	h := sha256.New()
 	for _, p := range names {
 		rel, _ := filepath.Rel(root, p)
+		st, err := os.Lstat(p)
+		if err != nil {
+			return "", err
+		}
 		sum, _, err := fileSum(p)
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(h, "%q %s\n", filepath.ToSlash(rel), sum)
+		fmt.Fprintf(h, "%q %s %o\n", filepath.ToSlash(rel), sum, st.Mode())
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func fileSum(p string) (string, int64, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return "", 0, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, f)
-	return hex.EncodeToString(h.Sum(nil)), n, err
 }
 
 // reverify requires a published build to be unchanged since it was published and to match its plugin.json hashes.
@@ -267,23 +298,6 @@ func reverify(p publishedOut) error {
 	if now != p.digest {
 		return errors.New("the published build changed after it was written; it was removed")
 	}
-	raw, err := os.ReadFile(filepath.Join(p.dir, "plugin.json"))
-	if err != nil {
-		return err
-	}
-	m, err := manifest.Decode(raw)
-	if err != nil {
-		return err
-	}
-	for _, b := range m.Binaries {
-		sum, size, err := fileSum(filepath.Join(p.dir, filepath.FromSlash(manifest.BinaryPath(b.OS, b.Arch, m.ID))))
-		if err != nil || sum != b.SHA256 || size != b.Size {
-			return fmt.Errorf("%s/%s binary does not match plugin.json; it was removed", b.OS, b.Arch)
-		}
-	}
-	contracts, _, err := capability.ReadDir(filepath.Join(p.dir, "contracts"))
-	if err != nil {
-		return err
-	}
-	return capability.CheckPins(m, contracts)
+	_, err = verifyBuild(p.dir)
+	return err
 }

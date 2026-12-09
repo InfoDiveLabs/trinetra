@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"strings"
 
@@ -23,9 +24,9 @@ var pinRe = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9
 
 var readBuildInfo = debug.ReadBuildInfo
 
-var buildTool = func(out, pkg string, env []string, stderr io.Writer) error {
-	cmd := exec.Command("go", "build", "-o", out, pkg)
-	cmd.Env = env
+var buildTool = func(binDir, pkg string, env []string, stderr io.Writer) error {
+	cmd := exec.Command("go", "install", pkg)
+	cmd.Env = append(append([]string{}, env...), "GOBIN="+binDir)
 	cmd.Stdout, cmd.Stderr = stderr, stderr
 	return cmd.Run()
 }
@@ -54,7 +55,7 @@ func selfVersion() string {
 	return bi.Main.Version
 }
 
-func isRelease(v string) bool { return v != "" && v != "(devel)" }
+func isRelease(v string) bool { return pinRe.MatchString(v) }
 
 // readPin reads one pin line from path and checks it against the grammar.
 func readPin(path string) (string, error) {
@@ -86,6 +87,10 @@ func pinned(root string) (string, error) {
 	return readPin(filepath.Join(root, ".sdk-tool-version"))
 }
 
+var fetchPassthrough = []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+
+var windowsPassthrough = []string{"SystemRoot", "USERPROFILE", "LOCALAPPDATA", "APPDATA"}
+
 func reexecEnv() []string {
 	var env []string
 	for _, e := range plugincheck.Env("", "") {
@@ -93,6 +98,15 @@ func reexecEnv() []string {
 			e = "GOFLAGS="
 		}
 		env = append(env, e)
+	}
+	keys := fetchPassthrough
+	if runtime.GOOS == "windows" {
+		keys = append(append([]string{}, keys...), windowsPassthrough...)
+	}
+	for _, k := range keys {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
 	}
 	return append(env, reexecMarker+"=1")
 }
@@ -105,7 +119,7 @@ func gate(sub string, args []string, root string, stderr io.Writer) (code int, d
 	pin, err := pinned(root)
 	if err != nil {
 		fmt.Fprintf(stderr, "trinetra-plugin: .sdk-tool-version: %v\n", err)
-		return 1, true
+		return 2, true
 	}
 	self := selfVersion()
 	switch {
@@ -116,7 +130,7 @@ func gate(sub string, args []string, root string, stderr io.Writer) (code int, d
 		return 0, false
 	case os.Getenv(reexecMarker) == "1":
 		fmt.Fprintf(stderr, "cannot run the registry's pinned tool %s: it reports version %s\n", pin, self)
-		return 1, true
+		return 2, true
 	}
 	refuse := func(err error) (int, bool) {
 		fmt.Fprintf(stderr, "cannot run the registry's pinned tool %s\n", pin)
@@ -134,9 +148,12 @@ func gate(sub string, args []string, root string, stderr io.Writer) (code int, d
 		return refuse(err)
 	}
 	bin := filepath.Join(tmp, "trinetra-plugin")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	env := reexecEnv()
 	var goOut bytes.Buffer
-	if err := buildTool(bin, toolPackage+"@"+pin, env, &goOut); err != nil {
+	if err := buildTool(tmp, toolPackage+"@"+pin, env, &goOut); err != nil {
 		c, d := refuse(nil)
 		stderr.Write(goOut.Bytes())
 		fmt.Fprintf(stderr, "%v\n", err)

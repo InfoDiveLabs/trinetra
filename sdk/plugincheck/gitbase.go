@@ -194,7 +194,11 @@ func Changed(root, sha string) (ids []string, all bool, err error) {
 			switch {
 			case p == "":
 			case strings.HasPrefix(p, "plugins/"):
-				if id, _, ok := strings.Cut(strings.TrimPrefix(p, "plugins/"), "/"); ok && !strings.HasPrefix(id, "_") {
+				id, _, ok := strings.Cut(strings.TrimPrefix(p, "plugins/"), "/")
+				switch {
+				case !ok:
+					all = true
+				case !strings.HasPrefix(id, "_"):
 					seen[id] = true
 				}
 			default:

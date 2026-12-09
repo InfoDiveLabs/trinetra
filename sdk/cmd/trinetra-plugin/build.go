@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/pack"
 	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck"
@@ -153,8 +156,14 @@ func buildPlugin(w *workdir, out string, matrix bool, stdout, stderr io.Writer) 
 	if !manifest.IDPattern.MatchString(m.ID) {
 		return "", fmt.Errorf("id %q is not valid", m.ID)
 	}
+	if filepath.Base(w.dir) != m.ID {
+		return "", fmt.Errorf("id %q must equal the directory name %q", m.ID, filepath.Base(w.dir))
+	}
 	if out == "" {
 		out = filepath.Join(w.dir, "dist")
+		if err := plainDist(out); err != nil {
+			return "", err
+		}
 	} else if out, err = filepath.Abs(out); err != nil {
 		return "", err
 	}
@@ -226,15 +235,14 @@ func cmdPackage(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "trinetra-plugin package: %v\n", err)
 		return 1
 	}
-	build := filepath.Join(dir, "dist", src.ID)
-	braw, err := os.ReadFile(filepath.Join(build, "plugin.json"))
-	if err != nil {
-		fmt.Fprintf(stderr, "trinetra-plugin package: %v (run build first)\n", err)
+	if err := plainDist(filepath.Join(dir, "dist")); err != nil {
+		fmt.Fprintf(stderr, "trinetra-plugin package: %v\n", err)
 		return 1
 	}
-	m, err := manifest.Decode(braw)
+	build := filepath.Join(dir, "dist", src.ID)
+	m, err := verifyBuild(build)
 	if err != nil {
-		fmt.Fprintf(stderr, "trinetra-plugin package: %v\n", err)
+		fmt.Fprintf(stderr, "trinetra-plugin package: %v (run build first)\n", err)
 		return 1
 	}
 	if *out == "" {
@@ -292,4 +300,66 @@ func copyTree(src, dst string) error {
 		}
 		return fmt.Errorf("%s: only regular files are allowed", p)
 	})
+}
+
+// plainDist refuses a dist path that is a symlink or not a directory.
+func plainDist(p string) error {
+	st, err := os.Lstat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("%s is not a plain directory", p)
+	}
+	return nil
+}
+
+func fileSum(p string) (string, int64, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	return hex.EncodeToString(h.Sum(nil)), n, err
+}
+
+// verifyBuild requires every binary under dir to be listed in its plugin.json with a matching hash and every listed binary to exist, and the contracts to match their pins.
+func verifyBuild(dir string) (manifest.Manifest, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
+	if err != nil {
+		return manifest.Manifest{}, err
+	}
+	m, err := manifest.Decode(raw)
+	if err != nil {
+		return manifest.Manifest{}, err
+	}
+	listed := map[string]bool{}
+	for _, b := range m.Binaries {
+		rel := manifest.BinaryPath(b.OS, b.Arch, m.ID)
+		sum, size, err := fileSum(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil || sum != b.SHA256 || size != b.Size {
+			return m, fmt.Errorf("%s/%s binary does not match plugin.json", b.OS, b.Arch)
+		}
+		listed[rel] = true
+	}
+	present, err := filepath.Glob(filepath.Join(dir, "bin", "*", manifest.BinaryName(m.ID)))
+	if err != nil {
+		return m, err
+	}
+	for _, p := range present {
+		rel, _ := filepath.Rel(dir, p)
+		if rel = filepath.ToSlash(rel); !listed[rel] {
+			return m, fmt.Errorf("%s is not listed in plugin.json", rel)
+		}
+	}
+	contracts, _, err := capability.ReadDir(filepath.Join(dir, "contracts"))
+	if err != nil {
+		return m, err
+	}
+	return m, capability.CheckPins(m, contracts)
 }
