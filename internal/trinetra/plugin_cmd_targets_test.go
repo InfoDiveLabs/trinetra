@@ -126,3 +126,15 @@ func TestInstallConfirmIDAndTrailingFlag(t *testing.T) {
 		t.Errorf("trailing flag code %d, want 2", code)
 	}
 }
+
+func TestScopeNoneClearsTargets(t *testing.T) {
+	st := dockerStatus(plugin.TrustVerified)
+	st.Granted = st.Manifest.Permissions
+	f := &fakePluginMgr{status: st}
+	if code, _, e := runPluginCmd(t, f, "", "scope", "demo", "--containers", "none"); code != 0 || len(f.targets) != 1 {
+		t.Fatalf("code %d %s", code, e)
+	}
+	if got, ok := f.targets[0].Targets[plugin.PermDockerControl]; !ok || len(got) != 0 {
+		t.Errorf("targets = %v", f.targets[0].Targets)
+	}
+}

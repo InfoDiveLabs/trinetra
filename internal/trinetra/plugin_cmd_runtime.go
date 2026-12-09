@@ -158,14 +158,14 @@ func pluginInstall(args []string) error {
 	var shownSHA string
 	var notes []string
 	err := pluginWithClient(func(m plugin.Manager) error {
+		if _, err := targetsFromFlags(flags, nil); err != nil {
+			return err
+		}
 		pin, n, err := installProviders(m, ref, flags)
 		if err != nil {
 			return err
 		}
 		notes = n
-		if _, err = targetsFromFlags(flags, nil); err != nil {
-			return err
-		}
 		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: pin, TypedID: flags["confirm-id"]})
 		if err == nil {
 			shown, shownSHA = installedManifest(m, res)
@@ -357,6 +357,9 @@ func targetsFromFlags(flags map[string]string, perms []plugin.Permission) (map[p
 				out = map[plugin.Permission][]string{}
 			}
 			out[p] = splitList(v)
+			if v == "none" {
+				out[p] = nil
+			}
 		}
 		if !used {
 			return nil, fmt.Errorf("--%s: no requested permission takes %s", kind, kind)

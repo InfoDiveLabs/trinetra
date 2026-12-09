@@ -97,12 +97,12 @@ func registerVirtualCredentialDirect(t *testing.T, wa *webauthn.WebAuthn, store 
 
 // assertionResponseBody builds the full JSON body a browser's navigator.credentials.get()
 // would POST to /login/finish.
-func assertionResponseBody(t *testing.T, priv *ecdsa.PrivateKey, challenge, origin, rpID string, credID, userHandle []byte, counter uint32) []byte {
+func assertionResponseBody(t *testing.T, priv *ecdsa.PrivateKey, challenge, origin, rpID string, credID, userHandle []byte, counter uint32, flags byte) []byte {
 	t.Helper()
 	rpIDHash := sha256.Sum256([]byte(rpID))
 	var authData bytes.Buffer
 	authData.Write(rpIDHash[:])
-	authData.WriteByte(0x05) // flags: UP and UV (no attested credential data on an assertion).
+	authData.WriteByte(flags) // 0x01 UP only, 0x05 UP and UV.
 	if err := binary.Write(&authData, binary.BigEndian, counter); err != nil {
 		t.Fatalf("write counter: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestLoginRoundTripIssuesSessionCookie(t *testing.T) {
 
 	// The registration fixture's authenticatorData (auth_webauthn_test.go's authenticatorData
 	// helper) hardcodes counter=1, so the stored SignCount after registration is already 1.
-	loginBody := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, []byte(u.ID), 2)
+	loginBody := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, []byte(u.ID), 2, 0x01)
 	finishReq := httptest.NewRequest(http.MethodPost, "/login/finish", bytes.NewReader(loginBody))
 	finishReq.AddCookie(cookieFrom(t, beginRR, loginCeremonyCookie))
 	finishRR := httptest.NewRecorder()
@@ -239,7 +239,7 @@ func TestCeremonyFloodDoesNotStarveValidLogin(t *testing.T) {
 
 	// The valid, already-begun login must STILL finish and issue a session: finishLogin mints
 	// it in the authenticated-session store, which the ceremony flood cannot touch.
-	loginBody := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, []byte(u.ID), 2)
+	loginBody := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, []byte(u.ID), 2, 0x01)
 	finishReq := httptest.NewRequest(http.MethodPost, "/login/finish", bytes.NewReader(loginBody))
 	finishReq.AddCookie(loginCookie)
 	finishRR := httptest.NewRecorder()
@@ -271,7 +271,7 @@ func TestLoginRejectsSignCountRegression(t *testing.T) {
 		if err != nil {
 			t.Fatalf("beginLogin: %v", err)
 		}
-		body := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, []byte(u.ID), counter)
+		body := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, []byte(u.ID), counter, 0x01)
 		finishReq := httptest.NewRequest(http.MethodPost, "/login/finish", bytes.NewReader(body))
 		finishReq.AddCookie(cookieFrom(t, beginRR, loginCeremonyCookie))
 		finishRR := httptest.NewRecorder()
@@ -329,7 +329,7 @@ func TestLoginRejectsExpiredCeremonySession(t *testing.T) {
 	// Advance well past ceremonyTTL before finishing.
 	now = now.Add(ceremonyTTL + time.Minute)
 
-	body := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, []byte(u.ID), 2)
+	body := assertionResponseBody(t, priv, assertion.Response.Challenge.String(), testOrigin, testRPID, credID, []byte(u.ID), 2, 0x01)
 	finishReq := httptest.NewRequest(http.MethodPost, "/login/finish", bytes.NewReader(body))
 	finishReq.AddCookie(cookie)
 	finishRR := httptest.NewRecorder()
@@ -377,7 +377,7 @@ func TestLoginHTTPHandlersAndLogoutCSRFFlow(t *testing.T) {
 	}
 	ceremonyCookie := cookieFrom(t, beginRR, loginCeremonyCookie)
 
-	loginBody := assertionResponseBody(t, priv, beginResp.PublicKey.Challenge, "http://example.com", "example.com", credID, []byte(u.ID), 2)
+	loginBody := assertionResponseBody(t, priv, beginResp.PublicKey.Challenge, "http://example.com", "example.com", credID, []byte(u.ID), 2, 0x01)
 	finishReq := httptest.NewRequest(http.MethodPost, "/login/finish", bytes.NewReader(loginBody))
 	finishReq.AddCookie(ceremonyCookie)
 	finishRR := httptest.NewRecorder()

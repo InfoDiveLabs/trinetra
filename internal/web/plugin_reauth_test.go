@@ -13,13 +13,14 @@ import (
 )
 
 type reauthRig struct {
-	e    *pluginEnv
-	m    *fakeManager
-	c    *http.Cookie
-	csrf string
-	cred []byte
-	uid  string
-	sign func(challenge string, counter uint32) string
+	e         *pluginEnv
+	m         *fakeManager
+	c         *http.Cookie
+	csrf      string
+	cred      []byte
+	uid       string
+	sign      func(challenge string, counter uint32) string
+	signTouch func(challenge string, counter uint32) string
 }
 
 func newReauthRig(t *testing.T) *reauthRig {
@@ -37,9 +38,12 @@ func newReauthRig(t *testing.T) *reauthRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &reauthRig{e: e, m: m, c: &http.Cookie{Name: sessionCookieName, Value: sess.ID}, csrf: sess.CSRF, cred: credID, uid: u.ID,
+	touch := func(ch string, n uint32) string {
+		return string(assertionResponseBody(t, priv, ch, testOrigin, testRPID, credID, []byte(u.ID), n, 0x01))
+	}
+	return &reauthRig{signTouch: touch, e: e, m: m, c: &http.Cookie{Name: sessionCookieName, Value: sess.ID}, csrf: sess.CSRF, cred: credID, uid: u.ID,
 		sign: func(ch string, n uint32) string {
-			return string(assertionResponseBody(t, priv, ch, testOrigin, testRPID, credID, []byte(u.ID), n))
+			return string(assertionResponseBody(t, priv, ch, testOrigin, testRPID, credID, []byte(u.ID), n, 0x05))
 		}}
 }
 
@@ -69,6 +73,15 @@ func (r *reauthRig) begin(t *testing.T, action string) (ceremony, challenge stri
 		t.Fatalf("begin body %q: %v", rr.Body.String(), err)
 	}
 	return out.Ceremony, out.Options.PublicKey.Challenge
+}
+
+func TestReauthRejectsTouchOnlyAssertion(t *testing.T) {
+	r := newReauthRig(t)
+	cer, ch := r.begin(t, "act")
+	rr := r.act(r.nonce(t), cer, r.signTouch(ch, 5))
+	if len(r.m.actions) != 0 || !strings.Contains(rr.Body.String(), "passkey") {
+		t.Fatalf("touch-only assertion accepted (%d actions)", len(r.m.actions))
+	}
 }
 
 func TestReauthRequiresUserVerification(t *testing.T) {

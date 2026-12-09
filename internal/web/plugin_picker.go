@@ -41,7 +41,9 @@ func buildPicker(p plugin.Permission, inv map[string][]string, cur []string) *pi
 			pv.Selectors = append(pv.Selectors, selectorOpt{Value: s, Label: l, Checked: slices.Contains(cur, s)})
 		}
 	}
-	pv.Selectors = append(pv.Selectors, selectorOpt{Label: "Only the names below", Checked: len(cur) > 0 && !slices.ContainsFunc(cur, func(c string) bool { return selectorLabels[c] != "" })})
+	if len(pv.Selectors) > 0 {
+		pv.Selectors = append(pv.Selectors, selectorOpt{Label: "Only the names below", Checked: len(cur) > 0 && !slices.ContainsFunc(cur, func(c string) bool { return selectorLabels[c] != "" })})
+	}
 	listed := map[string]bool{}
 	for _, n := range inv[in.Targets] {
 		listed[n] = true
