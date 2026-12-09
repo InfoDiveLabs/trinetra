@@ -47,14 +47,14 @@ func wireHost(d *pluginDeps) {
 		submit = func(ts int64, ms map[string]float64) bool { return d.submitSeries(ts, MetricSet(ms)) }
 	}
 	svc, err := pluginhost.NewService(pluginhost.ServiceDeps{
-		StateDir:    d.stateDir,
-		Inventory:   func() plugin.Inventory { return d.inventory },
-		Core:        d.self,
-		Caps:        lazyCaps{d},
-		Catalog:     func() capability.Catalog { return catalogOf(d.registry) },
-		Fleet:       fleetFn,
-		NodeAPI:     nodeAPI,
-		NodeID:      nodeID,
+		StateDir:  d.stateDir,
+		Inventory: func() plugin.Inventory { return d.inventory },
+		Core:      d.self,
+		Caps:      lazyCaps{d},
+		Catalog:   func() capability.Catalog { return catalogOf(d.registry) },
+		Fleet:     fleetFn,
+		NodeAPI:   nodeAPI,
+		NodeID:    nodeID,
 		NodeName: func() string {
 			if d.getCfg == nil || d.getCfg() == nil {
 				return ""
