@@ -221,14 +221,24 @@ func TestCriticalNeedsReauthAndTypedHost(t *testing.T) {
 			if err != nil {
 				t.Errorf("%s: %v", c.name, err)
 			}
-			r.mustGet(t)
+			ar := r.mustGet(t)
+			b, err := r.e.a.Begin(Call{Plugin: "p", Perm: plugin.PermHostPower, Verb: "reboot", Target: "host", Kind: KindHost, Ticket: ar.Ticket})
+			if err != nil {
+				t.Errorf("%s: spend: %v", c.name, err)
+			} else {
+				b.End(nil)
+			}
 			continue
 		}
-		if err == nil || !strings.Contains(err.Error(), c.msg) {
+		want := plugin.ErrReauthRequired
+		if strings.HasPrefix(c.msg, "type") {
+			want = plugin.ErrTypedHost
+		}
+		if err == nil || !strings.Contains(err.Error(), c.msg) || !errors.Is(err, want) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	if r.fp.calls.Load() != 2 || len(r.e.a.tickets) != 2 {
+	if r.fp.calls.Load() != 2 || len(r.e.a.tickets) != 0 {
 		t.Fatalf("calls %d tickets %d", r.fp.calls.Load(), len(r.e.a.tickets))
 	}
 }
@@ -279,6 +289,51 @@ func TestRelayedCriticalCarriesReauth(t *testing.T) {
 	}
 	q.Reauth = r.e.now.Unix()
 	if _, err := r.u.InvokeAction(q); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTypedHostFollowsLiveServerName(t *testing.T) {
+	r := newTkRig(t)
+	r.node = "my-server"
+	q := r.req("reboot", plugin.RoleAdmin)
+	q.Reauth, q.TypedHost = r.e.now.Unix(), "os-hostname"
+	if _, err := r.u.InvokeAction(q); !errors.Is(err, plugin.ErrTypedHost) {
+		t.Fatalf("os hostname: %v", err)
+	}
+	q.TypedHost = "my-server"
+	if _, err := r.u.InvokeAction(q); err != nil {
+		t.Fatal(err)
+	}
+	r.node = ""
+	q.TypedHost = ""
+	if _, err := r.u.InvokeAction(q); !errors.Is(err, plugin.ErrTypedHost) {
+		t.Fatalf("empty name: %v", err)
+	}
+}
+
+func TestEmptyUserNameRefused(t *testing.T) {
+	r := newTkRig(t)
+	q := r.req("restart", plugin.RoleAdmin)
+	q.Request.User.Name = ""
+	if _, err := r.u.InvokeAction(q); err == nil {
+		t.Fatal("anonymous admin minted")
+	}
+	if r.fp.calls.Load() != 0 || len(r.e.a.tickets) != 0 {
+		t.Fatal("call or mint happened")
+	}
+}
+
+func TestHostPermissionTargetIsHost(t *testing.T) {
+	r := newTkRig(t)
+	q := r.req("reboot", plugin.RoleAdmin)
+	q.Reauth, q.TypedHost = r.e.now.Unix(), "alpha"
+	q.Request.Context.Container = "web-1"
+	if _, err := r.u.InvokeAction(q); err != nil {
+		t.Fatal(err)
+	}
+	ar := r.mustGet(t)
+	if _, err := r.e.a.Begin(Call{Plugin: "p", Perm: plugin.PermHostPower, Verb: "reboot", Target: "host", Kind: KindHost, Ticket: ar.Ticket}); err != nil {
 		t.Fatal(err)
 	}
 }

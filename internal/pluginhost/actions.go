@@ -100,6 +100,16 @@ func (a *Actions) Mint(t Ticket) (string, error) {
 	return tok, nil
 }
 
+// Grant returns id's current scope and the clock Actions uses.
+func (a *Actions) Grant(id string) (plugin.Scope, bool, time.Time) {
+	var sc plugin.Scope
+	var ok bool
+	if a.d.Scope != nil {
+		sc, ok = a.d.Scope(id)
+	}
+	return sc, ok, a.d.Now()
+}
+
 // Forget drops id's tickets and counters.
 func (a *Actions) Forget(id string) {
 	a.DropTickets(id)

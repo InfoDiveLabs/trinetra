@@ -125,7 +125,7 @@ func TestRelayedActionIsMarkedFleet(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := ui.gotAct[0]
-	if got.Via != "fleet" || got.Reauth != 1234 || got.TypedHost != "web-1" {
+	if got.Via != "fleet" || got.Reauth != 1234 || got.TypedHost != "web-1" || got.Request.Ticket != "" {
 		t.Fatalf("child saw %+v", got)
 	}
 }

@@ -2,7 +2,6 @@ package trinetra
 
 import (
 	"errors"
-	"os"
 	"sync/atomic"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
@@ -34,7 +33,6 @@ func wireHost(d *pluginDeps) {
 		logf = func(string, ...any) {}
 	}
 	nodeID := core.SelfNodeID
-	nodeName, _ := os.Hostname()
 	var fleetFn func() core.FleetAPI
 	var nodeAPI func(string) (core.API, error)
 	if d.fleet != nil {
@@ -57,7 +55,12 @@ func wireHost(d *pluginDeps) {
 		Fleet:       fleetFn,
 		NodeAPI:     nodeAPI,
 		NodeID:      nodeID,
-		NodeName:    nodeName,
+		NodeName: func() string {
+			if d.getCfg == nil || d.getCfg() == nil {
+				return ""
+			}
+			return d.getCfg().ServerName()
+		},
 		CoreVersion: d.coreVersion,
 		Submit:      submit,
 		Deliver: func(a pluginhost.AlertOut) {

@@ -163,7 +163,7 @@ func (u *UI) mint(r *plugin.UIActionRequest, decl *plugin.ActionDecl, info plugi
 	if target == "" {
 		target = req.Params["target"]
 	}
-	if target == "" {
+	if target == "" || info.Targets == "" && req.Params["target"] == "" {
 		target = "host"
 	}
 	if !printable(target) {
@@ -172,28 +172,23 @@ func (u *UI) mint(r *plugin.UIActionRequest, decl *plugin.ActionDecl, info plugi
 	if u.actions == nil || decl.Verb == "" {
 		return denied("action %s cannot be authorised", decl.ID)
 	}
-	var sc plugin.Scope
-	var ok bool
-	if u.actions.d.Scope != nil {
-		sc, ok = u.actions.d.Scope(r.PluginID)
-	}
+	sc, ok, now := u.actions.Grant(r.PluginID)
 	granted, has := sc.Perms[decl.Permission]
 	if !ok || !has || len(info.Verbs) > 0 && (!slices.Contains(info.Verbs, decl.Verb) || !granted.AllowsVerb(decl.Verb)) ||
 		info.Targets != "" && target != "host" && !plugin.TargetMatch(granted.Targets, target, true) {
 		return denied("action %s is outside what %s was granted", decl.ID, r.PluginID)
 	}
 	if info.Tier == plugin.TierCritical {
-		now := u.actions.d.Now()
 		age := now.Sub(time.Unix(r.Reauth, 0))
 		if r.Reauth <= 0 || age > plugin.ReauthWindow || age < -5*time.Second {
-			return errors.New("this action needs a fresh passkey confirmation")
+			return plugin.ErrReauthRequired
 		}
 		name := ""
 		if u.node != nil {
 			name = u.node()
 		}
 		if name == "" || r.TypedHost != name {
-			return fmt.Errorf("type the host name %q to confirm", name)
+			return typedHostError(name)
 		}
 	}
 	via := r.Via
@@ -207,3 +202,10 @@ func (u *UI) mint(r *plugin.UIActionRequest, decl *plugin.ActionDecl, info plugi
 	req.Ticket = tok
 	return nil
 }
+
+type typedHostError string
+
+func (e typedHostError) Error() string {
+	return fmt.Sprintf("type the host name %q to confirm", string(e))
+}
+func (e typedHostError) Is(t error) bool { return t == plugin.ErrTypedHost }

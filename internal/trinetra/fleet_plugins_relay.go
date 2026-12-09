@@ -96,6 +96,7 @@ func dispatchPluginRPC(req rpcFrameData) (rpcResultData, bool) {
 		}
 		r.Node = ""
 		r.Via = "fleet"
+		r.Request.Ticket = ""
 		res, err := h.ui.InvokeAction(r)
 		if err != nil {
 			return rpcPluginError(err), true
