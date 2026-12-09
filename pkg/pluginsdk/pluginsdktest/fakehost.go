@@ -74,7 +74,9 @@ type FakeHost struct {
 	manifest  plugin.Manifest
 	jobs      map[string]plugin.JobStatus
 	probes    map[string]fakeProbe
-	issued    bool
+	live      map[string]fakeTicket
+	ticketSeq int
+	now       func() time.Time
 	tickets   []string
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -504,13 +506,15 @@ func (h *FakeHost) Invoke(req plugin.ActionRequest) (plugin.ActionResult, error)
 	if req.User.Role == "" {
 		req.User = plugin.UserContext{Name: "tester", Role: plugin.RoleAdmin}
 	}
+	req.Ticket = ""
 	h.mu.Lock()
-	if decl, ok := h.manifest.ActionDecl(req.Action); ok && req.Ticket == "" && plugin.InfoOf(decl.Permission).Ticketed() {
-		req.Ticket, h.issued = FakeTicket, true
-	}
+	err := h.gateAction(&req)
 	h.mu.Unlock()
+	if err != nil {
+		return plugin.ActionResult{}, err
+	}
 	var out plugin.ActionResult
-	err := h.Call(plugin.CallInvokeAction, req, &out)
+	err = h.Call(plugin.CallInvokeAction, req, &out)
 	return out, err
 }
 
@@ -884,6 +888,8 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 // FakeTicket is the ticket Invoke gives a request whose action declares a ticketed permission.
 const FakeTicket = "fake-ticket"
 
+var probeInstanceRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,127}$`)
+
 var probeNameRE = regexp.MustCompile(`^[a-z][a-z0-9.-]{2,40}$`)
 
 type fakeProbe struct {
@@ -916,7 +922,7 @@ func (h *FakeHost) SetJob(st plugin.JobStatus) {
 	h.mu.Unlock()
 }
 
-// SetProbe sets what the probe name (and instance, when it has them) returns; err, when set, is returned instead.
+// SetProbe sets what the probe name (and instance, when it has them) returns; an empty instance answers any listed one. Limits and root are simulated by passing err.
 func (h *FakeHost) SetProbe(name, instance string, out []byte, exit int, err error) {
 	h.mu.Lock()
 	if h.probes == nil {
@@ -933,18 +939,114 @@ func (h *FakeHost) Tickets() []string {
 	return slices.Clone(h.tickets)
 }
 
-func (h *FakeHost) spend(req plugin.Request) error {
-	var t struct {
-		Ticket string `json:"ticket"`
+func (h *FakeHost) clock() time.Time {
+	if h.now != nil {
+		return h.now()
 	}
-	if len(req.Params) == 0 || json.Unmarshal(req.Params, &t) != nil || t.Ticket == "" {
+	return time.Now()
+}
+
+// SetClock replaces the clock that expires tickets.
+func (h *FakeHost) SetClock(f func() time.Time) {
+	h.mu.Lock()
+	h.now = f
+	h.mu.Unlock()
+}
+
+type fakeTicket struct {
+	perm         plugin.Permission
+	verb, target string
+	at           time.Time
+}
+
+func (h *FakeHost) gateAction(req *plugin.ActionRequest) error {
+	decl, ok := h.manifest.ActionDecl(req.Action)
+	if !ok {
 		return nil
 	}
-	h.tickets = append(h.tickets, t.Ticket)
-	if t.Ticket != FakeTicket || !h.issued {
+	denied := func(f string, a ...any) error {
+		return fmt.Errorf("%w: "+f, append([]any{plugin.ErrPermissionDenied}, a...)...)
+	}
+	need := decl.MinRole
+	if need == "" {
+		need = plugin.RoleViewer
+	}
+	if plugin.RoleRank(req.User.Role) < plugin.RoleRank(need) {
+		return denied("action %s needs role %s", decl.ID, decl.MinRole)
+	}
+	if decl.Permission != "" && len(plugin.Missing(h.granted, []plugin.Permission{decl.Permission})) > 0 {
+		return denied("action %s needs permission %s", decl.ID, decl.Permission)
+	}
+	if decl.Mutating && !req.Confirmed {
+		return errors.New("confirmation required")
+	}
+	info := plugin.InfoOf(decl.Permission)
+	if !info.Ticketed() {
+		return nil
+	}
+	if req.User.Role != plugin.RoleAdmin || req.User.Name == "" {
+		return denied("action %s needs an admin", decl.ID)
+	}
+	if !req.Confirmed {
+		return errors.New("confirmation required")
+	}
+	target := req.Context.Container
+	if target == "" {
+		target = req.Params["target"]
+	}
+	if target == "" || info.Targets == "" && req.Params["target"] == "" {
+		target = "host"
+	}
+	if decl.Verb == "" {
+		return denied("action %s cannot be authorised", decl.ID)
+	}
+	now := h.clock()
+	for k, t := range h.live {
+		if now.Sub(t.at) > plugin.TicketTTL {
+			delete(h.live, k)
+		}
+	}
+	if h.live == nil {
+		h.live = map[string]fakeTicket{}
+	}
+	tok := FakeTicket
+	for h.ticketSeq++; h.live[tok].verb != ""; h.ticketSeq++ {
+		tok = fmt.Sprintf("%s-%d", FakeTicket, h.ticketSeq)
+	}
+	h.live[tok] = fakeTicket{decl.Permission, decl.Verb, target, now}
+	req.Ticket = tok
+	return nil
+}
+
+// spend records a call's ticket; a call carrying a permission also has to hold an admin's click or an unattended grant, as in the real broker.
+func (h *FakeHost) spend(req plugin.Request) error {
+	var t struct {
+		Ticket     string            `json:"ticket"`
+		Permission plugin.Permission `json:"permission"`
+		Verb       string            `json:"verb"`
+		Target     string            `json:"target"`
+	}
+	if len(req.Params) == 0 || json.Unmarshal(req.Params, &t) != nil {
+		return nil
+	}
+	if t.Ticket != "" {
+		h.tickets = append(h.tickets, t.Ticket)
+	}
+	if t.Permission == "" {
+		return nil
+	}
+	if t.Ticket == "" {
+		info := plugin.InfoOf(t.Permission)
+		if info.Ticketed() && (info.Mode != plugin.ModeInteractiveOrUnattended || !h.scope.Perms[t.Permission].Unattended) {
+			return fmt.Errorf("%w: %s needs an admin's click; this plugin was not granted unattended use", plugin.ErrPermissionDenied, t.Permission)
+		}
+		return nil
+	}
+	lt, found := h.live[t.Ticket]
+	delete(h.live, t.Ticket)
+	if !found || h.clock().Sub(lt.at) > plugin.TicketTTL || lt.perm != t.Permission || lt.verb != t.Verb || lt.target != t.Target {
 		return fmt.Errorf("%w: expired, spent or issued for another action", plugin.ErrTicket)
 	}
-	h.issued = false
 	return nil
 }
 
@@ -964,6 +1066,11 @@ func (h *FakeHost) probe(r plugin.ProbeRequest) (plugin.ProbeResponse, error) {
 		return plugin.ProbeResponse{}, fmt.Errorf("%w: probe %s needs %s", plugin.ErrPermissionDenied, r.Name, perm)
 	}
 	p, ok := h.probes[r.Name+"\x00"+r.Instance]
+	if r.Instance != "" && !probeInstanceRE.MatchString(r.Instance) {
+		ok = false
+	} else if !ok && r.Instance != "" {
+		p, ok = h.probes[r.Name+"\x00"]
+	}
 	if !ok {
 		return plugin.ProbeResponse{}, fmt.Errorf("probe: unknown instance: %s", r.Name)
 	}

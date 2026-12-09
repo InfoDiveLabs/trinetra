@@ -432,3 +432,14 @@ func TestReadmeBlockListsTierAndVerbs(t *testing.T) {
 		t.Fatalf("%s", block)
 	}
 }
+
+func TestProbeUnknownWarns(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = nil
+	fs := srcFindings(t, m, mainHead+"func f() { p.Probe(\"no-such-probe\", \"\") }\n")
+	eq(t, fs, "probe-unknown")
+	if !fs[0].Warn {
+		t.Fatal("not a warning")
+	}
+}

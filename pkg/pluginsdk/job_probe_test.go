@@ -74,3 +74,17 @@ func TestProbeNeedsItsPermission(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestProbeInstanceRules(t *testing.T) {
+	withProbePerm(t, "unit-show", plugin.PermHostInfo)
+	h := pluginsdktest.New(t, "pr", []plugin.Permission{plugin.PermHostInfo}, nil)
+	h.SetProbe("unit-show", "", []byte("all"), 0, nil)
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("pr")})
+	h.Start(p)
+	if got, err := p.Probe("unit-show", ""); err != nil || string(got.Output) != "all" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := p.Probe("unit-show", "-bad name"); err == nil || !strings.Contains(err.Error(), "probe: unknown instance") {
+		t.Fatalf("%v", err)
+	}
+}

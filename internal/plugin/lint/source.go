@@ -331,9 +331,12 @@ func (s *scan) probe(c *ast.CallExpr) {
 		return
 	}
 	v, _ := strconv.Unquote(bl.Value)
-	if p, ok := plugin.ProbePerm[v]; ok {
-		s.use(p, s.at(c)+" probes "+v)
+	p, ok := plugin.ProbePerm[v]
+	if !ok {
+		s.out = append(s.out, Finding{Rule: "probe-unknown", Warn: true, Msg: fmt.Sprintf("%s probes %q, which this host does not list", s.at(c), v)})
+		return
 	}
+	s.use(p, s.at(c)+" probes "+v)
 }
 
 func (s *scan) keys(name string, c *ast.CallExpr) {
