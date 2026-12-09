@@ -64,8 +64,3 @@ func BuildCatalog(o CatalogOptions) (registry.CapCatalog, []byte, error) {
 	}
 	return c, b, nil
 }
-
-// DirCatalog reads a capabilities source tree as an unsigned capability.Catalog.
-func DirCatalog(dir, pluginsDir string) (capability.Catalog, error) {
-	return capability.DirCatalog(dir, pluginsDir)
-}
