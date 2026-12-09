@@ -63,3 +63,64 @@ func TestDigestV2Symlink(t *testing.T) {
 		t.Fatal("symlink accepted")
 	}
 }
+
+func TestDigestV2Golden(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"go.mod": "module x\n", "main.go": "package main\n"})
+	got, err := SourceDigest(dir, "1.27.5")
+	if err != nil || got != goldenDigest {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestDigestV2Boundary(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	writeTree(t, a, map[string]string{"a": "bc", "ab": "c"})
+	writeTree(t, b, map[string]string{"a": "b", "ab": "cc"})
+	c := t.TempDir()
+	writeTree(t, c, map[string]string{"a": "bc"})
+	da, _ := SourceDigest(a, "1")
+	db, _ := SourceDigest(b, "1")
+	dc, _ := SourceDigest(c, "1")
+	if da == db || da == dc {
+		t.Fatal("digest ambiguous across file boundaries")
+	}
+}
+
+func TestDigestV2NestedDistIncluded(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"main.go": "package main\n"})
+	base, _ := SourceDigest(dir, "1")
+	writeTree(t, dir, map[string]string{"sub/dist/x": "x"})
+	if d, _ := SourceDigest(dir, "1"); d == base {
+		t.Fatal("nested dist excluded")
+	}
+}
+
+func TestDigestV2SymlinkRoot(t *testing.T) {
+	real, links := t.TempDir(), t.TempDir()
+	writeTree(t, real, map[string]string{"main.go": "package main\n"})
+	link := filepath.Join(links, "p")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	if _, err := SourceDigest(link, "1"); err == nil {
+		t.Fatal("symlinked plugin root accepted")
+	}
+}
+
+func TestReadGoVersion(t *testing.T) {
+	for v, ok := range map[string]bool{"1.27.5": true, "1.27": false, "1.27.5-rc1": false, "go1.27.5": false, "1.27.5\nx": false, "": false, "../x": false} {
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{".go-version": v + "\n"})
+		if v == "1.27.5\nx" {
+			writeTree(t, root, map[string]string{".go-version": v})
+		}
+		_, err := readGoVersion(root)
+		if (err == nil) != ok {
+			t.Errorf("%q: err=%v", v, err)
+		}
+	}
+}
+
+const goldenDigest = "532232083bea2ff51d4b5b3a54206533c3418096b15d89c6d0351ca39047bbda"

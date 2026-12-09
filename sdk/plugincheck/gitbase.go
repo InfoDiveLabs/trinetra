@@ -10,15 +10,41 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
 
 var basePaths = []string{"plugins", "capabilities", ".go-version", ".sdk-tool-version"}
 
-func git(root string, args ...string) ([]byte, error) {
+var shaRe = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+func checkSHA(sha string) error {
+	if !shaRe.MatchString(sha) {
+		return fmt.Errorf("invalid commit id %q", sha)
+	}
+	return nil
+}
+
+func gitEnv() []string {
+	env := []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "LC_ALL=C"}
+	for _, k := range []string{"PATH", "HOME", "TMPDIR"} {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
+func gitCmd(root string, args ...string) *exec.Cmd {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = root
+	cmd.Env = gitEnv()
+	return cmd
+}
+
+func git(root string, args ...string) ([]byte, error) {
+	cmd := gitCmd(root, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -43,35 +69,68 @@ func ResolveBase(root, ref string) (string, error) {
 
 // BaseTree unpacks the checked sources of sha into a temporary directory.
 func BaseTree(root, sha string) (dir string, cleanup func(), err error) {
-	args := append([]string{"archive", "--format=tar", sha, "--"}, basePaths...)
-	cmd := exec.Command("git", args...)
-	cmd.Dir = root
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	data, err := cmd.Output()
+	if err := checkSHA(sha); err != nil {
+		return "", nil, err
+	}
+	listed, err := git(root, append([]string{"ls-tree", "--name-only", "-z", sha, "--"}, basePaths...)...)
 	if err != nil {
-		return "", nil, fmt.Errorf("git archive: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return "", nil, err
+	}
+	var present []string
+	for _, p := range strings.Split(string(listed), "\x00") {
+		if p != "" {
+			present = append(present, p)
+		}
 	}
 	dir, err = os.MkdirTemp("", "plugincheck-base-")
 	if err != nil {
 		return "", nil, err
 	}
 	cleanup = func() { os.RemoveAll(dir) }
-	if err := untar(dir, bytes.NewReader(data)); err != nil {
+	if len(present) == 0 {
+		return dir, cleanup, nil
+	}
+	cmd := gitCmd(root, append([]string{"archive", "--format=tar", sha, "--"}, present...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
 		cleanup()
 		return "", nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	uerr := untar(dir, pipe)
+	if uerr != nil {
+		cmd.Process.Kill()
+	}
+	io.Copy(io.Discard, pipe)
+	werr := cmd.Wait()
+	if uerr == nil && werr != nil {
+		uerr = fmt.Errorf("git archive: %w: %s", werr, strings.TrimSpace(stderr.String()))
+	}
+	if uerr != nil {
+		cleanup()
+		return "", nil, uerr
 	}
 	return dir, cleanup, nil
 }
 
 func untar(dir string, r io.Reader) error {
-	tr := tar.NewReader(r)
+	var total int64
+	lr := &io.LimitedReader{R: r, N: maxArchiveBytes + 1}
+	tr := tar.NewReader(lr)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {
+			if lr.N <= 0 {
+				return fmt.Errorf("archive exceeds %d bytes", maxArchiveBytes)
+			}
 			return err
 		}
 		if h.Typeflag == tar.TypeXGlobalHeader {
@@ -88,6 +147,10 @@ func untar(dir string, r io.Reader) error {
 				return err
 			}
 		case tar.TypeReg:
+			if h.Size > maxArchiveBytes || total+h.Size > maxArchiveBytes {
+				return fmt.Errorf("archive exceeds %d bytes", maxArchiveBytes)
+			}
+			total += h.Size
 			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 				return err
 			}
@@ -99,7 +162,7 @@ func untar(dir string, r io.Reader) error {
 			if err != nil {
 				return err
 			}
-			if _, err := io.Copy(f, tr); err != nil {
+			if _, err := io.Copy(f, io.LimitReader(tr, h.Size)); err != nil {
 				f.Close()
 				return err
 			}
@@ -114,7 +177,10 @@ func untar(dir string, r io.Reader) error {
 
 // Changed lists plugin ids whose directory differs from sha, and whether a shared input differs.
 func Changed(root, sha string) (ids []string, all bool, err error) {
-	diff, err := git(root, append([]string{"diff", "--name-only", "-z", sha, "--"}, basePaths...)...)
+	if err := checkSHA(sha); err != nil {
+		return nil, false, err
+	}
+	diff, err := git(root, append([]string{"diff", "--name-only", "--no-renames", "-z", sha, "--"}, basePaths...)...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -142,3 +208,5 @@ func Changed(root, sha string) (ids []string, all bool, err error) {
 	sort.Strings(ids)
 	return ids, all, nil
 }
+
+var maxArchiveBytes int64 = 256 << 20

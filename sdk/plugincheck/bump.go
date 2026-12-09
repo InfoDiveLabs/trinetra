@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -84,14 +85,16 @@ func BumpCheck(baseRoot, headRoot string, ids []string) ([]BumpFinding, error) {
 	return out, nil
 }
 
+var goVersionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
 func readGoVersion(root string) (string, error) {
 	b, err := os.ReadFile(filepath.Join(root, ".go-version"))
 	if err != nil {
 		return "", err
 	}
 	v := strings.TrimSpace(string(b))
-	if v == "" {
-		return "", fmt.Errorf("%s: empty", filepath.Join(root, ".go-version"))
+	if !goVersionRe.MatchString(v) {
+		return "", fmt.Errorf("%s: %q is not X.Y.Z", filepath.Join(root, ".go-version"), v)
 	}
 	return v, nil
 }
