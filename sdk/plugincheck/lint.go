@@ -3,6 +3,7 @@ package plugincheck
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -124,10 +125,19 @@ func Manifest(m manifest.Manifest, mode Mode) []Finding {
 // SourceFunc scans the plugin source in dir against its manifest, contracts and catalog.
 type SourceFunc func(dir string, m manifest.Manifest, contracts map[string]capability.Contract, cat capability.Catalog) ([]Finding, error)
 
-// Options carries what Lint compares a plugin against; a nil Source skips the source rules.
+// Options carries what Lint and Dir compare a plugin against; a nil Source, Imports or Outside skips those rules.
 type Options struct {
-	Catalog capability.Catalog
-	Source  SourceFunc
+	Registry string             // registry root; "" finds it by walking up to the directory holding .sdk-tool-version
+	Catalog  capability.Catalog // nil reads <Registry>/capabilities when a registry is found
+	Source   SourceFunc
+	Imports  ImportsFunc
+	Outside  OutsideFunc
+	Static   bool   // manifest, lint, capabilities, ownership, imports and embedded manifest only; applies no module rules, inherits the caller's environment and is not a gate for untrusted directories
+	SDKDir   string // local SDK checkout; overlays it and skips module-sum
+	Base     string // commit from ResolveBase; "" skips the bump rule
+	Out      string // keep the build under Out/<id>/ (plugin.json with hashes, bin/linux-<arch>/, files/, contracts/)
+
+	Stdout, Stderr io.Writer
 }
 
 // Lint lints the plugin source tree at dir, comparing its capabilities with o.Catalog when set.

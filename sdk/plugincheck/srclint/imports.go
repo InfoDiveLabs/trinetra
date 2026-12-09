@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -54,6 +55,10 @@ func Imports(dir, importPath string) ([]plugincheck.Finding, error) {
 			}
 			if p == "C" {
 				out = append(out, plugincheck.Finding{Rule: "imports", Msg: rel + ":" + strconv.Itoa(pos.Line) + " cgo is not allowed"})
+				continue
+			}
+			if slices.Contains(strings.Split(p, "/"), "testdata") {
+				out = append(out, plugincheck.Finding{Rule: "imports", Msg: rel + ":" + strconv.Itoa(pos.Line) + " imports " + p + "; testdata is never scanned, so it may not be imported"})
 				continue
 			}
 			first, _, _ := strings.Cut(p, "/")

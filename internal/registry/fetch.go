@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 )
 
 const maxSigBytes = 4 << 10
@@ -102,7 +104,7 @@ func (r *Registry) fetchCapCatalog(ctx context.Context) (catalog, sig []byte, er
 		base += "/"
 	}
 	c := r.httpClient()
-	if catalog, err = r.get(ctx, c, base+"capabilities.json", MaxCapCatalogBytes); err != nil {
+	if catalog, err = r.get(ctx, c, base+"capabilities.json", capability.MaxCapCatalogBytes); err != nil {
 		return nil, nil, err
 	}
 	if sig, err = r.get(ctx, c, base+"capabilities.json.sig", maxSigBytes); err != nil {

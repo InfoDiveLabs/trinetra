@@ -1,0 +1,4 @@
+package plugincheck
+
+// SDKHostAPI maps each SDK version to the host_api it provides.
+var SDKHostAPI = map[string]string{"v0.1.0": "1.3"}
