@@ -8,6 +8,12 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+## [0.7.0-beta.4] - 2026-12-09
+
+Plugin CI and release tooling: version-bump enforcement, a single registry
+dispatch per co-sign run, and a smoke test that uses plugins built from the
+checkout.
+
 ### Changed
 
 - The `uptime`, `slo` and `prometheus` plugins are rebuilt on the current Go
@@ -899,7 +905,8 @@ and management tooling move out of process.
 - Initial release: the stdlib-only `serverwatch` daemon with core metric
   collection, threshold and anomaly detection, and Telegram alerting.
 
-[Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.7.0-beta.3...HEAD
+[Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.7.0-beta.4...HEAD
+[0.7.0-beta.4]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.4
 [0.7.0-beta.3]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.3
 [0.7.0-beta.2]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.2
 [0.7.0-beta.1]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.1
