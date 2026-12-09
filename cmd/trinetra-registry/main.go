@@ -127,7 +127,7 @@ func cmdBumpCheck(args []string, stdout, stderr io.Writer) error {
 		case *ids:
 			fmt.Fprintln(stdout, f.ID)
 		case f.Reason == "downgrade":
-			fmt.Fprintf(stdout, "%s: version %s is lower than %s released before; run scripts/bump-plugins.sh %s\n", f.ID, f.HeadVersion, f.BaseVersion, f.ID)
+			fmt.Fprintf(stdout, "%s: version %s is lower than %s; set the version above %s by hand\n", f.ID, f.HeadVersion, f.BaseVersion, f.BaseVersion)
 		case f.Reason == "toolchain":
 			fmt.Fprintf(stdout, "%s: Go toolchain changed since %s but the version is still %s; run scripts/bump-plugins.sh %s\n", f.ID, f.BaseVersion, f.HeadVersion, f.ID)
 		default:

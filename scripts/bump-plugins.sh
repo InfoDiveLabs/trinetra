@@ -10,9 +10,15 @@ if [ "$#" -gt 0 ]; then
 	ids=("$@")
 else
 	ids=()
+	status=0
+	found=$(bash scripts/check-plugin-versions.sh "" -ids) || status=$?
+	if [ "$status" -gt 1 ]; then
+		echo "bump-plugins: check-plugin-versions.sh failed with status $status" >&2
+		exit "$status"
+	fi
 	while IFS= read -r id; do
 		[ -n "$id" ] && ids+=("$id")
-	done < <(bash scripts/check-plugin-versions.sh "" -ids || true)
+	done <<<"$found"
 fi
 
 for id in ${ids[@]+"${ids[@]}"}; do

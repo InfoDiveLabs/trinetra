@@ -76,3 +76,18 @@ func TestBumpCheckNewPlugin(t *testing.T) {
 		t.Fatalf("got %+v, %v", f, err)
 	}
 }
+
+func TestBumpCheckPrerelease(t *testing.T) {
+	base, head := bumpRoot(t, "1.27.5", "0.4.0-beta.1"), bumpRoot(t, "1.27.5", "0.4.0")
+	writeTree(t, head, map[string]string{"plugins/uptime/main.go": "package main // edit\n"})
+	f, err := BumpCheck(base, head)
+	if err != nil || len(f) != 0 {
+		t.Fatalf("release over prerelease: %+v, %v", f, err)
+	}
+	base, head = bumpRoot(t, "1.27.5", "0.4.0-beta.1"), bumpRoot(t, "1.27.5", "0.4.0-beta.1")
+	writeTree(t, head, map[string]string{"plugins/uptime/main.go": "package main // edit\n"})
+	f, err = BumpCheck(base, head)
+	if err != nil || len(f) != 1 || f[0].Reason != "source" {
+		t.Fatalf("equal prerelease: %+v, %v", f, err)
+	}
+}

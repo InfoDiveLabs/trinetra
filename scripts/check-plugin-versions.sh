@@ -10,10 +10,11 @@ cd "$root"
 base=${1:-}
 [ "$#" -gt 0 ] && shift
 if [ -z "$base" ]; then
-	base=$(git -c versionsort.suffix=- tag -l 'v*' --sort=-v:refname | head -n1)
+	tags=$(git -c versionsort.suffix=- tag -l 'v*' --sort=-v:refname)
+	base=$(printf '%s\n' "$tags" | sed -n 1p)
 fi
 if [ -z "$base" ]; then
-	echo "no v* tag found; nothing to compare"
+	echo "no v* tag found; nothing to compare" >&2
 	exit 0
 fi
 
