@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
@@ -23,19 +22,4 @@ func widenedPerms(granted, next map[manifest.Permission]manifest.PermScope) []ma
 	}
 	slices.Sort(out)
 	return out
-}
-
-func permDetails(s manifest.PermScope) []string {
-	var d []string
-	if len(s.Verbs) > 0 {
-		d = append(d, "verbs: "+strings.Join(s.Verbs, ", "))
-	}
-	if len(s.Flags) > 0 {
-		d = append(d, "flags: "+strings.Join(s.Flags, ", "))
-	}
-	d = append(d, s.Names...)
-	if s.Unattended {
-		d = append(d, "unattended: can act on its own, without anyone asking")
-	}
-	return d
 }

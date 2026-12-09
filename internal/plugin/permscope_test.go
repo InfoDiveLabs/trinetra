@@ -100,8 +100,8 @@ func TestConsentDigestCoversPermScope(t *testing.T) {
 		t.Fatal("digest ignores unattended")
 	}
 	for _, v := range []manifest.PermScope{{Verbs: []string{"restart"}, Flags: []string{"x"}}, {Verbs: []string{"restart"}, Names: []string{"n"}}} {
-		a := digestLines("p", "1", []ConsentLine{{Name: "docker.control", Details: permDetails(manifest.PermScope{Verbs: []string{"restart"}})}})
-		b := digestLines("p", "1", []ConsentLine{{Name: "docker.control", Details: permDetails(v)}})
+		a := digestLines("p", "1", []ConsentLine{{Name: "docker.control", Details: manifest.PermDetails(manifest.PermScope{Verbs: []string{"restart"}})}})
+		b := digestLines("p", "1", []ConsentLine{{Name: "docker.control", Details: manifest.PermDetails(v)}})
 		if a == b {
 			t.Fatalf("digest ignores %+v", v)
 		}

@@ -121,25 +121,7 @@ func ConsentLines(m manifest.Manifest, perms []manifest.Permission) []ConsentLin
 				l.Desc += bindUDPOnlyNote
 			}
 		}
-		switch p {
-		case manifest.PermLogsFiles:
-			l.Details = slices.Clone(sc.LogFiles)
-		case manifest.PermResourcesRaise:
-			if r := sc.Resources; r != nil {
-				if r.Memory != "" {
-					l.Details = append(l.Details, fmt.Sprintf("memory %s (default %s)", r.Memory, manifest.DefaultResources.Memory))
-				}
-				if r.CPU != "" {
-					l.Details = append(l.Details, fmt.Sprintf("cpu %s (default %s)", r.CPU, manifest.DefaultResources.CPU))
-				}
-				if r.Tasks != 0 {
-					l.Details = append(l.Details, fmt.Sprintf("tasks %d (default %d)", r.Tasks, manifest.DefaultResources.Tasks))
-				}
-			}
-		}
-		if ps, ok := sc.Perms[p]; ok {
-			l.Details = append(l.Details, permDetails(ps)...)
-		}
+		l.Details = manifest.ScopeDetails(sc, p)
 		out = append(out, l)
 	}
 	sort.SliceStable(out, func(i, j int) bool {

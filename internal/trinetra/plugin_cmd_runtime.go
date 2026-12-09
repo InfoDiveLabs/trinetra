@@ -18,8 +18,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
-	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -103,7 +101,8 @@ func cmdPluginRuntime(sub string, args []string) int {
 	case "dev":
 		err = pluginDev(args)
 	case "lint":
-		err = pluginLint(args)
+		fmt.Fprintln(stderr, pluginLintMoved)
+		return 2
 	default:
 		fmt.Fprintln(stderr, pluginUsage)
 		return 2
@@ -120,6 +119,8 @@ func cmdPluginRuntime(sub string, args []string) int {
 		return 1
 	}
 }
+
+const pluginLintMoved = "plugin lint moved to the developer CLI: go install github.com/InfoDiveLabs/trinetra/sdk/cmd/trinetra-plugin@latest, then run trinetra-plugin check"
 
 type usageError struct{ msg, usage string }
 
@@ -818,55 +819,6 @@ func pluginDev(args []string) error {
 		}
 		return err
 	})
-}
-
-func pluginLint(args []string) error {
-	pos, flags := splitFlags(args)
-	if len(pos) != 1 {
-		return usageError{"want a plugin directory", "trinetra plugin lint [--fix] [--registry] [--catalog <dir> [--plugins <dir>]] <dir>"}
-	}
-	mode := lint.ModeAuthor
-	if _, ok := flags["registry"]; ok {
-		mode = lint.ModeRegistry
-	}
-	if _, ok := flags["fix"]; ok {
-		if err := lint.Fix(pos[0]); err != nil {
-			return err
-		}
-	}
-	var opts lint.Options
-	if dir, ok := flags["catalog"]; ok {
-		plugins := flags["plugins"]
-		if plugins == "" {
-			abs, err := filepath.Abs(pos[0])
-			if err != nil {
-				return err
-			}
-			plugins = filepath.Dir(abs)
-		}
-		cat, err := capability.DirCatalog(dir, plugins)
-		if err != nil {
-			return err
-		}
-		opts.Catalog = cat
-	}
-	fs, err := lint.DirWith(pos[0], mode, opts)
-	if err != nil {
-		return err
-	}
-	bad := lint.Errors(fs, mode)
-	for _, f := range fs {
-		level := "error"
-		if f.Warn && mode != lint.ModeRegistry {
-			level = "warning"
-		}
-		fmt.Fprintf(stderr, "%s: %s\n", level, f)
-	}
-	if len(bad) > 0 {
-		return fmt.Errorf("%d error(s)", len(bad))
-	}
-	fmt.Fprintln(stdout, "ok")
-	return nil
 }
 
 // installedManifest is the manifest an install result describes: the pending one for an update awaiting consent.
