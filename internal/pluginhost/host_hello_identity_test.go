@@ -4,29 +4,30 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-func identityReq(t *testing.T, m plugin.Manifest) plugin.HelloRequest {
+func identityReq(t *testing.T, m manifest.Manifest) protocol.HelloRequest {
 	t.Helper()
-	return plugin.HelloRequest{HostAPI: m.HostAPI, PluginVersion: m.Version, PluginID: m.ID}
+	return protocol.HelloRequest{HostAPI: m.HostAPI, PluginVersion: m.Version, PluginID: m.ID}
 }
 
 func TestHelloRefusesIdentityMismatch(t *testing.T) {
 	r := newHostRig(t)
-	r.enable(t, "probe", plugin.PermMetricsRead)
+	r.enable(t, "probe", manifest.PermMetricsRead)
 	p, _ := r.inv.Get("probe")
 	good := identityReq(t, p.Manifest)
 	cases := []struct {
 		name string
-		edit func(*plugin.HelloRequest)
+		edit func(*protocol.HelloRequest)
 		want string
 	}{
-		{"wrong id", func(q *plugin.HelloRequest) { q.PluginID = "other" }, "plugin_id"},
-		{"wrong version", func(q *plugin.HelloRequest) { q.PluginVersion = "9.9.9" }, "plugin_version"},
-		{"wrong host_api", func(q *plugin.HelloRequest) { q.HostAPI = "^1.0" }, "host_api"},
-		{"old sdk", func(q *plugin.HelloRequest) { q.PluginID = "" }, "rebuild with pluginsdk"},
-		{"ok", func(*plugin.HelloRequest) {}, ""},
+		{"wrong id", func(q *protocol.HelloRequest) { q.PluginID = "other" }, "plugin_id"},
+		{"wrong version", func(q *protocol.HelloRequest) { q.PluginVersion = "9.9.9" }, "plugin_version"},
+		{"wrong host_api", func(q *protocol.HelloRequest) { q.HostAPI = "^1.0" }, "host_api"},
+		{"old sdk", func(q *protocol.HelloRequest) { q.PluginID = "" }, "rebuild with pluginsdk"},
+		{"ok", func(*protocol.HelloRequest) {}, ""},
 	}
 	for _, c := range cases {
 		q := good
@@ -47,7 +48,7 @@ func TestHelloRefusesIdentityMismatch(t *testing.T) {
 func TestHelloDevSessionSkipsIdentity(t *testing.T) {
 	r := newHostRig(t)
 	_, _ = r.reg.Register("devp", nil, true)
-	resp, err := r.h.Hello("devp", plugin.HelloRequest{HostAPI: "1.0"})
+	resp, err := r.h.Hello("devp", protocol.HelloRequest{HostAPI: "1.0"})
 	if err != nil || !resp.Dev {
 		t.Fatalf("dev: %+v %v", resp, err)
 	}

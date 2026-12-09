@@ -11,6 +11,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type managerAPI struct {
@@ -47,7 +48,7 @@ func controlBackedEnv(t *testing.T, m *fakeManager) *pluginEnv {
 
 func TestRemoveGuardSurvivesControlSocket(t *testing.T) {
 	m := newFakeManager(capProvider("uptime", "Uptime", plugin.TrustVerified, "digest"))
-	m.removeErr = fmt.Errorf("%w: uptime provides checks@1 to: digest; uninstall them first or use --force", plugin.ErrRemoveGuard)
+	m.removeErr = fmt.Errorf("%w: uptime provides checks@1 to: digest; uninstall them first or use --force", protocol.ErrRemoveGuard)
 	e := controlBackedEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/uptime/remove", nil)
 	if rr.Code != http.StatusConflict {
@@ -58,7 +59,7 @@ func TestRemoveGuardSurvivesControlSocket(t *testing.T) {
 
 func TestEnableFailureFlashShowsReason(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.enableErr = fmt.Errorf("%w: demo needs checks@1: choose a provider\x1b[31m<b>", plugin.ErrUnavailable)
+	m.enableErr = fmt.Errorf("%w: demo needs checks@1: choose a provider\x1b[31m<b>", protocol.ErrUnavailable)
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/demo/enable", nil)
 	body := rr.Body.String()

@@ -20,6 +20,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func fleetCLIEnv(t *testing.T) (dir string, out, errb *bytes.Buffer) {
@@ -56,7 +57,9 @@ func chmodUnwritable(t *testing.T, dir string) {
 // never call these methods directly (they go through core.FleetAPI via Client.Fleet()).
 type fleetCLIFakeAPI struct{}
 
-func (fleetCLIFakeAPI) Snapshot() (core.DashboardView, error)      { return core.DashboardView{}, nil }
+func (fleetCLIFakeAPI) Snapshot() (protocol.DashboardView, error) {
+	return protocol.DashboardView{}, nil
+}
 func (fleetCLIFakeAPI) Monitoring() (core.MonitoringView, error)   { return core.MonitoringView{}, nil }
 func (fleetCLIFakeAPI) Config() (*config.Config, error)            { return &config.Config{}, nil }
 func (fleetCLIFakeAPI) Doctor() (core.DoctorReport, error)         { return core.DoctorReport{}, nil }
@@ -71,13 +74,13 @@ func (fleetCLIFakeAPI) ContainerLogs(string, int) (string, error)  { return "", 
 func (fleetCLIFakeAPI) FollowContainerLogs(context.Context, string, int) (<-chan core.LogLine, error) {
 	return nil, nil
 }
-func (fleetCLIFakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (fleetCLIFakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	return nil, nil
 }
-func (fleetCLIFakeAPI) Events(from, to int64) ([]core.DownEventView, error) { return nil, nil }
-func (fleetCLIFakeAPI) ActiveAlerts() ([]core.AlertRecord, error)           { return nil, nil }
-func (fleetCLIFakeAPI) AlertHistory(int64, int) ([]core.AlertRecord, error) { return nil, nil }
-func (fleetCLIFakeAPI) EnrollmentPIN(context.Context) (string, bool, error) { return "", false, nil }
+func (fleetCLIFakeAPI) Events(from, to int64) ([]core.DownEventView, error)     { return nil, nil }
+func (fleetCLIFakeAPI) ActiveAlerts() ([]protocol.AlertRecord, error)           { return nil, nil }
+func (fleetCLIFakeAPI) AlertHistory(int64, int) ([]protocol.AlertRecord, error) { return nil, nil }
+func (fleetCLIFakeAPI) EnrollmentPIN(context.Context) (string, bool, error)     { return "", false, nil }
 func (fleetCLIFakeAPI) MonitorTargets(context.Context) ([]core.TargetView, error) {
 	return nil, nil
 }
@@ -99,7 +102,7 @@ type fleetCLIFake struct {
 	fleetCLIFakeAPI
 
 	status core.FleetStatus
-	nodes  []core.NodeSummary
+	nodes  []protocol.NodeSummary
 	tokens []core.TokenView
 
 	renamedID, renamedTo string
@@ -178,8 +181,8 @@ type fleetCLIFakeFleetAPI struct{ f *fleetCLIFake }
 
 func (a fleetCLIFakeFleetAPI) Status() (core.FleetStatus, error) { return a.f.status, nil }
 
-func (a fleetCLIFakeFleetAPI) Nodes(filter core.NodeFilter) ([]core.NodeSummary, error) {
-	var out []core.NodeSummary
+func (a fleetCLIFakeFleetAPI) Nodes(filter core.NodeFilter) ([]protocol.NodeSummary, error) {
+	var out []protocol.NodeSummary
 	for _, n := range a.f.nodes {
 		if filter.Match(n) {
 			out = append(out, n)
@@ -630,7 +633,7 @@ func TestFleetStatusChild(t *testing.T) {
 
 func TestFleetNodesTableFiltersByState(t *testing.T) {
 	_, out, errb := fleetCLIEnv(t)
-	fake := &fleetCLIFake{nodes: []core.NodeSummary{
+	fake := &fleetCLIFake{nodes: []protocol.NodeSummary{
 		{ID: "self", Name: "master-1", Self: true, State: "online"},
 		{ID: "node-aaaaaa1111", Name: "web-1", State: "online", Version: "v1"},
 		{ID: "node-bbbbbb2222", Name: "web-2", State: "down", Version: "v1"},
@@ -650,7 +653,7 @@ func TestFleetNodesTableFiltersByState(t *testing.T) {
 
 func TestFleetNodeRenameByPrefix(t *testing.T) {
 	_, _, errb := fleetCLIEnv(t)
-	fake := &fleetCLIFake{nodes: []core.NodeSummary{
+	fake := &fleetCLIFake{nodes: []protocol.NodeSummary{
 		{ID: "self", Name: "master-1", Self: true},
 		{ID: "abcdef1234567890", Name: "web-1"},
 	}}
@@ -665,7 +668,7 @@ func TestFleetNodeRenameByPrefix(t *testing.T) {
 
 func TestFleetNodeAmbiguousPrefixFails(t *testing.T) {
 	_, _, errb := fleetCLIEnv(t)
-	fake := &fleetCLIFake{nodes: []core.NodeSummary{
+	fake := &fleetCLIFake{nodes: []protocol.NodeSummary{
 		{ID: "self", Name: "master-1", Self: true},
 		{ID: "aaaaaa111111", Name: "web-1"},
 		{ID: "aaaaaa222222", Name: "web-2"},
@@ -681,7 +684,7 @@ func TestFleetNodeAmbiguousPrefixFails(t *testing.T) {
 
 func TestFleetNodeRefMatchingOnlySelfFails(t *testing.T) {
 	_, _, errb := fleetCLIEnv(t)
-	fake := &fleetCLIFake{nodes: []core.NodeSummary{
+	fake := &fleetCLIFake{nodes: []protocol.NodeSummary{
 		{ID: "self", Name: "master-1", Self: true},
 	}}
 	startFleetDaemon(t, fake)
@@ -695,7 +698,7 @@ func TestFleetNodeRefMatchingOnlySelfFails(t *testing.T) {
 
 func TestFleetNodeRevoke(t *testing.T) {
 	_, out, errb := fleetCLIEnv(t)
-	fake := &fleetCLIFake{nodes: []core.NodeSummary{
+	fake := &fleetCLIFake{nodes: []protocol.NodeSummary{
 		{ID: "self", Name: "master-1", Self: true},
 		{ID: "node-1", Name: "web-1"},
 	}}
@@ -715,7 +718,7 @@ func TestFleetNodeRevoke(t *testing.T) {
 // <dep,...>`, with an empty value clearing it.
 func TestFleetNodeDependsSetsAndClears(t *testing.T) {
 	_, out, errb := fleetCLIEnv(t)
-	fake := &fleetCLIFake{nodes: []core.NodeSummary{
+	fake := &fleetCLIFake{nodes: []protocol.NodeSummary{
 		{ID: "self", Name: "master-1", Self: true},
 		{ID: "node-1", Name: "web-1"},
 	}}
@@ -739,7 +742,7 @@ func TestFleetNodeDependsSetsAndClears(t *testing.T) {
 func TestFleetNodeCommandSurfacesDaemonError(t *testing.T) {
 	_, _, errb := fleetCLIEnv(t)
 	fake := &fleetCLIFake{
-		nodes:     []core.NodeSummary{{ID: "node-1", Name: "web-1"}},
+		nodes:     []protocol.NodeSummary{{ID: "node-1", Name: "web-1"}},
 		revokeErr: errors.New("boom"),
 	}
 	startFleetDaemon(t, fake)
@@ -844,7 +847,7 @@ func TestFleetNodeRevokeRejectsExtraArgument(t *testing.T) {
 
 func TestFleetNodeRemove(t *testing.T) {
 	_, out, errb := fleetCLIEnv(t)
-	fake := &fleetCLIFake{nodes: []core.NodeSummary{
+	fake := &fleetCLIFake{nodes: []protocol.NodeSummary{
 		{ID: "self", Name: "master-1", Self: true},
 		{ID: "node-1", Name: "web-1"},
 	}}
@@ -880,7 +883,7 @@ func TestFleetLeavePrintsMasterRevokeHint(t *testing.T) {
 
 func TestFleetNodesShowsSkew(t *testing.T) {
 	_, out, errb := fleetCLIEnv(t)
-	fake := &fleetCLIFake{nodes: []core.NodeSummary{
+	fake := &fleetCLIFake{nodes: []protocol.NodeSummary{
 		{ID: "self", Name: "master-1", Self: true, State: "online"},
 		{ID: "node-aaaaaa1111", Name: "web-1", State: "lagging", SkewSec: -45},
 	}}
@@ -897,7 +900,7 @@ func TestFleetStatusMasterNotesDropsAndSkew(t *testing.T) {
 	_, out, errb := fleetCLIEnv(t)
 	fake := &fleetCLIFake{
 		status: core.FleetStatus{Role: config.RoleMaster, Nodes: 3},
-		nodes: []core.NodeSummary{
+		nodes: []protocol.NodeSummary{
 			{ID: "self", Name: "master-1", Self: true},
 			{ID: "node-1", Name: "web-1", DroppedOutOfOrder: 7, DroppedCardinality: 2, DroppedDuplicate: 5},
 			{ID: "node-2", Name: "web-2", SkewSec: 120},

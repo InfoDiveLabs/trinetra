@@ -9,13 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var perms = []plugin.Permission{plugin.PermAlertsRead, plugin.PermMetricsRead, plugin.PermDockerRead, plugin.PermNotifySend}
+var perms = []manifest.Permission{manifest.PermAlertsRead, manifest.PermMetricsRead, manifest.PermDockerRead, manifest.PermNotifySend}
 
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("plugin.json")
@@ -28,14 +29,14 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
 	if m.ID != "correlate" || len(m.Permissions) != len(perms) {
 		t.Fatalf("manifest = %s %v", m.ID, m.Permissions)
 	}
-	want := map[plugin.Permission]bool{}
+	want := map[manifest.Permission]bool{}
 	for _, p := range perms {
 		want[p] = true
 	}
@@ -47,11 +48,11 @@ func TestManifestValid(t *testing.T) {
 	if m.HostAPI != "^1.1" {
 		t.Errorf("host_api %q", m.HostAPI)
 	}
-	vals := plugin.WithDefaults(m.ConfigSchema, nil)
+	vals := manifest.WithDefaults(m.ConfigSchema, nil)
 	if string(vals["notify"]) != "false" {
 		t.Errorf("notify default %q", vals["notify"])
 	}
-	if _, ok := m.SlotDecl(plugin.SlotNavPage, "reports"); !ok {
+	if _, ok := m.SlotDecl(manifest.SlotNavPage, "reports"); !ok {
 		t.Error("nav.page/reports missing")
 	}
 }
@@ -118,11 +119,11 @@ func TestReportRanksTheSpikingSeries(t *testing.T) {
 		t.Errorf("status = %+v", st)
 	}
 
-	res, err := e.h.Render("reports", plugin.SlotContext{})
+	res, err := e.h.Render("reports", protocol.SlotContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Widgets) != 3 || res.Widgets[0].Kind != plugin.WidgetTable || res.Widgets[1].Kind != plugin.WidgetTimeseries || res.Widgets[2].Kind != plugin.WidgetTable {
+	if len(res.Widgets) != 3 || res.Widgets[0].Kind != protocol.WidgetTable || res.Widgets[1].Kind != protocol.WidgetTimeseries || res.Widgets[2].Kind != protocol.WidgetTable {
 		t.Fatalf("widgets = %+v", res.Widgets)
 	}
 	if s := res.Widgets[1].Timeseries.Series; len(s) != 2 || s[0].Metric != "docker:db:cpu" {
@@ -243,8 +244,8 @@ func TestGarbageReportsFileIsReportedNotFatal(t *testing.T) {
 
 func TestEmptyPageHint(t *testing.T) {
 	e := newEnv(t)
-	res, err := e.h.Render("reports", plugin.SlotContext{})
-	if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != plugin.WidgetText {
+	res, err := e.h.Render("reports", protocol.SlotContext{})
+	if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != protocol.WidgetText {
 		t.Fatalf("widgets = %+v err=%v", res.Widgets, err)
 	}
 }

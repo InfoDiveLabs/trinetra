@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeManager struct {
@@ -24,8 +26,8 @@ type fakeManager struct {
 	files    map[string][]byte
 	nodes    []plugin.NodeState
 
-	renderFn func(plugin.UIRequest) (plugin.RenderResult, error)
-	actionFn func(plugin.UIActionRequest) (plugin.ActionResult, error)
+	renderFn func(plugin.UIRequest) (protocol.RenderResult, error)
+	actionFn func(protocol.UIActionRequest) (protocol.ActionResult, error)
 	delay    map[string]time.Duration
 
 	installed []plugin.InstallRequest
@@ -37,7 +39,7 @@ type fakeManager struct {
 	pushed    []plugin.PushRequest
 	pushDeps  []plugin.PlanStep
 	renders   []plugin.UIRequest
-	actions   []plugin.UIActionRequest
+	actions   []protocol.UIActionRequest
 	slotNodes []string
 	refreshed int
 
@@ -87,7 +89,7 @@ func (f *fakeManager) Get(id string) (plugin.Status, error) {
 	defer f.mu.Unlock()
 	s, ok := f.statuses[id]
 	if !ok {
-		return plugin.Status{}, plugin.ErrNotFound
+		return plugin.Status{}, protocol.ErrNotFound
 	}
 	return s, nil
 }
@@ -180,27 +182,27 @@ func (f *fakeManager) Config(id string) (plugin.RedactedConfig, error) {
 	return f.configs[id], nil
 }
 
-func (f *fakeManager) File(id, name string) (plugin.FileDecl, []byte, error) {
+func (f *fakeManager) File(id, name string) (manifest.FileDecl, []byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st, ok := f.statuses[id]
 	if !ok {
-		return plugin.FileDecl{}, nil, plugin.ErrNotFound
+		return manifest.FileDecl{}, nil, protocol.ErrNotFound
 	}
 	for _, fd := range st.Manifest.Contributes.Files {
 		if fd.Name == name {
 			return fd, f.files[id+"/"+name], nil
 		}
 	}
-	return plugin.FileDecl{}, nil, plugin.ErrNotFound
+	return manifest.FileDecl{}, nil, protocol.ErrNotFound
 }
 
 func (f *fakeManager) PackageFile(id string) (plugin.PackageInfo, error) {
-	return plugin.PackageInfo{}, plugin.ErrUnavailable
+	return plugin.PackageInfo{}, protocol.ErrUnavailable
 }
 
 func (f *fakeManager) DevAttach(plugin.DevRequest) (plugin.DevSession, error) {
-	return plugin.DevSession{}, plugin.ErrUnavailable
+	return plugin.DevSession{}, protocol.ErrUnavailable
 }
 
 func (f *fakeManager) DevDetach(string) error { return nil }
@@ -214,7 +216,7 @@ func (f *fakeManager) Catalog(refresh bool) (plugin.Catalog, error) {
 	return f.catalog, f.catErr
 }
 
-func (f *fakeManager) Slots(node string, slot plugin.Slot) ([]plugin.SlotOffer, error) {
+func (f *fakeManager) Slots(node string, slot manifest.Slot) ([]plugin.SlotOffer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.slotNodes = append(f.slotNodes, node)
@@ -227,7 +229,7 @@ func (f *fakeManager) Slots(node string, slot plugin.Slot) ([]plugin.SlotOffer, 
 	return out, nil
 }
 
-func (f *fakeManager) RenderSlot(r plugin.UIRequest) (plugin.RenderResult, error) {
+func (f *fakeManager) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {
 	f.mu.Lock()
 	f.renders = append(f.renders, r)
 	fn := f.renderFn
@@ -237,18 +239,18 @@ func (f *fakeManager) RenderSlot(r plugin.UIRequest) (plugin.RenderResult, error
 		time.Sleep(d)
 	}
 	if fn == nil {
-		return plugin.RenderResult{}, nil
+		return protocol.RenderResult{}, nil
 	}
 	return fn(r)
 }
 
-func (f *fakeManager) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResult, error) {
+func (f *fakeManager) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.mu.Lock()
 	f.actions = append(f.actions, r)
 	fn := f.actionFn
 	f.mu.Unlock()
 	if fn == nil {
-		return plugin.ActionResult{OK: true, Message: "done"}, nil
+		return protocol.ActionResult{OK: true, Message: "done"}, nil
 	}
 	return fn(r)
 }
@@ -290,22 +292,22 @@ func demoStatus() plugin.Status {
 	st.Trust = plugin.TrustVerified
 	st.State = plugin.StateEnabled
 	st.Running = true
-	st.Manifest = plugin.Manifest{
+	st.Manifest = manifest.Manifest{
 		ID: "demo", Name: "Demo Plugin", Version: "1.2.0", Publisher: "Acme",
-		Permissions: []plugin.Permission{plugin.PermMetricsPublish},
-		Contributes: plugin.Contributes{
-			Slots: []plugin.SlotDecl{
-				{Slot: plugin.SlotNavPage, ID: "main", Title: "Demo", MinRole: plugin.RoleViewer},
-				{Slot: plugin.SlotDashboardPanel, ID: "panel", Title: "Demo panel", MinRole: plugin.RoleViewer},
+		Permissions: []manifest.Permission{manifest.PermMetricsPublish},
+		Contributes: manifest.Contributes{
+			Slots: []manifest.SlotDecl{
+				{Slot: manifest.SlotNavPage, ID: "main", Title: "Demo", MinRole: manifest.RoleViewer},
+				{Slot: manifest.SlotDashboardPanel, ID: "panel", Title: "Demo panel", MinRole: manifest.RoleViewer},
 			},
-			Actions: []plugin.ActionDecl{
-				{ID: "restart", Label: "Restart it", Confirm: "Really restart?", MinRole: plugin.RoleAdmin, Mutating: true},
-				{ID: "ping", Label: "Ping", MinRole: plugin.RoleViewer},
+			Actions: []manifest.ActionDecl{
+				{ID: "restart", Label: "Restart it", Confirm: "Really restart?", MinRole: manifest.RoleAdmin, Mutating: true},
+				{ID: "ping", Label: "Ping", MinRole: manifest.RoleViewer},
 			},
-			Files: []plugin.FileDecl{{Name: "report.csv", Title: "Report", ContentType: "text/csv"}},
+			Files: []manifest.FileDecl{{Name: "report.csv", Title: "Report", ContentType: "text/csv"}},
 		},
 	}
-	st.Granted = []plugin.Permission{plugin.PermMetricsPublish}
+	st.Granted = []manifest.Permission{manifest.PermMetricsPublish}
 	return st
 }
 

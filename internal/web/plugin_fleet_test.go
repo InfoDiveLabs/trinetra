@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func masterPluginEnv(t *testing.T, m *fakeManager) *pluginEnv {
@@ -86,7 +88,7 @@ func TestPushRefusesWhenPermissionsChangedSinceRender(t *testing.T) {
 				t.Fatal("push form does not carry the shown permission set")
 			}
 			shown := shownPermsFor(st.Manifest)
-			st.Manifest.Permissions = append(append([]plugin.Permission(nil), st.Manifest.Permissions...), plugin.PermNetListen)
+			st.Manifest.Permissions = append(append([]manifest.Permission(nil), st.Manifest.Permissions...), manifest.PermNetListen)
 			m.statuses["demo"] = st
 			form := map[string][]string{"node": {"web1"}, "shown_perms": {shown}, "ack_risk": {"1"}, "accept": {"net.outbound", "metrics.publish", "net.listen"}}
 			rr := e.post(RoleAdmin, "/integrations/demo/push", form)
@@ -110,9 +112,9 @@ func TestPushRefusesMissingShownPermissions(t *testing.T) {
 
 func TestNodeScopedSlotPassesNode(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.offers = []plugin.SlotOffer{offer("demo", plugin.SlotHostSection, "hs", plugin.RoleViewer)}
-	m.renderFn = func(r plugin.UIRequest) (plugin.RenderResult, error) {
-		return plugin.RenderResult{Widgets: []plugin.Widget{statW("REMOTEVAL")}}, nil
+	m.offers = []plugin.SlotOffer{offer("demo", manifest.SlotHostSection, "hs", manifest.RoleViewer)}
+	m.renderFn = func(r plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{statW("REMOTEVAL")}}, nil
 	}
 	e := masterPluginEnv(t, m)
 	rr := e.get(RoleViewer, "/n/web1/plugins/slot?slot=host.section&plugin=demo&slot_id=hs")
@@ -138,7 +140,7 @@ func TestNodeScopedSlotPassesNode(t *testing.T) {
 
 func TestNodeScopedSlotNotInstalledOnMaster(t *testing.T) {
 	m := newFakeManager()
-	m.offers = []plugin.SlotOffer{offer("ghost", plugin.SlotHostSection, "hs", plugin.RoleViewer)}
+	m.offers = []plugin.SlotOffer{offer("ghost", manifest.SlotHostSection, "hs", manifest.RoleViewer)}
 	e := masterPluginEnv(t, m)
 	rr := e.get(RoleViewer, "/n/web1/plugins/slot?slot=host.section&plugin=ghost&slot_id=hs")
 	if !strings.Contains(rr.Body.String(), "is not running") {
@@ -163,7 +165,7 @@ func TestFleetAdminShowsPluginStates(t *testing.T) {
 
 func TestPushFormListsProviderDeps(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.pushDeps = []plugin.PlanStep{{ID: "up", Name: "Uptime", Version: "0.3.0", Permissions: []plugin.Permission{"metrics.read"}, Details: []string{"logs.files: /var/log/app.log"}}}
+	m.pushDeps = []plugin.PlanStep{{ID: "up", Name: "Uptime", Version: "0.3.0", Permissions: []manifest.Permission{"metrics.read"}, Details: []string{"logs.files: /var/log/app.log"}}}
 	e := masterPluginEnv(t, m)
 	body := e.get(RoleAdmin, "/integrations/demo").Body.String()
 	if !strings.Contains(body, "also installs on each node") || !strings.Contains(body, "Uptime") || !strings.Contains(body, `name="deps_digest" value="`+plugin.DepsDigest(m.pushDeps)+`"`) || !strings.Contains(body, "logs.files: /var/log/app.log") {

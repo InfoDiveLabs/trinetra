@@ -5,12 +5,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // ConsentLines describes the capabilities m uses and provides for a consent screen; bound is keyed by name@major and names maps a plugin id to its display name.
-func ConsentLines(m plugin.Manifest, bound map[string]capability.Bound, names func(id string) string) []string {
+func ConsentLines(m manifest.Manifest, bound map[string]capability.Bound, names func(id string) string) []string {
 	name := func(id string) string {
 		if names != nil {
 			if n := names(id); n != "" {
@@ -21,7 +21,7 @@ func ConsentLines(m plugin.Manifest, bound map[string]capability.Bound, names fu
 	}
 	var out, implied []string
 	for _, q := range m.Requires {
-		ref, err := plugin.ParseCapRef(q.Capability)
+		ref, err := manifest.ParseCapRef(q.Capability)
 		if err != nil {
 			continue
 		}

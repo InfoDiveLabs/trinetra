@@ -15,26 +15,27 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/web"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // fakeAPI is a minimal core.API test double (core.API has no shared one): read fields back
 // one read method each.
 type fakeAPI struct {
-	snapshot core.DashboardView
+	snapshot protocol.DashboardView
 	events   []core.DownEventView
 	cfg      *config.Config
 
 	testedChannel string
 }
 
-func (f *fakeAPI) Snapshot() (core.DashboardView, error)    { return f.snapshot, nil }
-func (f *fakeAPI) Monitoring() (core.MonitoringView, error) { return core.MonitoringView{}, nil }
-func (f *fakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (f *fakeAPI) Snapshot() (protocol.DashboardView, error) { return f.snapshot, nil }
+func (f *fakeAPI) Monitoring() (core.MonitoringView, error)  { return core.MonitoringView{}, nil }
+func (f *fakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	return nil, nil
 }
 func (f *fakeAPI) Events(from, to int64) ([]core.DownEventView, error) { return f.events, nil }
-func (f *fakeAPI) ActiveAlerts() ([]core.AlertRecord, error)           { return nil, nil }
-func (f *fakeAPI) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (f *fakeAPI) ActiveAlerts() ([]protocol.AlertRecord, error)       { return nil, nil }
+func (f *fakeAPI) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	return nil, nil
 }
 func (f *fakeAPI) Config() (*config.Config, error) { return f.cfg, nil }
@@ -215,7 +216,7 @@ func TestResolveConnConfigFlagsOverrideEnv(t *testing.T) {
 func TestBuildDepsWiresLiveDataThroughSocket(t *testing.T) {
 	dir := t.TempDir()
 	api := &fakeAPI{
-		snapshot: core.DashboardView{TS: 1234, CPU: 42},
+		snapshot: protocol.DashboardView{TS: 1234, CPU: 42},
 		events:   []core.DownEventView{{Type: "power_down", Start: 1, End: 2, DurationSec: 1}},
 		cfg:      config.Default(),
 	}
@@ -310,7 +311,7 @@ func TestPublicPageServesLiveSnapshotOverSocket(t *testing.T) {
 	cfg.Public.Panels = []string{"cpu"}
 
 	api := &fakeAPI{
-		snapshot: core.DashboardView{CPU: 77},
+		snapshot: protocol.DashboardView{CPU: 77},
 		cfg:      cfg,
 	}
 	sock := startFakeServer(t, api, "sekret")

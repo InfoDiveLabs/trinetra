@@ -9,8 +9,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const catalogProbe = 64
@@ -49,11 +50,11 @@ func (l *capLimiter) take(p capPair, now time.Time) bool {
 	}
 	b := l.pairs[p]
 	if b == nil {
-		b = &capBucket{tokens: plugin.CapCallsPerMinute, at: now}
+		b = &capBucket{tokens: protocol.CapCallsPerMinute, at: now}
 		l.pairs[p] = b
 	}
 	if now.After(b.at) {
-		b.tokens = min(plugin.CapCallsPerMinute, b.tokens+now.Sub(b.at).Seconds()*plugin.CapCallsPerMinute/60)
+		b.tokens = min(protocol.CapCallsPerMinute, b.tokens+now.Sub(b.at).Seconds()*protocol.CapCallsPerMinute/60)
 		b.at = now
 	}
 	if b.tokens < 1 {
@@ -76,7 +77,7 @@ func (l *capLimiter) acquire(s capSlot) bool {
 		l.slots[s] = st
 	}
 	st.gone = false
-	if st.n >= plugin.MaxCapInflight {
+	if st.n >= protocol.MaxCapInflight {
 		return false
 	}
 	st.n++
@@ -160,7 +161,7 @@ func (h *Host) ForgetCalls(id string) {
 
 // limitPair returns the limiter key for ref when id's manifest requires it; nothing is keyed by text a consumer made up.
 func (h *Host) limitPair(id, ref string) (capPair, bool) {
-	r, err := plugin.ParseCapRef(ref)
+	r, err := manifest.ParseCapRef(ref)
 	inv := h.inventory()
 	if err != nil || inv == nil {
 		return capPair{}, false
@@ -170,7 +171,7 @@ func (h *Host) limitPair(id, ref string) (capPair, bool) {
 		return capPair{}, false
 	}
 	for _, q := range p.Manifest.Requires {
-		if qr, err := plugin.ParseCapRef(q.Capability); err == nil && qr.Key() == r.Key() {
+		if qr, err := manifest.ParseCapRef(q.Capability); err == nil && qr.Key() == r.Key() {
 			return capPair{id, r.Key()}, true
 		}
 	}
@@ -178,21 +179,21 @@ func (h *Host) limitPair(id, ref string) (capPair, bool) {
 }
 
 func rateLimitedErr(key string) error {
-	return fmt.Errorf("%w: calls to %s are limited to %d a minute and %d at a time", plugin.ErrRateLimited, key, plugin.CapCallsPerMinute, plugin.MaxCapInflight)
+	return fmt.Errorf("%w: calls to %s are limited to %d a minute and %d at a time", protocol.ErrRateLimited, key, protocol.CapCallsPerMinute, protocol.MaxCapInflight)
 }
 
 func (h *Host) missingMethod(b capability.Bound, method string) error {
 	key := b.Contract.Capability
 	if h.d.Catalog != nil && b.Contract.Minor >= 0 {
 		if cat := h.d.Catalog(); cat != nil {
-			ref, _ := plugin.ParseCapKey(key)
+			ref, _ := manifest.ParseCapKey(key)
 			for m := b.Contract.Minor + 1; m <= b.Contract.Minor+catalogProbe; m++ {
 				c, _, ok := cat.Contract(key, m)
 				if !ok {
 					continue
 				}
 				if d, ok := c.Method(method); ok {
-					return fmt.Errorf("%w: provider implements %s.%d, method needs %d.%d", plugin.ErrUnavailable, key, b.Contract.Minor, ref.Major, d.Since)
+					return fmt.Errorf("%w: provider implements %s.%d, method needs %d.%d", protocol.ErrUnavailable, key, b.Contract.Minor, ref.Major, d.Since)
 				}
 			}
 		}
@@ -207,10 +208,10 @@ func cutProviderError(s string) string {
 		}
 		return r
 	}, strings.ToValidUTF8(s, ""))
-	if len(s) <= plugin.MaxProviderError {
+	if len(s) <= protocol.MaxProviderError {
 		return s
 	}
-	n := plugin.MaxProviderError
+	n := protocol.MaxProviderError
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
@@ -221,38 +222,38 @@ func cutProviderError(s string) string {
 func (h *Host) serveError(provider string, err error) error {
 	var re *remoteError
 	switch {
-	case errors.Is(err, plugin.ErrDeadline), errors.As(err, &re) && strings.HasPrefix(re.msg, plugin.ErrDeadline.Error()):
+	case errors.Is(err, protocol.ErrDeadline), errors.As(err, &re) && strings.HasPrefix(re.msg, protocol.ErrDeadline.Error()):
 		h.capCalls.count(provider, false)
-		return fmt.Errorf("%w: the provider did not answer within %v", plugin.ErrDeadline, plugin.CapCallTimeout)
-	case errors.Is(err, plugin.ErrBusy):
+		return fmt.Errorf("%w: the provider did not answer within %v", protocol.ErrDeadline, protocol.CapCallTimeout)
+	case errors.Is(err, protocol.ErrBusy):
 		h.capCalls.count(provider, true)
-		return fmt.Errorf("%w: the provider is busy with other calls", plugin.ErrRateLimited)
-	case errors.Is(err, plugin.ErrNotRunning):
+		return fmt.Errorf("%w: the provider is busy with other calls", protocol.ErrRateLimited)
+	case errors.Is(err, protocol.ErrNotRunning):
 		h.capCalls.count(provider, false)
-		return fmt.Errorf("%w: the provider is not running", plugin.ErrUnavailable)
+		return fmt.Errorf("%w: the provider is not running", protocol.ErrUnavailable)
 	case errors.As(err, &re):
 		h.capCalls.count(provider, false)
-		return fmt.Errorf("%w: %s", plugin.ErrProvider, cutProviderError(re.msg))
+		return fmt.Errorf("%w: %s", protocol.ErrProvider, cutProviderError(re.msg))
 	}
 	h.capCalls.count(provider, false)
-	return fmt.Errorf("%w: the provider call failed", plugin.ErrProvider)
+	return fmt.Errorf("%w: the provider call failed", protocol.ErrProvider)
 }
 
 // CallCapability relays a contracted method call from id to its bound provider, checking the request and the response against the contract.
-func (h *Host) CallCapability(ctx context.Context, id string, r plugin.CapCallRequest) (plugin.CapCallResponse, error) {
-	if err := h.need(id, plugin.MethodCallCapability); err != nil {
-		return plugin.CapCallResponse{}, err
+func (h *Host) CallCapability(ctx context.Context, id string, r protocol.CapCallRequest) (protocol.CapCallResponse, error) {
+	if err := h.need(id, protocol.MethodCallCapability); err != nil {
+		return protocol.CapCallResponse{}, err
 	}
 	pair, tracked := h.limitPair(id, r.Capability)
 	if tracked {
 		if !h.capCalls.take(pair, h.d.Now()) {
 			h.capCalls.refuse(pair)
-			return plugin.CapCallResponse{}, rateLimitedErr(pair.key)
+			return protocol.CapCallResponse{}, rateLimitedErr(pair.key)
 		}
 	}
-	b, err := h.needCap(id, plugin.MethodCallCapability, r.Capability)
+	b, err := h.needCap(id, protocol.MethodCallCapability, r.Capability)
 	if err != nil {
-		return plugin.CapCallResponse{}, err
+		return protocol.CapCallResponse{}, err
 	}
 	if tracked {
 		h.capCalls.note(pair, b.Provider)
@@ -260,43 +261,43 @@ func (h *Host) CallCapability(ctx context.Context, id string, r plugin.CapCallRe
 	slot := capSlot{id, b.Provider}
 	if !h.capCalls.acquire(slot) {
 		h.capCalls.count(b.Provider, true)
-		return plugin.CapCallResponse{}, fmt.Errorf("%w: at most %d calls to one provider at a time", plugin.ErrBusy, plugin.MaxCapInflight)
+		return protocol.CapCallResponse{}, fmt.Errorf("%w: at most %d calls to one provider at a time", protocol.ErrBusy, protocol.MaxCapInflight)
 	}
 	defer h.capCalls.release(slot)
 	key := b.Contract.Capability
 	decl, ok := b.Contract.Method(r.Method)
 	if !ok {
-		return plugin.CapCallResponse{}, h.missingMethod(b, r.Method)
+		return protocol.CapCallResponse{}, h.missingMethod(b, r.Method)
 	}
-	if err := h.need(id, plugin.MethodCallCapability, decl.RequiresPermissions...); err != nil {
-		return plugin.CapCallResponse{}, err
+	if err := h.need(id, protocol.MethodCallCapability, decl.RequiresPermissions...); err != nil {
+		return protocol.CapCallResponse{}, err
 	}
-	if len(r.Request) > plugin.MaxCapPayload {
-		return plugin.CapCallResponse{}, fmt.Errorf("%w: request is larger than %d bytes", plugin.ErrTooLarge, plugin.MaxCapPayload)
+	if len(r.Request) > protocol.MaxCapPayload {
+		return protocol.CapCallResponse{}, fmt.Errorf("%w: request is larger than %d bytes", protocol.ErrTooLarge, protocol.MaxCapPayload)
 	}
 	if err := decl.Request.Validate(r.Request); err != nil {
-		return plugin.CapCallResponse{}, fmt.Errorf("%s.%s request: %v", key, decl.Method, err)
+		return protocol.CapCallResponse{}, fmt.Errorf("%s.%s request: %v", key, decl.Method, err)
 	}
 	if !h.d.Registrar.Helloed(b.Provider) {
 		if b.Official {
-			return plugin.CapCallResponse{}, fmt.Errorf("%w: provider %s is not running", plugin.ErrUnavailable, b.Provider)
+			return protocol.CapCallResponse{}, fmt.Errorf("%w: provider %s is not running", protocol.ErrUnavailable, b.Provider)
 		}
-		return plugin.CapCallResponse{}, fmt.Errorf("%w: the provider is not running", plugin.ErrUnavailable)
+		return protocol.CapCallResponse{}, fmt.Errorf("%w: the provider is not running", protocol.ErrUnavailable)
 	}
 	if h.d.Serve == nil {
-		return plugin.CapCallResponse{}, plugin.ErrUnavailable
+		return protocol.CapCallResponse{}, protocol.ErrUnavailable
 	}
-	resp, err := h.d.Serve(ctx, b.Provider, plugin.ServeRequest{Capability: key, Method: decl.Method, CallerID: id, Request: r.Request})
+	resp, err := h.d.Serve(ctx, b.Provider, protocol.ServeRequest{Capability: key, Method: decl.Method, CallerID: id, Request: r.Request})
 	if err != nil {
-		return plugin.CapCallResponse{}, h.serveError(b.Provider, err)
+		return protocol.CapCallResponse{}, h.serveError(b.Provider, err)
 	}
-	if len(resp) > plugin.MaxCapPayload {
+	if len(resp) > protocol.MaxCapPayload {
 		h.capCalls.count(b.Provider, false)
-		return plugin.CapCallResponse{}, fmt.Errorf("%w: the response is larger than %d bytes", plugin.ErrProvider, plugin.MaxCapPayload)
+		return protocol.CapCallResponse{}, fmt.Errorf("%w: the response is larger than %d bytes", protocol.ErrProvider, protocol.MaxCapPayload)
 	}
 	if err := decl.Response.Validate(resp); err != nil {
 		h.capCalls.count(b.Provider, false)
-		return plugin.CapCallResponse{}, fmt.Errorf("%w: the response does not match the %s.%s contract", plugin.ErrProvider, key, decl.Method)
+		return protocol.CapCallResponse{}, fmt.Errorf("%w: the response does not match the %s.%s contract", protocol.ErrProvider, key, decl.Method)
 	}
-	return plugin.CapCallResponse{Response: resp}, nil
+	return protocol.CapCallResponse{Response: resp}, nil
 }

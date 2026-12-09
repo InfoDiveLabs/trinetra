@@ -8,15 +8,17 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 var (
-	dockerScope = map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Verbs: []string{"restart"}}}
+	dockerScope = map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}}}
 )
 
 func (e *env) acceptPushed(v bool) {
 	e.m.d.Policy = func() EnablePolicy {
-		return EnablePolicy{AllowUnverified: true, UnverifiedMaxRisk: plugin.TierHigh, AcceptPushedControl: v}
+		return EnablePolicy{AllowUnverified: true, UnverifiedMaxRisk: manifest.TierHigh, AcceptPushedControl: v}
 	}
 }
 
@@ -25,7 +27,7 @@ func (e *env) digestOf(id string) string {
 	return plugin.ConsentDigest(rec.Manifest, rec.Manifest.Permissions, rec.PackageSHA256)
 }
 
-func (e *env) enableLocal(perms []plugin.Permission, targets map[plugin.Permission][]string) {
+func (e *env) enableLocal(perms []manifest.Permission, targets map[manifest.Permission][]string) {
 	e.t.Helper()
 	err := e.m.Enable(plugin.EnableRequest{ID: "demo", Actor: "root", Via: "web", Accepted: perms, ConsentDigest: e.digestOf("demo"), Targets: targets})
 	if err != nil {
@@ -35,18 +37,18 @@ func (e *env) enableLocal(perms []plugin.Permission, targets map[plugin.Permissi
 
 func TestPushedUpdateOfEnabledControlPluginRefusedBeforeSwap(t *testing.T) {
 	e := newEnv(t)
-	grantable(t, plugin.PermDockerControl)
-	e.addDockerPkg("1.0.0", []plugin.Permission{plugin.PermDockerControl}, dockerScope)
+	grantable(t, manifest.PermDockerControl)
+	e.addDockerPkg("1.0.0", []manifest.Permission{manifest.PermDockerControl}, dockerScope)
 	if _, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
-	e.enableLocal([]plugin.Permission{plugin.PermDockerControl}, nil)
+	e.enableLocal([]manifest.Permission{manifest.PermDockerControl}, nil)
 	before, _ := e.store.Load("demo")
 	starts, stops := len(e.sup.starts), len(e.sup.stops)
-	e.addDockerPkg("2.0.0", []plugin.Permission{plugin.PermDockerControl}, dockerScope)
+	e.addDockerPkg("2.0.0", []manifest.Permission{manifest.PermDockerControl}, dockerScope)
 	e.acceptPushed(false)
 	_, err := e.m.Install(plugin.InstallRequest{Ref: "demo@2.0.0", Actor: "fleet", Via: "fleet:m1", Consent: &plugin.ConsentRecord{Via: "fleet:m1"}})
-	if !errors.Is(err, plugin.ErrPushedControl) {
+	if !errors.Is(err, protocol.ErrPushedControl) {
 		t.Fatalf("err = %v", err)
 	}
 	after, _ := e.store.Load("demo")
@@ -58,26 +60,26 @@ func TestPushedUpdateOfEnabledControlPluginRefusedBeforeSwap(t *testing.T) {
 func TestFleetInstallWithConsentUnverifiedHigh(t *testing.T) {
 	for _, accept := range []bool{false, true} {
 		e := newEnv(t)
-		grantable(t, plugin.PermDockerControl)
+		grantable(t, manifest.PermDockerControl)
 		e.acceptPushed(accept)
-		m := testManifest("demo", func(m *plugin.Manifest) {
-			m.HostAPI, m.Permissions, m.PermScopes = "^1.3", []plugin.Permission{plugin.PermDockerControl}, dockerScope
+		m := testManifest("demo", func(m *manifest.Manifest) {
+			m.HostAPI, m.Permissions, m.PermScopes = "^1.3", []manifest.Permission{manifest.PermDockerControl}, dockerScope
 		})
 		raw := buildPackage(t, packageFiles(t, m, false))
 		sum := sha256.Sum256(raw)
 		sha := hex.EncodeToString(sum[:])
 		consent := plugin.ConsentRecord{Via: "fleet:m1", Unverified: true, Permissions: m.Permissions, Digest: plugin.ConsentDigest(m, m.Permissions, sha),
-			Scope: plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Targets: []string{"web-*"}}}}}
+			Scope: manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Targets: []string{"web-*"}}}}}
 		_, err := e.m.Install(plugin.InstallRequest{Ref: writeTar(t, raw), Actor: "fleet", Via: "fleet:m1", ExpectSHA256: sha, Consent: &consent})
 		rec, _ := e.store.Load("demo")
 		if !accept {
-			if !errors.Is(err, plugin.ErrPushedControl) || rec.State == plugin.StateEnabled || len(rec.Granted) > 0 {
+			if !errors.Is(err, protocol.ErrPushedControl) || rec.State == plugin.StateEnabled || len(rec.Granted) > 0 {
 				t.Fatalf("refused case: %v %+v", err, rec)
 			}
 			continue
 		}
-		want := plugin.PermScope{Verbs: []string{"restart"}, Targets: []string{"web-*"}}
-		if err != nil || rec.State != plugin.StateEnabled || !reflect.DeepEqual(rec.GrantedScope.Perms[plugin.PermDockerControl], want) {
+		want := manifest.PermScope{Verbs: []string{"restart"}, Targets: []string{"web-*"}}
+		if err != nil || rec.State != plugin.StateEnabled || !reflect.DeepEqual(rec.GrantedScope.Perms[manifest.PermDockerControl], want) {
 			t.Fatalf("accepted case: %v %+v", err, rec)
 		}
 	}
@@ -85,13 +87,13 @@ func TestFleetInstallWithConsentUnverifiedHigh(t *testing.T) {
 
 func TestPendingUpdateAddingHighIsGated(t *testing.T) {
 	e := newEnv(t)
-	grantable(t, plugin.PermDockerControl)
-	e.addDockerPkg("1.0.0", []plugin.Permission{plugin.PermNetOutbound}, nil)
+	grantable(t, manifest.PermDockerControl)
+	e.addDockerPkg("1.0.0", []manifest.Permission{manifest.PermNetOutbound}, nil)
 	if _, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
-	e.enableLocal([]plugin.Permission{plugin.PermNetOutbound}, nil)
-	e.addDockerPkg("2.0.0", []plugin.Permission{plugin.PermNetOutbound, plugin.PermDockerControl}, dockerScope)
+	e.enableLocal([]manifest.Permission{manifest.PermNetOutbound}, nil)
+	e.addDockerPkg("2.0.0", []manifest.Permission{manifest.PermNetOutbound, manifest.PermDockerControl}, dockerScope)
 	if _, err := e.m.Update(plugin.UpdateRequest{ID: "demo", Actor: "root", Via: "web"}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +104,7 @@ func TestPendingUpdateAddingHighIsGated(t *testing.T) {
 	req := plugin.EnableRequest{ID: "demo", Pending: true, Via: "fleet:m1", Accepted: rec.Pending.Manifest.Permissions,
 		ConsentDigest: plugin.ConsentDigest(rec.Pending.Manifest, rec.Pending.Manifest.Permissions, rec.Pending.PackageSHA256)}
 	e.acceptPushed(false)
-	if err := e.m.Enable(req); !errors.Is(err, plugin.ErrPushedControl) {
+	if err := e.m.Enable(req); !errors.Is(err, protocol.ErrPushedControl) {
 		t.Fatalf("err = %v", err)
 	}
 	if got, _ := e.store.Load("demo"); got.Version != "1.0.0" || got.Pending == nil {
@@ -116,16 +118,16 @@ func TestPendingUpdateAddingHighIsGated(t *testing.T) {
 
 func TestEnableRecordsTargets(t *testing.T) {
 	e := newEnv(t)
-	grantable(t, plugin.PermDockerControl)
-	e.addDockerPkg("1.0.0", []plugin.Permission{plugin.PermDockerControl}, dockerScope)
+	grantable(t, manifest.PermDockerControl)
+	e.addDockerPkg("1.0.0", []manifest.Permission{manifest.PermDockerControl}, dockerScope)
 	if _, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
-	e.enableLocal([]plugin.Permission{plugin.PermDockerControl}, map[plugin.Permission][]string{plugin.PermDockerControl: {"web-*", "db"}})
+	e.enableLocal([]manifest.Permission{manifest.PermDockerControl}, map[manifest.Permission][]string{manifest.PermDockerControl: {"web-*", "db"}})
 	rec, _ := e.store.Load("demo")
-	want := plugin.PermScope{Verbs: []string{"restart"}, Targets: []string{"web-*", "db"}}
+	want := manifest.PermScope{Verbs: []string{"restart"}, Targets: []string{"web-*", "db"}}
 	last := rec.Consents[len(rec.Consents)-1]
-	if got := rec.GrantedScope.Perms[plugin.PermDockerControl]; !reflect.DeepEqual(got, want) || !reflect.DeepEqual(last.Scope, rec.GrantedScope) {
+	if got := rec.GrantedScope.Perms[manifest.PermDockerControl]; !reflect.DeepEqual(got, want) || !reflect.DeepEqual(last.Scope, rec.GrantedScope) {
 		t.Fatalf("granted %+v, last consent %+v", rec.GrantedScope, last.Scope)
 	}
 }
@@ -133,29 +135,29 @@ func TestEnableRecordsTargets(t *testing.T) {
 func TestPushedUpdateKeepsChildTargets(t *testing.T) {
 	cases := []struct {
 		name   string
-		perm   plugin.Permission
-		scopes map[plugin.Permission]plugin.PermScope
+		perm   manifest.Permission
+		scopes map[manifest.Permission]manifest.PermScope
 		accept bool
 		local  string
 		pushed string
 	}{
-		{"high", plugin.PermDockerControl, dockerScope, true, "web-1", "other"},
-		{"medium files.usage", plugin.PermFilesUsage, nil, false, "/var/lib", "/srv/data"},
+		{"high", manifest.PermDockerControl, dockerScope, true, "web-1", "other"},
+		{"medium files.usage", manifest.PermFilesUsage, nil, false, "/var/lib", "/srv/data"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)
 			grantable(t, c.perm)
 			e.acceptPushed(c.accept)
-			perms := []plugin.Permission{c.perm}
+			perms := []manifest.Permission{c.perm}
 			e.addDockerPkg("1.0.0", perms, c.scopes)
 			if _, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"}); err != nil {
 				t.Fatal(err)
 			}
-			e.enableLocal(perms, map[plugin.Permission][]string{c.perm: {c.local}})
+			e.enableLocal(perms, map[manifest.Permission][]string{c.perm: {c.local}})
 			digest := e.addDockerPkg("2.0.0", perms, c.scopes)
 			consent := plugin.ConsentRecord{Via: "fleet:m1", Permissions: perms, Digest: digest,
-				Scope: plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{c.perm: {Targets: []string{c.pushed}}}}}
+				Scope: manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{c.perm: {Targets: []string{c.pushed}}}}}
 			if _, err := e.m.Install(plugin.InstallRequest{Ref: "demo@2.0.0", Actor: "fleet", Via: "fleet:m1", Consent: &consent}); err != nil {
 				t.Fatal(err)
 			}
@@ -169,12 +171,12 @@ func TestPushedUpdateKeepsChildTargets(t *testing.T) {
 
 func TestSetTargetsEmptyIsNoop(t *testing.T) {
 	e := newEnv(t)
-	grantable(t, plugin.PermDockerControl)
-	e.addDockerPkg("1.0.0", []plugin.Permission{plugin.PermDockerControl}, dockerScope)
+	grantable(t, manifest.PermDockerControl)
+	e.addDockerPkg("1.0.0", []manifest.Permission{manifest.PermDockerControl}, dockerScope)
 	if _, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
-	e.enableLocal([]plugin.Permission{plugin.PermDockerControl}, nil)
+	e.enableLocal([]manifest.Permission{manifest.PermDockerControl}, nil)
 	n := len(e.auditActions())
 	if err := e.m.SetTargets(plugin.SetTargetsRequest{ID: "demo", Via: "web"}); err != nil || len(e.auditActions()) != n {
 		t.Fatalf("err %v audits %d -> %d", err, n, len(e.auditActions()))
@@ -184,9 +186,9 @@ func TestSetTargetsEmptyIsNoop(t *testing.T) {
 func TestLocalInstallWithConsentNeedsTypedIDForUnverifiedHigh(t *testing.T) {
 	for _, typed := range []string{"", "demo"} {
 		e := newEnv(t)
-		grantable(t, plugin.PermDockerControl)
-		m := testManifest("demo", func(m *plugin.Manifest) {
-			m.HostAPI, m.Permissions, m.PermScopes = "^1.3", []plugin.Permission{plugin.PermDockerControl}, dockerScope
+		grantable(t, manifest.PermDockerControl)
+		m := testManifest("demo", func(m *manifest.Manifest) {
+			m.HostAPI, m.Permissions, m.PermScopes = "^1.3", []manifest.Permission{manifest.PermDockerControl}, dockerScope
 		})
 		raw := buildPackage(t, packageFiles(t, m, false))
 		sum := sha256.Sum256(raw)
@@ -195,7 +197,7 @@ func TestLocalInstallWithConsentNeedsTypedIDForUnverifiedHigh(t *testing.T) {
 		_, err := e.m.Install(plugin.InstallRequest{Ref: writeTar(t, raw), Actor: "root", Via: "cli", ExpectSHA256: sha, Consent: &consent, TypedID: typed})
 		rec, _ := e.store.Load("demo")
 		if typed == "" {
-			if !errors.Is(err, plugin.ErrConsentRequired) || rec.State == plugin.StateEnabled {
+			if !errors.Is(err, protocol.ErrConsentRequired) || rec.State == plugin.StateEnabled {
 				t.Fatalf("without typed id: %v %+v", err, rec)
 			}
 			continue

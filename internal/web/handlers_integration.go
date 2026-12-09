@@ -12,6 +12,8 @@ import (
 	"unicode"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type permLine struct {
@@ -28,7 +30,7 @@ type detailLine struct {
 	Granted bool
 }
 
-func permLines(m plugin.Manifest, ps []plugin.Permission) []permLine {
+func permLines(m manifest.Manifest, ps []manifest.Permission) []permLine {
 	ls := plugin.ConsentLines(m, ps)
 	out := make([]permLine, len(ls))
 	for i, l := range ls {
@@ -67,8 +69,8 @@ func useDaemonBindGap(d Deps) {
 
 type integrationPageOpts struct {
 	Overlay   map[string]string
-	Errs      plugin.FieldErrors
-	Section   plugin.Slot
+	Errs      manifest.FieldErrors
+	Section   manifest.Slot
 	Flash     string
 	FlashErr  bool
 	Force     bool
@@ -80,8 +82,8 @@ type IntegrationPageData struct {
 	Plugin       integrationRow
 	Perms        []permLine
 	Consents     []plugin.ConsentRecord
-	Logs         []plugin.LogEntry
-	Files        []plugin.FileDecl
+	Logs         []protocol.LogEntry
+	Files        []manifest.FileDecl
 	Settings     []configField
 	AlertRules   []configField
 	Flash        string
@@ -96,7 +98,7 @@ type IntegrationPageData struct {
 }
 
 func renderPluginErr(w http.ResponseWriter, r *http.Request, d Deps, err error) {
-	if errors.Is(err, plugin.ErrNotFound) {
+	if errors.Is(err, protocol.ErrNotFound) {
 		renderNotFound(w, r, d, "no such plugin")
 		return
 	}
@@ -106,7 +108,7 @@ func renderPluginErr(w http.ResponseWriter, r *http.Request, d Deps, err error) 
 
 // flashReason makes err's text safe and short enough to show in a flash.
 func flashReason(err error) string {
-	msg := strings.TrimPrefix(err.Error(), plugin.ErrUnavailable.Error()+": ")
+	msg := strings.TrimPrefix(err.Error(), protocol.ErrUnavailable.Error()+": ")
 	msg = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
@@ -128,7 +130,7 @@ func grantedTargets(r *http.Request, d Deps, st plugin.Status) []permLine {
 	inv := inventoryNames(r, d)
 	for _, p := range st.Granted {
 		if pv := buildPicker(p, inv, st.GrantedScope.Perms[p].Targets); pv != nil {
-			out = append(out, permLine{Name: string(p), Tier: plugin.InfoOf(p).Tier.String(), Desc: plugin.Describe(p), Picker: pv, Details: st.GrantedScope.Perms[p].Targets})
+			out = append(out, permLine{Name: string(p), Tier: manifest.InfoOf(p).Tier.String(), Desc: manifest.Describe(p), Picker: pv, Details: st.GrantedScope.Perms[p].Targets})
 		}
 	}
 	return out
@@ -199,15 +201,15 @@ func renderIntegrationDetail(w http.ResponseWriter, r *http.Request, d Deps, id 
 		data.Flash, data.FlashErr = opts.Flash, opts.FlashErr
 	}
 	var settingsOverlay, alertOverlay map[string]string
-	var settingsErrs, alertErrs plugin.FieldErrors
+	var settingsErrs, alertErrs manifest.FieldErrors
 	switch opts.Section {
-	case plugin.SlotSettingsForm:
+	case manifest.SlotSettingsForm:
 		settingsOverlay, settingsErrs = opts.Overlay, opts.Errs
-	case plugin.SlotAlertRules:
+	case manifest.SlotAlertRules:
 		alertOverlay, alertErrs = opts.Overlay, opts.Errs
 	}
-	data.Settings = buildConfigFields(rc, plugin.SlotSettingsForm, settingsOverlay, settingsErrs)
-	data.AlertRules = buildConfigFields(rc, plugin.SlotAlertRules, alertOverlay, alertErrs)
+	data.Settings = buildConfigFields(rc, manifest.SlotSettingsForm, settingsOverlay, settingsErrs)
+	data.AlertRules = buildConfigFields(rc, manifest.SlotAlertRules, alertOverlay, alertErrs)
 	data.NeedsConsent = st.State != plugin.StateEnabled && st.State != plugin.StateRevoked && st.State != plugin.StateIncompatible
 	data.HasPending = st.Pending != nil
 	data.Push = buildPushView(r, d, m, st)
@@ -256,10 +258,10 @@ func isUnverifiedTrust(t plugin.Trust) bool {
 }
 
 // consentTarget returns the permissions the user must accept, the trust being consented to and the manifest shown.
-func consentTarget(st plugin.Status, pending bool) (perms []plugin.Permission, trust plugin.Trust, mf plugin.Manifest, ok bool) {
+func consentTarget(st plugin.Status, pending bool) (perms []manifest.Permission, trust plugin.Trust, mf manifest.Manifest, ok bool) {
 	if pending {
 		if st.Pending == nil {
-			return nil, "", plugin.Manifest{}, false
+			return nil, "", manifest.Manifest{}, false
 		}
 		mf = st.Pending.Manifest
 		if mf.Name == "" {
@@ -312,7 +314,7 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 		}
 		if pending {
 			markGranted(data.Perms, permLines(st.Manifest, st.Manifest.Permissions))
-			if p := r.URL.Query().Get("paused"); plugin.IDPattern.MatchString(p) {
+			if p := r.URL.Query().Get("paused"); manifest.IDPattern.MatchString(p) {
 				data.Paused = p
 			}
 		}
@@ -324,12 +326,12 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true
 			data.Disallowed = !d.Cfg().PluginsAllowUnverified()
-			data.NeedsTypedID = plugin.MaxTier(mf.Permissions) >= plugin.TierHigh
-			if limit, err := plugin.ParseTier(d.Cfg().PluginsUnverifiedMaxRisk()); err == nil && plugin.MaxTier(mf.Permissions) > limit {
+			data.NeedsTypedID = manifest.MaxTier(mf.Permissions) >= manifest.TierHigh
+			if limit, err := manifest.ParseTier(d.Cfg().PluginsUnverifiedMaxRisk()); err == nil && manifest.MaxTier(mf.Permissions) > limit {
 				p := highestPerm(mf.Permissions)
-				data.CapNote = fmt.Sprintf("This plugin asks for %s (%s). This host grants unverified plugins at most %s (plugins.unverified_max_risk).", p, plugin.InfoOf(p).Tier, limit)
+				data.CapNote = fmt.Sprintf("This plugin asks for %s (%s). This host grants unverified plugins at most %s (plugins.unverified_max_risk).", p, manifest.InfoOf(p).Tier, limit)
 			}
-			data.Warning = []string{strings.ReplaceAll(plugin.RiskWarning(mf.Name, mf.Version, mf.Publisher), "\n", " ")}
+			data.Warning = []string{strings.ReplaceAll(manifest.RiskWarning(mf.Name, mf.Version, mf.Publisher), "\n", " ")}
 		}
 		if err := renderIntegrationsPageStatus(w, "plugin_consent.html", data, http.StatusOK); err != nil {
 			log.Printf("web: render consent: %v", err)
@@ -398,7 +400,7 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 				http.Error(w, "the risk acknowledgement is required", http.StatusBadRequest)
 				return
 			}
-			if plugin.MaxTier(mf.Permissions) >= plugin.TierHigh && typedID != id {
+			if manifest.MaxTier(mf.Permissions) >= manifest.TierHigh && typedID != id {
 				http.Error(w, "type the plugin id to confirm", http.StatusBadRequest)
 				return
 			}
@@ -412,11 +414,11 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 			Targets: targetsFromForm(r.PostForm, mf.Permissions, false), TypedID: typedID})
 		if err != nil {
 			log.Printf("web: plugin enable %q: %v", id, err)
-			if errors.Is(err, plugin.ErrUnverifiedDisallowed) {
+			if errors.Is(err, protocol.ErrUnverifiedDisallowed) {
 				http.Error(w, "unverified plugins are disabled", http.StatusForbidden)
 				return
 			}
-			if errors.Is(err, plugin.ErrRiskCapped) || errors.Is(err, plugin.ErrPushedControl) {
+			if errors.Is(err, protocol.ErrRiskCapped) || errors.Is(err, protocol.ErrPushedControl) {
 				http.Error(w, flashReason(err), http.StatusForbidden)
 				return
 			}
@@ -481,7 +483,7 @@ func integrationDisableHandler(d Deps) http.HandlerFunc {
 
 // removeGuardText rewords the Manager's removal guard for the web and returns the consumers it names.
 func removeGuardText(err error) (string, []string) {
-	msg := strings.TrimPrefix(err.Error(), plugin.ErrRemoveGuard.Error()+": ")
+	msg := strings.TrimPrefix(err.Error(), protocol.ErrRemoveGuard.Error()+": ")
 	msg, _ = strings.CutSuffix(msg, "; uninstall them first or use --force")
 	var consumers []string
 	for _, part := range strings.Split(msg, "; ") {
@@ -516,7 +518,7 @@ func integrationRemoveHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		if err := m.Remove(id, auditUser(r), "web"); err != nil {
-			if errors.Is(err, plugin.ErrRemoveGuard) {
+			if errors.Is(err, protocol.ErrRemoveGuard) {
 				msg, consumers := removeGuardText(err)
 				renderIntegrationDetail(w, r, d, id, integrationPageOpts{
 					Flash:     msg,

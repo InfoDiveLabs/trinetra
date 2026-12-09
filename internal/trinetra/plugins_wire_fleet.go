@@ -6,6 +6,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // pluginFleetOps is the master's plugin.FleetOps: push orchestration plus relayed UI.
@@ -55,7 +56,7 @@ func wireFleetMaster(d *pluginDeps, lifecycle func() plugin.Lifecycle) {
 	relay := &pluginRelay{hub: m.hub, rpc: m.sink.rpc, resolve: nodeResolver(m.reg.List)}
 	d.fleetOps = &pluginFleetOps{pluginPusher: pusher, pluginRelay: relay}
 	masterPlugins.p.Store(pusher)
-	managedPluginSchema = func(id string) (*plugin.ConfigSchema, bool) {
+	managedPluginSchema = func(id string) (*manifest.ConfigSchema, bool) {
 		lc := lifecycle()
 		if lc == nil {
 			return nil, false

@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-func loadManifest(t *testing.T) plugin.Manifest {
+func loadManifest(t *testing.T) manifest.Manifest {
 	t.Helper()
 	b, err := os.ReadFile("plugin.json")
 	if err != nil {
@@ -20,7 +20,7 @@ func loadManifest(t *testing.T) plugin.Manifest {
 	}
 	sum := strings.Repeat("0", 64)
 	b = []byte(strings.Replace(string(b), `"binaries": []`, `"binaries": [{"os":"linux","arch":"amd64","sha256":"`+sum+`","size":1}]`, 1))
-	m, err := plugin.DecodeManifest(b)
+	m, err := manifest.Decode(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestManifestValid(t *testing.T) {
 	if m.ID != "prometheus" || m.HostAPI != "^1.0" {
 		t.Fatalf("id %q host_api %q", m.ID, m.HostAPI)
 	}
-	want := map[plugin.Permission]bool{plugin.PermMetricsRead: true, plugin.PermNetListen: true, plugin.PermFleetRead: true}
+	want := map[manifest.Permission]bool{manifest.PermMetricsRead: true, manifest.PermNetListen: true, manifest.PermFleetRead: true}
 	if len(m.Permissions) != len(want) {
 		t.Fatalf("permissions %v", m.Permissions)
 	}
@@ -41,7 +41,7 @@ func TestManifestValid(t *testing.T) {
 			t.Errorf("unexpected permission %s", p)
 		}
 	}
-	if _, ok := m.SlotDecl(plugin.SlotSettingsForm, "settings"); !ok {
+	if _, ok := m.SlotDecl(manifest.SlotSettingsForm, "settings"); !ok {
 		t.Error("settings.form/settings slot missing")
 	}
 	if len(m.Contributes.Files) != 1 || m.Contributes.Files[0].Name != "grafana-dashboard.json" {
@@ -54,17 +54,17 @@ func TestManifestValid(t *testing.T) {
 
 func TestManifestDefaults(t *testing.T) {
 	m := loadManifest(t)
-	vals := plugin.WithDefaults(m.ConfigSchema, nil)
+	vals := manifest.WithDefaults(m.ConfigSchema, nil)
 	if got := string(vals["listen"]); got != `"127.0.0.1:9469"` {
 		t.Errorf("listen default %s", got)
 	}
 	if got := string(vals["include_fleet"]); got != "false" {
 		t.Errorf("include_fleet default %s", got)
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"listen": json.RawMessage(`"not-an-address"`)}); errs["listen"] == "" {
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"listen": json.RawMessage(`"not-an-address"`)}); errs["listen"] == "" {
 		t.Error("schema accepted a listen value without a port")
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"listen": json.RawMessage(`"0.0.0.0:9469"`)}); errs != nil {
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"listen": json.RawMessage(`"0.0.0.0:9469"`)}); errs != nil {
 		t.Errorf("schema rejected a valid listen: %v", errs)
 	}
 }
@@ -73,7 +73,7 @@ func TestAgainstFakeHost(t *testing.T) {
 	m := loadManifest(t)
 	h := pluginsdktest.New(t, "prometheus", m.Permissions, map[string]any{"listen": "127.0.0.1:0", "bearer_token": "tok", "include_fleet": true})
 	h.SetSnapshot(testView())
-	h.SetFleetNodes([]core.NodeSummary{{ID: "n1", Name: "web", State: "online"}})
+	h.SetFleetNodes([]protocol.NodeSummary{{ID: "n1", Name: "web", State: "online"}})
 	p, exp := newPlugin()
 	t.Cleanup(exp.close)
 	h.Start(p)
@@ -105,13 +105,13 @@ func TestValidateConfigRejectsBadListen(t *testing.T) {
 	p, exp := newPlugin()
 	t.Cleanup(exp.close)
 	h.Start(p)
-	var res plugin.ValidateConfigResult
-	err := h.Call(plugin.CallValidateConfig, plugin.ValidateConfigRequest{Values: map[string]json.RawMessage{"listen": json.RawMessage(`"localhost"`)}}, &res)
+	var res protocol.ValidateConfigResult
+	err := h.Call(protocol.CallValidateConfig, protocol.ValidateConfigRequest{Values: map[string]json.RawMessage{"listen": json.RawMessage(`"localhost"`)}}, &res)
 	if err != nil || res.Errors["listen"] == "" {
 		t.Fatalf("errors %v err %v", res.Errors, err)
 	}
-	res = plugin.ValidateConfigResult{}
-	err = h.Call(plugin.CallValidateConfig, plugin.ValidateConfigRequest{Values: map[string]json.RawMessage{"listen": json.RawMessage(`"127.0.0.1:9469"`)}}, &res)
+	res = protocol.ValidateConfigResult{}
+	err = h.Call(protocol.CallValidateConfig, protocol.ValidateConfigRequest{Values: map[string]json.RawMessage{"listen": json.RawMessage(`"127.0.0.1:9469"`)}}, &res)
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("valid listen rejected: %v %v", res.Errors, err)
 	}

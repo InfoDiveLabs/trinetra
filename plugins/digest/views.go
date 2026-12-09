@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 const noReport = "No report has been sent yet. Use Send now to send one."

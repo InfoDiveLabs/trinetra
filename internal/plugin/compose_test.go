@@ -3,38 +3,41 @@ package plugin
 import (
 	"errors"
 	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeUI struct{ rendered, acted, slots []string }
 
-func (f *fakeUI) Slots(Slot) ([]SlotOffer, error) {
+func (f *fakeUI) Slots(manifest.Slot) ([]SlotOffer, error) {
 	f.slots = append(f.slots, "local")
 	return nil, nil
 }
-func (f *fakeUI) RenderSlot(r UIRequest) (RenderResult, error) {
+func (f *fakeUI) RenderSlot(r UIRequest) (protocol.RenderResult, error) {
 	f.rendered = append(f.rendered, r.Node)
-	return RenderResult{}, nil
+	return protocol.RenderResult{}, nil
 }
-func (f *fakeUI) InvokeAction(r UIActionRequest) (ActionResult, error) {
+func (f *fakeUI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.acted = append(f.acted, r.Node)
-	return ActionResult{}, nil
+	return protocol.ActionResult{}, nil
 }
 
 type fakeFleet struct{ rendered, acted, slots []string }
 
 func (f *fakeFleet) Push(PushRequest) (PushResult, error)   { return PushResult{}, nil }
 func (f *fakeFleet) NodeStates(string) ([]NodeState, error) { return nil, nil }
-func (f *fakeFleet) RelaySlots(n string, _ Slot) ([]SlotOffer, error) {
+func (f *fakeFleet) RelaySlots(n string, _ manifest.Slot) ([]SlotOffer, error) {
 	f.slots = append(f.slots, n)
 	return nil, nil
 }
-func (f *fakeFleet) RelayRender(r UIRequest) (RenderResult, error) {
+func (f *fakeFleet) RelayRender(r UIRequest) (protocol.RenderResult, error) {
 	f.rendered = append(f.rendered, r.Node)
-	return RenderResult{}, nil
+	return protocol.RenderResult{}, nil
 }
-func (f *fakeFleet) RelayAction(r UIActionRequest) (ActionResult, error) {
+func (f *fakeFleet) RelayAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.acted = append(f.acted, r.Node)
-	return ActionResult{}, nil
+	return protocol.ActionResult{}, nil
 }
 
 func TestComposeNilPartsReturnUnavailable(t *testing.T) {
@@ -54,17 +57,17 @@ func TestComposeNilPartsReturnUnavailable(t *testing.T) {
 		"DevAttach":    func() error { _, e := m.DevAttach(DevRequest{}); return e },
 		"DevDetach":    func() error { return m.DevDetach("x") },
 		"Catalog":      func() error { _, e := m.Catalog(false); return e },
-		"Slots":        func() error { _, e := m.Slots("", SlotNavPage); return e },
-		"SlotsRemote":  func() error { _, e := m.Slots("abc", SlotNavPage); return e },
+		"Slots":        func() error { _, e := m.Slots("", manifest.SlotNavPage); return e },
+		"SlotsRemote":  func() error { _, e := m.Slots("abc", manifest.SlotNavPage); return e },
 		"RenderSlot":   func() error { _, e := m.RenderSlot(UIRequest{}); return e },
 		"RenderRemote": func() error { _, e := m.RenderSlot(UIRequest{Node: "abc"}); return e },
-		"InvokeAction": func() error { _, e := m.InvokeAction(UIActionRequest{}); return e },
-		"ActionRemote": func() error { _, e := m.InvokeAction(UIActionRequest{Node: "abc"}); return e },
+		"InvokeAction": func() error { _, e := m.InvokeAction(protocol.UIActionRequest{}); return e },
+		"ActionRemote": func() error { _, e := m.InvokeAction(protocol.UIActionRequest{Node: "abc"}); return e },
 		"Push":         func() error { _, e := m.Push(PushRequest{}); return e },
 		"NodeStates":   func() error { _, e := m.NodeStates("x"); return e },
 	}
 	for name, call := range calls {
-		if err := call(); !errors.Is(err, ErrUnavailable) {
+		if err := call(); !errors.Is(err, protocol.ErrUnavailable) {
 			t.Errorf("%s: got %v", name, err)
 		}
 	}
@@ -77,10 +80,10 @@ func TestComposeRoutesRemoteNodeToFleet(t *testing.T) {
 		if _, err := m.RenderSlot(UIRequest{Node: n}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.InvokeAction(UIActionRequest{Node: n}); err != nil {
+		if _, err := m.InvokeAction(protocol.UIActionRequest{Node: n}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.Slots(n, SlotNavPage); err != nil {
+		if _, err := m.Slots(n, manifest.SlotNavPage); err != nil {
 			t.Fatal(err)
 		}
 	}

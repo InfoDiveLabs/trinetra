@@ -17,6 +17,9 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pack"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const manifestSrc = `{
@@ -56,7 +59,7 @@ func newBuild(t *testing.T, version string) string {
 func signedBuild(t *testing.T, version string) (dir string, ci, maint ed25519.PublicKey) {
 	t.Helper()
 	dir = newBuild(t, version)
-	if _, err := FillHashes(dir, "plugin.json"); err != nil {
+	if _, err := pack.FillHashes(dir, "plugin.json"); err != nil {
 		t.Fatal(err)
 	}
 	sign := func(sigName string) ed25519.PublicKey {
@@ -97,7 +100,7 @@ func TestKeygenWritesPrivate0600(t *testing.T) {
 
 func TestHashFillsBinaries(t *testing.T) {
 	dir := newBuild(t, "1.0.0")
-	m, err := FillHashes(dir, "plugin.json")
+	m, err := pack.FillHashes(dir, "plugin.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,11 +108,11 @@ func TestHashFillsBinaries(t *testing.T) {
 		t.Fatalf("binaries = %+v", m.Binaries)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "plugin.json"))
-	if _, err := plugin.DecodeManifest(b); err != nil {
+	if _, err := manifest.Decode(b); err != nil {
 		t.Fatalf("rewritten manifest invalid: %v", err)
 	}
 	os.RemoveAll(filepath.Join(dir, "bin"))
-	if _, err := FillHashes(dir, "plugin.json"); err == nil {
+	if _, err := pack.FillHashes(dir, "plugin.json"); err == nil {
 		t.Fatal("manifest without binaries accepted")
 	}
 }
@@ -198,7 +201,7 @@ func TestSignVerifyRoundTripWithInternalRegistry(t *testing.T) {
 	if err := VerifyFile(ci, "manifest", filepath.Join(dir, "plugin.json"), filepath.Join(dir, plugin.ManifestCISigName)); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyFile(ci, "index", filepath.Join(dir, "plugin.json"), filepath.Join(dir, plugin.ManifestCISigName)); !errors.Is(err, plugin.ErrBadSignature) {
+	if err := VerifyFile(ci, "index", filepath.Join(dir, "plugin.json"), filepath.Join(dir, plugin.ManifestCISigName)); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("manifest sig accepted as index sig: %v", err)
 	}
 
@@ -306,7 +309,7 @@ func TestCheck(t *testing.T) {
 	}
 	future := filepath.Join(root, "future")
 	writeFile(t, filepath.Join(future, "plugin.json"), strings.Replace(strings.Replace(manifestSrc, `"hello"`, `"future"`, 1), "^1.0", "^7.0", 1), 0o644)
-	if err := CheckBasic(future); !errors.Is(err, plugin.ErrIncompatible) {
+	if err := CheckBasic(future); !errors.Is(err, protocol.ErrIncompatible) {
 		t.Fatalf("host_api: %v", err)
 	}
 	bad := filepath.Join(root, "bad")
@@ -332,7 +335,7 @@ func TestParseLifetime(t *testing.T) {
 
 func TestPackageUnsignedForCommunityShare(t *testing.T) {
 	dir := newBuild(t, "1.0.0")
-	if _, err := FillHashes(dir, "plugin.json"); err != nil {
+	if _, err := pack.FillHashes(dir, "plugin.json"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := Package(dir, "linux", "amd64", filepath.Join(t.TempDir(), "x.tgz")); err == nil {
@@ -393,7 +396,7 @@ func TestCheckRefusesInternalImports(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "hello")
 	writeFile(t, filepath.Join(dir, "plugin.json"), manifestSrc, 0o644)
-	writeFile(t, filepath.Join(dir, "main.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk\"\n\nfunc main() {}\n", 0o644)
+	writeFile(t, filepath.Join(dir, "main.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk\"\n\nfunc main() {}\n", 0o644)
 	writeFile(t, filepath.Join(dir, "main_test.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/internal/plugin\"\n", 0o644)
 	if err := CheckBasic(dir); err != nil {
 		t.Fatalf("SDK import, internal only in a test: %v", err)

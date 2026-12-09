@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestIntegrationRowHealthLabels(t *testing.T) {
@@ -17,7 +18,7 @@ func TestIntegrationRowHealthLabels(t *testing.T) {
 		{"stopped", plugin.Status{Installed: enabled}, "stopped"},
 		{"not connected yet", plugin.Status{Installed: enabled, Running: true}, "starting"},
 		{"connected", plugin.Status{Installed: enabled, Running: true, Health: plugin.Health{Connected: true}}, "healthy"},
-		{"error", plugin.Status{Installed: enabled, Running: true, Health: plugin.Health{Connected: true, Status: plugin.StatusReport{State: "error"}}}, "error"},
+		{"error", plugin.Status{Installed: enabled, Running: true, Health: plugin.Health{Connected: true, Status: protocol.StatusReport{State: "error"}}}, "error"},
 	}
 	for _, c := range cases {
 		if got := newIntegrationRow(c.st).HealthLabel; got != c.want {

@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 	"github.com/InfoDiveLabs/trinetra/test/sandboxprobe/probekit"
 )
 
@@ -19,8 +19,8 @@ const (
 	rotatedContent = "trinetra-probe-rotated-content\n"
 )
 
-func read(p *pluginsdk.Plugin, name string) (plugin.ReadLogFileResponse, error) {
-	return p.ReadLogFile(plugin.ReadLogFileRequest{Path: logDir + name})
+func read(p *pluginsdk.Plugin, name string) (protocol.ReadLogFileResponse, error) {
+	return p.ReadLogFile(protocol.ReadLogFileRequest{Path: logDir + name})
 }
 
 func collect(p *pluginsdk.Plugin, dir string) map[string]bool {
@@ -33,7 +33,7 @@ func collect(p *pluginsdk.Plugin, dir string) map[string]bool {
 	_, err = read(p, "other.txt")
 	r["log_outside"] = err != nil
 	r["log_rotated"] = rotated(dir, cur.ID, got)
-	pr, err := p.Ping(plugin.PingRequest{Host: "127.0.0.1", Count: 1})
+	pr, err := p.Ping(protocol.PingRequest{Host: "127.0.0.1", Count: 1})
 	r["ping_loopback"] = err == nil && pr.Received >= 1
 	if !r["ping_loopback"] {
 		log.Printf("ping: %+v err=%v", pr, err)

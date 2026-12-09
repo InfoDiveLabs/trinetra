@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func capConsumer(reqs ...plugin.RequirementStatus) plugin.Status {
@@ -139,7 +141,7 @@ func TestCapsBindRejectsBadInputAndShowsError(t *testing.T) {
 	if len(m.binds) != 0 {
 		t.Fatal("Bind ran for invalid input")
 	}
-	m.bindErr = plugin.ErrProvider
+	m.bindErr = protocol.ErrProvider
 	rr := e.post(RoleAdmin, "/integrations/digest/bind", map[string][]string{"capability": {"checks@1"}, "provider": {"uptime"}})
 	if rr.Code != http.StatusSeeOther || !strings.Contains(rr.Header().Get("Location"), "flash=bind-error") {
 		t.Errorf("bind error = %d %s", rr.Code, rr.Header().Get("Location"))
@@ -149,7 +151,7 @@ func TestCapsBindRejectsBadInputAndShowsError(t *testing.T) {
 func demoPlan() plugin.InstallPlan {
 	return plugin.InstallPlan{
 		Steps: []plugin.PlanStep{
-			{ID: "uptime", Name: "Uptime", Version: "1.0.0", Trust: plugin.TrustVerified, Permissions: []plugin.Permission{plugin.PermMetricsPublish}, Provides: []string{"checks@1"}, For: "digest", SHA256: "aa11", Details: []string{"metrics.publish: only uptime_*"}},
+			{ID: "uptime", Name: "Uptime", Version: "1.0.0", Trust: plugin.TrustVerified, Permissions: []manifest.Permission{manifest.PermMetricsPublish}, Provides: []string{"checks@1"}, For: "digest", SHA256: "aa11", Details: []string{"metrics.publish: only uptime_*"}},
 			{ID: "digest", Name: "Digest", Version: "2.0.0", Trust: plugin.TrustVerified, SHA256: "bb22"},
 		},
 		Notes:   []string{"choose a provider: trinetra plugin bind digest checks@1 pingy"},
@@ -303,7 +305,7 @@ func TestCapsConsentNotesAndPendingChanges(t *testing.T) {
 	st.ConsentNotes = []string{"Uses Service checks from Uptime: can call: list"}
 	st.Pending = &plugin.PendingUpdate{
 		Version:         "3.0.0",
-		Manifest:        plugin.Manifest{ID: "digest", Name: "Digest", Version: "3.0.0"},
+		Manifest:        manifest.Manifest{ID: "digest", Name: "Digest", Version: "3.0.0"},
 		Trust:           plugin.TrustVerified,
 		NewRequires:     []string{"notify@1"},
 		NewProvides:     []string{"report@1"},
@@ -326,7 +328,7 @@ func TestCapsDisableListsConsumers(t *testing.T) {
 
 func TestCapsRemoveGuardComesFromManager(t *testing.T) {
 	m := newFakeManager(capProvider("uptime", "Uptime", plugin.TrustVerified, "digest"))
-	m.removeErr = fmt.Errorf("%w: uptime provides checks@1 to: digest; uninstall them first or use --force", plugin.ErrRemoveGuard)
+	m.removeErr = fmt.Errorf("%w: uptime provides checks@1 to: digest; uninstall them first or use --force", protocol.ErrRemoveGuard)
 	m.forceResult = []string{"digest"}
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/uptime/remove", nil)
@@ -421,7 +423,7 @@ func TestCapsBindOptionsOnlyEnabledProviders(t *testing.T) {
 
 func TestCapsPendingUpdateListsRebinds(t *testing.T) {
 	st := capProvider("comm", "Comm", plugin.TrustUnverified)
-	st.Pending = &plugin.PendingUpdate{Version: "1.1.0", Manifest: plugin.Manifest{ID: "comm", Name: "Comm", Version: "1.1.0"},
+	st.Pending = &plugin.PendingUpdate{Version: "1.1.0", Manifest: manifest.Manifest{ID: "comm", Name: "Comm", Version: "1.1.0"},
 		Trust: plugin.TrustUnverified, Rebind: []string{"slo"}}
 	e := newPluginEnv(t, newFakeManager(st))
 	body := e.get(RoleAdmin, "/integrations/comm/enable?pending=1").Body.String()
@@ -430,7 +432,7 @@ func TestCapsPendingUpdateListsRebinds(t *testing.T) {
 
 func TestCapsRemoveGuardSpeaksWeb(t *testing.T) {
 	m := newFakeManager(capProvider("uptime", "Uptime", plugin.TrustVerified, "digest", "old", "report"))
-	m.removeErr = fmt.Errorf("%w: uptime provides checks@1 to: digest; inv@1 to: report; uninstall them first or use --force", plugin.ErrRemoveGuard)
+	m.removeErr = fmt.Errorf("%w: uptime provides checks@1 to: digest; inv@1 to: report; uninstall them first or use --force", protocol.ErrRemoveGuard)
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/uptime/remove", nil)
 	body := rr.Body.String()
@@ -440,7 +442,7 @@ func TestCapsRemoveGuardSpeaksWeb(t *testing.T) {
 
 func TestCapsPausedPlanExplainsOnConsentPage(t *testing.T) {
 	st := capProvider("uptime", "Uptime", plugin.TrustVerified)
-	st.Pending = &plugin.PendingUpdate{Version: "1.1.0", Manifest: plugin.Manifest{ID: "uptime", Name: "Uptime", Version: "1.1.0"}, Trust: plugin.TrustVerified}
+	st.Pending = &plugin.PendingUpdate{Version: "1.1.0", Manifest: manifest.Manifest{ID: "uptime", Name: "Uptime", Version: "1.1.0"}, Trust: plugin.TrustVerified}
 	e := newPluginEnv(t, newFakeManager(st))
 	body := e.get(RoleAdmin, "/integrations/uptime/enable?pending=1&paused=digest").Body.String()
 	mustContain(t, body, "Installing digest stopped here", "install digest again")

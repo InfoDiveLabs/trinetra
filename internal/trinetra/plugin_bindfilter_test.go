@@ -8,6 +8,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func TestTierLineBindFilter(t *testing.T) {
@@ -66,12 +67,12 @@ func TestTierLineBindFilter(t *testing.T) {
 }
 
 func TestSpecRequiresBindFilter(t *testing.T) {
-	out := []plugin.Permission{plugin.PermNetOutbound}
-	listen := []plugin.Permission{plugin.PermNetListen}
+	out := []manifest.Permission{manifest.PermNetOutbound}
+	listen := []manifest.Permission{manifest.PermNetListen}
 	for _, c := range []struct {
 		info    isolationInfo
 		userNS  bool
-		granted []plugin.Permission
+		granted []manifest.Permission
 		want    bool
 	}{
 		{isolationInfo{Tier: pluginrt.TierNSRoot, BindFilter: true}, false, out, true},
@@ -164,7 +165,7 @@ func TestPluginExecBindFilterFlagsFailClosed(t *testing.T) {
 
 func TestDaemonBindGapFollowsTheIsolationResult(t *testing.T) {
 	clearIsolationForTest(t)
-	m := plugin.Manifest{ID: "x", Version: "1.0.0", Permissions: []plugin.Permission{plugin.PermNetOutbound}}
+	m := manifest.Manifest{ID: "x", Version: "1.0.0", Permissions: []manifest.Permission{manifest.PermNetOutbound}}
 	prev := plugin.HostBindGap
 	t.Cleanup(func() { plugin.HostBindGap = prev })
 	plugin.HostBindGap = daemonBindGap
@@ -194,7 +195,7 @@ func TestCLIConsentUsesDaemonTier(t *testing.T) {
 	isolationBindFilterNS = func(string) error { probes++; return nil }
 	isolationLandlockABI = func() int { probes++; return 8 }
 	for line, wantNote := range map[string]bool{"systemd": false, "systemd (no bind restriction)": true} {
-		st := statusWith(plugin.TrustVerified, plugin.PermNetOutbound)
+		st := statusWith(plugin.TrustVerified, manifest.PermNetOutbound)
 		f := &fakePluginMgr{status: st, list: []plugin.Status{{Installed: st.Installed, Isolation: line}}}
 		_, out, errOut := runPluginCmd(t, f, "y\n", "enable", "demo")
 		if got := strings.Contains(out, "may also receive connections"); got != wantNote {

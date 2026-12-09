@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func upPoints(now time.Time, vals ...float64) []pluginsdk.SeriesPoint {
@@ -23,12 +23,12 @@ func upPoints(now time.Time, vals ...float64) []pluginsdk.SeriesPoint {
 
 func tableRow(t *testing.T, h *pluginsdktest.FakeHost, name string) []string {
 	t.Helper()
-	res, err := h.Render("objectives", plugin.SlotContext{})
+	res, err := h.Render("objectives", protocol.SlotContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range res.Widgets {
-		if w.Kind == plugin.WidgetTable && w.Title == "Objectives" {
+		if w.Kind == protocol.WidgetTable && w.Title == "Objectives" {
 			for _, r := range w.Table.Rows {
 				if r[0] == name {
 					return r

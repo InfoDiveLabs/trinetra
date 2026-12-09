@@ -15,6 +15,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestGrantAllows(t *testing.T) {
@@ -123,29 +125,29 @@ func TestFullTokenKeepsFullAccess(t *testing.T) {
 		t.Fatalf("Fleet.Status: %s", r.Error)
 	}
 	r := env.call(t, 3, "Plugins.List", struct{}{}, "")
-	if r.OK || !strings.Contains(r.Error, plugin.ErrUnavailable.Error()) {
+	if r.OK || !strings.Contains(r.Error, protocol.ErrUnavailable.Error()) {
 		t.Fatalf("Plugins.List: ok=%v err=%s", r.OK, r.Error)
 	}
-	if r := env.call(t, 4, "Plugin.Log", plugin.LogEntry{}, ""); !strings.Contains(r.Error, "not permitted") {
+	if r := env.call(t, 4, "Plugin.Log", protocol.LogEntry{}, ""); !strings.Contains(r.Error, "not permitted") {
 		t.Fatalf("full token must not reach Plugin.*: %s", r.Error)
 	}
 }
 
 func TestPluginTokenCannotRouteToNode(t *testing.T) {
 	tk := NewTokens()
-	tk.Set("pt", Grant{Name: "p", PluginID: "p", Methods: plugin.AllowedMethods(plugin.Permissions)})
+	tk.Set("pt", Grant{Name: "p", PluginID: "p", Methods: protocol.AllowedMethods(manifest.Permissions)})
 	env, ok := dialAuth(t, &fakeAPI{}, &fakeHost{}, tk, "pt")
 	if !ok {
 		t.Fatal("rejected")
 	}
 	for _, node := range []string{"other", "abc"} {
-		r := env.call(t, 1, plugin.MethodLog, plugin.LogEntry{Level: "info", Message: "x"}, node)
+		r := env.call(t, 1, protocol.MethodLog, protocol.LogEntry{Level: "info", Message: "x"}, node)
 		if r.OK || !strings.Contains(r.Error, "not permitted") {
 			t.Fatalf("node %q: ok=%v err=%s", node, r.OK, r.Error)
 		}
 	}
 	for _, node := range []string{"", "self"} {
-		if r := env.call(t, 2, plugin.MethodLog, plugin.LogEntry{Level: "info", Message: "x"}, node); !r.OK {
+		if r := env.call(t, 2, protocol.MethodLog, protocol.LogEntry{Level: "info", Message: "x"}, node); !r.OK {
 			t.Fatalf("node %q: %s", node, r.Error)
 		}
 	}
@@ -153,13 +155,13 @@ func TestPluginTokenCannotRouteToNode(t *testing.T) {
 
 func TestPluginTokenOversizedRequestClosesConn(t *testing.T) {
 	tk := NewTokens()
-	tk.Set("pt", Grant{Name: "p", PluginID: "p", Methods: plugin.AllowedMethods(nil)})
+	tk.Set("pt", Grant{Name: "p", PluginID: "p", Methods: protocol.AllowedMethods(nil)})
 	env, ok := dialAuth(t, &fakeAPI{}, &fakeHost{}, tk, "pt")
 	if !ok {
 		t.Fatal("rejected")
 	}
 	go func() {
-		big := `{"id":1,"method":"Plugin.Log","params":{"message":"` + strings.Repeat("a", 2*plugin.MaxMessageBytes) + `"}}` + "\n"
+		big := `{"id":1,"method":"Plugin.Log","params":{"message":"` + strings.Repeat("a", 2*protocol.MaxMessageBytes) + `"}}` + "\n"
 		_, _ = env.conn.Write([]byte(big))
 	}()
 	select {
@@ -202,7 +204,7 @@ func allKnownMethods() []string {
 			set[m] = true
 		}
 	}
-	for m := range plugin.MethodPermissions {
+	for m := range protocol.MethodPermissions {
 		set[m] = true
 	}
 	var out []string
@@ -235,9 +237,9 @@ func TestMethodListsMatchDispatch(t *testing.T) {
 
 func TestPluginTokenMethodMatrix(t *testing.T) {
 	grants := map[string]Grant{
-		"none":    {PluginID: "p", Methods: plugin.AllowedMethods(nil)},
-		"publish": {PluginID: "p", Methods: plugin.AllowedMethods([]plugin.Permission{plugin.PermMetricsPublish, plugin.PermAlertsRaise})},
-		"all":     {PluginID: "p", Methods: plugin.AllowedMethods(plugin.Permissions)},
+		"none":    {PluginID: "p", Methods: protocol.AllowedMethods(nil)},
+		"publish": {PluginID: "p", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermMetricsPublish, manifest.PermAlertsRaise})},
+		"all":     {PluginID: "p", Methods: protocol.AllowedMethods(manifest.Permissions)},
 	}
 	for name, g := range grants {
 		tk := NewTokens()

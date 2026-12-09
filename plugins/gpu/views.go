@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 const emptyHint = "No GPU found. NVIDIA cards need nvidia-smi from the driver; AMD and Intel cards are read from /sys/class/drm."

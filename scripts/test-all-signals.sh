@@ -64,7 +64,7 @@ scenario() {
 	sed -i.bak "s#$W/stub.sh#$d/stub.sh#" "$d/Makefile"
 	echo "scenario: $label"
 	set -m
-	TESTALL_SKIP="gofmt vet unit build images" TESTALL_HISTORY="$d/history.tsv" \
+	TESTALL_SKIP="gofmt vet unit build images sdk" TESTALL_HISTORY="$d/history.tsv" \
 		TESTALL_CMD_FLEET="make -f $d/Makefile fleet" \
 		TESTALL_CMD_MIGRATION="make -f $d/Makefile migration" \
 		TESTALL_CMD_UPDATE="make -f $d/Makefile update" \

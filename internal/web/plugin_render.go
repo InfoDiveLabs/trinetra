@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-const slotWebDeadline = plugin.RenderSlotTimeout + 500*time.Millisecond
+const slotWebDeadline = protocol.RenderSlotTimeout + 500*time.Millisecond
 
 type kvPair struct{ K, V string }
 
@@ -64,9 +66,9 @@ type widgetView struct {
 	Labels    string
 	Range     string
 	Unit      string
-	Stat      *plugin.StatWidget
-	Table     *plugin.TableWidget
-	KV        []plugin.KV
+	Stat      *protocol.StatWidget
+	Table     *protocol.TableWidget
+	KV        []protocol.KV
 	LogText   string
 	Form      *formView
 	Action    *ActionView
@@ -117,7 +119,7 @@ func errorCard(name, class string) template.HTML {
 }
 
 func isNotRunning(err error) bool {
-	return errors.Is(err, plugin.ErrNotRunning) || errors.Is(err, plugin.ErrNotFound) || errors.Is(err, plugin.ErrUnavailable)
+	return errors.Is(err, protocol.ErrNotRunning) || errors.Is(err, protocol.ErrNotFound) || errors.Is(err, protocol.ErrUnavailable)
 }
 
 // renderSlot fetches, validates and renders one slot; any failure yields the error card for that slot only.
@@ -140,7 +142,7 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 	}
 	if req.Request.User.Name == "" {
 		if u, ok := userFromContext(r); ok {
-			req.Request.User = plugin.UserContext{Name: u.Name, Role: plugin.Role(u.Role)}
+			req.Request.User = protocol.UserContext{Name: u.Name, Role: manifest.Role(u.Role)}
 		}
 	}
 	if req.Node != "" {
@@ -150,7 +152,7 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 	ctx, cancel := context.WithTimeout(ctx, slotWebDeadline)
 	defer cancel()
 	type result struct {
-		res plugin.RenderResult
+		res protocol.RenderResult
 		err error
 	}
 	ch := make(chan result, 1)
@@ -168,7 +170,7 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 	if out.err != nil {
 		log.Printf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, out.err)
 		switch {
-		case errors.Is(out.err, plugin.ErrDeadline) || errors.Is(out.err, context.DeadlineExceeded):
+		case errors.Is(out.err, protocol.ErrDeadline) || errors.Is(out.err, context.DeadlineExceeded):
 			return errorCard(name, "timed out")
 		case isNotRunning(out.err):
 			return errorCard(name, "is not running")
@@ -184,14 +186,14 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 		csrf = sess.CSRF
 	}
 	return renderWidgets(st, out.res.Widgets, widgetCtx{
-		CSRF: csrf, Node: req.Node, Container: req.Request.Context.Container, Role: plugin.Role(currentRole(r)), NodeName: hostNameFor(r, d),
+		CSRF: csrf, Node: req.Node, Container: req.Request.Context.Container, Role: manifest.Role(currentRole(r)), NodeName: hostNameFor(r, d),
 		IDPrefix: "pc-" + req.PluginID + "-" + req.Request.SlotID,
 	})
 }
 
 type widgetCtx struct {
 	CSRF, Node, Container, IDPrefix, NodeName string
-	Role                                      plugin.Role
+	Role                                      manifest.Role
 }
 
 // nodeDisplayName is the roster name of a relayed node id, or the host's own name when node is empty.
@@ -218,7 +220,7 @@ func hostNameFor(r *http.Request, d Deps) string {
 }
 
 // actionTarget resolves what an action acts on exactly as the daemon does when it mints the ticket.
-func actionTarget(info plugin.PermInfo, container string, params map[string]string) string {
+func actionTarget(info manifest.PermInfo, container string, params map[string]string) string {
 	t := container
 	if t == "" {
 		t = params["target"]
@@ -229,7 +231,7 @@ func actionTarget(info plugin.PermInfo, container string, params map[string]stri
 	return t
 }
 
-func renderWidgets(st plugin.Status, ws []plugin.Widget, c widgetCtx) template.HTML {
+func renderWidgets(st plugin.Status, ws []protocol.Widget, c widgetCtx) template.HTML {
 	sv := slotView{PluginID: st.ID}
 	for i, w := range ws {
 		sv.Widgets = append(sv.Widgets, buildWidgetView(st, w, c, i))
@@ -243,11 +245,11 @@ func newActionView(st plugin.Status, id string, params map[string]string, c widg
 	if av.Label == "" {
 		av.Label = id
 	}
-	if info := plugin.InfoOf(decl.Permission); decl.Permission != "" && info.Ticketed() {
-		av.Ticketed, av.Critical = true, info.Tier == plugin.TierCritical
+	if info := manifest.InfoOf(decl.Permission); decl.Permission != "" && info.Ticketed() {
+		av.Ticketed, av.Critical = true, info.Tier == manifest.TierCritical
 		av.Perm, av.Verb, av.NodeName = string(decl.Permission), decl.Verb, c.NodeName
 		av.Target = actionTarget(info, c.Container, params)
-		if c.Role != plugin.RoleAdmin {
+		if c.Role != manifest.RoleAdmin {
 			av.Denied = true
 		} else {
 			av.Nonce = actionNonces.mint(c.CSRF)
@@ -264,10 +266,10 @@ func newActionView(st plugin.Status, id string, params map[string]string, c widg
 	return av
 }
 
-func buildWidgetView(st plugin.Status, w plugin.Widget, c widgetCtx, idx int) widgetView {
+func buildWidgetView(st plugin.Status, w protocol.Widget, c widgetCtx, idx int) widgetView {
 	v := widgetView{Kind: string(w.Kind), Title: w.Title}
 	switch w.Kind {
-	case plugin.WidgetTimeseries:
+	case protocol.WidgetTimeseries:
 		t := w.Timeseries
 		metrics := make([]string, len(t.Series))
 		labels := make([]string, len(t.Series))
@@ -284,15 +286,15 @@ func buildWidgetView(st plugin.Status, w plugin.Widget, c widgetCtx, idx int) wi
 		if v.Range == "" {
 			v.Range = "6h"
 		}
-	case plugin.WidgetStat:
+	case protocol.WidgetStat:
 		v.Stat = w.Stat
-	case plugin.WidgetTable:
+	case protocol.WidgetTable:
 		v.Table = w.Table
-	case plugin.WidgetKV:
+	case protocol.WidgetKV:
 		v.KV = w.KV.Items
-	case plugin.WidgetLog:
+	case protocol.WidgetLog:
 		v.LogText = strings.Join(w.Log.Lines, "\n")
-	case plugin.WidgetForm:
+	case protocol.WidgetForm:
 		f := w.Form
 		fv := &formView{ActionView: newActionView(st, f.Action, nil, c), Submit: f.Submit}
 		if fv.Submit == "" {
@@ -312,16 +314,16 @@ func buildWidgetView(st plugin.Status, w plugin.Widget, c widgetCtx, idx int) wi
 			}
 		}
 		v.Form = fv
-	case plugin.WidgetAction:
+	case protocol.WidgetAction:
 		av := newActionView(st, w.Action.Action, w.Action.Params, c)
 		v.Action = &av
-	case plugin.WidgetText:
+	case protocol.WidgetText:
 		if w.Text.Format == "lite" {
 			v.TextHTML = sanitizeText(w.Text.Text)
 		} else {
 			v.TextPlain = w.Text.Text
 		}
-	case plugin.WidgetStatus:
+	case protocol.WidgetStatus:
 		for _, it := range w.Status.Items {
 			led := ""
 			switch it.State {

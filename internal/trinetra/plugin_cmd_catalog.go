@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const pluginCatalogUsage = "usage: trinetra plugin catalog [--refresh]"
@@ -35,7 +36,7 @@ func cmdPluginCatalog(args []string) int {
 }
 
 func printPluginCatalog(cat plugin.Catalog) {
-	if cat.Error == plugin.ErrNoRegistryKeys.Error() {
+	if cat.Error == protocol.ErrNoRegistryKeys.Error() {
 		fmt.Fprintln(stdout, cat.Error)
 		return
 	}

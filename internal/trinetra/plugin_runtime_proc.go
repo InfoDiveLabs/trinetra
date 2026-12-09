@@ -21,6 +21,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
@@ -109,9 +111,9 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 			reason += "; last error: " + cause.Error()
 		}
 		if s.d != nil && s.d.hostReg != nil {
-			if rf := s.d.hostReg.HelloRefusal(id); errors.Is(rf, plugin.ErrOldSDK) {
+			if rf := s.d.hostReg.HelloRefusal(id); errors.Is(rf, protocol.ErrOldSDK) {
 				reason = "plugin was built with an older pluginsdk; update the plugin"
-			} else if errors.Is(rf, plugin.ErrIncompatible) {
+			} else if errors.Is(rf, protocol.ErrIncompatible) {
 				reason = "host refused the plugin's hello: " + rf.Error()
 			}
 		}
@@ -718,7 +720,7 @@ func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string, user
 			return nil, zero, err
 		}
 	}
-	has := map[plugin.Permission]bool{}
+	has := map[manifest.Permission]bool{}
 	for _, p := range rec.Granted {
 		has[p] = true
 	}
@@ -731,7 +733,7 @@ func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string, user
 	s := pluginsandbox.Spec{
 		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"), LibDir: libDir, HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
 		UID: uid, GID: gid, SupGID: supGID, UserNS: userNS,
-		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
+		Net: has[manifest.PermNetOutbound] || has[manifest.PermNetListen], Listen: has[manifest.PermNetListen], GPU: has[manifest.PermHWGPU],
 		Limits: lim, RequireCgroup: requireCgroup(info, lim),
 		RequireBindFilter: requireBindFilter(info, userNS, rec.Granted),
 		Env:               pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
@@ -755,10 +757,10 @@ func unprivilegedPluginDataDir(tokenPath string) (string, error) {
 func pluginEnv(id, hostSock, tokenPath, dataDir string) []string {
 	return []string{
 		"PATH=/usr/sbin:/usr/bin:/sbin:/bin",
-		plugin.EnvPluginID + "=" + id,
-		plugin.EnvHostSocket + "=" + hostSock,
-		plugin.EnvPluginSocket + "=" + pluginrt.PluginSocketPath(id),
-		plugin.EnvTokenFile + "=" + tokenPath,
-		plugin.EnvDataDir + "=" + dataDir,
+		protocol.EnvPluginID + "=" + id,
+		protocol.EnvHostSocket + "=" + hostSock,
+		protocol.EnvPluginSocket + "=" + pluginrt.PluginSocketPath(id),
+		protocol.EnvTokenFile + "=" + tokenPath,
+		protocol.EnvDataDir + "=" + dataDir,
 	}
 }

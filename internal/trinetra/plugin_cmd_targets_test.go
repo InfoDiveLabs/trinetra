@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func dockerStatus(trust plugin.Trust) plugin.Status {
-	st := statusWith(trust, plugin.PermMetricsRead, plugin.PermDockerControl)
-	st.Manifest.PermScopes = map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Verbs: []string{"restart"}}}
+	st := statusWith(trust, manifest.PermMetricsRead, manifest.PermDockerControl)
+	st.Manifest.PermScopes = map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}}}
 	return st
 }
 
@@ -20,7 +21,7 @@ func TestEnableContainersFlag(t *testing.T) {
 		t.Fatalf("code %d %s", code, errOut)
 	}
 	got := f.enabled[0].Targets
-	if len(got) != 1 || strings.Join(got[plugin.PermDockerControl], " ") != "db web-*" {
+	if len(got) != 1 || strings.Join(got[manifest.PermDockerControl], " ") != "db web-*" {
 		t.Errorf("targets = %v", got)
 	}
 }
@@ -53,14 +54,14 @@ func TestEnableUnverifiedPromptsForID(t *testing.T) {
 func TestScopeCommandShowsAndSets(t *testing.T) {
 	st := dockerStatus(plugin.TrustVerified)
 	st.Granted = st.Manifest.Permissions
-	st.GrantedScope = plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web-*"}}}}
+	st.GrantedScope = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web-*"}}}}
 	f := &fakePluginMgr{status: st}
 	code, out, errOut := runPluginCmd(t, f, "", "scope", "demo")
 	if code != 0 || !strings.Contains(out, "docker.control") || !strings.Contains(out, "restart") || !strings.Contains(out, "web-*") || len(f.targets) != 0 {
 		t.Fatalf("show: code %d %s out %q", code, errOut, out)
 	}
 	code, _, errOut = runPluginCmd(t, f, "", "scope", "demo", "--containers=db")
-	if code != 0 || len(f.targets) != 1 || f.targets[0].Via != "cli" || strings.Join(f.targets[0].Targets[plugin.PermDockerControl], "") != "db" {
+	if code != 0 || len(f.targets) != 1 || f.targets[0].Via != "cli" || strings.Join(f.targets[0].Targets[manifest.PermDockerControl], "") != "db" {
 		t.Fatalf("set: code %d %s targets %+v", code, errOut, f.targets)
 	}
 	if code, _, _ = runPluginCmd(t, f, "", "scope", "demo", "--guests=a"); code == 0 {
@@ -109,7 +110,7 @@ func TestPushTargetFlagsAndConfirmID(t *testing.T) {
 	if code != 0 || len(m.pushes) != 1 {
 		t.Fatalf("code %d %s", code, errOut)
 	}
-	if p := m.pushes[0]; p.TypedID != "demo" || strings.Join(p.Targets[plugin.PermDockerControl], "") != "db" {
+	if p := m.pushes[0]; p.TypedID != "demo" || strings.Join(p.Targets[manifest.PermDockerControl], "") != "db" {
 		t.Errorf("push = %+v", p)
 	}
 	if code, _ := runPush(t, m, "y\n", "demo", "--nodes", "n1", "--guests", "a"); code == 0 {
@@ -134,7 +135,7 @@ func TestScopeNoneClearsTargets(t *testing.T) {
 	if code, _, e := runPluginCmd(t, f, "", "scope", "demo", "--containers", "none"); code != 0 || len(f.targets) != 1 {
 		t.Fatalf("code %d %s", code, e)
 	}
-	if got, ok := f.targets[0].Targets[plugin.PermDockerControl]; !ok || len(got) != 0 {
+	if got, ok := f.targets[0].Targets[manifest.PermDockerControl]; !ok || len(got) != 0 {
 		t.Errorf("targets = %v", f.targets[0].Targets)
 	}
 }

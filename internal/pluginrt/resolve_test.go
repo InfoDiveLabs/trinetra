@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 type planCatalog struct {
@@ -37,7 +38,7 @@ func namedCap(provides string, requires ...string) capSpec {
 		s.provides, s.src = provides, namedContract(provides)
 	}
 	for _, r := range requires {
-		s.requires = append(s.requires, plugin.Requirement{Capability: r})
+		s.requires = append(s.requires, manifest.Requirement{Capability: r})
 	}
 	return s
 }
@@ -101,7 +102,7 @@ func TestPlanNotesADisabledInstalledProvider(t *testing.T) {
 func TestPlanOptionalNotInstalled(t *testing.T) {
 	e := newEnv(t)
 	e.addCap("up", verifiedProvider("up"))
-	e.addCap("slo", capSpec{requires: []plugin.Requirement{{Capability: "checks@1", Optional: true}}, signed: true})
+	e.addCap("slo", capSpec{requires: []manifest.Requirement{{Capability: "checks@1", Optional: true}}, signed: true})
 	e.useCatalog(planCatalog{def: map[string]string{"checks@1": "up"}})
 	p, err := e.m.Plan("slo")
 	if err != nil || !slices.Equal(stepIDs(p), []string{"slo"}) {

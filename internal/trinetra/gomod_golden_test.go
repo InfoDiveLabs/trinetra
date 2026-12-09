@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+const sdkModule = "github.com/InfoDiveLabs/trinetra/sdk"
+
 func goModRequires(t *testing.T) []string {
 	t.Helper()
 	b, err := os.ReadFile("../../go.mod")
@@ -23,9 +25,9 @@ func goModRequires(t *testing.T) []string {
 			inBlock = true
 		case line == ")":
 			inBlock = false
-		case inBlock && line != "":
+		case inBlock && line != "" && !strings.HasPrefix(line, sdkModule+" "):
 			out = append(out, line)
-		case strings.HasPrefix(line, "require ") && !strings.HasSuffix(line, "("):
+		case strings.HasPrefix(line, "require ") && !strings.HasSuffix(line, "(") && !strings.HasPrefix(line, "require "+sdkModule+" "):
 			out = append(out, strings.TrimSpace(strings.TrimPrefix(line, "require ")))
 		}
 	}
@@ -57,7 +59,7 @@ func TestCoreBinaryThirdPartyModulesGolden(t *testing.T) {
 	seen := map[string]bool{}
 	var mods []string
 	for _, m := range strings.Fields(string(out)) {
-		if m != "github.com/InfoDiveLabs/trinetra" && !seen[m] {
+		if m != "github.com/InfoDiveLabs/trinetra" && m != sdkModule && !seen[m] {
 			seen[m] = true
 			mods = append(mods, m)
 		}

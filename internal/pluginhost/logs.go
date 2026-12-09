@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const maxLogRunes = 1024
@@ -18,7 +18,7 @@ type bucket struct {
 }
 
 type statusEntry struct {
-	report plugin.StatusReport
+	report protocol.StatusReport
 	at     int64
 }
 
@@ -29,7 +29,7 @@ type LogSink struct {
 	mu      sync.Mutex
 	buckets map[string]*bucket
 	dropped map[string]int64
-	recent  map[string][]plugin.LogEntry
+	recent  map[string][]protocol.LogEntry
 	status  map[string]statusEntry
 }
 
@@ -42,7 +42,7 @@ func NewLogSink(logf func(format string, args ...any), now func() time.Time) *Lo
 		now = time.Now
 	}
 	return &LogSink{logf: logf, now: now, buckets: map[string]*bucket{}, dropped: map[string]int64{},
-		recent: map[string][]plugin.LogEntry{}, status: map[string]statusEntry{}}
+		recent: map[string][]protocol.LogEntry{}, status: map[string]statusEntry{}}
 }
 
 func cleanLog(s string) string {
@@ -62,7 +62,7 @@ func cleanLog(s string) string {
 }
 
 // Log records e for id, dropping it (and counting) when id exceeds its rate.
-func (l *LogSink) Log(id string, e plugin.LogEntry) error {
+func (l *LogSink) Log(id string, e protocol.LogEntry) error {
 	switch e.Level {
 	case "debug", "info", "warn", "error":
 	default:
@@ -72,13 +72,13 @@ func (l *LogSink) Log(id string, e plugin.LogEntry) error {
 	l.mu.Lock()
 	b := l.buckets[id]
 	if b == nil {
-		b = &bucket{tokens: plugin.LogBurst, last: now}
+		b = &bucket{tokens: protocol.LogBurst, last: now}
 		l.buckets[id] = b
 	}
 	if el := now.Sub(b.last).Seconds(); el > 0 {
-		b.tokens += el * plugin.LogRatePerSec
-		if b.tokens > plugin.LogBurst {
-			b.tokens = plugin.LogBurst
+		b.tokens += el * protocol.LogRatePerSec
+		if b.tokens > protocol.LogBurst {
+			b.tokens = protocol.LogBurst
 		}
 		b.last = now
 	}
@@ -93,8 +93,8 @@ func (l *LogSink) Log(id string, e plugin.LogEntry) error {
 		e.Time = now.Unix()
 	}
 	ring := append(l.recent[id], e)
-	if len(ring) > plugin.RecentLogLines {
-		ring = ring[len(ring)-plugin.RecentLogLines:]
+	if len(ring) > protocol.RecentLogLines {
+		ring = ring[len(ring)-protocol.RecentLogLines:]
 	}
 	l.recent[id] = ring
 	l.mu.Unlock()
@@ -110,14 +110,14 @@ func (l *LogSink) Dropped(id string) int64 {
 }
 
 // Recent returns id's last accepted log lines, oldest first.
-func (l *LogSink) Recent(id string) []plugin.LogEntry {
+func (l *LogSink) Recent(id string) []protocol.LogEntry {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return append([]plugin.LogEntry(nil), l.recent[id]...)
+	return append([]protocol.LogEntry(nil), l.recent[id]...)
 }
 
 // SetStatus records id's self-reported status at unix time now.
-func (l *LogSink) SetStatus(id string, r plugin.StatusReport, now int64) error {
+func (l *LogSink) SetStatus(id string, r protocol.StatusReport, now int64) error {
 	switch r.State {
 	case "ok", "degraded", "error":
 	default:
@@ -131,7 +131,7 @@ func (l *LogSink) SetStatus(id string, r plugin.StatusReport, now int64) error {
 }
 
 // Status returns id's last reported status and when it was reported.
-func (l *LogSink) Status(id string) (plugin.StatusReport, int64) {
+func (l *LogSink) Status(id string) (protocol.StatusReport, int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.status[id]

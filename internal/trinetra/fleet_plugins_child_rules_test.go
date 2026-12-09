@@ -7,6 +7,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func newTestPluginChild(t *testing.T, lc *fleetFakeLifecycle, allowUnverified bool) *pluginChild {
@@ -19,7 +20,7 @@ func offerFrame(t *testing.T, data []byte, trust plugin.Trust, cfg map[string]st
 	t.Helper()
 	o := fleet.PluginOffer{
 		ID: "x", Version: "1.0.0", SHA256: shaOf(data), Size: int64(len(data)), Trust: trust,
-		Consent: plugin.ConsentRecord{Actor: "root", Via: "cli", Version: "1.0.0", Permissions: []plugin.Permission{"metrics.write"}, Unverified: trust == plugin.TrustUnverified, Nodes: []string{"a"}},
+		Consent: plugin.ConsentRecord{Actor: "root", Via: "cli", Version: "1.0.0", Permissions: []manifest.Permission{"metrics.write"}, Unverified: trust == plugin.TrustUnverified, Nodes: []string{"a"}},
 		Config:  cfg,
 	}
 	b, err := json.Marshal(o)
@@ -184,7 +185,7 @@ func TestChildFallbackEnablePassesConsentDigest(t *testing.T) {
 	c := newTestPluginChild(t, lc, true)
 	data := []byte("pkg")
 	o := fleet.PluginOffer{ID: "x", Version: "1.0.0", SHA256: shaOf(data), Size: int64(len(data)), Trust: plugin.TrustVerified,
-		Consent: plugin.ConsentRecord{Actor: "root", Version: "1.0.0", Permissions: []plugin.Permission{"metrics.write"}, Digest: "abc123"}}
+		Consent: plugin.ConsentRecord{Actor: "root", Version: "1.0.0", Permissions: []manifest.Permission{"metrics.write"}, Digest: "abc123"}}
 	b, err := json.Marshal(o)
 	if err != nil {
 		t.Fatal(err)

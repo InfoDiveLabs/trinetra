@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func tmpRoot(t *testing.T) string {
@@ -218,7 +218,7 @@ func TestListCapAndTruncated(t *testing.T) {
 	for i := 0; i < 300; i++ {
 		write(t, filepath.Join(root, fmt.Sprintf("f%03d.log", i)), "x")
 	}
-	got, trunc, err := List(pol(root, root+"/*.log"), plugin.MaxLogFilesListed)
+	got, trunc, err := List(pol(root, root+"/*.log"), protocol.MaxLogFilesListed)
 	if err != nil || !trunc || len(got) != 256 {
 		t.Fatalf("%d %v %v", len(got), trunc, err)
 	}

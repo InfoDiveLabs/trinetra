@@ -3,7 +3,7 @@
 #
 #   scripts/test-all.sh [--quick] [--with-validate] [--serial | --pair] [--out DIR]
 #
-# Stages: gofmt, vet, unit (go test -race), build, then the four Docker
+# Stages: gofmt, vet, unit (go test -race), sdk (the nested module), build, then the four Docker
 # suites fleet-e2e, migration-e2e, update-e2e and rollout-e2e, and optionally
 # validate (the older single-host Docker scenarios; off by default while issue #135
 # keeps scenario 3 red). --quick stops after build (no Docker).
@@ -160,8 +160,12 @@ trap on_signal INT TERM
 
 gofmt_check() {
 	local bad
-	bad=$(gofmt -l internal cmd test)
+	bad=$(gofmt -l internal cmd test sdk)
 	[ -z "$bad" ] || { echo "unformatted files:"; echo "$bad"; return 1; }
+}
+
+sdk_check() {
+	(cd sdk && go vet ./... && go test -race -count=1 ./...) && bash scripts/check-sdk-module.sh
 }
 
 # build_images: the fleet, update and rollout e2e images, built concurrently (each
@@ -184,6 +188,7 @@ build_images() {
 run gofmt 120 gofmt_check
 run vet 600 go vet ./...
 run unit 1800 go test -race -count=1 ./...
+run sdk 600 sdk_check
 run build 600 make build
 if [ "$QUICK" -eq 0 ]; then
 	[ "$MODE" = serial ] || run images 1800 build_images

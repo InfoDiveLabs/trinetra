@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // homeFixture builds a loaded Home model (not loading, no error) with a
@@ -13,7 +13,7 @@ func homeFixture() model {
 	return model{
 		step:    stepHome,
 		loading: false,
-		snap: core.DashboardView{
+		snap: protocol.DashboardView{
 			TS:      1_700_000_000,
 			Online:  true,
 			CPU:     77.7,
@@ -22,17 +22,17 @@ func homeFixture() model {
 			SwapPct: 3.0,
 			Load1:   1.5, Load5: 1.4, Load15: 1.3,
 			TempC:             54.0,
-			Processes:         core.ProcessCounts{Total: 3728, Running: 2, Zombie: 1},
+			Processes:         protocol.ProcessCounts{Total: 3728, Running: 2, Zombie: 1},
 			ContainersRunning: 12, ContainersTotal: 48,
 			UnitsFailed: 0, UnitsTotal: 212,
 			NetRxBps: 1_500_000, NetTxBps: 300_000,
-			Disks: []core.DiskView{
+			Disks: []protocol.DiskView{
 				{Mount: "/", UsagePct: 82.5},
 				{Mount: "/data", UsagePct: 40.0},
 			},
 			DisksCritical: 1,
-			Availability: core.Availability{
-				Blocks:         []core.AvailabilityBlock{{Down: false}, {Down: true}, {Down: false}},
+			Availability: protocol.Availability{
+				Blocks:         []protocol.AvailabilityBlock{{Down: false}, {Down: true}, {Down: false}},
 				UptimePct:      99.86,
 				DowntimeStr:    "2m",
 				IncidentsLabel: "1 incident",
@@ -60,7 +60,7 @@ func TestHomeHeaderShowsServerName(t *testing.T) {
 // the SYSTEM and ALERTS panels, the CPU value, and the inventory counts.
 func TestHomeViewRendersDashboard(t *testing.T) {
 	m := homeFixture()
-	m.alerts = []core.AlertRecord{
+	m.alerts = []protocol.AlertRecord{
 		{Key: "docker:web.1.abcdef", Severity: "critical", Source: "docker"},
 	}
 	out := m.homeView()
@@ -85,7 +85,7 @@ func TestHomeViewShowsDetail(t *testing.T) {
 // TestHomeViewFiringCount: with alerts present the ALERTS panel shows the firing count.
 func TestHomeViewFiringCount(t *testing.T) {
 	m := homeFixture()
-	m.alerts = []core.AlertRecord{
+	m.alerts = []protocol.AlertRecord{
 		{Key: "a", Severity: "critical"}, {Key: "b", Severity: "warning"},
 	}
 	out := m.homeView()
@@ -120,7 +120,7 @@ func TestSnapshotMsgAppendsCPUHistory(t *testing.T) {
 	// feed cpuHistCap+5 snapshots
 	cur := model{step: stepHome}
 	for i := 0; i < cpuHistCap+5; i++ {
-		next, _ := cur.Update(snapshotMsg{view: core.DashboardView{CPU: float64(i)}})
+		next, _ := cur.Update(snapshotMsg{view: protocol.DashboardView{CPU: float64(i)}})
 		cur = next.(model)
 	}
 	if len(cur.cpuHist) != cpuHistCap {
@@ -137,7 +137,7 @@ func TestSnapshotMsgAppendsCPUHistory(t *testing.T) {
 // Home render reflects it.
 func TestAlertsMsgPopulatesModel(t *testing.T) {
 	m := model{step: stepHome}
-	next, _ := m.Update(alertsMsg{alerts: []core.AlertRecord{{Key: "x"}}})
+	next, _ := m.Update(alertsMsg{alerts: []protocol.AlertRecord{{Key: "x"}}})
 	got := next.(model)
 	if len(got.alerts) != 1 || got.alerts[0].Key != "x" {
 		t.Errorf("alertsMsg not stored on model: %+v", got.alerts)

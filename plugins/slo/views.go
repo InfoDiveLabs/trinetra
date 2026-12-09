@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 const emptyHint = "No objectives configured. Add lines in the plugin settings, for example: web series=cpu good=\"< 90\" target=99 window=7d"

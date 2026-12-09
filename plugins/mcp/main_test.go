@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-func loadManifest(t *testing.T) plugin.Manifest {
+func loadManifest(t *testing.T) manifest.Manifest {
 	t.Helper()
 	b, err := os.ReadFile("plugin.json")
 	if err != nil {
@@ -20,7 +20,7 @@ func loadManifest(t *testing.T) plugin.Manifest {
 	}
 	sum := strings.Repeat("0", 64)
 	b = []byte(strings.Replace(string(b), `"binaries": []`, `"binaries": [{"os":"linux","arch":"amd64","sha256":"`+sum+`","size":1}]`, 1))
-	m, err := plugin.DecodeManifest(b)
+	m, err := manifest.Decode(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,9 +32,9 @@ func TestManifestValid(t *testing.T) {
 	if m.ID != "mcp" || m.HostAPI != "^1.1" {
 		t.Fatalf("id %q host_api %q", m.ID, m.HostAPI)
 	}
-	want := map[plugin.Permission]bool{
-		plugin.PermNetListen: true, plugin.PermMetricsRead: true, plugin.PermAlertsRead: true,
-		plugin.PermFleetRead: true, plugin.PermDockerRead: true,
+	want := map[manifest.Permission]bool{
+		manifest.PermNetListen: true, manifest.PermMetricsRead: true, manifest.PermAlertsRead: true,
+		manifest.PermFleetRead: true, manifest.PermDockerRead: true,
 	}
 	if len(m.Permissions) != len(want) {
 		t.Fatalf("permissions %v", m.Permissions)
@@ -44,18 +44,18 @@ func TestManifestValid(t *testing.T) {
 			t.Errorf("unexpected permission %s", p)
 		}
 	}
-	if _, ok := m.SlotDecl(plugin.SlotSettingsForm, "settings"); !ok {
+	if _, ok := m.SlotDecl(manifest.SlotSettingsForm, "settings"); !ok {
 		t.Error("settings.form/settings slot missing")
 	}
 }
 
 func TestManifestDefaults(t *testing.T) {
 	m := loadManifest(t)
-	vals := plugin.WithDefaults(m.ConfigSchema, nil)
+	vals := manifest.WithDefaults(m.ConfigSchema, nil)
 	if got := string(vals["listen"]); got != `"127.0.0.1:9471"` {
 		t.Errorf("listen default %s", got)
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"listen": json.RawMessage(`"nope"`)}); errs["listen"] == "" {
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"listen": json.RawMessage(`"nope"`)}); errs["listen"] == "" {
 		t.Error("schema accepted a listen value without a port")
 	}
 }
@@ -63,12 +63,12 @@ func TestManifestDefaults(t *testing.T) {
 func TestAgainstFakeHost(t *testing.T) {
 	m := loadManifest(t)
 	h := pluginsdktest.New(t, "mcp", m.Permissions, map[string]any{"listen": "127.0.0.1:0", "token": "s3cret"})
-	h.SetSnapshot(core.DashboardView{CPU: 12.5})
-	h.SetFleetNodes([]core.NodeSummary{{ID: "n1", Name: "web", State: "online"}})
-	h.SetContainers([]core.ContainerView{{Name: "db"}})
-	h.SetActiveAlerts([]core.AlertRecord{{Key: "cpu.high"}})
-	h.SetAlertHistory([]core.AlertRecord{{Key: "disk.full", Time: 50}})
-	h.SetSeries("cpu.usage", []core.SeriesPoint{{TS: 100, Min: 1, Avg: 2, Max: 3}})
+	h.SetSnapshot(protocol.DashboardView{CPU: 12.5})
+	h.SetFleetNodes([]protocol.NodeSummary{{ID: "n1", Name: "web", State: "online"}})
+	h.SetContainers([]protocol.ContainerView{{Name: "db"}})
+	h.SetActiveAlerts([]protocol.AlertRecord{{Key: "cpu.high"}})
+	h.SetAlertHistory([]protocol.AlertRecord{{Key: "disk.full", Time: 50}})
+	h.SetSeries("cpu.usage", []protocol.SeriesPoint{{TS: 100, Min: 1, Avg: 2, Max: 3}})
 	p, srv := newPlugin()
 	t.Cleanup(srv.close)
 	h.Start(p)
@@ -109,11 +109,11 @@ func TestValidateSettings(t *testing.T) {
 	p, srv := newPlugin()
 	t.Cleanup(srv.close)
 	h.Start(p)
-	check := func(values string) plugin.FieldErrors {
+	check := func(values string) manifest.FieldErrors {
 		var vals map[string]json.RawMessage
 		_ = json.Unmarshal([]byte(values), &vals)
-		var res plugin.ValidateConfigResult
-		if err := h.Call(plugin.CallValidateConfig, plugin.ValidateConfigRequest{Values: vals}, &res); err != nil {
+		var res protocol.ValidateConfigResult
+		if err := h.Call(protocol.CallValidateConfig, protocol.ValidateConfigRequest{Values: vals}, &res); err != nil {
 			t.Fatal(err)
 		}
 		return res.Errors
@@ -153,7 +153,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func TestAlertHistoryNeedsAlertsRead(t *testing.T) {
-	h := pluginsdktest.New(t, "mcp", []plugin.Permission{plugin.PermNetListen, plugin.PermMetricsRead}, map[string]any{"listen": "127.0.0.1:0", "token": "s3cret"})
+	h := pluginsdktest.New(t, "mcp", []manifest.Permission{manifest.PermNetListen, manifest.PermMetricsRead}, map[string]any{"listen": "127.0.0.1:0", "token": "s3cret"})
 	p, srv := newPlugin()
 	t.Cleanup(srv.close)
 	h.Start(p)

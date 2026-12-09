@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func commEnv(t *testing.T) (*env, *pluginhost.Host) {
@@ -26,14 +26,14 @@ func commEnv(t *testing.T) (*env, *pluginhost.Host) {
 	e.mustEnable("slo")
 	reg := pluginhost.NewRegistrar(control.NewTokens())
 	h := pluginhost.NewHost(pluginhost.HostDeps{Inventory: e.m.Inventory, Registrar: reg, Caps: e.m,
-		Serve: func(context.Context, string, plugin.ServeRequest) (json.RawMessage, error) {
+		Serve: func(context.Context, string, protocol.ServeRequest) (json.RawMessage, error) {
 			return json.RawMessage(`{}`), nil
 		}})
 	rec, _ := e.store.Load("slo")
 	if _, err := reg.Register("slo", rec.Granted, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Hello("slo", plugin.HelloRequest{HostAPI: rec.Manifest.HostAPI, PluginVersion: rec.Manifest.Version, PluginID: "slo"}); err != nil {
+	if _, err := h.Hello("slo", protocol.HelloRequest{HostAPI: rec.Manifest.HostAPI, PluginVersion: rec.Manifest.Version, PluginID: "slo"}); err != nil {
 		t.Fatal(err)
 	}
 	return e, h
@@ -70,15 +70,15 @@ func TestResolveHidesCommunityProviderID(t *testing.T) {
 			e, h := commEnv(t)
 			brk(e)
 			_, err := e.m.Resolve("slo", "checks@1")
-			if !errors.Is(err, plugin.ErrUnavailable) || strings.Contains(err.Error(), "comm") {
+			if !errors.Is(err, protocol.ErrUnavailable) || strings.Contains(err.Error(), "comm") {
 				t.Fatalf("resolve: %v", err)
 			}
-			_, err = h.CallCapability(context.Background(), "slo", plugin.CapCallRequest{Capability: "checks@1", Method: "list", Request: json.RawMessage(`{}`)})
-			if !errors.Is(err, plugin.ErrUnavailable) || strings.Contains(err.Error(), "comm") {
+			_, err = h.CallCapability(context.Background(), "slo", protocol.CapCallRequest{Capability: "checks@1", Method: "list", Request: json.RawMessage(`{}`)})
+			if !errors.Is(err, protocol.ErrUnavailable) || strings.Contains(err.Error(), "comm") {
 				t.Fatalf("call: %v", err)
 			}
-			_, err = h.CapSeries("slo", plugin.CapSeriesRequest{Capability: "checks@1", Pattern: "check.*.up"})
-			if !errors.Is(err, plugin.ErrUnavailable) || strings.Contains(err.Error(), "comm") {
+			_, err = h.CapSeries("slo", protocol.CapSeriesRequest{Capability: "checks@1", Pattern: "check.*.up"})
+			if !errors.Is(err, protocol.ErrUnavailable) || strings.Contains(err.Error(), "comm") {
 				t.Fatalf("capseries: %v", err)
 			}
 		})

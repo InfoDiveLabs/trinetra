@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
@@ -57,10 +59,10 @@ type Deps struct {
 	CoreVersion  string
 	GOOS, GOARCH string
 	Now          func() time.Time
-	Validate     func(*plugin.ConfigSchema, map[string]json.RawMessage) plugin.FieldErrors
-	Coerce       func(*plugin.ConfigSchema, map[string]string) (map[string]json.RawMessage, plugin.FieldErrors)
-	WithDefaults func(*plugin.ConfigSchema, map[string]json.RawMessage) map[string]json.RawMessage
-	Redact       func(*plugin.ConfigSchema, map[string]json.RawMessage) (map[string]json.RawMessage, []string)
+	Validate     func(*manifest.ConfigSchema, map[string]json.RawMessage) manifest.FieldErrors
+	Coerce       func(*manifest.ConfigSchema, map[string]string) (map[string]json.RawMessage, manifest.FieldErrors)
+	WithDefaults func(*manifest.ConfigSchema, map[string]json.RawMessage) map[string]json.RawMessage
+	Redact       func(*manifest.ConfigSchema, map[string]json.RawMessage) (map[string]json.RawMessage, []string)
 	Logf         func(string, ...any)
 	// AllocateUID picks a per-plugin sandbox uid on hosts that jail plugins by namespace; nil or a zero result means none is needed.
 	AllocateUID func(used func(uid int) bool) (int, error)
@@ -111,7 +113,9 @@ func NewManager(d Deps) *Manager {
 	}
 	if d.Policy == nil {
 		allow := d.AllowUnverified
-		d.Policy = func() EnablePolicy { return EnablePolicy{AllowUnverified: allow(), UnverifiedMaxRisk: plugin.TierHigh} }
+		d.Policy = func() EnablePolicy {
+			return EnablePolicy{AllowUnverified: allow(), UnverifiedMaxRisk: manifest.TierHigh}
+		}
 	}
 	if d.Registry == nil {
 		d.Registry = func() plugin.Registry { return nil }
@@ -149,7 +153,7 @@ func (m *Manager) audit(actor, via, action, id, version, detail string) {
 }
 
 func (m *Manager) binPath(rec plugin.Installed) string {
-	return filepath.Join(m.d.Store.VersionDir(rec.ID, rec.Version), filepath.FromSlash(plugin.BinaryPath(m.d.GOOS, m.d.GOARCH, rec.ID)))
+	return filepath.Join(m.d.Store.VersionDir(rec.ID, rec.Version), filepath.FromSlash(manifest.BinaryPath(m.d.GOOS, m.d.GOARCH, rec.ID)))
 }
 
 func (m *Manager) setToken(id, tok string) {
@@ -176,10 +180,10 @@ func (m *Manager) token(id string) (string, bool) {
 func (m *Manager) startLocked(rec *plugin.Installed) error {
 	h := m.host()
 	if h == nil {
-		return plugin.ErrUnavailable
+		return protocol.ErrUnavailable
 	}
 	if m.d.Supervisor == nil {
-		return plugin.ErrUnavailable
+		return protocol.ErrUnavailable
 	}
 	if err := CheckHostPolicy(rec.GrantedScope, m.hostPolicy()); err != nil {
 		return err
@@ -272,7 +276,7 @@ func (m *Manager) StartEnabled() {
 		}
 	}
 	for _, rec := range startOrder(enabled, m.bindingsSnapshot()) {
-		if err := plugin.HostAPICompatible(rec.Manifest.HostAPI); err != nil {
+		if err := protocol.HostAPICompatible(rec.Manifest.HostAPI); err != nil {
 			m.setStateLocked(rec, plugin.StateIncompatible, err.Error(), "plugin.failed")
 			continue
 		}
@@ -336,7 +340,7 @@ func (m *Manager) ApplyRevocations(rv []plugin.Revocation) {
 			if h := m.host(); h != nil {
 				h.ResolveAll(rec.ID, "plugin revoked")
 			}
-			rec.Granted, rec.GrantedScope = nil, plugin.Scope{}
+			rec.Granted, rec.GrantedScope = nil, manifest.Scope{}
 			m.setStateLocked(rec, plugin.StateRevoked, r.Reason, "plugin.revoked")
 			break
 		}
@@ -422,7 +426,7 @@ func (m *Manager) open(req plugin.InstallRequest) (rc io.ReadCloser, source, wan
 	case strings.HasPrefix(ref, "https://"):
 		if m.d.Fetch == nil {
 			cancel()
-			return nil, "", "", false, nil, plugin.ErrUnavailable
+			return nil, "", "", false, nil, protocol.ErrUnavailable
 		}
 		rc, err = m.d.Fetch(ctx, ref)
 		return rc, "url:" + ref, "", false, cancel, err
@@ -440,14 +444,14 @@ func (m *Manager) open(req plugin.InstallRequest) (rc io.ReadCloser, source, wan
 		return f, "file:" + ref, "", false, cancel, nil
 	}
 	id, ver := parseRef(ref)
-	if !plugin.IDPattern.MatchString(id) {
+	if !manifest.IDPattern.MatchString(id) {
 		cancel()
 		return nil, "", "", false, nil, fmt.Errorf("plugin install: %q is not a plugin id, file path or https URL", ref)
 	}
 	r := m.reg()
 	if r == nil {
 		cancel()
-		return nil, "", "", false, nil, plugin.ErrUnavailable
+		return nil, "", "", false, nil, protocol.ErrUnavailable
 	}
 	pr, rerr := r.Resolve(id, ver, m.d.GOOS, m.d.GOARCH)
 	if rerr != nil {
@@ -456,7 +460,7 @@ func (m *Manager) open(req plugin.InstallRequest) (rc io.ReadCloser, source, wan
 	}
 	if m.d.Fetch == nil {
 		cancel()
-		return nil, "", "", false, nil, plugin.ErrUnavailable
+		return nil, "", "", false, nil, protocol.ErrUnavailable
 	}
 	rc, err = m.d.Fetch(ctx, pr.URL)
 	return rc, "registry", pr.SHA256, true, cancel, err
@@ -500,8 +504,8 @@ func (m *Manager) fetchAndVerify(req plugin.InstallRequest) (v *verified, err er
 			return nil, fmt.Errorf("plugin install: package sha256 %s does not match the expected %s", pkg.SHA256, want)
 		}
 	}
-	hostFs := append(lint.Manifest(pkg.Manifest, lint.ModeHost), lint.Caps(pkg.Manifest, pkg.Contracts, nil, lint.ModeHost)...)
-	if errs := lint.Errors(hostFs, lint.ModeHost); len(errs) > 0 {
+	hostFs := append(plugincheck.Manifest(pkg.Manifest, plugincheck.ModeHost), plugincheck.Caps(pkg.Manifest, pkg.Contracts, nil, plugincheck.ModeHost)...)
+	if errs := plugincheck.Errors(hostFs, plugincheck.ModeHost); len(errs) > 0 {
 		return nil, fmt.Errorf("plugin install: %s", errs[0])
 	}
 	if err = CheckHostPolicy(pkg.Manifest.Scope(), m.hostPolicy()); err != nil {
@@ -519,20 +523,20 @@ func (m *Manager) fetchAndVerify(req plugin.InstallRequest) (v *verified, err er
 	if trust != plugin.TrustVerified {
 		switch {
 		case fromReg:
-			return nil, fmt.Errorf("%w: registry package %s does not verify", plugin.ErrBadSignature, pkg.Manifest.ID)
+			return nil, fmt.Errorf("%w: registry package %s does not verify", protocol.ErrBadSignature, pkg.Manifest.ID)
 		case req.RequireVerified:
-			return nil, fmt.Errorf("%w: %s is not signed by a trusted key", plugin.ErrBadSignature, pkg.Manifest.ID)
+			return nil, fmt.Errorf("%w: %s is not signed by a trusted key", protocol.ErrBadSignature, pkg.Manifest.ID)
 		case !m.d.AllowUnverified():
-			return nil, plugin.ErrUnverifiedDisallowed
+			return nil, protocol.ErrUnverifiedDisallowed
 		}
 	}
 	return &verified{pkg: pkg, trust: trust, source: source, cleanup: cleanup}, nil
 }
 
 // pushedControlRefused reports whether a fleet-driven install of mf can change the host and this node does not accept that.
-func (m *Manager) pushedControlRefused(req plugin.InstallRequest, mf plugin.Manifest) bool {
+func (m *Manager) pushedControlRefused(req plugin.InstallRequest, mf manifest.Manifest) bool {
 	fleet := strings.HasPrefix(req.Via, "fleet:") || req.Consent != nil && strings.HasPrefix(req.Consent.Via, "fleet:")
-	return fleet && plugin.MaxTier(mf.Permissions) >= plugin.TierHigh && !m.d.Policy().AcceptPushedControl
+	return fleet && manifest.MaxTier(mf.Permissions) >= manifest.TierHigh && !m.d.Policy().AcceptPushedControl
 }
 
 func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.InstallResult, error) {
@@ -542,10 +546,10 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 		return res, fmt.Errorf("plugin %s is attached in dev mode", mf.ID)
 	}
 	if m.pushedControlRefused(req, mf) {
-		return res, fmt.Errorf("%w: %s", plugin.ErrPushedControl, PushedControlMsg)
+		return res, fmt.Errorf("%w: %s", protocol.ErrPushedControl, PushedControlMsg)
 	}
 	cur, err := m.d.Store.Load(mf.ID)
-	if err != nil && !errors.Is(err, plugin.ErrNotFound) {
+	if err != nil && !errors.Is(err, protocol.ErrNotFound) {
 		return res, err
 	}
 	known := err == nil
@@ -575,7 +579,7 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 		return res, nil
 	}
 	er := plugin.EnableRequest{ID: mf.ID, Actor: req.Actor, Via: req.Via, Accepted: req.Consent.Permissions,
-		AcknowledgedRisk: req.Consent.Unverified, Pending: pending, ConsentDigest: req.Consent.Digest, Targets: plugin.TargetsOf(req.Consent.Scope)}
+		AcknowledgedRisk: req.Consent.Unverified, Pending: pending, ConsentDigest: req.Consent.Digest, Targets: manifest.TargetsOf(req.Consent.Scope)}
 	if req.Consent.Actor != "" {
 		er.Actor = req.Consent.Actor
 	}
@@ -616,10 +620,10 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	}
 	cur.Version, cur.Manifest, cur.Trust, cur.Source = mf.Version, mf, v.trust, v.source
 	cur.PackageSHA256, cur.UpdatedAt, cur.Pending = v.pkg.SHA256, m.now(), nil
-	cur.Granted = slices.DeleteFunc(slices.Clone(cur.Granted), func(p plugin.Permission) bool { return !slices.Contains(mf.Permissions, p) })
+	cur.Granted = slices.DeleteFunc(slices.Clone(cur.Granted), func(p manifest.Permission) bool { return !slices.Contains(mf.Permissions, p) })
 	cur.GrantedScope = keepTargets(grantedScope(cur.Granted, mf), cur.GrantedScope, cur.Granted)
 	if !wasEnabled {
-		cur.State, cur.Reason, cur.Granted, cur.GrantedScope = plugin.StateInstalled, "", nil, plugin.Scope{}
+		cur.State, cur.Reason, cur.Granted, cur.GrantedScope = plugin.StateInstalled, "", nil, manifest.Scope{}
 	}
 	if wasEnabled {
 		if err := m.startLocked(&cur); err != nil {
@@ -639,9 +643,9 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 }
 
 // keepTargets copies the admin-picked targets of old onto the permissions in granted.
-func keepTargets(next, old plugin.Scope, granted []plugin.Permission) plugin.Scope {
-	keep := map[plugin.Permission][]string{}
-	for p, ts := range plugin.TargetsOf(old) {
+func keepTargets(next, old manifest.Scope, granted []manifest.Permission) manifest.Scope {
+	keep := map[manifest.Permission][]string{}
+	for p, ts := range manifest.TargetsOf(old) {
 		if slices.Contains(granted, p) {
 			keep[p] = ts
 		}
@@ -650,13 +654,13 @@ func keepTargets(next, old plugin.Scope, granted []plugin.Permission) plugin.Sco
 }
 
 // needsConsent reports whether replacing enabled cur with mf at trust must wait for consent.
-func needsConsent(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) bool {
+func needsConsent(cur plugin.Installed, mf manifest.Manifest, trust plugin.Trust) bool {
 	downgrade := cur.Trust == plugin.TrustVerified && trust != plugin.TrustVerified
 	return cur.State == plugin.StateEnabled && (len(PlanUpdate(cur, mf)) > 0 || downgrade)
 }
 
 // needsConsent adds the capability changes an update makes to the package-level rule.
-func (m *Manager) needsConsent(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) bool {
+func (m *Manager) needsConsent(cur plugin.Installed, mf manifest.Manifest, trust plugin.Trust) bool {
 	if needsConsent(cur, mf, trust) {
 		return true
 	}
@@ -670,12 +674,12 @@ func (m *Manager) needsConsent(cur plugin.Installed, mf plugin.Manifest, trust p
 	return cur.State == plugin.StateEnabled && (len(d.newRequires) > 0 || len(d.newProvides) > 0)
 }
 
-func (m *Manager) restoreManifest(id, version string, fallback plugin.Manifest) plugin.Manifest {
-	b, err := m.d.Store.ReadFile(id, version, "plugin.json", plugin.MaxManifestBytes)
+func (m *Manager) restoreManifest(id, version string, fallback manifest.Manifest) manifest.Manifest {
+	b, err := m.d.Store.ReadFile(id, version, "plugin.json", manifest.MaxManifestBytes)
 	if err != nil {
 		return fallback
 	}
-	if mf, err := plugin.DecodeManifest(b); err == nil {
+	if mf, err := manifest.Decode(b); err == nil {
 		return mf
 	}
 	return fallback
@@ -698,9 +702,9 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 	}
 	switch rec.State {
 	case plugin.StateRevoked:
-		return fmt.Errorf("%w: %s", plugin.ErrRevoked, rec.Reason)
+		return fmt.Errorf("%w: %s", protocol.ErrRevoked, rec.Reason)
 	case plugin.StateIncompatible:
-		return fmt.Errorf("%w: %s", plugin.ErrIncompatible, rec.Reason)
+		return fmt.Errorf("%w: %s", protocol.ErrIncompatible, rec.Reason)
 	}
 	pushedUpdate := strings.HasPrefix(req.Via, "fleet:") && rec.State == plugin.StateEnabled
 	if pushedUpdate {
@@ -723,12 +727,12 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 		next.Version, next.Manifest, next.Trust, next.PackageSHA256 = p.Version, p.Manifest, p.Trust, p.PackageSHA256
 		next.Pending = nil
 	}
-	if err := plugin.HostAPICompatible(next.Manifest.HostAPI); err != nil {
+	if err := protocol.HostAPICompatible(next.Manifest.HostAPI); err != nil {
 		return err
 	}
 	if r := m.reg(); r != nil {
 		if reason, revoked := r.Revocation(next.ID, next.Version); revoked {
-			return fmt.Errorf("%w: %s", plugin.ErrRevoked, reason)
+			return fmt.Errorf("%w: %s", protocol.ErrRevoked, reason)
 		}
 	}
 	if len(next.Manifest.Requires) > 0 {
@@ -760,7 +764,7 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 // SetTargets implements plugin.Lifecycle.
 func (m *Manager) SetTargets(req plugin.SetTargetsRequest) error {
 	if strings.HasPrefix(req.Via, "fleet:") {
-		return fmt.Errorf("%w: targets are set on the host, not pushed", plugin.ErrPermissionDenied)
+		return fmt.Errorf("%w: targets are set on the host, not pushed", protocol.ErrPermissionDenied)
 	}
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
@@ -771,7 +775,7 @@ func (m *Manager) SetTargets(req plugin.SetTargetsRequest) error {
 	if len(req.Targets) == 0 {
 		return nil
 	}
-	if err := plugin.CheckTargets(rec.Granted, req.Targets); err != nil {
+	if err := manifest.CheckTargets(rec.Granted, req.Targets); err != nil {
 		return fmt.Errorf("%s: %w", req.ID, err)
 	}
 	perms := slices.Sorted(maps.Keys(req.Targets))
@@ -787,7 +791,7 @@ func (m *Manager) SetTargets(req plugin.SetTargetsRequest) error {
 	return nil
 }
 
-func permList(ps []plugin.Permission) string {
+func permList(ps []manifest.Permission) string {
 	s := make([]string, len(ps))
 	for i, p := range ps {
 		s[i] = string(p)
@@ -818,7 +822,7 @@ func (m *Manager) disableLocked(id, actor, via, detail string) error {
 	if rec.State == plugin.StateEnabled || rec.State == plugin.StateFailed {
 		rec.State, rec.Reason = plugin.StateInstalled, ""
 	}
-	rec.Granted, rec.GrantedScope, rec.UpdatedAt = nil, plugin.Scope{}, m.now()
+	rec.Granted, rec.GrantedScope, rec.UpdatedAt = nil, manifest.Scope{}, m.now()
 	if err := m.d.Store.Save(rec); err != nil {
 		return err
 	}
@@ -838,7 +842,7 @@ func (m *Manager) Remove(id, actor, via string) error {
 func (m *Manager) Update(req plugin.UpdateRequest) ([]plugin.UpdateResult, error) {
 	r := m.reg()
 	if r == nil {
-		return nil, plugin.ErrUnavailable
+		return nil, protocol.ErrUnavailable
 	}
 	var recs []plugin.Installed
 	if req.ID != "" {
@@ -896,7 +900,7 @@ func cmpVersion(a, b string) int {
 	return update.CompareVersions(va, vb)
 }
 
-func (m *Manager) withDefaults(s *plugin.ConfigSchema, v map[string]json.RawMessage) map[string]json.RawMessage {
+func (m *Manager) withDefaults(s *manifest.ConfigSchema, v map[string]json.RawMessage) map[string]json.RawMessage {
 	if m.d.WithDefaults == nil {
 		return v
 	}
@@ -920,14 +924,14 @@ func (m *Manager) SetConfig(req plugin.SetConfigRequest) error {
 	}
 	in := make(map[string]string, len(req.Values))
 	for k, v := range req.Values {
-		if p := schema.Properties[k]; p != nil && p.Format == plugin.FormatSecret && v == "" {
+		if p := schema.Properties[k]; p != nil && p.Format == manifest.FormatSecret && v == "" {
 			continue
 		}
 		in[k] = v
 	}
 	var typed map[string]json.RawMessage
 	if m.d.Coerce != nil {
-		var ferrs plugin.FieldErrors
+		var ferrs manifest.FieldErrors
 		typed, ferrs = m.d.Coerce(schema, in)
 		if len(ferrs) > 0 {
 			return ferrs
@@ -955,14 +959,14 @@ func (m *Manager) SetConfig(req plugin.SetConfigRequest) error {
 	h := m.host()
 	if running, _ := m.running(req.ID); running && h != nil {
 		ferrs, err := h.ValidateConfig(req.ID, m.withDefaults(schema, merged))
-		if err != nil && !errors.Is(err, plugin.ErrUnavailable) && !errors.Is(err, plugin.ErrNotRunning) {
+		if err != nil && !errors.Is(err, protocol.ErrUnavailable) && !errors.Is(err, protocol.ErrNotRunning) {
 			return err
 		}
 		if len(ferrs) > 0 {
 			return ferrs
 		}
 	}
-	if err := m.d.Store.WriteConfig(req.ID, plugin.ConfigResponse{Values: merged}); err != nil {
+	if err := m.d.Store.WriteConfig(req.ID, protocol.ConfigResponse{Values: merged}); err != nil {
 		return err
 	}
 	if h != nil {
@@ -996,7 +1000,7 @@ func (m *Manager) running(id string) (bool, int) {
 func (m *Manager) Config(id string) (plugin.RedactedConfig, error) {
 	rec, ok := m.installed(id)
 	if !ok {
-		return plugin.RedactedConfig{}, plugin.ErrNotFound
+		return plugin.RedactedConfig{}, protocol.ErrNotFound
 	}
 	cfg, err := m.d.Store.ReadConfig(id)
 	if err != nil {
@@ -1017,10 +1021,10 @@ func (m *Manager) Config(id string) (plugin.RedactedConfig, error) {
 }
 
 // File implements plugin.Lifecycle.
-func (m *Manager) File(id, name string) (plugin.FileDecl, []byte, error) {
+func (m *Manager) File(id, name string) (manifest.FileDecl, []byte, error) {
 	rec, ok := m.installed(id)
 	if !ok {
-		return plugin.FileDecl{}, nil, plugin.ErrNotFound
+		return manifest.FileDecl{}, nil, protocol.ErrNotFound
 	}
 	for _, f := range rec.Manifest.Contributes.Files {
 		if f.Name != name {
@@ -1028,11 +1032,11 @@ func (m *Manager) File(id, name string) (plugin.FileDecl, []byte, error) {
 		}
 		b, err := m.d.Store.ReadFile(id, rec.Version, "files/"+name, maxFileBytes)
 		if err != nil {
-			return plugin.FileDecl{}, nil, err
+			return manifest.FileDecl{}, nil, err
 		}
 		return f, b, nil
 	}
-	return plugin.FileDecl{}, nil, plugin.ErrNotFound
+	return manifest.FileDecl{}, nil, protocol.ErrNotFound
 }
 
 // PackageFile implements plugin.Lifecycle.
@@ -1044,7 +1048,7 @@ func (m *Manager) PackageFile(id string) (plugin.PackageInfo, error) {
 	p := filepath.Join(m.d.Store.VersionDir(id, rec.Version), ArchiveName)
 	st, err := os.Stat(p)
 	if err != nil {
-		return plugin.PackageInfo{}, plugin.ErrNotFound
+		return plugin.PackageInfo{}, protocol.ErrNotFound
 	}
 	return plugin.PackageInfo{ID: id, Version: rec.Version, Path: p, SHA256: rec.PackageSHA256, Size: st.Size(), Trust: rec.Trust}, nil
 }
@@ -1073,7 +1077,7 @@ func (m *Manager) List() ([]plugin.Status, error) {
 func (m *Manager) Get(id string) (plugin.Status, error) {
 	rec, ok := m.installed(id)
 	if !ok {
-		return plugin.Status{}, plugin.ErrNotFound
+		return plugin.Status{}, protocol.ErrNotFound
 	}
 	return m.status(rec, nil), nil
 }
@@ -1132,14 +1136,14 @@ func (m *Manager) Enabled() []plugin.Installed {
 }
 
 // ConfigValues returns stored values with schema defaults, secrets included.
-func (m *Manager) ConfigValues(id string) (plugin.ConfigResponse, error) {
+func (m *Manager) ConfigValues(id string) (protocol.ConfigResponse, error) {
 	rec, ok := m.installed(id)
 	if !ok {
-		return plugin.ConfigResponse{}, plugin.ErrNotFound
+		return protocol.ConfigResponse{}, protocol.ErrNotFound
 	}
 	cfg, err := m.d.Store.ReadConfig(id)
 	if err != nil {
-		return plugin.ConfigResponse{}, err
+		return protocol.ConfigResponse{}, err
 	}
 	cfg.Values = m.withDefaults(rec.Manifest.ConfigSchema, cfg.Values)
 	if cfg.Values == nil {

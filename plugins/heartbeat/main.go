@@ -17,7 +17,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 //go:embed plugin.json

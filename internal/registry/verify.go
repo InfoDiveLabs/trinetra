@@ -12,6 +12,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 var (
@@ -21,11 +22,11 @@ var (
 
 func verifySig(keys []ed25519.PublicKey, prefix string, msg, sigFile []byte) error {
 	if len(keys) == 0 {
-		return plugin.ErrNoRegistryKeys
+		return protocol.ErrNoRegistryKeys
 	}
 	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sigFile)))
 	if err != nil || len(sig) != ed25519.SignatureSize {
-		return plugin.ErrBadSignature
+		return protocol.ErrBadSignature
 	}
 	signed := append([]byte(prefix), msg...)
 	for _, k := range keys {
@@ -33,7 +34,7 @@ func verifySig(keys []ed25519.PublicKey, prefix string, msg, sigFile []byte) err
 			return nil
 		}
 	}
-	return plugin.ErrBadSignature
+	return protocol.ErrBadSignature
 }
 
 // VerifyIndex checks the pointer-key signature (plugin.IndexSigPrefix), lifetime, expiry and serial against st.
@@ -71,7 +72,7 @@ func verifyIndex(keys update.KeySet, b, sig []byte, now time.Time, st State, che
 // VerifyManifest requires both a CI and a maintainer signature over plugin.json (plugin.ManifestSigPrefix).
 func VerifyManifest(keys update.KeySet, manifest []byte, sigs plugin.ManifestSigs) error {
 	if len(keys.CI) == 0 || len(keys.Maint) == 0 {
-		return plugin.ErrNoRegistryKeys
+		return protocol.ErrNoRegistryKeys
 	}
 	if err := verifySig(keys.CI, plugin.ManifestSigPrefix, manifest, sigs.CI); err != nil {
 		return fmt.Errorf("CI signature: %w", err)

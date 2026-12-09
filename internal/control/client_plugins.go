@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // Plugins returns the daemon's plugin manager; Slots/RenderSlot/InvokeAction use a fresh connection per call.
@@ -109,7 +111,7 @@ func (p pluginsClient) Config(id string) (plugin.RedactedConfig, error) {
 	return out, err
 }
 
-func (p pluginsClient) File(id, name string) (plugin.FileDecl, []byte, error) {
+func (p pluginsClient) File(id, name string) (manifest.FileDecl, []byte, error) {
 	var out pluginFileResult
 	err := p.c.call("Plugins.File", pluginsParams{ID: id, Name: name}, &out)
 	return out.Decl, out.Data, err
@@ -137,20 +139,20 @@ func (p pluginsClient) Catalog(refresh bool) (plugin.Catalog, error) {
 	return out, err
 }
 
-func (p pluginsClient) Slots(node string, slot plugin.Slot) ([]plugin.SlotOffer, error) {
+func (p pluginsClient) Slots(node string, slot manifest.Slot) ([]plugin.SlotOffer, error) {
 	var out []plugin.SlotOffer
 	err := p.callFresh("Plugins.Slots", pluginsParams{Node: node, Slot: slot}, &out)
 	return out, err
 }
 
-func (p pluginsClient) RenderSlot(r plugin.UIRequest) (plugin.RenderResult, error) {
-	var out plugin.RenderResult
+func (p pluginsClient) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {
+	var out protocol.RenderResult
 	err := p.callFresh("Plugins.RenderSlot", pluginsParams{UI: r}, &out)
 	return out, err
 }
 
-func (p pluginsClient) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResult, error) {
-	var out plugin.ActionResult
+func (p pluginsClient) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
+	var out protocol.ActionResult
 	err := p.callFresh("Plugins.InvokeAction", pluginsParams{Action: r}, &out)
 	return out, err
 }

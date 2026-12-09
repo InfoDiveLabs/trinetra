@@ -10,6 +10,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // TestInprocSnapshotProjectsScalars checks Snapshot() projects a Snapshot's
@@ -68,14 +69,14 @@ func TestInprocSnapshotMatchesBuildDashboardView(t *testing.T) {
 	cfg := config.Default()
 
 	want := buildDashboardView(snap)
-	want.Availability = core.Availability{}
+	want.Availability = protocol.Availability{}
 
 	api := newInprocAPI(func() Snapshot { return snap }, func() *config.Config { return cfg }, nil, t.TempDir(), nil, nil, &enrollState{})
 	got, err := api.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	got.Availability = core.Availability{}
+	got.Availability = protocol.Availability{}
 
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("newInprocAPI(...).Snapshot() != buildDashboardView(snap):\ngot:  %+v\nwant: %+v", got, want)
@@ -252,7 +253,7 @@ func TestActiveAlertsMapsFields(t *testing.T) {
 		t.Fatalf("ActiveAlerts: %v", err)
 	}
 
-	want := []core.AlertRecord{
+	want := []protocol.AlertRecord{
 		{Key: "cpu", Severity: "critical", Kind: "", Source: "cpu = 95.0 >= threshold 90.0", Time: 1000, Acked: false},
 		{Key: "mem", Severity: "warning", Kind: "", Source: "mem = 80.0 >= threshold 75.0", Time: 2000, Acked: true, AckedAt: 2500},
 	}
@@ -285,7 +286,7 @@ func TestAlertHistoryNewestFirstAndLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AlertHistory(0, 0): %v", err)
 	}
-	wantAll := []core.AlertRecord{
+	wantAll := []protocol.AlertRecord{
 		{Key: "mem", Severity: "warning", Kind: "fire", Source: "threshold", Time: 300, Acked: false, Title: "Mem high"},
 		{Key: "cpu", Severity: "critical", Kind: "recover", Source: "threshold", Time: 200, Acked: false, Title: "CPU normal"},
 		{Key: "cpu", Severity: "critical", Kind: "fire", Source: "threshold", Time: 100, Acked: false, Title: "CPU high"},
@@ -357,7 +358,7 @@ func TestBuildDashboardViewCopiesScalarsAndDerivedCounts(t *testing.T) {
 	if got.DisksCritical != 1 {
 		t.Fatalf("DisksCritical = %d, want 1", got.DisksCritical)
 	}
-	if got.Processes != (core.ProcessCounts{Total: 214, Running: 1, Sleeping: 210, Zombie: 3}) {
+	if got.Processes != (protocol.ProcessCounts{Total: 214, Running: 1, Sleeping: 210, Zombie: 3}) {
 		t.Fatalf("Processes = %+v, want the Snapshot.Processes counts copied over", got.Processes)
 	}
 	if got.Cores <= 0 {

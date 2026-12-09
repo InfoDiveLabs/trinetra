@@ -10,9 +10,10 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // wireRuntime builds the plugin lifecycle manager and its process supervisor.
@@ -47,12 +48,12 @@ func wireRuntime(d *pluginDeps) {
 	allow := func() bool { return d.getCfg == nil || d.getCfg().PluginsAllowUnverified() }
 	policy := func() pluginrt.EnablePolicy {
 		if d.getCfg == nil || d.getCfg() == nil {
-			return pluginrt.EnablePolicy{AllowUnverified: true, UnverifiedMaxRisk: plugin.TierHigh}
+			return pluginrt.EnablePolicy{AllowUnverified: true, UnverifiedMaxRisk: manifest.TierHigh}
 		}
 		c := d.getCfg()
-		top, err := plugin.ParseTier(c.PluginsUnverifiedMaxRisk())
+		top, err := manifest.ParseTier(c.PluginsUnverifiedMaxRisk())
 		if err != nil {
-			top = plugin.TierLow
+			top = manifest.TierLow
 		}
 		return pluginrt.EnablePolicy{AllowUnverified: c.PluginsAllowUnverified(), UnverifiedMaxRisk: top, AcceptPushedControl: c.PluginsAcceptPushedControl()}
 	}
@@ -68,10 +69,10 @@ func wireRuntime(d *pluginDeps) {
 		GOOS:            runtime.GOOS,
 		GOARCH:          runtime.GOARCH,
 		Now:             d.now,
-		Validate:        plugin.ValidateValues,
-		Coerce:          plugin.CoerceStrings,
-		WithDefaults:    plugin.WithDefaults,
-		Redact:          plugin.Redact,
+		Validate:        manifest.ValidateValues,
+		Coerce:          manifest.CoerceStrings,
+		WithDefaults:    manifest.WithDefaults,
+		Redact:          manifest.Redact,
 		Logf:            logf,
 		AllocateUID:     func(used func(uid int) bool) (int, error) { return allocateSandboxUID(d, used) },
 		Isolation:       func() string { return describeIsolation(d) },

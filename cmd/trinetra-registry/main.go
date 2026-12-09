@@ -13,9 +13,10 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/pack"
 )
 
 const usage = `usage: trinetra-registry <command> [flags]
@@ -167,7 +168,7 @@ func cmdHash(args []string, stdout, stderr io.Writer) error {
 	if err := need(fs, map[string]string{"dir": *dir}); err != nil {
 		return err
 	}
-	m, err := regtool.FillHashes(*dir, *manifest)
+	m, err := pack.FillHashes(*dir, *manifest)
 	if err != nil {
 		return err
 	}
@@ -188,11 +189,11 @@ func cmdPackage(args []string, stdout, stderr io.Writer) error {
 	if err := need(fs, map[string]string{"dir": *dir, "os": *goos, "arch": *goarch, "out": *out}); err != nil {
 		return err
 	}
-	pack := regtool.Package
+	packFn := regtool.Package
 	if *unsigned {
-		pack = regtool.PackageUnsigned
+		packFn = regtool.PackageUnsigned
 	}
-	sum, size, err := pack(*dir, *goos, *goarch, *out)
+	sum, size, err := packFn(*dir, *goos, *goarch, *out)
 	if err != nil {
 		return err
 	}
@@ -349,7 +350,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) error {
 	}
 	var cat capability.Catalog
 	if *catDir != "" {
-		c, err := regtool.DirCatalog(*catDir, *plugins)
+		c, err := capability.DirCatalog(*catDir, *plugins)
 		if err != nil {
 			return err
 		}

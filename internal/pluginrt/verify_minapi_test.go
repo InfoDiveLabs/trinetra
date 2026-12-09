@@ -5,7 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestVerifyChannelsNeedHostAPI11(t *testing.T) {
@@ -15,7 +16,7 @@ func TestVerifyChannelsNeedHostAPI11(t *testing.T) {
 	}{{"^1.0", false}, {"^1.1", true}} {
 		p := readPkg(t, testManifest("demo"), true)
 		p.Manifest.HostAPI = tc.api
-		p.Manifest.Contributes.Channels = []plugin.ChannelDecl{{Kind: "teams", Title: "Teams"}}
+		p.Manifest.Contributes.Channels = []manifest.ChannelDecl{{Kind: "teams", Title: "Teams"}}
 		_, err := Verify(p, &fakeRegistry{}, "linux", "amd64", "1.0.0")
 		if tc.ok {
 			if err != nil {
@@ -23,7 +24,7 @@ func TestVerifyChannelsNeedHostAPI11(t *testing.T) {
 			}
 			continue
 		}
-		if !errors.Is(err, plugin.ErrIncompatible) || !strings.Contains(err.Error(), "contributes.channels needs host_api ^1.1") {
+		if !errors.Is(err, protocol.ErrIncompatible) || !strings.Contains(err.Error(), "contributes.channels needs host_api ^1.1") {
 			t.Fatalf("%s: %v", tc.api, err)
 		}
 	}

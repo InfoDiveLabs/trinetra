@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-func readPkg(t *testing.T, m plugin.Manifest, signed bool) Package {
+func readPkg(t *testing.T, m manifest.Manifest, signed bool) Package {
 	t.Helper()
 	p, err := ReadPackage(bytes.NewReader(buildPackage(t, packageFiles(t, m, signed))), t.TempDir())
 	if err != nil {
@@ -63,15 +65,15 @@ func TestVerifyMissingPlatformBinary(t *testing.T) {
 }
 
 func TestVerifyIncompatibleHostAPI(t *testing.T) {
-	m := testManifest("demo", func(m *plugin.Manifest) { m.HostAPI = "^2.0" })
+	m := testManifest("demo", func(m *manifest.Manifest) { m.HostAPI = "^2.0" })
 	_, err := Verify(readPkg(t, m, true), &fakeRegistry{}, "linux", "amd64", "1.0.0")
-	if !errors.Is(err, plugin.ErrIncompatible) {
+	if !errors.Is(err, protocol.ErrIncompatible) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestVerifyMinTrinetra(t *testing.T) {
-	m := testManifest("demo", func(m *plugin.Manifest) { m.MinTrinetra = "2.0.0" })
+	m := testManifest("demo", func(m *manifest.Manifest) { m.MinTrinetra = "2.0.0" })
 	p := readPkg(t, m, true)
 	if _, err := Verify(p, &fakeRegistry{}, "linux", "amd64", "1.0.0"); err == nil {
 		t.Fatal("expected min_trinetra error")
@@ -86,7 +88,7 @@ func TestVerifyMinTrinetra(t *testing.T) {
 func TestVerifyRevoked(t *testing.T) {
 	reg := &fakeRegistry{revoked: map[string]string{"demo@1.0.0": "malware"}}
 	_, err := Verify(readPkg(t, testManifest("demo"), true), reg, "linux", "amd64", "1.0.0")
-	if !errors.Is(err, plugin.ErrRevoked) {
+	if !errors.Is(err, protocol.ErrRevoked) {
 		t.Fatalf("err = %v", err)
 	}
 }

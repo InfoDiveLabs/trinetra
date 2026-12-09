@@ -6,71 +6,72 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func gatedCalls(r *hostRig) map[string]func() error {
 	id := "probe"
 	return map[string]func() error{
-		plugin.MethodGetConfig: func() error { _, err := r.h.GetConfig(id); return err },
-		plugin.MethodWatchConfig: func() error {
+		protocol.MethodGetConfig: func() error { _, err := r.h.GetConfig(id); return err },
+		protocol.MethodWatchConfig: func() error {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			_, err := r.h.WatchConfig(ctx, id)
 			return err
 		},
-		plugin.MethodReportStatus: func() error { return r.h.ReportStatus(id, plugin.StatusReport{State: "ok"}) },
-		plugin.MethodLog:          func() error { return r.h.Log(id, plugin.LogEntry{Level: "info", Message: "x"}) },
-		plugin.MethodPublishSeries: func() error {
-			_, err := r.h.PublishSeries(id, plugin.PublishRequest{Metrics: map[string]float64{"a": 1}})
+		protocol.MethodReportStatus: func() error { return r.h.ReportStatus(id, protocol.StatusReport{State: "ok"}) },
+		protocol.MethodLog:          func() error { return r.h.Log(id, protocol.LogEntry{Level: "info", Message: "x"}) },
+		protocol.MethodPublishSeries: func() error {
+			_, err := r.h.PublishSeries(id, protocol.PublishRequest{Metrics: map[string]float64{"a": 1}})
 			return err
 		},
-		plugin.MethodRaiseAlert: func() error {
-			return r.h.RaiseAlert(id, plugin.AlertRequest{Key: "k", Severity: "info", Title: "t"})
+		protocol.MethodRaiseAlert: func() error {
+			return r.h.RaiseAlert(id, protocol.AlertRequest{Key: "k", Severity: "info", Title: "t"})
 		},
-		plugin.MethodResolveAlert: func() error { return r.h.ResolveAlert(id, plugin.ResolveRequest{Key: "k"}) },
-		plugin.MethodSnapshot:     func() error { _, err := r.h.Snapshot(id); return err },
-		plugin.MethodSeries:       func() error { _, err := r.h.Series(id, plugin.SeriesRequest{Metric: "a"}); return err },
-		plugin.MethodCapSeries: func() error {
-			_, err := r.h.CapSeries(id, plugin.CapSeriesRequest{Capability: "checks@1", Pattern: "check.*.up"})
+		protocol.MethodResolveAlert: func() error { return r.h.ResolveAlert(id, protocol.ResolveRequest{Key: "k"}) },
+		protocol.MethodSnapshot:     func() error { _, err := r.h.Snapshot(id); return err },
+		protocol.MethodSeries:       func() error { _, err := r.h.Series(id, protocol.SeriesRequest{Metric: "a"}); return err },
+		protocol.MethodCapSeries: func() error {
+			_, err := r.h.CapSeries(id, protocol.CapSeriesRequest{Capability: "checks@1", Pattern: "check.*.up"})
 			return err
 		},
-		plugin.MethodCallCapability: func() error {
-			_, err := r.h.CallCapability(context.Background(), id, plugin.CapCallRequest{Capability: "checks@1", Method: "list", Request: []byte("{}")})
+		protocol.MethodCallCapability: func() error {
+			_, err := r.h.CallCapability(context.Background(), id, protocol.CapCallRequest{Capability: "checks@1", Method: "list", Request: []byte("{}")})
 			return err
 		},
-		plugin.MethodPing: func() error {
-			_, err := r.h.Ping(id, plugin.PingRequest{Host: "127.0.0.1"})
+		protocol.MethodPing: func() error {
+			_, err := r.h.Ping(id, protocol.PingRequest{Host: "127.0.0.1"})
 			return err
 		},
-		plugin.MethodLogFiles: func() error { _, err := r.h.LogFiles(id); return err },
-		plugin.MethodProbe:    func() error { _, err := r.h.Probe(id, plugin.ProbeRequest{Name: "no.such.probe"}); return err },
-		plugin.MethodReadLogFile: func() error {
-			_, err := r.h.ReadLogFile(id, plugin.ReadLogFileRequest{Path: "/var/log/a.log"})
+		protocol.MethodLogFiles: func() error { _, err := r.h.LogFiles(id); return err },
+		protocol.MethodProbe:    func() error { _, err := r.h.Probe(id, protocol.ProbeRequest{Name: "no.such.probe"}); return err },
+		protocol.MethodReadLogFile: func() error {
+			_, err := r.h.ReadLogFile(id, protocol.ReadLogFileRequest{Path: "/var/log/a.log"})
 			return err
 		},
-		plugin.MethodJobStatus: func() error {
-			_, err := r.h.JobStatus(id, plugin.JobStatusRequest{ID: "x"})
+		protocol.MethodJobStatus: func() error {
+			_, err := r.h.JobStatus(id, protocol.JobStatusRequest{ID: "x"})
 			return err
 		},
-		plugin.MethodActiveAlerts: func() error { _, err := r.h.ActiveAlerts(id); return err },
-		plugin.MethodContainers:   func() error { _, err := r.h.Containers(id); return err },
-		plugin.MethodContainerLogs: func() error {
-			_, err := r.h.ContainerLogs(id, plugin.ContainerLogsRequest{Name: "c", Lines: 1})
+		protocol.MethodActiveAlerts: func() error { _, err := r.h.ActiveAlerts(id); return err },
+		protocol.MethodContainers:   func() error { _, err := r.h.Containers(id); return err },
+		protocol.MethodContainerLogs: func() error {
+			_, err := r.h.ContainerLogs(id, protocol.ContainerLogsRequest{Name: "c", Lines: 1})
 			return err
 		},
-		plugin.MethodFleetNodes:   func() error { _, err := r.h.FleetNodes(id); return err },
-		plugin.MethodAlertHistory: func() error { _, err := r.h.AlertHistory(id, plugin.AlertHistoryRequest{}); return err },
-		plugin.MethodNotify: func() error {
-			return r.h.NotifyChannels(id, plugin.NotifyRequest{Title: "t", Body: "b", Severity: "info"})
+		protocol.MethodFleetNodes:   func() error { _, err := r.h.FleetNodes(id); return err },
+		protocol.MethodAlertHistory: func() error { _, err := r.h.AlertHistory(id, protocol.AlertHistoryRequest{}); return err },
+		protocol.MethodNotify: func() error {
+			return r.h.NotifyChannels(id, protocol.NotifyRequest{Title: "t", Body: "b", Severity: "info"})
 		},
 	}
 }
 
-func allPerms() []plugin.Permission {
-	var out []plugin.Permission
-	seen := map[plugin.Permission]bool{}
-	for _, ps := range plugin.MethodPermissions {
+func allPerms() []manifest.Permission {
+	var out []manifest.Permission
+	seen := map[manifest.Permission]bool{}
+	for _, ps := range protocol.MethodPermissions {
 		for _, p := range ps {
 			if !seen[p] {
 				seen[p] = true
@@ -85,8 +86,8 @@ func TestMethodsRefusedBeforeHello(t *testing.T) {
 	r := newHostRig(t)
 	r.enableNoHello(t, "probe", allPerms()...)
 	calls := gatedCalls(r)
-	for m := range plugin.MethodPermissions {
-		if m == plugin.MethodHello {
+	for m := range protocol.MethodPermissions {
+		if m == protocol.MethodHello {
 			continue
 		}
 		f, ok := calls[m]
@@ -95,7 +96,7 @@ func TestMethodsRefusedBeforeHello(t *testing.T) {
 			continue
 		}
 		err := f()
-		if !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), "has not completed hello") {
+		if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "has not completed hello") {
 			t.Errorf("%s before hello: %v", m, err)
 		}
 	}
@@ -112,7 +113,7 @@ func TestMethodsAllowedAfterHello(t *testing.T) {
 		t.Fatal(err)
 	}
 	for m, f := range gatedCalls(r) {
-		if err := f(); errors.Is(err, plugin.ErrPermissionDenied) && !(m == plugin.MethodProbe && strings.Contains(err.Error(), "unknown probe")) {
+		if err := f(); errors.Is(err, protocol.ErrPermissionDenied) && !(m == protocol.MethodProbe && strings.Contains(err.Error(), "unknown probe")) {
 			t.Errorf("%s after hello: %v", m, err)
 		}
 	}
@@ -120,15 +121,15 @@ func TestMethodsAllowedAfterHello(t *testing.T) {
 
 func TestHelloDoesNotSurviveReregister(t *testing.T) {
 	r := newHostRig(t)
-	r.enableNoHello(t, "probe", plugin.PermMetricsRead)
+	r.enableNoHello(t, "probe", manifest.PermMetricsRead)
 	p, _ := r.inv.Get("probe")
 	if _, err := r.h.Hello("probe", identityReq(t, p.Manifest)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.reg.Register("probe", []plugin.Permission{plugin.PermMetricsRead}, false); err != nil {
+	if _, err := r.reg.Register("probe", []manifest.Permission{manifest.PermMetricsRead}, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.h.ActiveAlerts("probe"); !errors.Is(err, plugin.ErrPermissionDenied) {
+	if _, err := r.h.ActiveAlerts("probe"); !errors.Is(err, protocol.ErrPermissionDenied) {
 		t.Fatalf("hello survived a new registration: %v", err)
 	}
 }

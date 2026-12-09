@@ -14,6 +14,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // TestBuildDoctorReport: buildDoctorReport must report the discovered-target count and
@@ -332,8 +333,8 @@ func TestDoctorPluginControlLine(t *testing.T) {
 	c.Plugins.AcceptPushedControl = true
 	c.Plugins.UnverifiedMaxRisk = "medium"
 	got = pluginControlLines(c, []plugin.Installed{
-		{ID: "ok", Trust: plugin.TrustVerified, Granted: []plugin.Permission{plugin.PermDockerControl}},
-		{ID: "wide", Trust: plugin.TrustUnverified, Granted: []plugin.Permission{plugin.PermMetricsRead, plugin.PermDockerControl}},
+		{ID: "ok", Trust: plugin.TrustVerified, Granted: []manifest.Permission{manifest.PermDockerControl}},
+		{ID: "wide", Trust: plugin.TrustUnverified, Granted: []manifest.Permission{manifest.PermMetricsRead, manifest.PermDockerControl}},
 	}, false)
 	want = []string{
 		"unverified plugins up to medium; pushed control accepted; deny list: db, web-*; daemon does not run as root",

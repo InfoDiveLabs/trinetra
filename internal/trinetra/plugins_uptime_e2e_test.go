@@ -10,6 +10,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/plugintest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestUptimePluginEndToEnd(t *testing.T) {
@@ -76,8 +78,8 @@ func TestUptimePluginEndToEnd(t *testing.T) {
 	}
 
 	c := e.controlClient(t)
-	rr, err := c.Plugins().RenderSlot(plugin.UIRequest{PluginID: "uptime", Request: plugin.SlotRequest{
-		Slot: plugin.SlotNavPage, SlotID: "checks", User: plugin.UserContext{Name: "alice", Role: plugin.RoleViewer},
+	rr, err := c.Plugins().RenderSlot(plugin.UIRequest{PluginID: "uptime", Request: protocol.SlotRequest{
+		Slot: manifest.SlotNavPage, SlotID: "checks", User: protocol.UserContext{Name: "alice", Role: manifest.RoleViewer},
 	}})
 	if err != nil {
 		t.Fatalf("render: %v", err)

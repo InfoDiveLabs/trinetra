@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 //go:embed plugin.json
@@ -24,8 +24,8 @@ func main() {
 			os.Exit(3)
 		}
 	})
-	p.HandleSlot("main", func(ctx context.Context, req plugin.SlotRequest) ([]plugin.Widget, error) {
-		return []plugin.Widget{
+	p.HandleSlot("main", func(ctx context.Context, req protocol.SlotRequest) ([]protocol.Widget, error) {
+		return []protocol.Widget{
 			pluginsdk.Stat("Latency", "42", "ms"),
 			pluginsdk.Text("Greeting", "E2E-WIDGET-OK"),
 		}, nil

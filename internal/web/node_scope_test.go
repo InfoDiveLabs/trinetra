@@ -12,6 +12,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // fleetTestDeps builds a Deps wired to api's fleet-routing fixtures the same way
@@ -96,8 +97,8 @@ func childFakeAPI(marker string) fakeAPI {
 func masterFleetWithChild() *fakeFleet {
 	return &fakeFleet{
 		status: core.FleetStatus{Role: config.RoleMaster},
-		nodes: []core.NodeSummary{
-			{ID: core.SelfNodeID, Name: "master-host", Self: true, State: "up"},
+		nodes: []protocol.NodeSummary{
+			{ID: protocol.SelfNodeID, Name: "master-host", Self: true, State: "up"},
 			{ID: "child1", Name: "child-one", State: "up"},
 		},
 	}
@@ -154,8 +155,8 @@ func TestNodeRouterSelfRedirects(t *testing.T) {
 func TestNodeRouterUnknownNode404(t *testing.T) {
 	fleet := &fakeFleet{
 		status: core.FleetStatus{Role: config.RoleMaster},
-		nodes: []core.NodeSummary{
-			{ID: core.SelfNodeID, Self: true},
+		nodes: []protocol.NodeSummary{
+			{ID: protocol.SelfNodeID, Self: true},
 			{ID: "child1"},
 		},
 	}

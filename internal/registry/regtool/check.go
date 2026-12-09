@@ -14,10 +14,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck/srclint"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // Check is CheckBasic plus the registry lint rules (warnings included) and the embedded-manifest comparison.
@@ -28,11 +30,11 @@ func CheckWith(pluginDir string, cat capability.Catalog) error {
 	if err := CheckBasic(pluginDir); err != nil {
 		return err
 	}
-	fs, err := lint.DirWith(pluginDir, lint.ModeRegistry, lint.Options{Catalog: cat})
+	fs, err := plugincheck.Lint(pluginDir, plugincheck.ModeRegistry, plugincheck.Options{Catalog: cat, Source: srclint.Source})
 	if err != nil {
 		return err
 	}
-	if errs := lint.Errors(fs, lint.ModeRegistry); len(errs) > 0 {
+	if errs := plugincheck.Errors(fs, plugincheck.ModeRegistry); len(errs) > 0 {
 		msgs := make([]string, len(errs))
 		for i, f := range errs {
 			msgs[i] = f.String()
@@ -49,12 +51,12 @@ func CheckBasic(pluginDir string) error {
 	if err != nil {
 		return err
 	}
-	m, err := decodeLoose(raw)
+	m, err := manifest.DecodeLoose(raw)
 	if err != nil {
 		return err
 	}
 	if len(m.Binaries) == 0 {
-		m.Binaries = []plugin.Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("0", 64), Size: 1}}
+		m.Binaries = []manifest.Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("0", 64), Size: 1}}
 	}
 	if len(m.Contracts) == 0 && len(m.Provides) > 0 {
 		m.Contracts = map[string]string{}
@@ -65,7 +67,7 @@ func CheckBasic(pluginDir string) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
-	if err := plugin.HostAPICompatible(m.HostAPI); err != nil {
+	if err := protocol.HostAPICompatible(m.HostAPI); err != nil {
 		return err
 	}
 	if _, err := update.ParseVersion(m.Version); err != nil {
@@ -100,7 +102,7 @@ func checkImports(pluginDir string) error {
 		for _, im := range af.Imports {
 			p, _ := strconv.Unquote(im.Path.Value)
 			if strings.Contains(p, "/internal/") || strings.HasSuffix(p, "/internal") {
-				return fmt.Errorf("%s imports %s: plugins may use the standard library and pkg/pluginsdk only", filepath.Base(f), p)
+				return fmt.Errorf("%s imports %s: plugins may use the standard library and the SDK only", filepath.Base(f), p)
 			}
 		}
 	}
@@ -113,7 +115,7 @@ func checkEmbedded(pluginDir string) error {
 	if err != nil {
 		return err
 	}
-	m, err := plugin.DecodeSourceManifest(raw)
+	m, err := manifest.DecodeSource(raw)
 	if err != nil {
 		return err
 	}
@@ -126,7 +128,7 @@ func checkEmbedded(pluginDir string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	bin := filepath.Join(tmp, plugin.BinaryName(m.ID))
+	bin := filepath.Join(tmp, manifest.BinaryName(m.ID))
 	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Dir = pluginDir
 	build.Env = append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")

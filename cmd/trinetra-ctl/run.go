@@ -10,6 +10,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // run dispatches a single non-interactive ctl subcommand against api and writes its
@@ -319,7 +320,7 @@ func runAlerts(api core.API, out io.Writer, jsonOut bool) int {
 	}
 	if jsonOut {
 		if alerts == nil {
-			alerts = []core.AlertRecord{}
+			alerts = []protocol.AlertRecord{}
 		}
 		return emitJSON(out, alerts)
 	}

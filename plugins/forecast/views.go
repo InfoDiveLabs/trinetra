@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 const emptyHint = "No forecast yet. Disk, memory and ZFS history is read every 15 minutes, and a trend needs at least 48 hours of samples."

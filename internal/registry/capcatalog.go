@@ -14,8 +14,9 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const (
@@ -144,7 +145,7 @@ func (c CapCatalog) validate() error {
 }
 
 func (e CapEntry) validate() error {
-	if _, err := plugin.ParseCapKey(e.Capability); err != nil {
+	if _, err := manifest.ParseCapKey(e.Capability); err != nil {
 		return err
 	}
 	if len(e.Providers) == 0 || len(e.Providers) > maxCapProviders {
@@ -152,7 +153,7 @@ func (e CapEntry) validate() error {
 	}
 	seen := map[string]bool{}
 	for _, p := range e.Providers {
-		if !plugin.IDPattern.MatchString(p) {
+		if !manifest.IDPattern.MatchString(p) {
 			return fmt.Errorf("bad provider id %q", p)
 		}
 		if seen[p] {

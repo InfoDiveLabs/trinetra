@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var perms = []plugin.Permission{plugin.PermAlertsRead}
+var perms = []manifest.Permission{manifest.PermAlertsRead}
 
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("plugin.json")
@@ -27,22 +28,22 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
-	if m.ID != "noise" || len(m.Permissions) != 1 || m.Permissions[0] != plugin.PermAlertsRead {
+	if m.ID != "noise" || len(m.Permissions) != 1 || m.Permissions[0] != manifest.PermAlertsRead {
 		t.Fatalf("manifest = %s %v", m.ID, m.Permissions)
 	}
 	if m.HostAPI != "^1.1" {
 		t.Errorf("host_api = %q", m.HostAPI)
 	}
-	if _, ok := m.SlotDecl(plugin.SlotNavPage, "noise"); !ok {
+	if _, ok := m.SlotDecl(manifest.SlotNavPage, "noise"); !ok {
 		t.Error("nav.page/noise missing")
 	}
 }
 
-func newEnv(t *testing.T, granted []plugin.Permission) (*pluginsdktest.FakeHost, *app) {
+func newEnv(t *testing.T, granted []manifest.Permission) (*pluginsdktest.FakeHost, *app) {
 	t.Helper()
 	a := newApp()
 	a.loc = time.UTC
@@ -76,11 +77,11 @@ func TestAgainstFakeHost(t *testing.T) {
 	if st := h.Status(); st.State != "ok" || !strings.Contains(st.Message, "2 alerts") {
 		t.Fatalf("status = %+v", st)
 	}
-	res, err := h.Render("noise", plugin.SlotContext{})
+	res, err := h.Render("noise", protocol.SlotContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Widgets) != 2 || res.Widgets[0].Kind != plugin.WidgetTable || res.Widgets[1].Kind != plugin.WidgetText {
+	if len(res.Widgets) != 2 || res.Widgets[0].Kind != protocol.WidgetTable || res.Widgets[1].Kind != protocol.WidgetText {
 		t.Fatalf("widgets = %+v", res.Widgets)
 	}
 	rows := res.Widgets[0].Table.Rows
@@ -113,8 +114,8 @@ func TestFakeHostPagesPastTheThousandCap(t *testing.T) {
 func TestEmptyHistoryShowsEmptyState(t *testing.T) {
 	h, a := newEnv(t, perms)
 	a.recompute()
-	res, err := h.Render("noise", plugin.SlotContext{})
-	if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != plugin.WidgetText || res.Widgets[0].Text.Text != emptyHint {
+	res, err := h.Render("noise", protocol.SlotContext{})
+	if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != protocol.WidgetText || res.Widgets[0].Text.Text != emptyHint {
 		t.Fatalf("widgets = %+v err=%v", res.Widgets, err)
 	}
 	if st := h.Status(); st.State != "ok" {
@@ -124,7 +125,7 @@ func TestEmptyHistoryShowsEmptyState(t *testing.T) {
 
 func TestBeforeFirstRunExplainsItself(t *testing.T) {
 	h, _ := newEnv(t, perms)
-	res, err := h.Render("noise", plugin.SlotContext{})
+	res, err := h.Render("noise", protocol.SlotContext{})
 	if err != nil || len(res.Widgets) != 1 || !strings.Contains(res.Widgets[0].Text.Text, "Reading the alert history") {
 		t.Fatalf("widgets = %+v err=%v", res.Widgets, err)
 	}
@@ -136,8 +137,8 @@ func TestHistoryErrorReportsDegradedAndKeepsOldResults(t *testing.T) {
 	if st := h.Status(); st.State != "degraded" || !strings.Contains(st.Message, "could not read alert history") {
 		t.Fatalf("status = %+v", st)
 	}
-	res, err := h.Render("noise", plugin.SlotContext{})
-	if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != plugin.WidgetText || !strings.Contains(res.Widgets[0].Text.Text, "could not read") {
+	res, err := h.Render("noise", protocol.SlotContext{})
+	if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != protocol.WidgetText || !strings.Contains(res.Widgets[0].Text.Text, "could not read") {
 		t.Fatalf("widgets = %+v err=%v", res.Widgets, err)
 	}
 
@@ -145,8 +146,8 @@ func TestHistoryErrorReportsDegradedAndKeepsOldResults(t *testing.T) {
 	a.res = result{loaded: true, at: time.Unix(t0, 0), stats: []Stat{{Key: "k", Fires: 2}}}
 	a.mu.Unlock()
 	a.recompute()
-	res, err = h.Render("noise", plugin.SlotContext{})
-	if err != nil || len(res.Widgets) < 2 || res.Widgets[1].Kind != plugin.WidgetTable || res.Widgets[1].Table.Rows[0][0] != "k" {
+	res, err = h.Render("noise", protocol.SlotContext{})
+	if err != nil || len(res.Widgets) < 2 || res.Widgets[1].Kind != protocol.WidgetTable || res.Widgets[1].Table.Rows[0][0] != "k" {
 		t.Fatalf("old results dropped on error: %+v err=%v", res.Widgets, err)
 	}
 }
@@ -154,7 +155,7 @@ func TestHistoryErrorReportsDegradedAndKeepsOldResults(t *testing.T) {
 func TestTruncatedNoteOnPage(t *testing.T) {
 	res := result{loaded: true, truncated: true, oldest: t0, events: 20000, at: time.Unix(t0, 0), stats: []Stat{{Key: "k", Fires: 1}}}
 	page := NoisePage(res, "", time.UTC)
-	if page[0].Kind != plugin.WidgetText || !strings.Contains(page[0].Text.Text, "cut off at 20000 events") || !strings.Contains(page[0].Text.Text, "2026-12-01") {
+	if page[0].Kind != protocol.WidgetText || !strings.Contains(page[0].Text.Text, "cut off at 20000 events") || !strings.Contains(page[0].Text.Text, "2026-12-01") {
 		t.Fatalf("page = %+v", page[0])
 	}
 }

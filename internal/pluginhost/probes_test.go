@@ -15,6 +15,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type probeRig struct {
@@ -34,17 +36,17 @@ type probeRig struct {
 	insts  []string
 }
 
-const testProbePerm = plugin.PermHostInfo
+const testProbePerm = manifest.PermHostInfo
 
 func newProbeRig(t *testing.T, rows ...Probe) *probeRig {
 	t.Helper()
 	r := &probeRig{reg: NewRegistrar(control.NewTokens()), inv: newFakeInv(), now: time.Unix(1_800_000_000, 0), out: []byte("ok\n")}
-	oldT, oldP, oldR := probeTable, plugin.ProbePerm, probeIsRoot
-	t.Cleanup(func() { probeTable, plugin.ProbePerm, probeIsRoot = oldT, oldP, oldR })
+	oldT, oldP, oldR := probeTable, protocol.ProbePerm, probeIsRoot
+	t.Cleanup(func() { probeTable, protocol.ProbePerm, probeIsRoot = oldT, oldP, oldR })
 	probeTable = rows
-	plugin.ProbePerm = map[string]plugin.Permission{}
+	protocol.ProbePerm = map[string]manifest.Permission{}
 	for _, row := range rows {
-		plugin.ProbePerm[row.Name] = testProbePerm
+		protocol.ProbePerm[row.Name] = testProbePerm
 	}
 	probeIsRoot = func() bool { return true }
 	r.h = NewHost(HostDeps{
@@ -75,7 +77,7 @@ func newProbeRig(t *testing.T, rows ...Probe) *probeRig {
 	return r
 }
 
-func (r *probeRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
+func (r *probeRig) enable(t *testing.T, id string, perms ...manifest.Permission) {
 	t.Helper()
 	p := enabledPlugin(id, perms...)
 	p.Manifest.HostAPI = "^1.3"
@@ -96,9 +98,9 @@ func row(name string) Probe {
 
 func TestProbeNeedsItsPermission(t *testing.T) {
 	r := newProbeRig(t, row("host.uptime"))
-	r.enable(t, "p", plugin.PermMetricsRead)
-	_, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"})
-	if !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), "probe host.uptime needs "+string(testProbePerm)) {
+	r.enable(t, "p", manifest.PermMetricsRead)
+	_, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.uptime"})
+	if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "probe host.uptime needs "+string(testProbePerm)) {
 		t.Fatalf("got %v", err)
 	}
 	if r.count() != 0 {
@@ -109,8 +111,8 @@ func TestProbeNeedsItsPermission(t *testing.T) {
 func TestUnknownProbe(t *testing.T) {
 	r := newProbeRig(t, row("host.uptime"))
 	r.enable(t, "p", testProbePerm)
-	_, err := r.h.Probe("p", plugin.ProbeRequest{Name: "nope"})
-	if !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), `unknown probe "nope"`) {
+	_, err := r.h.Probe("p", protocol.ProbeRequest{Name: "nope"})
+	if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), `unknown probe "nope"`) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -119,7 +121,7 @@ func TestProbeReturnsOutputAndExit(t *testing.T) {
 	r := newProbeRig(t, row("host.uptime"))
 	r.enable(t, "p", testProbePerm)
 	r.out, r.exit = []byte("bad\n"), 3
-	got, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"})
+	got, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.uptime"})
 	if err != nil || got.ExitCode != 3 || string(got.Output) != "bad\n" || got.Truncated || got.At != r.now.Unix() {
 		t.Fatalf("got %+v %v", got, err)
 	}
@@ -129,8 +131,8 @@ func TestProbeOutputCap(t *testing.T) {
 	r := newProbeRig(t, row("host.uptime"))
 	r.enable(t, "p", testProbePerm)
 	r.out = bytes.Repeat([]byte("x"), 100<<10)
-	got, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"})
-	if err != nil || len(got.Output) != plugin.DefaultProbeOutput || !got.Truncated {
+	got, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.uptime"})
+	if err != nil || len(got.Output) != protocol.DefaultProbeOutput || !got.Truncated {
 		t.Fatalf("got %d %v %v", len(got.Output), got.Truncated, err)
 	}
 }
@@ -142,7 +144,7 @@ func TestProbeCache(t *testing.T) {
 	r.enable(t, "a", testProbePerm)
 	r.enable(t, "b", testProbePerm)
 	for _, id := range []string{"a", "a", "b"} {
-		if _, err := r.h.Probe(id, plugin.ProbeRequest{Name: "host.uptime"}); err != nil {
+		if _, err := r.h.Probe(id, protocol.ProbeRequest{Name: "host.uptime"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -152,7 +154,7 @@ func TestProbeCache(t *testing.T) {
 	r.mu.Lock()
 	r.now = r.now.Add(11 * time.Second)
 	r.mu.Unlock()
-	if _, err := r.h.Probe("a", plugin.ProbeRequest{Name: "host.uptime"}); err != nil || r.count() != 2 {
+	if _, err := r.h.Probe("a", protocol.ProbeRequest{Name: "host.uptime"}); err != nil || r.count() != 2 {
 		t.Fatalf("runs %d %v", r.count(), err)
 	}
 }
@@ -164,7 +166,7 @@ func TestProbeInstanceMustBeListed(t *testing.T) {
 	inst.Instances = func(HostDeps) []string { return []string{"web", "db"} }
 	r := newProbeRig(t, plain, inst)
 	r.enable(t, "p", testProbePerm)
-	for _, c := range []plugin.ProbeRequest{
+	for _, c := range []protocol.ProbeRequest{
 		{Name: "host.inst", Instance: "other"}, {Name: "host.inst", Instance: "--flag"},
 		{Name: "host.inst", Instance: "-v"}, {Name: "host.plain", Instance: "web"},
 	} {
@@ -175,7 +177,7 @@ func TestProbeInstanceMustBeListed(t *testing.T) {
 	if r.count() != 0 {
 		t.Fatal("ran")
 	}
-	if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "web"}); err != nil {
+	if _, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.inst", Instance: "web"}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"uptime", "--", "web"}
@@ -188,8 +190,8 @@ func TestProbeNotAvailable(t *testing.T) {
 	r := newProbeRig(t, row("host.uptime"))
 	r.enable(t, "p", testProbePerm)
 	r.runErr = fs.ErrNotExist
-	_, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"})
-	if !errors.Is(err, plugin.ErrNotAvailable) || !strings.Contains(err.Error(), "uptime is not available on this host") {
+	_, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.uptime"})
+	if !errors.Is(err, protocol.ErrNotAvailable) || !strings.Contains(err.Error(), "uptime is not available on this host") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -200,7 +202,7 @@ func TestProbeNeedsRoot(t *testing.T) {
 	r := newProbeRig(t, rw)
 	r.enable(t, "p", testProbePerm)
 	probeIsRoot = func() bool { return false }
-	if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"}); !errors.Is(err, plugin.ErrNeedsRoot) || r.count() != 0 {
+	if _, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.uptime"}); !errors.Is(err, protocol.ErrNeedsRoot) || r.count() != 0 {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -208,12 +210,12 @@ func TestProbeNeedsRoot(t *testing.T) {
 func TestProbeRateAndInflight(t *testing.T) {
 	r := newProbeRig(t, row("host.uptime"))
 	r.enable(t, "p", testProbePerm)
-	for i := 0; i < plugin.ProbeCallsPerMinute; i++ {
-		if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"}); err != nil {
+	for i := 0; i < protocol.ProbeCallsPerMinute; i++ {
+		if _, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.uptime"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"}); !errors.Is(err, plugin.ErrRateLimited) {
+	if _, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.uptime"}); !errors.Is(err, protocol.ErrRateLimited) {
 		t.Fatalf("got %v", err)
 	}
 	r.mu.Lock()
@@ -221,12 +223,12 @@ func TestProbeRateAndInflight(t *testing.T) {
 	r.gate, r.enter = make(chan struct{}), make(chan struct{}, 4)
 	r.mu.Unlock()
 	var wg sync.WaitGroup
-	for i := 0; i < plugin.MaxProbeInflight; i++ {
+	for i := 0; i < protocol.MaxProbeInflight; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"}) }()
+		go func() { defer wg.Done(); r.h.Probe("p", protocol.ProbeRequest{Name: "host.uptime"}) }()
 		<-r.enter
 	}
-	if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"}); !errors.Is(err, plugin.ErrBusy) {
+	if _, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.uptime"}); !errors.Is(err, protocol.ErrBusy) {
 		t.Fatalf("got %v", err)
 	}
 	close(r.gate)
@@ -236,7 +238,7 @@ func TestProbeRateAndInflight(t *testing.T) {
 func TestProbeFileRow(t *testing.T) {
 	r := newProbeRig(t, Probe{Name: "host.meminfo", File: "/proc/meminfo", Timeout: time.Second, MaxOut: 1000})
 	r.enable(t, "p", testProbePerm)
-	got, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.meminfo"})
+	got, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.meminfo"})
 	if err != nil || string(got.Output) != "ok\n" || len(r.reads) != 1 || r.reads[0] != 1001 {
 		t.Fatalf("got %+v %v %v", got, err, r.reads)
 	}
@@ -247,12 +249,12 @@ func TestProbeDockerRow(t *testing.T) {
 	r.h.d.DockerPrefix = func() []string { return []string{"sudo", "-n", "docker"} }
 	r.enable(t, "p", testProbePerm)
 	r.exit = 1
-	got, err := r.h.Probe("p", plugin.ProbeRequest{Name: "docker.disk"})
+	got, err := r.h.Probe("p", protocol.ProbeRequest{Name: "docker.disk"})
 	if err != nil || got.ExitCode != 1 || strings.Join(r.argv[0], " ") != "sudo -n docker system df" {
 		t.Fatalf("got %+v %v %v", got, err, r.argv)
 	}
 	r.h.d.DockerPrefix = func() []string { return nil }
-	if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "docker.disk"}); !errors.Is(err, plugin.ErrNotAvailable) {
+	if _, err := r.h.Probe("p", protocol.ProbeRequest{Name: "docker.disk"}); !errors.Is(err, protocol.ErrNotAvailable) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -264,13 +266,13 @@ func TestProbeAdmitsBeforeInstances(t *testing.T) {
 	rw.Instances = func(HostDeps) []string { calls++; return []string{"a"} }
 	r := newProbeRig(t, rw)
 	r.enable(t, "p", testProbePerm)
-	for i := 0; i < plugin.ProbeCallsPerMinute+10; i++ {
-		r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "a"})
+	for i := 0; i < protocol.ProbeCallsPerMinute+10; i++ {
+		r.h.Probe("p", protocol.ProbeRequest{Name: "host.inst", Instance: "a"})
 	}
-	if calls != plugin.ProbeCallsPerMinute {
+	if calls != protocol.ProbeCallsPerMinute {
 		t.Fatalf("Instances called %d times", calls)
 	}
-	if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "zz"}); !errors.Is(err, plugin.ErrRateLimited) {
+	if _, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.inst", Instance: "zz"}); !errors.Is(err, protocol.ErrRateLimited) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -281,7 +283,7 @@ func TestProbeInstanceRefusalSentinel(t *testing.T) {
 	rw.Instances = func(HostDeps) []string { return []string{"a"} }
 	r := newProbeRig(t, rw)
 	r.enable(t, "p", testProbePerm)
-	if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "b"}); !errors.Is(err, ErrProbeInstance) {
+	if _, err := r.h.Probe("p", protocol.ProbeRequest{Name: "host.inst", Instance: "b"}); !errors.Is(err, ErrProbeInstance) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -289,8 +291,8 @@ func TestProbeInstanceRefusalSentinel(t *testing.T) {
 func TestProbeBadNameNotEchoed(t *testing.T) {
 	r := newProbeRig(t, row("host.uptime"))
 	r.enable(t, "p", testProbePerm)
-	_, err := r.h.Probe("p", plugin.ProbeRequest{Name: "evil\x1b[31m" + strings.Repeat("A", 500)})
-	if !errors.Is(err, plugin.ErrPermissionDenied) || strings.Contains(err.Error(), "evil") {
+	_, err := r.h.Probe("p", protocol.ProbeRequest{Name: "evil\x1b[31m" + strings.Repeat("A", 500)})
+	if !errors.Is(err, protocol.ErrPermissionDenied) || strings.Contains(err.Error(), "evil") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -301,11 +303,11 @@ func TestProbeCacheEvictsAndForgetClears(t *testing.T) {
 	rw.Instances = func(HostDeps) []string { return []string{"a", "b"} }
 	r := newProbeRig(t, rw)
 	r.enable(t, "p", testProbePerm)
-	r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "a"})
+	r.h.Probe("p", protocol.ProbeRequest{Name: "host.inst", Instance: "a"})
 	r.mu.Lock()
 	r.now = r.now.Add(6 * time.Second)
 	r.mu.Unlock()
-	r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "b"})
+	r.h.Probe("p", protocol.ProbeRequest{Name: "host.inst", Instance: "b"})
 	if n := len(r.h.probes.cache); n != 1 {
 		t.Fatalf("cache holds %d", n)
 	}
@@ -364,8 +366,8 @@ func TestProbeTableShape(t *testing.T) {
 			t.Errorf("%s: %v", p.Name, err)
 		}
 		seen[p.Name] = true
-		perm, ok := plugin.ProbePerm[p.Name]
-		if !ok || plugin.InfoOf(perm).Mode != plugin.ModeRead {
+		perm, ok := protocol.ProbePerm[p.Name]
+		if !ok || manifest.InfoOf(perm).Mode != manifest.ModeRead {
 			t.Errorf("%s: permission %q missing or not read", p.Name, perm)
 		}
 		for _, a := range p.Argv {
@@ -376,14 +378,14 @@ func TestProbeTableShape(t *testing.T) {
 		if p.Timeout < time.Second || p.Timeout > 20*time.Second {
 			t.Errorf("%s: timeout %v", p.Name, p.Timeout)
 		}
-		if p.MaxOut > plugin.MaxProbeOutput {
+		if p.MaxOut > protocol.MaxProbeOutput {
 			t.Errorf("%s: max out", p.Name)
 		}
 		if p.Instances != nil && p.Cache < 5*time.Second {
 			t.Errorf("%s: instances need cache >= 5s", p.Name)
 		}
 	}
-	for name := range plugin.ProbePerm {
+	for name := range protocol.ProbePerm {
 		if !seen[name] {
 			t.Errorf("ProbePerm names %s without a row", name)
 		}

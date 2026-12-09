@@ -10,8 +10,9 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeCaps struct {
@@ -26,7 +27,7 @@ func (f *fakeCaps) Resolve(consumer, ref string) (capability.Bound, error) {
 	}
 	b, ok := f.bound[k]
 	if !ok {
-		return capability.Bound{}, fmt.Errorf("%w: %s", plugin.ErrPermissionDenied, "not required")
+		return capability.Bound{}, fmt.Errorf("%w: %s", protocol.ErrPermissionDenied, "not required")
 	}
 	return b, nil
 }
@@ -39,14 +40,14 @@ type readLog struct {
 	long bool
 }
 
-func (c *readLog) Series(m string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (c *readLog) Series(m string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	c.mu.Lock()
 	c.read = append(c.read, m)
 	c.mu.Unlock()
-	pts := make([]core.SeriesPoint, max(c.n, 1))
+	pts := make([]protocol.SeriesPoint, max(c.n, 1))
 	if c.long {
 		for i := range pts {
-			pts[i] = core.SeriesPoint{TS: 1_800_000_000 + int64(i), Min: 123.45678901234567, Avg: 223.45678901234567, Max: 323.45678901234567}
+			pts[i] = protocol.SeriesPoint{TS: 1_800_000_000 + int64(i), Min: 123.45678901234567, Avg: 223.45678901234567, Max: 323.45678901234567}
 		}
 	}
 	return pts, nil
@@ -87,11 +88,11 @@ func newCapRig(t *testing.T) *capRig {
 	return r
 }
 
-func (r *capRig) consumer(t *testing.T, id, hostAPI string, perms ...plugin.Permission) {
+func (r *capRig) consumer(t *testing.T, id, hostAPI string, perms ...manifest.Permission) {
 	t.Helper()
 	p := enabledPlugin(id, perms...)
 	p.Manifest.HostAPI = hostAPI
-	p.Manifest.Requires = []plugin.Requirement{{Capability: "checks@1"}}
+	p.Manifest.Requires = []manifest.Requirement{{Capability: "checks@1"}}
 	r.inv.add(p)
 	if _, err := r.reg.Register(id, perms, false); err != nil {
 		t.Fatal(err)
@@ -110,14 +111,14 @@ func (r *capRig) publish(provider string, names ...string) {
 	for _, n := range names {
 		m[n] = 1
 	}
-	r.h.d.Series.Publish(provider, plugin.PublishRequest{Metrics: m})
+	r.h.d.Series.Publish(provider, protocol.PublishRequest{Metrics: m})
 }
 
-func (r *capRig) get(consumer, pattern string) (plugin.CapSeriesResponse, error) {
-	return r.h.CapSeries(consumer, plugin.CapSeriesRequest{Capability: "checks@1", Pattern: pattern, From: 10, To: 20})
+func (r *capRig) get(consumer, pattern string) (protocol.CapSeriesResponse, error) {
+	return r.h.CapSeries(consumer, protocol.CapSeriesRequest{Capability: "checks@1", Pattern: pattern, From: 10, To: 20})
 }
 
-func keys(m map[string][]core.SeriesPoint) []string {
+func keys(m map[string][]protocol.SeriesPoint) []string {
 	var out []string
 	for k := range m {
 		out = append(out, k)
@@ -193,13 +194,13 @@ func TestCapSeriesHonoursSince(t *testing.T) {
 func TestCapSeriesUnbound(t *testing.T) {
 	r := newCapRig(t)
 	r.consumer(t, "cons", "^1.2")
-	r.caps.err["cons|checks@1"] = fmt.Errorf("%w: checks@1 is not available: no provider installed", plugin.ErrUnavailable)
+	r.caps.err["cons|checks@1"] = fmt.Errorf("%w: checks@1 is not available: no provider installed", protocol.ErrUnavailable)
 	_, err := r.get("cons", "check.*.up")
-	if !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "checks@1 is not available: no provider installed") {
+	if !errors.Is(err, protocol.ErrUnavailable) || !strings.Contains(err.Error(), "checks@1 is not available: no provider installed") {
 		t.Fatalf("%v", err)
 	}
 	r.h.d.Caps = nil
-	if _, err := r.get("cons", "check.*.up"); !errors.Is(err, plugin.ErrUnavailable) {
+	if _, err := r.get("cons", "check.*.up"); !errors.Is(err, protocol.ErrUnavailable) {
 		t.Fatalf("nil caps: %v", err)
 	}
 }
@@ -217,12 +218,12 @@ func TestCapSeriesNeedsNoMetricsRead(t *testing.T) {
 func TestCapSeriesRequiresContractPermission(t *testing.T) {
 	r := newCapRig(t)
 	r.consumer(t, "cons", "^1.2")
-	r.consumer(t, "dock", "^1.2", plugin.PermDockerRead)
+	r.consumer(t, "dock", "^1.2", manifest.PermDockerRead)
 	b := capability.Bound{Provider: "checker", Contract: capContract(t, 0, `"docker.read"`), Official: true}
 	r.bind("cons", b)
 	r.bind("dock", b)
 	r.publish("checker", "check.web.up")
-	if _, err := r.get("cons", "check.*.up"); !errors.Is(err, plugin.ErrPermissionDenied) {
+	if _, err := r.get("cons", "check.*.up"); !errors.Is(err, protocol.ErrPermissionDenied) {
 		t.Fatalf("%v", err)
 	}
 	if len(r.log.read) != 0 {
@@ -236,13 +237,13 @@ func TestCapSeriesRequiresContractPermission(t *testing.T) {
 func TestCapSeriesUnofficialNeedsProviderReadPermissions(t *testing.T) {
 	r := newCapRig(t)
 	r.consumer(t, "cons", "^1.2")
-	r.consumer(t, "fleet", "^1.2", plugin.PermFleetRead)
-	granted := []plugin.Permission{plugin.PermFleetRead, plugin.PermNetOutbound, plugin.PermMetricsPublish}
+	r.consumer(t, "fleet", "^1.2", manifest.PermFleetRead)
+	granted := []manifest.Permission{manifest.PermFleetRead, manifest.PermNetOutbound, manifest.PermMetricsPublish}
 	unofficial := capability.Bound{Provider: "checker", Contract: capContract(t, 0, ""), ProviderGranted: granted}
 	r.bind("cons", unofficial)
 	r.bind("fleet", unofficial)
 	r.publish("checker", "check.web.up")
-	if _, err := r.get("cons", "check.*.up"); !errors.Is(err, plugin.ErrPermissionDenied) {
+	if _, err := r.get("cons", "check.*.up"); !errors.Is(err, protocol.ErrPermissionDenied) {
 		t.Fatalf("unofficial: %v", err)
 	}
 	if _, err := r.get("fleet", "check.*.up"); err != nil {
@@ -270,7 +271,7 @@ func TestCapSeriesTruncatesAt500(t *testing.T) {
 	}
 	r.publish("checker", names...)
 	resp, err := r.get("cons", "check.*.up")
-	if err != nil || len(resp.Series) != plugin.MaxCapSeries || !resp.Truncated {
+	if err != nil || len(resp.Series) != protocol.MaxCapSeries || !resp.Truncated {
 		t.Fatalf("%d %v %v", len(resp.Series), resp.Truncated, err)
 	}
 	if _, ok := resp.Series["check.n499.up"]; !ok {
@@ -285,7 +286,7 @@ func TestCapSeriesBelowHostAPI12(t *testing.T) {
 	r := newCapRig(t)
 	r.consumer(t, "old", "^1.1")
 	r.bind("old", capability.Bound{Provider: "checker", Contract: capContract(t, 0, ""), Official: true})
-	if _, err := r.get("old", "check.*.up"); !errors.Is(err, plugin.ErrPermissionDenied) {
+	if _, err := r.get("old", "check.*.up"); !errors.Is(err, protocol.ErrPermissionDenied) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -295,7 +296,7 @@ func TestCapSeriesBeforeHelloRefused(t *testing.T) {
 	r.enableNoHello(t, "cons")
 	r.bind("cons", capability.Bound{Provider: "checker", Contract: capContract(t, 0, ""), Official: true})
 	_, err := r.get("cons", "check.*.up")
-	if !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), "has not completed hello") {
+	if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "has not completed hello") {
 		t.Fatalf("%v", err)
 	}
 }
@@ -332,7 +333,7 @@ func TestCapSeriesByteBudgetTruncates(t *testing.T) {
 		t.Fatalf("%d %v %v", len(resp.Series), resp.Truncated, err)
 	}
 	b, _ := json.Marshal(resp)
-	if len(b) > plugin.MaxMessageBytes {
+	if len(b) > protocol.MaxMessageBytes {
 		t.Fatalf("response %d bytes", len(b))
 	}
 }
@@ -348,7 +349,7 @@ func TestCapSeriesLongMantissaStaysInFrame(t *testing.T) {
 		t.Fatalf("%d %v %v", len(resp.Series), resp.Truncated, err)
 	}
 	b, _ := json.Marshal(resp)
-	if len(b)+1 > plugin.MaxMessageBytes {
+	if len(b)+1 > protocol.MaxMessageBytes {
 		t.Fatalf("response %d bytes", len(b))
 	}
 }
@@ -359,7 +360,7 @@ func TestCapSeriesSingleSeriesOverBudget(t *testing.T) {
 	r.bind("cons", capability.Bound{Provider: "checker", Contract: capContract(t, 0, ""), Official: true})
 	r.publish("checker", "check.web.up")
 	r.log.n = 40000
-	if _, err := r.get("cons", "check.*.up"); !errors.Is(err, plugin.ErrTooLarge) {
+	if _, err := r.get("cons", "check.*.up"); !errors.Is(err, protocol.ErrTooLarge) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -379,9 +380,9 @@ func TestCapSeriesTenDaysAtOneMinute(t *testing.T) {
 func TestCapSeriesUnofficialDenialHidesProvider(t *testing.T) {
 	r := newCapRig(t)
 	r.consumer(t, "cons", "^1.2")
-	r.bind("cons", capability.Bound{Provider: "checker", Contract: capContract(t, 0, ""), ProviderGranted: []plugin.Permission{plugin.PermFleetRead}})
+	r.bind("cons", capability.Bound{Provider: "checker", Contract: capContract(t, 0, ""), ProviderGranted: []manifest.Permission{manifest.PermFleetRead}})
 	_, err := r.get("cons", "check.*.up")
-	if !errors.Is(err, plugin.ErrPermissionDenied) || strings.Contains(err.Error(), "checker") {
+	if !errors.Is(err, protocol.ErrPermissionDenied) || strings.Contains(err.Error(), "checker") {
 		t.Fatalf("%v", err)
 	}
 }
@@ -397,7 +398,7 @@ func TestCapSeriesNineHundredKiBSeriesFits(t *testing.T) {
 		t.Fatalf("%v %v", resp.Truncated, err)
 	}
 	b, _ := json.Marshal(resp)
-	if len(b) < 900<<10 || len(b)+1 > plugin.MaxMessageBytes {
+	if len(b) < 900<<10 || len(b)+1 > protocol.MaxMessageBytes {
 		t.Fatalf("response %d bytes", len(b))
 	}
 }

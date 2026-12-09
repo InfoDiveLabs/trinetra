@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var perms = []plugin.Permission{plugin.PermNetOutbound, plugin.PermMetricsPublish, plugin.PermAlertsRaise}
+var perms = []manifest.Permission{manifest.PermNetOutbound, manifest.PermMetricsPublish, manifest.PermAlertsRaise}
 
 func raw(s string) json.RawMessage { return json.RawMessage(s) }
 
@@ -29,14 +30,14 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(data), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
 	if m.ID != "proxmox" || m.Version != "0.2.0" || m.Publisher != "InfoDiveLabs" || m.HostAPI != "^1.0" {
 		t.Fatalf("manifest = %+v", m)
 	}
-	want := map[plugin.Permission]bool{plugin.PermNetOutbound: true, plugin.PermMetricsPublish: true, plugin.PermAlertsRaise: true}
+	want := map[manifest.Permission]bool{manifest.PermNetOutbound: true, manifest.PermMetricsPublish: true, manifest.PermAlertsRaise: true}
 	if len(m.Permissions) != len(want) {
 		t.Fatalf("permissions = %v", m.Permissions)
 	}
@@ -46,25 +47,25 @@ func TestManifestValid(t *testing.T) {
 		}
 	}
 	for _, s := range []struct {
-		slot plugin.Slot
+		slot manifest.Slot
 		id   string
-	}{{plugin.SlotSettingsForm, "settings"}, {plugin.SlotNavPage, "cluster"}, {plugin.SlotDashboardPanel, "overview"}} {
+	}{{manifest.SlotSettingsForm, "settings"}, {manifest.SlotNavPage, "cluster"}, {manifest.SlotDashboardPanel, "overview"}} {
 		if _, ok := m.SlotDecl(s.slot, s.id); !ok {
 			t.Errorf("slot %s/%s missing", s.slot, s.id)
 		}
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{
 		"url": raw(`"https://pve.lan:8006"`), "token_id": raw(`"root@pam!trinetra"`), "token_secret": raw(`"x"`),
 		"verify_tls": raw(`false`), "interval": raw(`"30s"`), "watch": raw(`["100"]`), "backup_max_age": raw(`"26h"`),
 	}); len(errs) != 0 {
 		t.Fatalf("sample config invalid: %v", errs)
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"interval": raw(`"1s"`)}); len(errs) == 0 {
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"interval": raw(`"1s"`)}); len(errs) == 0 {
 		t.Fatal("interval below 10s should be rejected by the schema")
 	}
 	secret := m.ConfigSchema.Properties["token_secret"]
 	pbsSecret := m.ConfigSchema.Properties["pbs_token_secret"]
-	if secret.Format != plugin.FormatSecret || pbsSecret.Format != plugin.FormatSecret {
+	if secret.Format != manifest.FormatSecret || pbsSecret.Format != manifest.FormatSecret {
 		t.Fatal("token secrets must use format secret")
 	}
 	if d := m.ConfigSchema.Properties["verify_tls"].Default; string(d) != "true" {
@@ -205,11 +206,11 @@ func TestAgainstFakeHost(t *testing.T) {
 	pve.edit(t, "storage", func(it []map[string]any) { setField(it, "id", "storage/pve1/local-lvm", "disk", float64(190<<30)) })
 	waitFor(t, "storage full", func() bool { return hasAlert(h, "storage.pve1.local-lvm.full", "warning") })
 
-	page, err := h.Render("cluster", plugin.SlotContext{})
+	page, err := h.Render("cluster", protocol.SlotContext{})
 	if err != nil || len(page.Widgets) < 5 {
 		t.Fatalf("cluster page: %v %d widgets", err, len(page.Widgets))
 	}
-	panel, err := h.Render("overview", plugin.SlotContext{})
+	panel, err := h.Render("overview", protocol.SlotContext{})
 	if err != nil || len(panel.Widgets) < 3 {
 		t.Fatalf("overview: %v %d widgets", err, len(panel.Widgets))
 	}
@@ -293,8 +294,8 @@ func TestNotConfigured(t *testing.T) {
 		t.Fatalf("status = %+v", h.Status())
 	}
 	for _, slot := range []string{"cluster", "overview"} {
-		res, err := h.Render(slot, plugin.SlotContext{})
-		if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != plugin.WidgetText {
+		res, err := h.Render(slot, protocol.SlotContext{})
+		if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != protocol.WidgetText {
 			t.Fatalf("%s: %v %+v", slot, err, res.Widgets)
 		}
 	}
@@ -340,11 +341,11 @@ func TestLargeClusterIsCapped(t *testing.T) {
 	v := a.view()
 	page := clusterPage(v)
 	for _, w := range page {
-		if w.Table != nil && (len(w.Table.Rows) > plugin.MaxTableRows || len(w.Table.Columns) > plugin.MaxTableColumns) {
+		if w.Table != nil && (len(w.Table.Rows) > protocol.MaxTableRows || len(w.Table.Columns) > protocol.MaxTableColumns) {
 			t.Fatalf("table %q has %d rows, %d columns", w.Title, len(w.Table.Rows), len(w.Table.Columns))
 		}
 	}
-	if len(page) > plugin.MaxWidgetsPerSlot {
+	if len(page) > protocol.MaxWidgetsPerSlot {
 		t.Fatalf("%d widgets", len(page))
 	}
 }

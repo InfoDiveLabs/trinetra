@@ -6,8 +6,10 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestWireRegistrySetsRegistry(t *testing.T) {
@@ -27,7 +29,7 @@ func TestWireRegistrySetsRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(registry.Keys().Pointer) == 0 && cat.Error != plugin.ErrNoRegistryKeys.Error() {
+	if len(registry.Keys().Pointer) == 0 && cat.Error != protocol.ErrNoRegistryKeys.Error() {
 		t.Fatalf("no-keys build should explain: %+v", cat)
 	}
 	d.stops[0]()
@@ -60,8 +62,8 @@ func (listFake) Remove(string, string, string) error                        { re
 func (listFake) Update(plugin.UpdateRequest) ([]plugin.UpdateResult, error) { return nil, nil }
 func (listFake) SetConfig(plugin.SetConfigRequest) error                    { return nil }
 func (listFake) Config(string) (plugin.RedactedConfig, error)               { return plugin.RedactedConfig{}, nil }
-func (listFake) File(string, string) (plugin.FileDecl, []byte, error) {
-	return plugin.FileDecl{}, nil, nil
+func (listFake) File(string, string) (manifest.FileDecl, []byte, error) {
+	return manifest.FileDecl{}, nil, nil
 }
 func (listFake) PackageFile(string) (plugin.PackageInfo, error) { return plugin.PackageInfo{}, nil }
 func (listFake) DevAttach(plugin.DevRequest) (plugin.DevSession, error) {

@@ -18,8 +18,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
-	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // pluginStdin is the seam for interactive prompts.
@@ -65,7 +65,7 @@ func pluginActor() string {
 	return "cli"
 }
 
-func permNames(ps []plugin.Permission) string {
+func permNames(ps []manifest.Permission) string {
 	s := make([]string, len(ps))
 	for i, p := range ps {
 		s[i] = string(p)
@@ -101,7 +101,8 @@ func cmdPluginRuntime(sub string, args []string) int {
 	case "dev":
 		err = pluginDev(args)
 	case "lint":
-		err = pluginLint(args)
+		fmt.Fprintln(stderr, pluginLintMoved)
+		return 2
 	default:
 		fmt.Fprintln(stderr, pluginUsage)
 		return 2
@@ -118,6 +119,8 @@ func cmdPluginRuntime(sub string, args []string) int {
 		return 1
 	}
 }
+
+const pluginLintMoved = "plugin lint moved to the developer CLI: go install github.com/InfoDiveLabs/trinetra/sdk/cmd/trinetra-plugin@latest, then run trinetra-plugin check"
 
 type usageError struct{ msg, usage string }
 
@@ -154,7 +157,7 @@ func pluginInstall(args []string) error {
 		}
 	}
 	var res plugin.InstallResult
-	var shown plugin.Manifest
+	var shown manifest.Manifest
 	var shownSHA string
 	var notes []string
 	err := pluginWithClient(func(m plugin.Manager) error {
@@ -196,7 +199,7 @@ func pluginInstall(args []string) error {
 	}
 	fmt.Fprintf(stdout, "next: trinetra plugin enable %s\n", res.ID)
 	for _, n := range notes {
-		fmt.Fprintln(stdout, "note: "+plugin.SanitizePrintable(n))
+		fmt.Fprintln(stdout, "note: "+manifest.SanitizePrintable(n))
 	}
 	return nil
 }
@@ -227,10 +230,10 @@ func installProviders(m plugin.Manager, ref string, flags map[string]string) (pi
 		if s.Installed {
 			verb = "updates"
 		}
-		fmt.Fprintf(stdout, "also %s: %s %s (provides %s) — asks for: %s\n", verb, plugin.SanitizePrintable(s.Name), plugin.SanitizePrintable(s.Version),
-			plugin.SanitizePrintable(strings.Join(s.Provides, ", ")), perms)
+		fmt.Fprintf(stdout, "also %s: %s %s (provides %s) — asks for: %s\n", verb, manifest.SanitizePrintable(s.Name), manifest.SanitizePrintable(s.Version),
+			manifest.SanitizePrintable(strings.Join(s.Provides, ", ")), perms)
 		for _, d := range s.Details {
-			fmt.Fprintf(stdout, "      %s\n", plugin.SanitizePrintable(d))
+			fmt.Fprintf(stdout, "      %s\n", manifest.SanitizePrintable(d))
 		}
 	}
 	if len(providers) > 0 {
@@ -295,19 +298,19 @@ func pluginEnable(args []string) error {
 				return fmt.Errorf("this plugin's permissions have a scope; review it above and pass --consent %s with --accept", plugin.ConsentDigest(mf, mf.Permissions, sha))
 			}
 		} else if unverified {
-			fmt.Fprintln(stdout, plugin.RiskWarning(name, ver, publisher))
+			fmt.Fprintln(stdout, manifest.RiskWarning(name, ver, publisher))
 			if s, err := in.line(`Type "yes" to continue: `); err != nil || s != "yes" {
 				return errors.New("aborted; nothing granted")
 			}
 			req.AcknowledgedRisk = true
 			for _, l := range plugin.ConsentLines(mf, perms) {
 				printConsentDetails(l)
-				if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))) {
+				if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(l.Desc))) {
 					return errors.New("aborted; nothing granted")
 				}
-				req.Accepted = append(req.Accepted, plugin.Permission(l.Name))
+				req.Accepted = append(req.Accepted, manifest.Permission(l.Name))
 			}
-			if plugin.MaxTier(perms) >= plugin.TierHigh && req.TypedID == "" {
+			if manifest.MaxTier(perms) >= manifest.TierHigh && req.TypedID == "" {
 				if req.TypedID, err = in.line("Type the plugin id to confirm: "); err != nil {
 					return errors.New("aborted; nothing granted")
 				}
@@ -334,8 +337,8 @@ func pluginEnable(args []string) error {
 var targetKinds = []string{"containers", "projects", "units", "processes", "guests", "folders"}
 
 // targetsFromFlags maps each target flag onto every permission in perms that takes that kind; a flag no permission can use is an error.
-func targetsFromFlags(flags map[string]string, perms []plugin.Permission) (map[plugin.Permission][]string, error) {
-	var out map[plugin.Permission][]string
+func targetsFromFlags(flags map[string]string, perms []manifest.Permission) (map[manifest.Permission][]string, error) {
+	var out map[manifest.Permission][]string
 	if v, ok := flags["confirm-id"]; ok && v == "" {
 		return nil, usageError{"--confirm-id needs a value", pluginUsage}
 	}
@@ -349,12 +352,12 @@ func targetsFromFlags(flags map[string]string, perms []plugin.Permission) (map[p
 		}
 		used := false
 		for _, p := range perms {
-			if plugin.InfoOf(p).Targets != kind {
+			if manifest.InfoOf(p).Targets != kind {
 				continue
 			}
 			used = true
 			if out == nil {
-				out = map[plugin.Permission][]string{}
+				out = map[manifest.Permission][]string{}
 			}
 			out[p] = splitList(v)
 			if v == "none" {
@@ -378,9 +381,9 @@ func pluginInfo(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "%s %s (%s)\n", plugin.SanitizePrintable(st.Manifest.Name), plugin.SanitizePrintable(st.Version), st.Trust)
+		fmt.Fprintf(stdout, "%s %s (%s)\n", manifest.SanitizePrintable(st.Manifest.Name), manifest.SanitizePrintable(st.Version), st.Trust)
 		for _, l := range plugin.ConsentLines(st.Manifest, st.Manifest.Permissions) {
-			fmt.Fprintf(stdout, "  %-9s %s: %s\n", l.Tier, plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))
+			fmt.Fprintf(stdout, "  %-9s %s: %s\n", l.Tier, manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(l.Desc))
 		}
 		return nil
 	})
@@ -409,16 +412,16 @@ func pluginScope(args []string) error {
 		}
 		for _, p := range st.Granted {
 			ps := st.GrantedScope.Perms[p]
-			fmt.Fprintf(stdout, "%s (%s)\n", p, plugin.InfoOf(p).Tier)
+			fmt.Fprintf(stdout, "%s (%s)\n", p, manifest.InfoOf(p).Tier)
 			if len(ps.Verbs) > 0 {
-				fmt.Fprintf(stdout, "  verbs:   %s\n", plugin.SanitizePrintable(strings.Join(ps.Verbs, ", ")))
+				fmt.Fprintf(stdout, "  verbs:   %s\n", manifest.SanitizePrintable(strings.Join(ps.Verbs, ", ")))
 			}
-			if plugin.InfoOf(p).Targets != "" {
+			if manifest.InfoOf(p).Targets != "" {
 				t := "nothing"
 				if len(ps.Targets) > 0 {
 					t = strings.Join(ps.Targets, ", ")
 				}
-				fmt.Fprintf(stdout, "  targets: %s\n", plugin.SanitizePrintable(t))
+				fmt.Fprintf(stdout, "  targets: %s\n", manifest.SanitizePrintable(t))
 			}
 		}
 		return nil
@@ -429,35 +432,35 @@ func pluginScope(args []string) error {
 func printCapabilityChanges(st plugin.Status) {
 	p := st.Pending
 	for _, k := range p.NewRequires {
-		fmt.Fprintf(stdout, "  adds requirement: %s\n", plugin.SanitizePrintable(k))
+		fmt.Fprintf(stdout, "  adds requirement: %s\n", manifest.SanitizePrintable(k))
 	}
 	for _, k := range p.NewProvides {
-		fmt.Fprintf(stdout, "  adds provided capability: %s\n", plugin.SanitizePrintable(k))
+		fmt.Fprintf(stdout, "  adds provided capability: %s\n", manifest.SanitizePrintable(k))
 	}
 	for _, k := range p.RemovedProvides {
-		line := "  removes provided capability: " + plugin.SanitizePrintable(k)
+		line := "  removes provided capability: " + manifest.SanitizePrintable(k)
 		if len(p.Affected) > 0 {
-			line += " (used by: " + plugin.SanitizePrintable(strings.Join(p.Affected, ", ")) + ")"
+			line += " (used by: " + manifest.SanitizePrintable(strings.Join(p.Affected, ", ")) + ")"
 		}
 		fmt.Fprintln(stdout, line)
 	}
 	if len(p.Rebind) > 0 {
-		fmt.Fprintf(stdout, "  needs a new bind after this update: %s\n", plugin.SanitizePrintable(strings.Join(p.Rebind, ", ")))
+		fmt.Fprintf(stdout, "  needs a new bind after this update: %s\n", manifest.SanitizePrintable(strings.Join(p.Rebind, ", ")))
 	}
 	for _, n := range st.ConsentNotes {
-		fmt.Fprintf(stdout, "  %s\n", plugin.SanitizePrintable(n))
+		fmt.Fprintf(stdout, "  %s\n", manifest.SanitizePrintable(n))
 	}
 }
 
-func checkAccept(acc string, perms []plugin.Permission) error {
-	var got []plugin.Permission
+func checkAccept(acc string, perms []manifest.Permission) error {
+	var got []manifest.Permission
 	for _, p := range strings.Split(acc, ",") {
 		if p = strings.TrimSpace(p); p != "" {
-			got = append(got, plugin.Permission(p))
+			got = append(got, manifest.Permission(p))
 		}
 	}
-	if len(plugin.Missing(got, perms)) > 0 || len(plugin.Missing(perms, got)) > 0 {
-		sorted := append([]plugin.Permission(nil), perms...)
+	if len(manifest.Missing(got, perms)) > 0 || len(manifest.Missing(perms, got)) > 0 {
+		sorted := append([]manifest.Permission(nil), perms...)
 		sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 		return fmt.Errorf("--accept must list exactly the requested permissions: %s", permNames(sorted))
 	}
@@ -743,18 +746,18 @@ func pluginDev(args []string) error {
 	if err != nil {
 		return err
 	}
-	mf, err := plugin.DecodeManifest(mb)
+	mf, err := manifest.Decode(mb)
 	if err != nil {
 		return err
 	}
 	in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
-	var accepted []plugin.Permission
+	var accepted []manifest.Permission
 	for _, l := range plugin.ConsentLines(mf, mf.Permissions) {
 		printConsentDetails(l)
-		if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))) {
+		if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(l.Desc))) {
 			return errors.New("aborted; nothing granted")
 		}
-		accepted = append(accepted, plugin.Permission(l.Name))
+		accepted = append(accepted, manifest.Permission(l.Name))
 	}
 	return pluginWithClient(func(m plugin.Manager) error {
 		sess, err := m.DevAttach(plugin.DevRequest{Dir: dir, Actor: pluginActor(), Accepted: accepted})
@@ -765,7 +768,7 @@ func pluginDev(args []string) error {
 		fmt.Fprintf(stdout, "DEV MODE: %s is unsigned and NOT sandboxed. Do not use on production hosts.\n", sess.ID)
 		bin := flags["bin"]
 		if bin == "" {
-			bin = filepath.Join(dir, filepath.FromSlash(plugin.BinaryPath(runtime.GOOS, runtime.GOARCH, sess.ID)))
+			bin = filepath.Join(dir, filepath.FromSlash(manifest.BinaryPath(runtime.GOOS, runtime.GOARCH, sess.ID)))
 		}
 		tmp, err := os.MkdirTemp("", "trinetra-plugin-dev-")
 		if err != nil {
@@ -782,12 +785,12 @@ func pluginDev(args []string) error {
 		}
 		cmd := exec.Command(bin)
 		cmd.Env = append(os.Environ(),
-			plugin.EnvPluginID+"="+sess.ID,
-			plugin.EnvHostSocket+"="+sess.HostSocket,
-			plugin.EnvPluginSocket+"="+sess.PluginSocket,
-			plugin.EnvTokenFile+"="+tokenFile,
-			plugin.EnvDataDir+"="+dataDir,
-			plugin.EnvDev+"=1",
+			protocol.EnvPluginID+"="+sess.ID,
+			protocol.EnvHostSocket+"="+sess.HostSocket,
+			protocol.EnvPluginSocket+"="+sess.PluginSocket,
+			protocol.EnvTokenFile+"="+tokenFile,
+			protocol.EnvDataDir+"="+dataDir,
+			protocol.EnvDev+"=1",
 		)
 		cmd.Stdout, cmd.Stderr = stdout, stderr
 		sigs := make(chan os.Signal, 1)
@@ -818,60 +821,11 @@ func pluginDev(args []string) error {
 	})
 }
 
-func pluginLint(args []string) error {
-	pos, flags := splitFlags(args)
-	if len(pos) != 1 {
-		return usageError{"want a plugin directory", "trinetra plugin lint [--fix] [--registry] [--catalog <dir> [--plugins <dir>]] <dir>"}
-	}
-	mode := lint.ModeAuthor
-	if _, ok := flags["registry"]; ok {
-		mode = lint.ModeRegistry
-	}
-	if _, ok := flags["fix"]; ok {
-		if err := lint.Fix(pos[0]); err != nil {
-			return err
-		}
-	}
-	var opts lint.Options
-	if dir, ok := flags["catalog"]; ok {
-		plugins := flags["plugins"]
-		if plugins == "" {
-			abs, err := filepath.Abs(pos[0])
-			if err != nil {
-				return err
-			}
-			plugins = filepath.Dir(abs)
-		}
-		cat, err := regtool.DirCatalog(dir, plugins)
-		if err != nil {
-			return err
-		}
-		opts.Catalog = cat
-	}
-	fs, err := lint.DirWith(pos[0], mode, opts)
-	if err != nil {
-		return err
-	}
-	bad := lint.Errors(fs, mode)
-	for _, f := range fs {
-		level := "error"
-		if f.Warn && mode != lint.ModeRegistry {
-			level = "warning"
-		}
-		fmt.Fprintf(stderr, "%s: %s\n", level, f)
-	}
-	if len(bad) > 0 {
-		return fmt.Errorf("%d error(s)", len(bad))
-	}
-	fmt.Fprintln(stdout, "ok")
-	return nil
-}
-
 // installedManifest is the manifest an install result describes: the pending one for an update awaiting consent.
-func installedManifest(m plugin.Manager, res plugin.InstallResult) (plugin.Manifest, string) {
+func installedManifest(m plugin.Manager, res plugin.InstallResult) (manifest.Manifest, string) {
 	st, err := m.Get(res.ID)
 	if err != nil {
-		return plugin.Manifest{}, ""
+		return manifest.Manifest{}, ""
 	}
 	if st.Pending != nil && st.Pending.Version == res.Version {
 		return st.Pending.Manifest, st.Pending.PackageSHA256
@@ -879,7 +833,7 @@ func installedManifest(m plugin.Manager, res plugin.InstallResult) (plugin.Manif
 	return st.Manifest, st.PackageSHA256
 }
 
-func printConsentLines(mf plugin.Manifest, perms []plugin.Permission) {
+func printConsentLines(mf manifest.Manifest, perms []manifest.Permission) {
 	tier, started := "", false
 	for _, l := range plugin.ConsentLines(mf, perms) {
 		if !started || l.Tier != tier {
@@ -888,16 +842,16 @@ func printConsentLines(mf plugin.Manifest, perms []plugin.Permission) {
 				fmt.Fprintf(stdout, "  %s:\n", strings.ToUpper(tier[:1])+tier[1:])
 			}
 		}
-		fmt.Fprintf(stdout, "    - %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))
+		fmt.Fprintf(stdout, "    - %s: %s\n", manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(l.Desc))
 		for _, d := range l.Details {
-			fmt.Fprintf(stdout, "        %s\n", plugin.SanitizePrintable(d))
+			fmt.Fprintf(stdout, "        %s\n", manifest.SanitizePrintable(d))
 		}
 	}
 }
 
 func printConsentDetails(l plugin.ConsentLine) {
 	for _, d := range l.Details {
-		fmt.Fprintf(stdout, "      %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(d))
+		fmt.Fprintf(stdout, "      %s: %s\n", manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(d))
 	}
 }
 

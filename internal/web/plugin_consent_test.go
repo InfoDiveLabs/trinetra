@@ -9,6 +9,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func unverifiedStatus() plugin.Status {
@@ -17,7 +18,7 @@ func unverifiedStatus() plugin.Status {
 	st.State = plugin.StateInstalled
 	st.Running = false
 	st.Granted = nil
-	st.Manifest.Permissions = []plugin.Permission{plugin.PermNetOutbound, plugin.PermMetricsPublish}
+	st.Manifest.Permissions = []manifest.Permission{manifest.PermNetOutbound, manifest.PermMetricsPublish}
 	return st
 }
 
@@ -30,7 +31,7 @@ func TestConsentVerifiedSingleConfirm(t *testing.T) {
 	if !strings.Contains(body, "Grant and enable") || strings.Contains(body, "ack_risk") || strings.Contains(body, `name="accept"`) {
 		t.Errorf("verified consent page wrong:\n%s", body)
 	}
-	if !strings.Contains(body, html.EscapeString(plugin.Describe(plugin.PermMetricsPublish))) {
+	if !strings.Contains(body, html.EscapeString(manifest.Describe(manifest.PermMetricsPublish))) {
 		t.Error("permission description missing")
 	}
 	rr := e.post(RoleAdmin, "/integrations/demo/enable", nil)
@@ -41,7 +42,7 @@ func TestConsentVerifiedSingleConfirm(t *testing.T) {
 		t.Fatalf("Enable calls: %d", len(m.enabled))
 	}
 	got := m.enabled[0]
-	if got.ID != "demo" || got.Via != "web" || got.Actor == "" || len(got.Accepted) != 1 || got.Accepted[0] != plugin.PermMetricsPublish || got.AcknowledgedRisk {
+	if got.ID != "demo" || got.Via != "web" || got.Actor == "" || len(got.Accepted) != 1 || got.Accepted[0] != manifest.PermMetricsPublish || got.AcknowledgedRisk {
 		t.Errorf("enable request: %+v", got)
 	}
 }
@@ -102,14 +103,14 @@ func TestConsentPendingUpdateShowsOnlyNewPermissions(t *testing.T) {
 	st := demoStatus()
 	st.Pending = &plugin.PendingUpdate{
 		Version:        "2.0.0",
-		Manifest:       plugin.Manifest{ID: "demo", Version: "2.0.0", Permissions: []plugin.Permission{plugin.PermMetricsPublish, plugin.PermNetOutbound}},
-		NewPermissions: []plugin.Permission{plugin.PermNetOutbound},
+		Manifest:       manifest.Manifest{ID: "demo", Version: "2.0.0", Permissions: []manifest.Permission{manifest.PermMetricsPublish, manifest.PermNetOutbound}},
+		NewPermissions: []manifest.Permission{manifest.PermNetOutbound},
 		Trust:          plugin.TrustVerified,
 	}
 	m := newFakeManager(st)
 	e := newPluginEnv(t, m)
 	body := e.get(RoleAdmin, "/integrations/demo/enable?pending=1").Body.String()
-	if !strings.Contains(body, html.EscapeString(plugin.Describe(plugin.PermNetOutbound))) || strings.Contains(body, html.EscapeString(plugin.Describe(plugin.PermMetricsPublish))) {
+	if !strings.Contains(body, html.EscapeString(manifest.Describe(manifest.PermNetOutbound))) || strings.Contains(body, html.EscapeString(manifest.Describe(manifest.PermMetricsPublish))) {
 		t.Errorf("pending page must list only the new permission:\n%s", body)
 	}
 	if !strings.Contains(body, `name="pending" value="1"`) {
@@ -119,7 +120,7 @@ func TestConsentPendingUpdateShowsOnlyNewPermissions(t *testing.T) {
 		t.Error("version binding missing from form")
 	}
 	e.post(RoleAdmin, "/integrations/demo/enable", map[string][]string{"pending": {"1"}, "version": {"2.0.0"}})
-	if len(m.enabled) != 1 || !m.enabled[0].Pending || len(plugin.Missing(m.enabled[0].Accepted, st.Pending.Manifest.Permissions)) != 0 {
+	if len(m.enabled) != 1 || !m.enabled[0].Pending || len(manifest.Missing(m.enabled[0].Accepted, st.Pending.Manifest.Permissions)) != 0 {
 		t.Errorf("pending enable must accept every permission of the new version: %+v", m.enabled)
 	}
 }
@@ -128,8 +129,8 @@ func TestConsentRefusedWhenVersionChangedSincePageWasShown(t *testing.T) {
 	st := demoStatus()
 	st.Pending = &plugin.PendingUpdate{
 		Version:        "3.0.0",
-		Manifest:       plugin.Manifest{ID: "demo", Version: "3.0.0", Permissions: []plugin.Permission{plugin.PermNetOutbound, plugin.PermFleetRead}},
-		NewPermissions: []plugin.Permission{plugin.PermNetOutbound, plugin.PermFleetRead},
+		Manifest:       manifest.Manifest{ID: "demo", Version: "3.0.0", Permissions: []manifest.Permission{manifest.PermNetOutbound, manifest.PermFleetRead}},
+		NewPermissions: []manifest.Permission{manifest.PermNetOutbound, manifest.PermFleetRead},
 		Trust:          plugin.TrustVerified,
 	}
 	m := newFakeManager(st)

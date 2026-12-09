@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func startNotifyPlugin(t *testing.T, deliverReport func(Alert)) *pluginsdk.Plugin {
@@ -20,7 +21,7 @@ func startNotifyPlugin(t *testing.T, deliverReport func(Alert)) *pluginsdk.Plugi
 	d := &pluginDeps{
 		stateDir:      filepath.Join(root, "state"),
 		hostDir:       filepath.Join(root, "run"),
-		inventory:     newHostTestInventory(sdkInstalled(t, "digest", plugin.PermNotifySend)),
+		inventory:     newHostTestInventory(sdkInstalled(t, "digest", manifest.PermNotifySend)),
 		deliverReport: deliverReport,
 		submitSeries:  func(int64, MetricSet) bool { return true },
 		now:           time.Now,
@@ -35,7 +36,7 @@ func startNotifyPlugin(t *testing.T, deliverReport func(Alert)) *pluginsdk.Plugi
 		}
 	})
 	svc := d.hostReg.(*pluginhost.Service)
-	tok, err := svc.Register("digest", []plugin.Permission{plugin.PermNotifySend}, false)
+	tok, err := svc.Register("digest", []manifest.Permission{manifest.PermNotifySend}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +45,8 @@ func startNotifyPlugin(t *testing.T, deliverReport func(Alert)) *pluginsdk.Plugi
 		t.Fatal(err)
 	}
 	env := map[string]string{
-		plugin.EnvPluginID: "digest", plugin.EnvHostSocket: svc.HostSocket(),
-		plugin.EnvPluginSocket: filepath.Join(root, "p.sock"), plugin.EnvTokenFile: tokFile,
+		protocol.EnvPluginID: "digest", protocol.EnvHostSocket: svc.HostSocket(),
+		protocol.EnvPluginSocket: filepath.Join(root, "p.sock"), protocol.EnvTokenFile: tokFile,
 	}
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("digest")})
 	p.SetEnv(func(k string) string { return env[k] })

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestIntegrationsListsInstalledWithBadges(t *testing.T) {
@@ -57,7 +58,7 @@ func TestIntegrationsCatalogStaleWarning(t *testing.T) {
 		t.Errorf("a cached catalog is still verified:\n%s", body)
 	}
 	m.catalog = plugin.Catalog{}
-	m.catErr = plugin.ErrNoRegistryKeys
+	m.catErr = protocol.ErrNoRegistryKeys
 	body = e.get(RoleAdmin, "/integrations").Body.String()
 	if !strings.Contains(body, "registry not configured") {
 		t.Errorf("not-configured text missing:\n%s", body)

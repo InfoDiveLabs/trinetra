@@ -16,6 +16,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // errEnrollNeedsDaemon is returned by fileAPI.EnrollmentPIN: the enrollment pin lives only
@@ -41,14 +42,14 @@ func (a *fileAPI) alertLogPath() string   { return filepath.Join(a.stateDir, "al
 
 // Snapshot implements core.API: it reads stateDir/status.json (the last Snapshot the
 // daemon's sampler loop wrote via Store.WriteStatus), unmarshals it into a Snapshot.
-func (a *fileAPI) Snapshot() (core.DashboardView, error) {
+func (a *fileAPI) Snapshot() (protocol.DashboardView, error) {
 	b, err := os.ReadFile(filepath.Join(a.stateDir, "status.json"))
 	if err != nil {
-		return core.DashboardView{}, err
+		return protocol.DashboardView{}, err
 	}
 	var snap Snapshot
 	if err := json.Unmarshal(b, &snap); err != nil {
-		return core.DashboardView{}, err
+		return protocol.DashboardView{}, err
 	}
 	v := buildDashboardView(snap)
 	v.Availability = core.ComputeAvailability(a, time.Now().Unix())
@@ -71,7 +72,7 @@ func (a *fileAPI) Monitoring() (core.MonitoringView, error) {
 
 // Series implements core.API: it opens the configured SampleStore for this one call and
 // closes it before returning.
-func (a *fileAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (a *fileAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	store, err := openConfiguredStore(a.cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open sample store: %w", err)
@@ -97,9 +98,9 @@ func (a *fileAPI) Series(metric string, from, to int64, res core.Resolution) ([]
 		// exact store.Query call, preserved here now that the call lives inside Series instead.
 		return nil, fmt.Errorf("query %s: %w", metric, err)
 	}
-	out := make([]core.SeriesPoint, len(pts))
+	out := make([]protocol.SeriesPoint, len(pts))
 	for i, p := range pts {
-		out[i] = core.SeriesPoint{TS: p.TS, Min: p.Min, Avg: p.Avg, Max: p.Max}
+		out[i] = protocol.SeriesPoint{TS: p.TS, Min: p.Min, Avg: p.Avg, Max: p.Max}
 	}
 	return out, nil
 }
@@ -128,7 +129,7 @@ func (a *fileAPI) Events(from, to int64) ([]core.DownEventView, error) {
 
 // ActiveAlerts implements core.API: it loads alerts.json (LoadAlertState) and maps it via
 // the shared activeAlertRecords helper (coreapi_alerts.go).
-func (a *fileAPI) ActiveAlerts() ([]core.AlertRecord, error) {
+func (a *fileAPI) ActiveAlerts() ([]protocol.AlertRecord, error) {
 	state := LoadAlertState(a.alertStatePath(), osFS{})
 	recs := activeAlertRecords(state)
 	if book, err := pluginhost.OpenAlertBook(filepath.Join(a.stateDir, "plugins", "alerts.json"), nil, nil); err == nil {
@@ -142,7 +143,7 @@ func (a *fileAPI) ActiveAlerts() ([]core.AlertRecord, error) {
 
 // AlertHistory implements core.API: it delegates to the shared alertHistoryRecords helper
 // (coreapi_alerts.go), the same one inprocAPI.AlertHistory (coreapi_inproc.go) calls.
-func (a *fileAPI) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (a *fileAPI) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	return alertHistoryRecords(NewAlertLog(a.alertLogPath()), since, limit)
 }
 

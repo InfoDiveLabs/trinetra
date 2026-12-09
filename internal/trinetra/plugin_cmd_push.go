@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const pluginPushUsage = "usage: trinetra plugin push <id> (--nodes a,b | --tag T) [--remove] [--accept=perm,perm --i-understand-the-risk] [--containers a,b ...] [--confirm-id <id>] [--yes]"
@@ -135,11 +136,11 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 		}
 		return nil
 	}
-	fmt.Fprintln(stdout, plugin.RiskWarningOn(st.Manifest.Name, st.Version, st.Manifest.Publisher, "the selected nodes"))
+	fmt.Fprintln(stdout, manifest.RiskWarningOn(st.Manifest.Name, st.Version, st.Manifest.Publisher, "the selected nodes"))
 	fmt.Fprintf(stdout, "\nIt will be installed and started on: %s\n\n", targets)
-	acceptSet := map[plugin.Permission]bool{}
+	acceptSet := map[manifest.Permission]bool{}
 	for _, p := range splitList(accept) {
-		acceptSet[plugin.Permission(p)] = true
+		acceptSet[manifest.Permission(p)] = true
 	}
 	if !risk && !in.yes("I understand this plugin is unverified and want to push it") {
 		return errPushDeclined
@@ -147,18 +148,18 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 	req.AcknowledgedRisk = true
 	fmt.Fprintln(stdout, "Each node applies its own limits and log roots; a node that refuses shows failed with the reason.")
 	for _, l := range plugin.ConsentLines(st.Manifest, perms) {
-		p := plugin.Permission(l.Name)
+		p := manifest.Permission(l.Name)
 		if acceptSet[p] {
 			req.Accepted = append(req.Accepted, p)
 			continue
 		}
 		printConsentDetails(l)
-		if !in.yes(fmt.Sprintf("Allow %s (%s) on every target node?", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))) {
+		if !in.yes(fmt.Sprintf("Allow %s (%s) on every target node?", manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(l.Desc))) {
 			return errPushDeclined
 		}
 		req.Accepted = append(req.Accepted, p)
 	}
-	if plugin.MaxTier(perms) >= plugin.TierHigh && req.TypedID == "" {
+	if manifest.MaxTier(perms) >= manifest.TierHigh && req.TypedID == "" {
 		fmt.Fprint(stdout, "Type the plugin id to confirm: ")
 		line, _ := in.r.ReadString('\n')
 		req.TypedID = strings.TrimSpace(line)
@@ -180,9 +181,9 @@ func confirmDeps(in pushPrompter, m plugin.Manager, req plugin.PushRequest, yes 
 		if len(d.Permissions) > 0 {
 			perms = permNames(d.Permissions)
 		}
-		fmt.Fprintf(stdout, "also installs on each node: %s %s (%s)\n", plugin.SanitizePrintable(d.Name), plugin.SanitizePrintable(d.Version), perms)
+		fmt.Fprintf(stdout, "also installs on each node: %s %s (%s)\n", manifest.SanitizePrintable(d.Name), manifest.SanitizePrintable(d.Version), perms)
 		for _, l := range d.Details {
-			fmt.Fprintf(stdout, "      %s\n", plugin.SanitizePrintable(l))
+			fmt.Fprintf(stdout, "      %s\n", manifest.SanitizePrintable(l))
 		}
 	}
 	if !yes && !in.yes("Install these providers on each node too?") {

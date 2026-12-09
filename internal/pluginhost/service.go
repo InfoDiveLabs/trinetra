@@ -14,7 +14,9 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
@@ -60,7 +62,7 @@ type Service struct {
 	Actions   *Actions
 	Jobs      *Jobs
 
-	notice func(id string, n plugin.EventNotice)
+	notice func(id string, n protocol.EventNotice)
 	now    func() time.Time
 	tokens *control.Tokens
 	core   core.API
@@ -92,13 +94,13 @@ func NewService(d ServiceDeps) (*Service, error) {
 	}
 	svc := &Service{}
 	actions := NewActions(ActionDeps{
-		Scope: func(id string) (plugin.Scope, bool) {
+		Scope: func(id string) (manifest.Scope, bool) {
 			if d.Inventory == nil {
-				return plugin.Scope{}, false
+				return manifest.Scope{}, false
 			}
 			inv := d.Inventory()
 			if inv == nil {
-				return plugin.Scope{}, false
+				return manifest.Scope{}, false
 			}
 			p, ok := inv.Get(id)
 			return p.GrantedScope, ok
@@ -185,7 +187,7 @@ func (s *Service) Close() error {
 }
 
 // Register admits id to the host socket and returns its token.
-func (s *Service) Register(id string, granted []plugin.Permission, dev bool) (string, error) {
+func (s *Service) Register(id string, granted []manifest.Permission, dev bool) (string, error) {
 	return s.Registrar.Register(id, granted, dev)
 }
 
@@ -207,13 +209,13 @@ func (s *Service) Unregister(id string) {
 }
 
 // NotifyConfig pushes cfg to id's config streams and tells it a change happened.
-func (s *Service) NotifyConfig(id string, cfg plugin.ConfigResponse) {
+func (s *Service) NotifyConfig(id string, cfg protocol.ConfigResponse) {
 	s.Host.Notify(id, cfg)
-	s.Caller.Event(id, plugin.EventNotice{Kind: plugin.EventConfigChanged, Time: time.Now().Unix()})
+	s.Caller.Event(id, protocol.EventNotice{Kind: protocol.EventConfigChanged, Time: time.Now().Unix()})
 }
 
 // ValidateConfig asks the running plugin to validate values.
-func (s *Service) ValidateConfig(id string, values map[string]json.RawMessage) (plugin.FieldErrors, error) {
+func (s *Service) ValidateConfig(id string, values map[string]json.RawMessage) (manifest.FieldErrors, error) {
 	return s.Caller.ValidateConfig(context.Background(), id, values)
 }
 
@@ -249,7 +251,7 @@ func (s *Service) HostSocket() string {
 }
 
 // Broadcast sends an EventNotice to every helloed plugin granted perm; an empty perm reaches none.
-func (s *Service) Broadcast(kind string, perm plugin.Permission, payload any) {
+func (s *Service) Broadcast(kind string, perm manifest.Permission, payload any) {
 	if perm == "" {
 		return
 	}
@@ -257,7 +259,7 @@ func (s *Service) Broadcast(kind string, perm plugin.Permission, payload any) {
 	if err != nil {
 		return
 	}
-	n := plugin.EventNotice{Kind: kind, Time: s.now().Unix(), Payload: raw}
+	n := protocol.EventNotice{Kind: kind, Time: s.now().Unix(), Payload: raw}
 	for _, id := range s.Registrar.Holders(perm) {
 		s.notice(id, n)
 	}
@@ -268,5 +270,5 @@ func (s *Service) notifyOne(id, kind string, payload any) {
 	if err != nil {
 		return
 	}
-	s.notice(id, plugin.EventNotice{Kind: kind, Time: s.now().Unix(), Payload: raw})
+	s.notice(id, protocol.EventNotice{Kind: kind, Time: s.now().Unix(), Payload: raw})
 }

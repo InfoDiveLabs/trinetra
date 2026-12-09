@@ -5,6 +5,8 @@ import (
 	"sync"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fleetFakeLifecycle struct {
@@ -43,7 +45,7 @@ func (f *fleetFakeLifecycle) Get(id string) (plugin.Status, error) {
 	if s, ok := f.installed[id]; ok {
 		return s, nil
 	}
-	return plugin.Status{}, plugin.ErrNotFound
+	return plugin.Status{}, protocol.ErrNotFound
 }
 
 func (f *fleetFakeLifecycle) Install(r plugin.InstallRequest) (plugin.InstallResult, error) {
@@ -111,13 +113,13 @@ func (f *fleetFakeLifecycle) Config(id string) (plugin.RedactedConfig, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.installed[id]; !ok {
-		return plugin.RedactedConfig{}, plugin.ErrNotFound
+		return plugin.RedactedConfig{}, protocol.ErrNotFound
 	}
 	return f.current[id], nil
 }
 
-func (f *fleetFakeLifecycle) File(string, string) (plugin.FileDecl, []byte, error) {
-	return plugin.FileDecl{}, nil, plugin.ErrNotFound
+func (f *fleetFakeLifecycle) File(string, string) (manifest.FileDecl, []byte, error) {
+	return manifest.FileDecl{}, nil, protocol.ErrNotFound
 }
 
 func (f *fleetFakeLifecycle) PackageFile(id string) (plugin.PackageInfo, error) {
@@ -126,11 +128,11 @@ func (f *fleetFakeLifecycle) PackageFile(id string) (plugin.PackageInfo, error) 
 	if p, ok := f.pkgs[id]; ok {
 		return p, nil
 	}
-	return plugin.PackageInfo{}, plugin.ErrNotFound
+	return plugin.PackageInfo{}, protocol.ErrNotFound
 }
 
 func (f *fleetFakeLifecycle) DevAttach(plugin.DevRequest) (plugin.DevSession, error) {
-	return plugin.DevSession{}, plugin.ErrUnavailable
+	return plugin.DevSession{}, protocol.ErrUnavailable
 }
 
 func (f *fleetFakeLifecycle) DevDetach(string) error { return nil }
@@ -138,29 +140,29 @@ func (f *fleetFakeLifecycle) DevDetach(string) error { return nil }
 type fleetFakeUI struct {
 	mu      sync.Mutex
 	slots   []plugin.SlotOffer
-	render  plugin.RenderResult
-	action  plugin.ActionResult
+	render  protocol.RenderResult
+	action  protocol.ActionResult
 	err     error
 	gotRend []plugin.UIRequest
-	gotAct  []plugin.UIActionRequest
-	gotSlot []plugin.Slot
+	gotAct  []protocol.UIActionRequest
+	gotSlot []manifest.Slot
 }
 
-func (u *fleetFakeUI) Slots(s plugin.Slot) ([]plugin.SlotOffer, error) {
+func (u *fleetFakeUI) Slots(s manifest.Slot) ([]plugin.SlotOffer, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.gotSlot = append(u.gotSlot, s)
 	return u.slots, u.err
 }
 
-func (u *fleetFakeUI) RenderSlot(r plugin.UIRequest) (plugin.RenderResult, error) {
+func (u *fleetFakeUI) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.gotRend = append(u.gotRend, r)
 	return u.render, u.err
 }
 
-func (u *fleetFakeUI) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResult, error) {
+func (u *fleetFakeUI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.gotAct = append(u.gotAct, r)

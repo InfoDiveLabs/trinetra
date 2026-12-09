@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
@@ -83,8 +83,8 @@ func (b *AlertBook) persist() error {
 func alertSource(id string) string { return "plugin:" + id }
 
 // Raise persists then delivers a fire; re-raising an active key with the same severity is a no-op.
-func (b *AlertBook) Raise(id string, r plugin.AlertRequest) error {
-	if !plugin.MetricPattern.MatchString(r.Key) {
+func (b *AlertBook) Raise(id string, r protocol.AlertRequest) error {
+	if !manifest.MetricPattern.MatchString(r.Key) {
 		return fmt.Errorf("alert key %q is invalid", r.Key)
 	}
 	switch r.Severity {
@@ -112,7 +112,7 @@ func (b *AlertBook) Raise(id string, r plugin.AlertRequest) error {
 				n++
 			}
 		}
-		if n >= plugin.MaxActiveAlertsPerPlugin {
+		if n >= protocol.MaxActiveAlertsPerPlugin {
 			return fmt.Errorf("plugin has %d active alerts; resolve some first", n)
 		}
 	}
@@ -135,7 +135,7 @@ func (b *AlertBook) Raise(id string, r plugin.AlertRequest) error {
 }
 
 // Resolve persists then delivers a recover; an unknown key is a no-op.
-func (b *AlertBook) Resolve(id string, r plugin.ResolveRequest) error {
+func (b *AlertBook) Resolve(id string, r protocol.ResolveRequest) error {
 	key := alertKeyPrefix + id + "." + r.Key
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -176,12 +176,12 @@ func (b *AlertBook) ResolveAll(id, reason string) {
 }
 
 // Active lists active plugin alerts sorted by key.
-func (b *AlertBook) Active() []core.AlertRecord {
+func (b *AlertBook) Active() []protocol.AlertRecord {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make([]core.AlertRecord, 0, len(b.active))
+	out := make([]protocol.AlertRecord, 0, len(b.active))
 	for k, e := range b.active {
-		out = append(out, core.AlertRecord{Key: k, Severity: e.Severity, Source: alertSource(e.Plugin), Time: e.Since,
+		out = append(out, protocol.AlertRecord{Key: k, Severity: e.Severity, Source: alertSource(e.Plugin), Time: e.Since,
 			Acked: e.Acked, AckedAt: e.AckedAt, Title: e.Title})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })

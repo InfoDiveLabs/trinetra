@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestAlertsPageLabelsReportsNotFired(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{history: []core.AlertRecord{
+	d.API = fakeAPI{history: []protocol.AlertRecord{
 		{Time: 1700000000, Key: "plugin.digest.report", Title: "Weekly digest", Severity: "info", Kind: "report", Source: "plugin:digest"},
 	}}
 	h := newHandler(d)

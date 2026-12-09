@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func prefixFor(kind string) (string, error) {
@@ -64,10 +65,10 @@ func VerifyFile(pub ed25519.PublicKey, kind, in, sig string) error {
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sb)))
 	if err != nil || len(raw) != ed25519.SignatureSize {
-		return plugin.ErrBadSignature
+		return protocol.ErrBadSignature
 	}
 	if !ed25519.Verify(pub, append([]byte(prefix), msg...), raw) {
-		return plugin.ErrBadSignature
+		return protocol.ErrBadSignature
 	}
 	return nil
 }

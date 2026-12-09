@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
@@ -71,7 +72,7 @@ func TestBuildCatalog(t *testing.T) {
 	if _, _, err := registry.VerifyCapCatalog(update.KeySet{Pointer: []ed25519.PublicKey{pub}}, raw, sig, now, registry.CapState{}, 7); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := registry.VerifyIndex(update.KeySet{Pointer: []ed25519.PublicKey{pub}}, raw, sig, now, registry.State{}); !errors.Is(err, plugin.ErrBadSignature) {
+	if _, _, err := registry.VerifyIndex(update.KeySet{Pointer: []ed25519.PublicKey{pub}}, raw, sig, now, registry.State{}); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("catalog signature valid as index: %v", err)
 	}
 
@@ -86,7 +87,7 @@ func TestBuildCatalog(t *testing.T) {
 	if err := VerifyFile(pub, "capabilities", in, sigPath); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyFile(pub, "index", in, sigPath); !errors.Is(err, plugin.ErrBadSignature) {
+	if err := VerifyFile(pub, "index", in, sigPath); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -150,7 +151,7 @@ func TestBuildCatalogLifetimeAndSerial(t *testing.T) {
 
 func TestDirCatalogDefaultProviderIsVerifiedWhenItsSourceIsListed(t *testing.T) {
 	dir, plugins := catalogTree(t)
-	cat, err := DirCatalog(dir, plugins)
+	cat, err := capability.DirCatalog(dir, plugins)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestDirCatalogDefaultProviderIsVerifiedWhenItsSourceIsListed(t *testing.T) 
 
 func TestDirCatalog(t *testing.T) {
 	dir, plugins := catalogTree(t)
-	cat, err := DirCatalog(dir, plugins)
+	cat, err := capability.DirCatalog(dir, plugins)
 	if err != nil {
 		t.Fatal(err)
 	}

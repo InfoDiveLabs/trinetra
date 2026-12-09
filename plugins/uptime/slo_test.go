@@ -6,12 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var sloPerms = append(append([]plugin.Permission(nil), perms...), plugin.PermMetricsRead)
+var sloPerms = append(append([]manifest.Permission(nil), perms...), manifest.PermMetricsRead)
 
 var t0 = time.Unix(1_800_000_000, 0)
 
@@ -405,12 +406,12 @@ func TestSLOPartialBudgetSeriesFitCap(t *testing.T) {
 
 func objectivesTable(t *testing.T, h *pluginsdktest.FakeHost) ([]string, [][]string) {
 	t.Helper()
-	res, err := h.Render("checks", plugin.SlotContext{})
+	res, err := h.Render("checks", protocol.SlotContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range res.Widgets {
-		if w.Kind == plugin.WidgetTable && w.Title == "Objectives" {
+		if w.Kind == protocol.WidgetTable && w.Title == "Objectives" {
 			return w.Table.Columns, w.Table.Rows
 		}
 	}

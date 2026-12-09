@@ -17,6 +17,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func testDeps(t *testing.T, dir string) (fleetDeps, *[]Alert) {
@@ -141,7 +142,7 @@ func TestStartFleetSoloCreatesNothing(t *testing.T) {
 	if _, err := rt.provider.Fleet().CreateToken(core.TokenSpec{}); err != core.ErrNotMaster {
 		t.Fatalf("create token on solo err = %v", err)
 	}
-	if api, err := rt.provider.Node(core.SelfNodeID); err != nil || api == nil {
+	if api, err := rt.provider.Node(protocol.SelfNodeID); err != nil || api == nil {
 		t.Fatalf("self node err %v", err)
 	}
 	var api core.API = &fleetAwareAPI{API: d.self, fleetProvider: rt.provider}
@@ -390,11 +391,11 @@ func TestMasterProviderNodesAndManagement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	byID := map[string]core.NodeSummary{}
+	byID := map[string]protocol.NodeSummary{}
 	for _, n := range nodes {
 		byID[n.ID] = n
 	}
-	if len(nodes) != 3 || !byID[core.SelfNodeID].Self {
+	if len(nodes) != 3 || !byID[protocol.SelfNodeID].Self {
 		t.Fatalf("nodes = %+v", nodes)
 	}
 	w := byID[live]
@@ -830,7 +831,7 @@ func TestMasterSkewWarnsOnceMarksLaggingAndSurfaces(t *testing.T) {
 	p := &fleetProvider{self: d.self, role: config.RoleMaster, selfName: func() string { return "m" },
 		master: &masterState{reg: reg, sink: sink, tracker: tracker, loop: loop, getCfg: d.getCfg}}
 	ns, _ := p.Fleet().Nodes(core.NodeFilter{})
-	var n core.NodeSummary
+	var n protocol.NodeSummary
 	for _, s := range ns {
 		if s.ID == id {
 			n = s

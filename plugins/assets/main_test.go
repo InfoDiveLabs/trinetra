@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var perms = []plugin.Permission{plugin.PermFleetRead, plugin.PermAlertsRaise}
+var perms = []manifest.Permission{manifest.PermFleetRead, manifest.PermAlertsRaise}
 
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("plugin.json")
@@ -27,14 +28,14 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
 	if m.ID != "assets" {
 		t.Fatalf("id = %q", m.ID)
 	}
-	want := map[plugin.Permission]bool{plugin.PermFleetRead: true, plugin.PermAlertsRaise: true}
+	want := map[manifest.Permission]bool{manifest.PermFleetRead: true, manifest.PermAlertsRaise: true}
 	if len(m.Permissions) != len(want) {
 		t.Fatalf("permissions = %v", m.Permissions)
 	}
@@ -44,14 +45,14 @@ func TestManifestValid(t *testing.T) {
 		}
 	}
 	for _, s := range []struct {
-		slot plugin.Slot
+		slot manifest.Slot
 		id   string
-	}{{plugin.SlotSettingsForm, "settings"}, {plugin.SlotAlertRules, "rules"}, {plugin.SlotNavPage, "assets"}} {
+	}{{manifest.SlotSettingsForm, "settings"}, {manifest.SlotAlertRules, "rules"}, {manifest.SlotNavPage, "assets"}} {
 		if _, ok := m.SlotDecl(s.slot, s.id); !ok {
 			t.Errorf("slot %s/%s missing", s.slot, s.id)
 		}
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{
 		"items": json.RawMessage(`["web cost=5EUR/month renews=2027-01-01"]`), "warn_days": json.RawMessage(`30`),
 	}); len(errs) != 0 {
 		t.Fatalf("sample config invalid: %v", errs)
@@ -142,7 +143,7 @@ func TestAgainstFakeHost(t *testing.T) {
 	}
 	waitFor(t, "ok status", func() bool { return h.Status().State == "ok" })
 
-	res, err := h.Render("assets", plugin.SlotContext{})
+	res, err := h.Render("assets", protocol.SlotContext{})
 	if err != nil || len(res.Widgets) != 3 {
 		t.Fatalf("render: %v %+v", err, res)
 	}
@@ -175,7 +176,7 @@ func TestAgainstFakeHost(t *testing.T) {
 }
 
 func TestFleetErrorStillRenders(t *testing.T) {
-	h := pluginsdktest.New(t, "assets", []plugin.Permission{plugin.PermAlertsRaise}, map[string]any{
+	h := pluginsdktest.New(t, "assets", []manifest.Permission{manifest.PermAlertsRaise}, map[string]any{
 		"items": []string{"alpha cost=5EUR/month"},
 	})
 	a := newApp()
@@ -183,11 +184,11 @@ func TestFleetErrorStillRenders(t *testing.T) {
 	h.Start(a.p)
 	t.Cleanup(a.stop)
 	waitFor(t, "config applied", func() bool { return len(a.itemsCopy()) == 1 })
-	res, err := h.Render("assets", plugin.SlotContext{})
+	res, err := h.Render("assets", protocol.SlotContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Widgets[0].Kind != plugin.WidgetText || !strings.Contains(res.Widgets[0].Text.Text, "fleet") {
+	if res.Widgets[0].Kind != protocol.WidgetText || !strings.Contains(res.Widgets[0].Text.Text, "fleet") {
 		t.Fatalf("widgets = %+v", res.Widgets)
 	}
 	if res.Widgets[1].Table.Rows[0][1] != "-" {
@@ -196,7 +197,7 @@ func TestFleetErrorStillRenders(t *testing.T) {
 }
 
 func TestEmptyPage(t *testing.T) {
-	if w := Page(nil, nil, "", time.Now(), 14); len(w) != 1 || w[0].Kind != plugin.WidgetText {
+	if w := Page(nil, nil, "", time.Now(), 14); len(w) != 1 || w[0].Kind != protocol.WidgetText {
 		t.Fatalf("empty page = %+v", w)
 	}
 }

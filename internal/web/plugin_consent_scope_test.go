@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func scopedStatus(trust plugin.Trust) plugin.Status {
@@ -15,9 +16,9 @@ func scopedStatus(trust plugin.Trust) plugin.Status {
 	st.Running = false
 	st.Granted = nil
 	st.Manifest.HostAPI = "^1.2"
-	st.Manifest.Permissions = []plugin.Permission{plugin.PermLogsFiles, plugin.PermResourcesRaise}
+	st.Manifest.Permissions = []manifest.Permission{manifest.PermLogsFiles, manifest.PermResourcesRaise}
 	st.Manifest.LogFiles = []string{"/var/log/nginx/*.log"}
-	st.Manifest.Resources = &plugin.Resources{Memory: "1G"}
+	st.Manifest.Resources = &manifest.Resources{Memory: "1G"}
 	return st
 }
 
@@ -45,7 +46,7 @@ func TestPendingConsentShowsWidenedScope(t *testing.T) {
 	next.Version = "1.2.1"
 	next.LogFiles = []string{"/var/log/nginx/*.log", "/var/log/mysql/*.log"}
 	st.Pending = &plugin.PendingUpdate{Version: "1.2.1", Manifest: next, Trust: plugin.TrustVerified,
-		NewPermissions: []plugin.Permission{plugin.PermLogsFiles}}
+		NewPermissions: []manifest.Permission{manifest.PermLogsFiles}}
 	e := newPluginEnv(t, newFakeManager(st))
 	body := e.get(RoleAdmin, "/integrations/demo/enable?pending=1").Body.String()
 	if !strings.Contains(body, "logs.files") || !strings.Contains(body, "/var/log/mysql/*.log") || strings.Contains(body, "No special permissions are requested") {
@@ -61,7 +62,7 @@ func TestPendingConsentMarksNewScope(t *testing.T) {
 	next.Version = "1.2.1"
 	next.LogFiles = []string{"/var/log/nginx/*.log", "/var/log/mysql/*.log"}
 	st.Pending = &plugin.PendingUpdate{Version: "1.2.1", Manifest: next, Trust: plugin.TrustVerified,
-		NewPermissions: []plugin.Permission{plugin.PermLogsFiles}}
+		NewPermissions: []manifest.Permission{manifest.PermLogsFiles}}
 	e := newPluginEnv(t, newFakeManager(st))
 	body := e.get(RoleAdmin, "/integrations/demo/enable?pending=1").Body.String()
 	mustContain(t, body, `<span class="badge ok">new</span> /var/log/mysql/*.log`, `<span class="note">already granted</span> /var/log/nginx/*.log`)

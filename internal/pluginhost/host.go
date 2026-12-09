@@ -13,7 +13,9 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/hostlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const maxContainerLogLines = 2000
@@ -36,7 +38,7 @@ type HostDeps struct {
 	CoreVersion string
 	Now         func() time.Time
 
-	Serve   func(ctx context.Context, provider string, req plugin.ServeRequest) (json.RawMessage, error)
+	Serve   func(ctx context.Context, provider string, req protocol.ServeRequest) (json.RawMessage, error)
 	Catalog func() capability.Catalog
 
 	PingEcho    func(ctx context.Context, ip net.IP, count int, timeout, interval time.Duration) ([]time.Duration, error)
@@ -45,14 +47,14 @@ type HostDeps struct {
 
 	LogRoots func() []string
 	LogOpen  func(p hostlog.Policy, path string) (*os.File, os.FileInfo, error)
-	LogList  func(p hostlog.Policy, max int) ([]plugin.LogFileInfo, bool, error)
+	LogList  func(p hostlog.Policy, max int) ([]protocol.LogFileInfo, bool, error)
 
 	ProbeRun     func(ctx context.Context, argv []string, max int) (out []byte, exit int, err error)
 	ProbeRead    func(ctx context.Context, path string, max int) ([]byte, error)
 	DockerPrefix func() []string
 }
 
-type watcher struct{ ch chan plugin.ConfigResponse }
+type watcher struct{ ch chan protocol.ConfigResponse }
 
 // Host serves Plugin.* for authenticated plugins.
 type Host struct {
@@ -84,7 +86,7 @@ func (h *Host) inventory() plugin.Inventory {
 	return h.d.Inventory()
 }
 
-func (h *Host) schema(id string) *plugin.ConfigSchema {
+func (h *Host) schema(id string) *manifest.ConfigSchema {
 	if inv := h.inventory(); inv != nil {
 		if p, ok := inv.Get(id); ok {
 			return p.Manifest.ConfigSchema
@@ -93,21 +95,21 @@ func (h *Host) schema(id string) *plugin.ConfigSchema {
 	return nil
 }
 
-func (h *Host) need(id, method string, perms ...plugin.Permission) error {
+func (h *Host) need(id, method string, perms ...manifest.Permission) error {
 	granted, dev, ok := h.d.Registrar.Granted(id)
 	if !ok {
-		return fmt.Errorf("%w: %s is not registered", plugin.ErrPermissionDenied, id)
+		return fmt.Errorf("%w: %s is not registered", protocol.ErrPermissionDenied, id)
 	}
 	if !h.d.Registrar.Helloed(id) {
-		return fmt.Errorf("%w: %s has not completed hello", plugin.ErrPermissionDenied, id)
+		return fmt.Errorf("%w: %s has not completed hello", protocol.ErrPermissionDenied, id)
 	}
-	if missing := plugin.Missing(granted, perms); len(missing) > 0 {
-		return fmt.Errorf("%w: %s lacks %s", plugin.ErrPermissionDenied, id, missing[0])
+	if missing := manifest.Missing(granted, perms); len(missing) > 0 {
+		return fmt.Errorf("%w: %s lacks %s", protocol.ErrPermissionDenied, id, missing[0])
 	}
 	if !dev {
 		if inv := h.inventory(); inv != nil {
 			if p, found := inv.Get(id); found {
-				return plugin.MethodAllowedFor(method, p.Manifest.HostAPI)
+				return protocol.MethodAllowedFor(method, p.Manifest.HostAPI)
 			}
 		}
 	}
@@ -115,10 +117,10 @@ func (h *Host) need(id, method string, perms ...plugin.Permission) error {
 }
 
 // Hello admits id when its host_api range is served, its identity matches the installed manifest and it is enabled (or a dev session), and marks the registration helloed. A refused Hello clears an earlier one.
-func (h *Host) Hello(id string, req plugin.HelloRequest) (plugin.HelloResponse, error) {
+func (h *Host) Hello(id string, req protocol.HelloRequest) (protocol.HelloResponse, error) {
 	granted, dev, ok := h.d.Registrar.Granted(id)
 	if !ok {
-		return plugin.HelloResponse{}, fmt.Errorf("%w: %s is not registered", plugin.ErrPermissionDenied, id)
+		return protocol.HelloResponse{}, fmt.Errorf("%w: %s is not registered", protocol.ErrPermissionDenied, id)
 	}
 	if err := h.admit(id, req, dev); err != nil {
 		if h.d.Registrar.ClearHello(id, req.Session) {
@@ -127,29 +129,29 @@ func (h *Host) Hello(id string, req plugin.HelloRequest) (plugin.HelloResponse, 
 			h.refusals[id] = err
 			h.mu.Unlock()
 		}
-		return plugin.HelloResponse{}, err
+		return protocol.HelloResponse{}, err
 	}
 	if !h.d.Registrar.MarkHello(id, req.Session) {
-		return plugin.HelloResponse{}, fmt.Errorf("%w: %s's session was replaced", plugin.ErrPermissionDenied, id)
+		return protocol.HelloResponse{}, fmt.Errorf("%w: %s's session was replaced", protocol.ErrPermissionDenied, id)
 	}
 	h.mu.Lock()
 	h.connected[id] = true
 	delete(h.refusals, id)
 	h.mu.Unlock()
-	var scope plugin.Scope
+	var scope manifest.Scope
 	if inv := h.inventory(); inv != nil {
 		if p, ok := inv.Get(id); ok {
 			scope = p.GrantedScope
 		}
 	}
-	return plugin.HelloResponse{
-		HostAPI: plugin.HostAPIString(), PluginID: id, Granted: granted, NodeID: h.d.NodeID,
+	return protocol.HelloResponse{
+		HostAPI: protocol.HostAPIString(), PluginID: id, Granted: granted, NodeID: h.d.NodeID,
 		TrinetraVersion: h.d.CoreVersion, Dev: dev, Scope: scope,
 	}, nil
 }
 
-func (h *Host) admit(id string, req plugin.HelloRequest, dev bool) error {
-	if err := plugin.HostAPICompatible("^" + strings.TrimPrefix(req.HostAPI, "^")); err != nil {
+func (h *Host) admit(id string, req protocol.HelloRequest, dev bool) error {
+	if err := protocol.HostAPICompatible("^" + strings.TrimPrefix(req.HostAPI, "^")); err != nil {
 		return err
 	}
 	if dev {
@@ -157,11 +159,11 @@ func (h *Host) admit(id string, req plugin.HelloRequest, dev bool) error {
 	}
 	inv := h.inventory()
 	if inv == nil {
-		return plugin.ErrUnavailable
+		return protocol.ErrUnavailable
 	}
 	p, found := inv.Get(id)
 	if !found || p.State != plugin.StateEnabled {
-		return fmt.Errorf("%w: %s is not enabled", plugin.ErrPermissionDenied, id)
+		return fmt.Errorf("%w: %s is not enabled", protocol.ErrPermissionDenied, id)
 	}
 	return checkIdentity(id, req, p.Manifest)
 }
@@ -205,12 +207,12 @@ func (h *Host) Forget(id string) {
 }
 
 // JobStatus reports a job id started.
-func (h *Host) JobStatus(id string, r plugin.JobStatusRequest) (plugin.JobStatus, error) {
-	if err := h.need(id, plugin.MethodJobStatus); err != nil {
-		return plugin.JobStatus{}, err
+func (h *Host) JobStatus(id string, r protocol.JobStatusRequest) (protocol.JobStatus, error) {
+	if err := h.need(id, protocol.MethodJobStatus); err != nil {
+		return protocol.JobStatus{}, err
 	}
 	if h.d.Jobs == nil {
-		return plugin.JobStatus{}, ErrUnknownJob
+		return protocol.JobStatus{}, ErrUnknownJob
 	}
 	return h.d.Jobs.Status(id, r.ID)
 }
@@ -222,18 +224,18 @@ func (h *Host) HelloRefusal(id string) error {
 	return h.refusals[id]
 }
 
-func checkIdentity(id string, req plugin.HelloRequest, m plugin.Manifest) error {
+func checkIdentity(id string, req protocol.HelloRequest, m manifest.Manifest) error {
 	if req.PluginID == "" {
-		return fmt.Errorf("plugin %s sent no manifest identity: rebuild with pluginsdk from this release or newer: %w: %w", id, plugin.ErrOldSDK, plugin.ErrIncompatible)
+		return fmt.Errorf("plugin %s sent no manifest identity: rebuild with pluginsdk from this release or newer: %w: %w", id, protocol.ErrOldSDK, protocol.ErrIncompatible)
 	}
 	if req.PluginID != id {
-		return fmt.Errorf("plugin_id %q does not match installed %q: %w", req.PluginID, id, plugin.ErrIncompatible)
+		return fmt.Errorf("plugin_id %q does not match installed %q: %w", req.PluginID, id, protocol.ErrIncompatible)
 	}
 	if req.PluginVersion != m.Version {
-		return fmt.Errorf("plugin_version %q does not match installed %q: %w", req.PluginVersion, m.Version, plugin.ErrIncompatible)
+		return fmt.Errorf("plugin_version %q does not match installed %q: %w", req.PluginVersion, m.Version, protocol.ErrIncompatible)
 	}
 	if req.HostAPI != m.HostAPI {
-		return fmt.Errorf("host_api %q does not match installed %q: %w", req.HostAPI, m.HostAPI, plugin.ErrIncompatible)
+		return fmt.Errorf("host_api %q does not match installed %q: %w", req.HostAPI, m.HostAPI, protocol.ErrIncompatible)
 	}
 	return nil
 }
@@ -257,28 +259,28 @@ func (h *Host) Disconnect(id string) {
 }
 
 // GetConfig returns id's stored config with schema defaults applied.
-func (h *Host) GetConfig(id string) (plugin.ConfigResponse, error) {
-	if err := h.need(id, plugin.MethodGetConfig); err != nil {
-		return plugin.ConfigResponse{}, err
+func (h *Host) GetConfig(id string) (protocol.ConfigResponse, error) {
+	if err := h.need(id, protocol.MethodGetConfig); err != nil {
+		return protocol.ConfigResponse{}, err
 	}
 	inv := h.inventory()
 	if inv == nil {
-		return plugin.ConfigResponse{}, plugin.ErrUnavailable
+		return protocol.ConfigResponse{}, protocol.ErrUnavailable
 	}
 	cfg, err := inv.ConfigValues(id)
 	if err != nil {
-		return plugin.ConfigResponse{}, err
+		return protocol.ConfigResponse{}, err
 	}
-	cfg.Values = plugin.WithDefaults(h.schema(id), cfg.Values)
+	cfg.Values = manifest.WithDefaults(h.schema(id), cfg.Values)
 	return cfg, nil
 }
 
 // WatchConfig streams config updates to id; the stream is latest-wins.
-func (h *Host) WatchConfig(ctx context.Context, id string) (<-chan plugin.ConfigResponse, error) {
-	if err := h.need(id, plugin.MethodWatchConfig); err != nil {
+func (h *Host) WatchConfig(ctx context.Context, id string) (<-chan protocol.ConfigResponse, error) {
+	if err := h.need(id, protocol.MethodWatchConfig); err != nil {
 		return nil, err
 	}
-	w := &watcher{ch: make(chan plugin.ConfigResponse, 1)}
+	w := &watcher{ch: make(chan protocol.ConfigResponse, 1)}
 	h.mu.Lock()
 	if h.watchers[id] == nil {
 		h.watchers[id] = map[*watcher]struct{}{}
@@ -303,8 +305,8 @@ func (h *Host) WatchConfig(ctx context.Context, id string) (<-chan plugin.Config
 }
 
 // Notify pushes cfg to every WatchConfig stream of id (latest-wins, buffer 1).
-func (h *Host) Notify(id string, cfg plugin.ConfigResponse) {
-	cfg.Values = plugin.WithDefaults(h.schema(id), cfg.Values)
+func (h *Host) Notify(id string, cfg protocol.ConfigResponse) {
+	cfg.Values = manifest.WithDefaults(h.schema(id), cfg.Values)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for w := range h.watchers[id] {
@@ -324,55 +326,55 @@ func (h *Host) Notify(id string, cfg plugin.ConfigResponse) {
 }
 
 // ReportStatus records id's self-reported health.
-func (h *Host) ReportStatus(id string, r plugin.StatusReport) error {
-	if err := h.need(id, plugin.MethodReportStatus); err != nil {
+func (h *Host) ReportStatus(id string, r protocol.StatusReport) error {
+	if err := h.need(id, protocol.MethodReportStatus); err != nil {
 		return err
 	}
 	return h.d.Logs.SetStatus(id, r, h.d.Now().Unix())
 }
 
 // Log records one log line from id.
-func (h *Host) Log(id string, e plugin.LogEntry) error {
-	if err := h.need(id, plugin.MethodLog); err != nil {
+func (h *Host) Log(id string, e protocol.LogEntry) error {
+	if err := h.need(id, protocol.MethodLog); err != nil {
 		return err
 	}
 	return h.d.Logs.Log(id, e)
 }
 
 // PublishSeries validates and submits id's metrics.
-func (h *Host) PublishSeries(id string, r plugin.PublishRequest) (plugin.PublishResponse, error) {
-	if err := h.need(id, plugin.MethodPublishSeries, plugin.PermMetricsPublish); err != nil {
-		return plugin.PublishResponse{}, err
+func (h *Host) PublishSeries(id string, r protocol.PublishRequest) (protocol.PublishResponse, error) {
+	if err := h.need(id, protocol.MethodPublishSeries, manifest.PermMetricsPublish); err != nil {
+		return protocol.PublishResponse{}, err
 	}
 	return h.d.Series.Publish(id, r), nil
 }
 
 // RaiseAlert raises one of id's alerts.
-func (h *Host) RaiseAlert(id string, r plugin.AlertRequest) error {
-	if err := h.need(id, plugin.MethodRaiseAlert, plugin.PermAlertsRaise); err != nil {
+func (h *Host) RaiseAlert(id string, r protocol.AlertRequest) error {
+	if err := h.need(id, protocol.MethodRaiseAlert, manifest.PermAlertsRaise); err != nil {
 		return err
 	}
 	return h.d.Alerts.Raise(id, r)
 }
 
 // ResolveAlert resolves one of id's alerts.
-func (h *Host) ResolveAlert(id string, r plugin.ResolveRequest) error {
-	if err := h.need(id, plugin.MethodResolveAlert, plugin.PermAlertsRaise); err != nil {
+func (h *Host) ResolveAlert(id string, r protocol.ResolveRequest) error {
+	if err := h.need(id, protocol.MethodResolveAlert, manifest.PermAlertsRaise); err != nil {
 		return err
 	}
 	return h.d.Alerts.Resolve(id, r)
 }
 
 // Snapshot returns the dashboard view, without container data unless id also holds docker.read.
-func (h *Host) Snapshot(id string) (core.DashboardView, error) {
-	if err := h.need(id, plugin.MethodSnapshot, plugin.PermMetricsRead); err != nil {
-		return core.DashboardView{}, err
+func (h *Host) Snapshot(id string) (protocol.DashboardView, error) {
+	if err := h.need(id, protocol.MethodSnapshot, manifest.PermMetricsRead); err != nil {
+		return protocol.DashboardView{}, err
 	}
 	v, err := h.d.Core.Snapshot()
 	if err != nil {
-		return core.DashboardView{}, err
+		return protocol.DashboardView{}, err
 	}
-	if h.need(id, plugin.MethodSnapshot, plugin.PermDockerRead) != nil {
+	if h.need(id, protocol.MethodSnapshot, manifest.PermDockerRead) != nil {
 		v.TopCPUContainers, v.TopMemContainers = nil, nil
 		v.ContainersRunning, v.ContainersTotal = 0, 0
 	}
@@ -380,20 +382,20 @@ func (h *Host) Snapshot(id string) (core.DashboardView, error) {
 }
 
 // Series reads a metric history, of this node or (with fleet.read) a fleet node; other plugins' namespaces are refused.
-func (h *Host) Series(id string, r plugin.SeriesRequest) ([]core.SeriesPoint, error) {
-	if err := h.need(id, plugin.MethodSeries, plugin.PermMetricsRead); err != nil {
+func (h *Host) Series(id string, r protocol.SeriesRequest) ([]protocol.SeriesPoint, error) {
+	if err := h.need(id, protocol.MethodSeries, manifest.PermMetricsRead); err != nil {
 		return nil, err
 	}
 	if strings.HasPrefix(r.Metric, "plugin.") && !strings.HasPrefix(r.Metric, "plugin."+id+".") {
-		return nil, fmt.Errorf("%w: %s may not read another plugin's series", plugin.ErrPermissionDenied, id)
+		return nil, fmt.Errorf("%w: %s may not read another plugin's series", protocol.ErrPermissionDenied, id)
 	}
 	res := core.Resolution(r.Res)
 	if res < core.ResRaw || res > core.ResAuto {
 		res = core.ResAuto
 	}
 	api := h.d.Core
-	if r.Node != "" && r.Node != core.SelfNodeID {
-		if err := h.need(id, plugin.MethodSeries, plugin.PermFleetRead); err != nil {
+	if r.Node != "" && r.Node != protocol.SelfNodeID {
+		if err := h.need(id, protocol.MethodSeries, manifest.PermFleetRead); err != nil {
 			return nil, err
 		}
 		if h.d.Fleet == nil || h.d.NodeAPI == nil || h.d.Fleet() == nil {
@@ -409,36 +411,36 @@ func (h *Host) Series(id string, r plugin.SeriesRequest) ([]core.SeriesPoint, er
 }
 
 // ActiveAlerts lists the active alerts.
-func (h *Host) ActiveAlerts(id string) ([]core.AlertRecord, error) {
-	if err := h.need(id, plugin.MethodActiveAlerts, plugin.PermAlertsRead); err != nil {
+func (h *Host) ActiveAlerts(id string) ([]protocol.AlertRecord, error) {
+	if err := h.need(id, protocol.MethodActiveAlerts, manifest.PermAlertsRead); err != nil {
 		return nil, err
 	}
 	return h.d.Core.ActiveAlerts()
 }
 
 // AlertHistory lists past alerts, newest first, from r.From to r.To (zero means open-ended).
-func (h *Host) AlertHistory(id string, r plugin.AlertHistoryRequest) ([]core.AlertRecord, error) {
-	if err := h.need(id, plugin.MethodAlertHistory, plugin.PermAlertsRead); err != nil {
+func (h *Host) AlertHistory(id string, r protocol.AlertHistoryRequest) ([]protocol.AlertRecord, error) {
+	if err := h.need(id, protocol.MethodAlertHistory, manifest.PermAlertsRead); err != nil {
 		return nil, err
 	}
 	limit := r.Limit
 	if limit <= 0 {
-		limit = plugin.DefaultAlertHistory
+		limit = protocol.DefaultAlertHistory
 	}
-	if limit > plugin.MaxAlertHistory {
-		limit = plugin.MaxAlertHistory
+	if limit > protocol.MaxAlertHistory {
+		limit = protocol.MaxAlertHistory
 	}
 	if r.To <= 0 {
 		return h.d.Core.AlertHistory(r.From, limit)
 	}
 	if !h.logRead.call(id, time.Now()) {
-		return nil, fmt.Errorf("%w: bounded alert history reads share the %d calls a minute of log reads", plugin.ErrRateLimited, plugin.LogCallsPerMinute)
+		return nil, fmt.Errorf("%w: bounded alert history reads share the %d calls a minute of log reads", protocol.ErrRateLimited, protocol.LogCallsPerMinute)
 	}
 	all, err := h.d.Core.AlertHistory(r.From, 0)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]core.AlertRecord, 0, min(len(all), limit))
+	out := make([]protocol.AlertRecord, 0, min(len(all), limit))
 	for _, a := range all {
 		if a.Time <= r.To {
 			out = append(out, a)
@@ -451,24 +453,24 @@ func (h *Host) AlertHistory(id string, r plugin.AlertHistoryRequest) ([]core.Ale
 }
 
 // Containers lists containers with their live stats.
-func (h *Host) Containers(id string) ([]core.ContainerView, error) {
-	if err := h.need(id, plugin.MethodContainers, plugin.PermDockerRead); err != nil {
+func (h *Host) Containers(id string) ([]protocol.ContainerView, error) {
+	if err := h.need(id, protocol.MethodContainers, manifest.PermDockerRead); err != nil {
 		return nil, err
 	}
 	m, err := h.d.Core.Monitoring()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]core.ContainerView, 0, len(m.Containers))
+	out := make([]protocol.ContainerView, 0, len(m.Containers))
 	for _, c := range m.Containers {
-		out = append(out, core.ContainerView{Name: c.Name, State: c.State, CPUPct: c.CPUPct, MemMiB: c.MemMiB})
+		out = append(out, protocol.ContainerView{Name: c.Name, State: c.State, CPUPct: c.CPUPct, MemMiB: c.MemMiB})
 	}
 	return out, nil
 }
 
 // ContainerLogs returns up to 2000 recent log lines of a container.
-func (h *Host) ContainerLogs(id string, r plugin.ContainerLogsRequest) (string, error) {
-	if err := h.need(id, plugin.MethodContainerLogs, plugin.PermDockerRead, plugin.PermLogsRead); err != nil {
+func (h *Host) ContainerLogs(id string, r protocol.ContainerLogsRequest) (string, error) {
+	if err := h.need(id, protocol.MethodContainerLogs, manifest.PermDockerRead, manifest.PermLogsRead); err != nil {
 		return "", err
 	}
 	n := r.Lines
@@ -482,19 +484,19 @@ func (h *Host) ContainerLogs(id string, r plugin.ContainerLogsRequest) (string, 
 }
 
 // NotifyChannels sends one of id's reports through the notification channels.
-func (h *Host) NotifyChannels(id string, r plugin.NotifyRequest) error {
-	if err := h.need(id, plugin.MethodNotify, plugin.PermNotifySend); err != nil {
+func (h *Host) NotifyChannels(id string, r protocol.NotifyRequest) error {
+	if err := h.need(id, protocol.MethodNotify, manifest.PermNotifySend); err != nil {
 		return err
 	}
 	if h.d.Reports == nil {
-		return plugin.ErrUnavailable
+		return protocol.ErrUnavailable
 	}
 	return h.d.Reports.Send(id, r)
 }
 
 // FleetNodes lists fleet nodes on a master.
-func (h *Host) FleetNodes(id string) ([]core.NodeSummary, error) {
-	if err := h.need(id, plugin.MethodFleetNodes, plugin.PermFleetRead); err != nil {
+func (h *Host) FleetNodes(id string) ([]protocol.NodeSummary, error) {
+	if err := h.need(id, protocol.MethodFleetNodes, manifest.PermFleetRead); err != nil {
 		return nil, err
 	}
 	if h.d.Fleet == nil {

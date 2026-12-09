@@ -16,7 +16,8 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const (
@@ -42,7 +43,7 @@ type Package struct {
 	Dir           string
 	ManifestBytes []byte
 	Sigs          plugin.ManifestSigs
-	Manifest      plugin.Manifest
+	Manifest      manifest.Manifest
 	// Contracts are the package's capability contracts keyed by name@major, each pinned by Manifest.Contracts.
 	Contracts map[string]capability.Contract
 	SHA256    string
@@ -147,7 +148,7 @@ func extract(r io.Reader, dst string) (Package, error) {
 		limit := maxExtractedBytes - total
 		switch {
 		case name == "plugin.json":
-			limit = min(limit, plugin.MaxManifestBytes)
+			limit = min(limit, manifest.MaxManifestBytes)
 		case name == plugin.ManifestCISigName || name == plugin.ManifestMaintSigName:
 			limit = min(limit, maxSigBytes)
 		case binEntryRe.MatchString(name):
@@ -203,12 +204,12 @@ func extract(r io.Reader, dst string) (Package, error) {
 	if manifestB == nil {
 		return Package{}, errors.New("package: plugin.json is missing")
 	}
-	m, err := plugin.DecodeManifest(manifestB)
+	m, err := manifest.Decode(manifestB)
 	if err != nil {
 		return Package{}, err
 	}
 	for _, b := range bins {
-		if path.Base(b) != plugin.BinaryName(m.ID) {
+		if path.Base(b) != manifest.BinaryName(m.ID) {
 			return Package{}, fmt.Errorf("package: binary %q does not belong to plugin %q", b, m.ID)
 		}
 	}

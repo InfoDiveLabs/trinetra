@@ -7,17 +7,18 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestStartPluginsWithStubsServesUnavailable(t *testing.T) {
 	mgr, stop := startPlugins(&pluginDeps{})
-	if _, err := mgr.List(); !errors.Is(err, plugin.ErrUnavailable) {
+	if _, err := mgr.List(); !errors.Is(err, protocol.ErrUnavailable) {
 		t.Fatalf("List: %v", err)
 	}
-	if _, err := mgr.Catalog(false); !errors.Is(err, plugin.ErrUnavailable) {
+	if _, err := mgr.Catalog(false); !errors.Is(err, protocol.ErrUnavailable) {
 		t.Fatalf("Catalog: %v", err)
 	}
-	if _, err := mgr.RenderSlot(plugin.UIRequest{}); !errors.Is(err, plugin.ErrUnavailable) {
+	if _, err := mgr.RenderSlot(plugin.UIRequest{}); !errors.Is(err, protocol.ErrUnavailable) {
 		t.Fatalf("RenderSlot: %v", err)
 	}
 	stop()

@@ -11,18 +11,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type jsonRaw = json.RawMessage
 
 func raw1(s string) jsonRaw { return jsonRaw(s) }
 
-var perms = []plugin.Permission{plugin.PermNetOutbound, plugin.PermMetricsPublish, plugin.PermAlertsRaise}
+var perms = []manifest.Permission{manifest.PermNetOutbound, manifest.PermMetricsPublish, manifest.PermAlertsRaise}
 
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("plugin.json")
@@ -37,14 +38,14 @@ func TestManifestValid(t *testing.T) {
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
 	loose = strings.Replace(loose, `"provides": ["checks@1"],`,
 		`"provides": ["checks@1"], "contracts": {"checks@1": "`+strings.Repeat("b", 64)+`"},`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
 	if m.ID != "uptime" || len(m.Provides) != 1 || m.Provides[0] != "checks@1" {
 		t.Fatalf("id = %q provides = %v", m.ID, m.Provides)
 	}
-	want := map[plugin.Permission]bool{plugin.PermNetOutbound: true, plugin.PermMetricsPublish: true, plugin.PermAlertsRaise: true, plugin.PermMetricsRead: true, plugin.PermFleetRead: true}
+	want := map[manifest.Permission]bool{manifest.PermNetOutbound: true, manifest.PermMetricsPublish: true, manifest.PermAlertsRaise: true, manifest.PermMetricsRead: true, manifest.PermFleetRead: true}
 	if len(m.Permissions) != len(want) {
 		t.Fatalf("permissions = %v", m.Permissions)
 	}
@@ -54,19 +55,19 @@ func TestManifestValid(t *testing.T) {
 		}
 	}
 	for _, s := range []struct {
-		slot plugin.Slot
+		slot manifest.Slot
 		id   string
-	}{{plugin.SlotSettingsForm, "settings"}, {plugin.SlotAlertRules, "rules"}, {plugin.SlotNavPage, "checks"}, {plugin.SlotDashboardPanel, "overview"}} {
+	}{{manifest.SlotSettingsForm, "settings"}, {manifest.SlotAlertRules, "rules"}, {manifest.SlotNavPage, "checks"}, {manifest.SlotDashboardPanel, "overview"}} {
 		if _, ok := m.SlotDecl(s.slot, s.id); !ok {
 			t.Errorf("slot %s/%s missing", s.slot, s.id)
 		}
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]jsonRaw{
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]jsonRaw{
 		"checks": raw1(`["http https://example.com"]`), "default_interval": raw1(`"30s"`), "down_after_runs": raw1(`3`),
 	}); len(errs) != 0 {
 		t.Fatalf("sample config invalid: %v", errs)
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]jsonRaw{"default_interval": raw1(`"1s"`)}); len(errs) == 0 {
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]jsonRaw{"default_interval": raw1(`"1s"`)}); len(errs) == 0 {
 		t.Fatal("interval below 10s should be rejected by the schema")
 	}
 }
@@ -97,11 +98,11 @@ func TestViewsRender(t *testing.T) {
 	t.Cleanup(a.sched.Stop)
 	waitFor(t, "config applied", func() bool { cs, _ := a.store.Snapshot(); return len(cs) == 2 })
 
-	res, err := h.Render("checks", plugin.SlotContext{})
+	res, err := h.Render("checks", protocol.SlotContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Widgets) != 2 || res.Widgets[0].Kind != plugin.WidgetStatus || res.Widgets[1].Kind != plugin.WidgetTable {
+	if len(res.Widgets) != 2 || res.Widgets[0].Kind != protocol.WidgetStatus || res.Widgets[1].Kind != protocol.WidgetTable {
 		t.Fatalf("checks widgets = %+v", res.Widgets)
 	}
 	for _, it := range res.Widgets[0].Status.Items {
@@ -115,7 +116,7 @@ func TestViewsRender(t *testing.T) {
 
 	a.store.Record(Check{Name: "alpha"}, Result{OK: true, Latency: 12 * time.Millisecond, At: time.Now()})
 	a.store.Record(Check{Name: "beta"}, Result{HasCert: true, CertDays: 5, Detail: "expired soon", At: time.Now()})
-	res, _ = h.Render("checks", plugin.SlotContext{})
+	res, _ = h.Render("checks", protocol.SlotContext{})
 	items := res.Widgets[0].Status.Items
 	if items[0].State != "up" || items[0].Detail != "12 ms" || items[1].State != "down" || items[1].Detail != "expired soon" {
 		t.Fatalf("items = %+v", items)
@@ -124,11 +125,11 @@ func TestViewsRender(t *testing.T) {
 		t.Errorf("cert days cell = %q", got)
 	}
 
-	ov, err := h.Render("overview", plugin.SlotContext{})
+	ov, err := h.Render("overview", protocol.SlotContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ov.Widgets) != 2 || ov.Widgets[0].Kind != plugin.WidgetTimeseries || ov.Widgets[1].Kind != plugin.WidgetStat {
+	if len(ov.Widgets) != 2 || ov.Widgets[0].Kind != protocol.WidgetTimeseries || ov.Widgets[1].Kind != protocol.WidgetStat {
 		t.Fatalf("overview = %+v", ov.Widgets)
 	}
 	ts := ov.Widgets[0].Timeseries
@@ -146,13 +147,13 @@ func TestOverviewCapsSeriesAndEmptyHint(t *testing.T) {
 		cs = append(cs, Check{Name: "c" + string(rune('a'+i))})
 	}
 	ov := Overview(cs, nil)
-	if n := len(ov[0].Timeseries.Series); n != plugin.MaxSeriesPerChart {
-		t.Fatalf("series = %d, want %d", n, plugin.MaxSeriesPerChart)
+	if n := len(ov[0].Timeseries.Series); n != protocol.MaxSeriesPerChart {
+		t.Fatalf("series = %d, want %d", n, protocol.MaxSeriesPerChart)
 	}
 	if ov[1].Stat.Value != "0" || ov[1].Stat.Tone != "ok" {
 		t.Fatalf("stat = %+v", ov[1].Stat)
 	}
-	if w := ChecksPage(nil, nil, nil); len(w) != 1 || w[0].Kind != plugin.WidgetText {
+	if w := ChecksPage(nil, nil, nil); len(w) != 1 || w[0].Kind != protocol.WidgetText {
 		t.Fatalf("empty page = %+v", w)
 	}
 }
@@ -231,7 +232,7 @@ func TestAgainstFakeHost(t *testing.T) {
 		return false
 	})
 
-	res, err := h.Render("checks", plugin.SlotContext{})
+	res, err := h.Render("checks", protocol.SlotContext{})
 	if err != nil || len(res.Widgets) != 2 {
 		t.Fatalf("render: %v %+v", err, res)
 	}
@@ -274,7 +275,7 @@ func checksCatalog(t *testing.T) capability.Catalog {
 	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"default_provider":"uptime"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cat, err := regtool.DirCatalog(filepath.Dir(dir), "..")
+	cat, err := capability.DirCatalog(filepath.Dir(dir), "..")
 	if err != nil {
 		t.Fatal(err)
 	}

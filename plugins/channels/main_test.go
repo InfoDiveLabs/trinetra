@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
 )
 
 type rec struct {
@@ -102,7 +102,7 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
@@ -523,7 +523,7 @@ func TestStatusReported(t *testing.T) {
 	old := pagerdutyURL
 	pagerdutyURL = f.URL + "/v2/enqueue"
 	t.Cleanup(func() { pagerdutyURL = old })
-	h := pluginsdktest.New(t, "channels", []plugin.Permission{plugin.PermAlertsDeliver, plugin.PermNetOutbound}, nil)
+	h := pluginsdktest.New(t, "channels", []manifest.Permission{manifest.PermAlertsDeliver, manifest.PermNetOutbound}, nil)
 	h.Start(newPlugin())
 	waitStatus := func(state, sub string) {
 		t.Helper()
@@ -559,7 +559,7 @@ func TestAgainstFakeHost(t *testing.T) {
 	old := pagerdutyURL
 	pagerdutyURL = f.URL + "/v2/enqueue"
 	t.Cleanup(func() { pagerdutyURL = old })
-	h := pluginsdktest.New(t, "channels", []plugin.Permission{plugin.PermAlertsDeliver, plugin.PermNetOutbound}, nil)
+	h := pluginsdktest.New(t, "channels", []manifest.Permission{manifest.PermAlertsDeliver, manifest.PermNetOutbound}, nil)
 	h.Start(newPlugin())
 
 	if err := h.Deliver("pagerduty", map[string]string{"routing_key": "R0UTINGKEY1234"}, fireCrit); err != nil {

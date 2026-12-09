@@ -9,7 +9,8 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const checksContract = `{"capability":"checks@1","minor":0,"title":"Checks","series":[{"pattern":"check.<name>.up"}],
@@ -27,8 +28,8 @@ func contractHash(t *testing.T, src string) string {
 	return c.Hash()
 }
 
-func providerManifest(t *testing.T) plugin.Manifest {
-	return testManifest("prov", func(m *plugin.Manifest) {
+func providerManifest(t *testing.T) manifest.Manifest {
+	return testManifest("prov", func(m *manifest.Manifest) {
 		m.HostAPI = "^1.2"
 		m.Provides = []string{"checks@1"}
 		m.Contracts = map[string]string{"checks@1": contractHash(t, checksContract)}
@@ -103,7 +104,7 @@ func TestVerifyRefusesProvidesBelowHostAPI12(t *testing.T) {
 	}
 }
 
-func devDir(t *testing.T, contracts map[string]string, mutate func(*plugin.Manifest)) string {
+func devDir(t *testing.T, contracts map[string]string, mutate func(*manifest.Manifest)) string {
 	dir := t.TempDir()
 	m := providerManifest(t)
 	if mutate != nil {
@@ -144,7 +145,7 @@ func TestDevAttachRefusesProvidesWithoutContract(t *testing.T) {
 func TestDevAttachRefusesProvidesBelowHostAPI12(t *testing.T) {
 	e := newEnv(t)
 	e.allow = true
-	dir := devDir(t, map[string]string{"checks@1": checksContract}, func(m *plugin.Manifest) { m.HostAPI = "^1.1" })
+	dir := devDir(t, map[string]string{"checks@1": checksContract}, func(m *manifest.Manifest) { m.HostAPI = "^1.1" })
 	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir}); err == nil || !strings.Contains(err.Error(), "^1.2") {
 		t.Fatalf("%v", err)
 	}

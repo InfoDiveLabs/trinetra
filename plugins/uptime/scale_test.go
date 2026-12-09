@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestTwoSeriesPerCheck(t *testing.T) {
@@ -76,7 +76,7 @@ func TestScalesTo300ChecksWithoutSilentDrops(t *testing.T) {
 	}
 	cs, res := a.store.Snapshot()
 	page := ChecksPage(cs, res, a.notes())
-	if page[0].Kind != plugin.WidgetText || !strings.Contains(page[0].Text.Text, "200 checks not run") {
+	if page[0].Kind != protocol.WidgetText || !strings.Contains(page[0].Text.Text, "200 checks not run") {
 		t.Fatalf("checks page lacks the limit note: %+v", page[0])
 	}
 }
@@ -91,7 +91,7 @@ func TestSeriesCapDegradesVisibly(t *testing.T) {
 	}
 	cs, res := a.store.Snapshot()
 	page := ChecksPage(cs, res, a.notes())
-	if page[0].Kind != plugin.WidgetText || !strings.Contains(page[0].Text.Text, "35 checks not recorded") {
+	if page[0].Kind != protocol.WidgetText || !strings.Contains(page[0].Text.Text, "35 checks not recorded") {
 		t.Fatalf("checks page lacks the series note: %+v", page[0])
 	}
 	var flagged int

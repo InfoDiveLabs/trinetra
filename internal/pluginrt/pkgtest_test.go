@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type rawEntry struct {
@@ -67,16 +69,16 @@ func buildPackage(t *testing.T, files map[string][]byte) []byte {
 	return buildRaw(t, ents)
 }
 
-type manifestOpt func(*plugin.Manifest)
+type manifestOpt func(*manifest.Manifest)
 
 var testBinary = []byte("#!/bin/sh\nexit 0\n")
 
-func testManifest(id string, opts ...manifestOpt) plugin.Manifest {
+func testManifest(id string, opts ...manifestOpt) manifest.Manifest {
 	sum := sha256.Sum256(testBinary)
-	m := plugin.Manifest{
+	m := manifest.Manifest{
 		Schema: 1, ID: id, Name: "Test " + id, Version: "1.0.0", Publisher: "tester",
-		Description: "d", HostAPI: "^1.0", Permissions: []plugin.Permission{plugin.PermMetricsRead},
-		Binaries: []plugin.Binary{{OS: "linux", Arch: "amd64", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(testBinary))}},
+		Description: "d", HostAPI: "^1.0", Permissions: []manifest.Permission{manifest.PermMetricsRead},
+		Binaries: []manifest.Binary{{OS: "linux", Arch: "amd64", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(testBinary))}},
 	}
 	for _, o := range opts {
 		o(&m)
@@ -103,13 +105,13 @@ func signManifestMaint(mb []byte) []byte {
 	return ed25519.Sign(testMaintPriv, append([]byte(plugin.ManifestSigPrefix), mb...))
 }
 
-func packageFiles(t *testing.T, m plugin.Manifest, signed bool) map[string][]byte {
+func packageFiles(t *testing.T, m manifest.Manifest, signed bool) map[string][]byte {
 	t.Helper()
 	mb, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := map[string][]byte{"plugin.json": mb, plugin.BinaryPath("linux", "amd64", m.ID): testBinary}
+	f := map[string][]byte{"plugin.json": mb, manifest.BinaryPath("linux", "amd64", m.ID): testBinary}
 	if signed {
 		f[plugin.ManifestCISigName] = signManifest(mb)
 		f[plugin.ManifestMaintSigName] = signManifestMaint(mb)
@@ -131,14 +133,14 @@ func (r *fakeRegistry) VerifyManifest(m []byte, sigs plugin.ManifestSigs) error 
 	if ok(testPub, sigs.CI) && ok(testMaintPub, sigs.Maint) {
 		return nil
 	}
-	return plugin.ErrBadSignature
+	return protocol.ErrBadSignature
 }
 
 func (r *fakeRegistry) Resolve(id, version, goos, goarch string) (plugin.PackageRef, error) {
 	if r.resolve != nil {
 		return r.resolve(id, version)
 	}
-	return plugin.PackageRef{}, plugin.ErrNotFound
+	return plugin.PackageRef{}, protocol.ErrNotFound
 }
 
 func (r *fakeRegistry) Latest(id string) (string, bool) { v, ok := r.latest[id]; return v, ok }

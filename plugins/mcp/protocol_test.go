@@ -11,7 +11,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type rpcReply struct {
@@ -71,9 +71,9 @@ func (c *client) rpc(id int, method, params string) rpcReply {
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 type stub struct {
-	view    core.DashboardView
-	series  []core.SeriesPoint
-	hist    []core.AlertRecord
+	view    protocol.DashboardView
+	series  []protocol.SeriesPoint
+	hist    []protocol.AlertRecord
 	err     error
 	gotHist struct {
 		from, to int64
@@ -86,15 +86,15 @@ type stub struct {
 	}
 }
 
-func (s *stub) Snapshot() (core.DashboardView, error)     { return s.view, s.err }
-func (s *stub) FleetNodes() ([]core.NodeSummary, error)   { return nil, s.err }
-func (s *stub) ActiveAlerts() ([]core.AlertRecord, error) { return nil, s.err }
-func (s *stub) Containers() ([]core.ContainerView, error) { return nil, s.err }
-func (s *stub) AlertHistory(from, to int64, limit int) ([]core.AlertRecord, error) {
+func (s *stub) Snapshot() (protocol.DashboardView, error)     { return s.view, s.err }
+func (s *stub) FleetNodes() ([]protocol.NodeSummary, error)   { return nil, s.err }
+func (s *stub) ActiveAlerts() ([]protocol.AlertRecord, error) { return nil, s.err }
+func (s *stub) Containers() ([]protocol.ContainerView, error) { return nil, s.err }
+func (s *stub) AlertHistory(from, to int64, limit int) ([]protocol.AlertRecord, error) {
 	s.gotHist.from, s.gotHist.to, s.gotHist.limit = from, to, limit
 	return s.hist, s.err
 }
-func (s *stub) Series(m string, from, to int64, res int) ([]core.SeriesPoint, error) {
+func (s *stub) Series(m string, from, to int64, res int) ([]protocol.SeriesPoint, error) {
 	s.gotReq.metric, s.gotReq.from, s.gotReq.to, s.gotReq.res = m, from, to, res
 	return s.series, s.err
 }
@@ -389,7 +389,7 @@ func TestToolErrorsAreResults(t *testing.T) {
 }
 
 func TestQuerySeriesArguments(t *testing.T) {
-	s := &stub{series: []core.SeriesPoint{{TS: 1}}}
+	s := &stub{series: []protocol.SeriesPoint{{TS: 1}}}
 	c := newTestServer(t, s)
 	c.rpc(1, "tools/call", `{"name":"query_series","arguments":{"metric":"cpu","from":"2024-01-01T00:00:00Z","to":1704070800,"res":"1m"}}`)
 	if s.gotReq.metric != "cpu" || s.gotReq.from != 1704067200 || s.gotReq.to != 1704070800 || s.gotReq.res != 1 {
@@ -402,9 +402,9 @@ func TestQuerySeriesArguments(t *testing.T) {
 }
 
 func TestResponseTruncated(t *testing.T) {
-	pts := make([]core.SeriesPoint, 60000)
+	pts := make([]protocol.SeriesPoint, 60000)
 	for i := range pts {
-		pts[i] = core.SeriesPoint{TS: int64(i), Min: 1.123456, Avg: 2.123456, Max: 3.123456}
+		pts[i] = protocol.SeriesPoint{TS: int64(i), Min: 1.123456, Avg: 2.123456, Max: 3.123456}
 	}
 	c := newTestServer(t, &stub{series: pts})
 	code, b := c.post(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query_series","arguments":{"metric":"cpu"}}}`, nil)
@@ -476,7 +476,7 @@ func TestModernRevision(t *testing.T) {
 }
 
 func TestAlertHistoryArguments(t *testing.T) {
-	s := &stub{hist: []core.AlertRecord{{Key: "cpu.high", Time: 5}}}
+	s := &stub{hist: []protocol.AlertRecord{{Key: "cpu.high", Time: 5}}}
 	c := newTestServer(t, s)
 	r := c.rpc(1, "tools/call", `{"name":"alert_history","arguments":{"from":"2024-01-01T00:00:00Z","to":1704070800,"limit":7}}`)
 	if r.Error != nil || !strings.Contains(string(r.Result), "cpu.high") || strings.Contains(string(r.Result), `"isError":true`) {
@@ -507,9 +507,9 @@ func TestAlertHistoryBadArguments(t *testing.T) {
 }
 
 func TestAlertHistoryResponseCapped(t *testing.T) {
-	recs := make([]core.AlertRecord, 1000)
+	recs := make([]protocol.AlertRecord, 1000)
 	for i := range recs {
-		recs[i] = core.AlertRecord{Key: "k", Title: strings.Repeat("x", 2000), Time: int64(i)}
+		recs[i] = protocol.AlertRecord{Key: "k", Title: strings.Repeat("x", 2000), Time: int64(i)}
 	}
 	c := newTestServer(t, &stub{hist: recs})
 	code, b := c.post(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"alert_history","arguments":{"limit":1000}}}`, nil)

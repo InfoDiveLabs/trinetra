@@ -15,11 +15,12 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // buildDashboardView adapts a trinetra.Snapshot into a core.DashboardView.
-func buildDashboardView(snap Snapshot) core.DashboardView {
-	v := core.DashboardView{
+func buildDashboardView(snap Snapshot) protocol.DashboardView {
+	v := protocol.DashboardView{
 		TS:      snap.TS,
 		Online:  snap.Online,
 		CPU:     snap.CPU,
@@ -30,7 +31,7 @@ func buildDashboardView(snap Snapshot) core.DashboardView {
 		Load15:  snap.Load15,
 		TempC:   snap.TempC,
 		Cores:   runtime.NumCPU(),
-		Processes: core.ProcessCounts{
+		Processes: protocol.ProcessCounts{
 			Total:    snap.Processes.Total,
 			Running:  snap.Processes.Running,
 			Sleeping: snap.Processes.Sleeping,
@@ -68,14 +69,14 @@ func buildDashboardView(snap Snapshot) core.DashboardView {
 
 // degradedCollectorViews projects the currently-failing slow-tier collectors (Fails > 0)
 // into DTO views for the dashboard/ctl (#110).
-func degradedCollectorViews(health map[string]CollectorStat) []core.CollectorHealthView {
-	var out []core.CollectorHealthView
+func degradedCollectorViews(health map[string]CollectorStat) []protocol.CollectorHealthView {
+	var out []protocol.CollectorHealthView
 	for _, name := range slowCollectorKeys {
 		st, ok := health[name]
 		if !ok || st.Fails == 0 {
 			continue
 		}
-		out = append(out, core.CollectorHealthView{
+		out = append(out, protocol.CollectorHealthView{
 			Name: name, Fails: st.Fails, LastError: st.LastError, LastSuccessUnix: st.LastSuccessUnix,
 		})
 	}
@@ -180,13 +181,13 @@ func monitoringDiskViews(disks map[string]float64, detail map[string]DiskDetail)
 
 // topContainers builds the "top by CPU%"/"top by memory" container lists (each capped to
 // dashboardTopContainerCap) from snap.ContainerStats -- read-only.
-func topContainers(states map[string]string, stats map[string]ContainerStat) (byCPU, byMem []core.ContainerView) {
+func topContainers(states map[string]string, stats map[string]ContainerStat) (byCPU, byMem []protocol.ContainerView) {
 	if len(stats) == 0 {
 		return nil, nil
 	}
-	all := make([]core.ContainerView, 0, len(stats))
+	all := make([]protocol.ContainerView, 0, len(stats))
 	for name, cs := range stats {
-		all = append(all, core.ContainerView{
+		all = append(all, protocol.ContainerView{
 			Name:   name,
 			State:  states[name],
 			CPUPct: cs.CPUPct,
@@ -194,14 +195,14 @@ func topContainers(states map[string]string, stats map[string]ContainerStat) (by
 		})
 	}
 
-	byCPUAll := append([]core.ContainerView(nil), all...)
+	byCPUAll := append([]protocol.ContainerView(nil), all...)
 	sort.Slice(byCPUAll, func(i, j int) bool {
 		if byCPUAll[i].CPUPct != byCPUAll[j].CPUPct {
 			return byCPUAll[i].CPUPct > byCPUAll[j].CPUPct
 		}
 		return byCPUAll[i].Name < byCPUAll[j].Name
 	})
-	byMemAll := append([]core.ContainerView(nil), all...)
+	byMemAll := append([]protocol.ContainerView(nil), all...)
 	sort.Slice(byMemAll, func(i, j int) bool {
 		if byMemAll[i].MemMiB != byMemAll[j].MemMiB {
 			return byMemAll[i].MemMiB > byMemAll[j].MemMiB
@@ -216,7 +217,7 @@ func topContainers(states map[string]string, stats map[string]ContainerStat) (by
 // as a plain constant rather than reached into across the package boundary).
 const dashboardTopContainerCap = 4
 
-func capContainers(all []core.ContainerView) []core.ContainerView {
+func capContainers(all []protocol.ContainerView) []protocol.ContainerView {
 	if len(all) > dashboardTopContainerCap {
 		return all[:dashboardTopContainerCap]
 	}
@@ -225,7 +226,7 @@ func capContainers(all []core.ContainerView) []core.ContainerView {
 
 // diskViews merges Snapshot.Disks (mount -> usage%, always populated) with
 // Snapshot.DiskDetail.
-func diskViews(disks map[string]float64, detail map[string]DiskDetail) []core.DiskView {
+func diskViews(disks map[string]float64, detail map[string]DiskDetail) []protocol.DiskView {
 	if len(disks) == 0 {
 		return nil
 	}
@@ -235,9 +236,9 @@ func diskViews(disks map[string]float64, detail map[string]DiskDetail) []core.Di
 	}
 	sort.Strings(mounts)
 
-	out := make([]core.DiskView, 0, len(mounts))
+	out := make([]protocol.DiskView, 0, len(mounts))
 	for _, m := range mounts {
-		dv := core.DiskView{Mount: m, UsagePct: disks[m]}
+		dv := protocol.DiskView{Mount: m, UsagePct: disks[m]}
 		if dd, ok := detail[m]; ok {
 			dv.Device = dd.Device
 			dv.FreeBytes = dd.FreeBytes
@@ -252,7 +253,7 @@ func diskViews(disks map[string]float64, detail map[string]DiskDetail) []core.Di
 
 // netIfaceViews converts Snapshot.NetRates (interface -> IfaceRate) into a slice sorted by
 // interface name -- read-only, see buildDashboardView's CONCURRENCY note.
-func netIfaceViews(rates map[string]IfaceRate) []core.NetIfaceView {
+func netIfaceViews(rates map[string]IfaceRate) []protocol.NetIfaceView {
 	if len(rates) == 0 {
 		return nil
 	}
@@ -262,9 +263,9 @@ func netIfaceViews(rates map[string]IfaceRate) []core.NetIfaceView {
 	}
 	sort.Strings(names)
 
-	out := make([]core.NetIfaceView, 0, len(names))
+	out := make([]protocol.NetIfaceView, 0, len(names))
 	for _, n := range names {
-		out = append(out, core.NetIfaceView{Name: n, RxBps: rates[n].RxBps, TxBps: rates[n].TxBps})
+		out = append(out, protocol.NetIfaceView{Name: n, RxBps: rates[n].RxBps, TxBps: rates[n].TxBps})
 	}
 	return out
 }
@@ -349,7 +350,7 @@ func (a *inprocAPI) alertLogPath() string   { return filepath.Join(a.stateDir, "
 
 // Snapshot implements core.API: it projects the daemon's live Snapshot via
 // buildDashboardView, then computes Availability fresh.
-func (a *inprocAPI) Snapshot() (core.DashboardView, error) {
+func (a *inprocAPI) Snapshot() (protocol.DashboardView, error) {
 	v := buildDashboardView(a.getSnap())
 	v.Availability = core.ComputeAvailability(a, time.Now().Unix())
 	return v, nil
@@ -362,7 +363,7 @@ func (a *inprocAPI) Monitoring() (core.MonitoringView, error) {
 
 // Series implements core.API: core.ResAuto resolves to raw-vs-1m via the existing
 // queryAuto.
-func (a *inprocAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (a *inprocAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	if a.store == nil {
 		return nil, nil
 	}
@@ -387,9 +388,9 @@ func (a *inprocAPI) Series(metric string, from, to int64, res core.Resolution) (
 	if err != nil {
 		return nil, err
 	}
-	out := make([]core.SeriesPoint, len(pts))
+	out := make([]protocol.SeriesPoint, len(pts))
 	for i, p := range pts {
-		out[i] = core.SeriesPoint{TS: p.TS, Min: p.Min, Avg: p.Avg, Max: p.Max}
+		out[i] = protocol.SeriesPoint{TS: p.TS, Min: p.Min, Avg: p.Avg, Max: p.Max}
 	}
 	return out, nil
 }
@@ -413,7 +414,7 @@ func (a *inprocAPI) Events(from, to int64) ([]core.DownEventView, error) {
 
 // ActiveAlerts implements core.API: it loads alerts.json (LoadAlertState) and maps it via
 // the shared activeAlertRecords helper (coreapi_alerts.go).
-func (a *inprocAPI) ActiveAlerts() ([]core.AlertRecord, error) {
+func (a *inprocAPI) ActiveAlerts() ([]protocol.AlertRecord, error) {
 	state := LoadAlertState(a.alertStatePath(), osFS{})
 	recs := activeAlertRecords(state)
 	if book := pluginAlertBook.Load(); book != nil {
@@ -425,7 +426,7 @@ func (a *inprocAPI) ActiveAlerts() ([]core.AlertRecord, error) {
 
 // AlertHistory implements core.API: it delegates to the shared alertHistoryRecords helper
 // (coreapi_alerts.go), the same one fileAPI.AlertHistory (coreapi_file.go) calls.
-func (a *inprocAPI) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (a *inprocAPI) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	return alertHistoryRecords(NewAlertLog(a.alertLogPath()), since, limit)
 }
 

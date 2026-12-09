@@ -2,7 +2,7 @@ name: plugins-systemd
 on:
   pull_request:
     branches: [develop, main]
-    paths: ["internal/pluginrt/**", "internal/plugin/**", "internal/registry/**", "pkg/pluginsdk/**", "cmd/trinetra/**", "internal/trinetra/plugin*", "internal/trinetra/install*", "internal/trinetra/systemd*", "internal/pluginsandbox/**", "internal/icmpecho/**", "plugins/**", "scripts/build-plugin*.sh", "test/sandboxprobe/pack.sh", "test/sandboxprobe/**", "test/sandboxprobe-grants/**", ".github/workflows/plugins-systemd.yml"]
+    paths: ["internal/pluginrt/**", "internal/plugin/**", "internal/registry/**", "sdk/**", "cmd/trinetra/**", "internal/trinetra/plugin*", "internal/trinetra/install*", "internal/trinetra/systemd*", "internal/pluginsandbox/**", "internal/icmpecho/**", "plugins/**", "scripts/build-plugin*.sh", "test/sandboxprobe/pack.sh", "test/sandboxprobe/**", "test/sandboxprobe-grants/**", ".github/workflows/plugins-systemd.yml"]
   push:
     branches: [develop]
   schedule:

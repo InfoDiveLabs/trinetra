@@ -8,7 +8,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // Limits are the per-plugin resource ceilings.
@@ -22,7 +23,7 @@ type Limits struct {
 const SharedNprocCap = 512
 
 // DefaultLimits applies to every plugin.
-var DefaultLimits = Limits{MemoryMax: plugin.DefaultResources.Memory, CPUQuota: plugin.DefaultResources.CPU, TasksMax: plugin.DefaultResources.Tasks}
+var DefaultLimits = Limits{MemoryMax: manifest.DefaultResources.Memory, CPUQuota: manifest.DefaultResources.CPU, TasksMax: manifest.DefaultResources.Tasks}
 
 const TemplateUnitPath = "/etc/systemd/system/trinetra-plugin@.service"
 
@@ -141,33 +142,33 @@ func BindFilterExecStartPre(self string, bind bool) (string, bool) {
 
 // RenderDropIn sets ExecStart, credentials, env, the per-permission network policy and hides the log roots from every plugin; it returns "" for an invalid id or, with filterSelf set, a filterSelf that unit files cannot carry.
 // A non-empty filterSelf replaces SocketBindDeny with an ExecStartPre that attaches the bind filter.
-func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Permission, lim Limits, logRoots []string, filterSelf string) string {
-	if !plugin.IDPattern.MatchString(id) {
+func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []manifest.Permission, lim Limits, logRoots []string, filterSelf string) string {
+	if !manifest.IDPattern.MatchString(id) {
 		return ""
 	}
-	has := map[plugin.Permission]bool{}
+	has := map[manifest.Permission]bool{}
 	for _, p := range perms {
 		has[p] = true
 	}
-	net := has[plugin.PermNetOutbound] || has[plugin.PermNetListen]
+	net := has[manifest.PermNetOutbound] || has[manifest.PermNetListen]
 	var b strings.Builder
 	b.WriteString("[Service]\n")
 	fmt.Fprintf(&b, "User=%s\n", DynamicUserName(id))
 	b.WriteString("ExecStart=\n")
 	fmt.Fprintf(&b, "ExecStart=%s\n", unitEscape(execPath))
 	if filterSelf != "" {
-		line, ok := BindFilterExecStartPre(filterSelf, !has[plugin.PermNetListen])
+		line, ok := BindFilterExecStartPre(filterSelf, !has[manifest.PermNetListen])
 		if !ok {
 			return ""
 		}
 		b.WriteString("ExecStartPre=\nExecStartPre=" + line + "\n")
 	}
 	fmt.Fprintf(&b, "LoadCredential=token:%s\n", unitEscape(tokenPath))
-	fmt.Fprintf(&b, "Environment=%s=%s\n", plugin.EnvPluginID, id)
-	fmt.Fprintf(&b, "Environment=%s=%s\n", plugin.EnvHostSocket, unitEscape(hostSocket))
-	fmt.Fprintf(&b, "Environment=%s=/run/trinetra-plugin/%s/plugin.sock\n", plugin.EnvPluginSocket, id)
-	fmt.Fprintf(&b, "Environment=%s=/run/credentials/%%n/token\n", plugin.EnvTokenFile)
-	fmt.Fprintf(&b, "Environment=%s=%%S/trinetra-plugins/%s\n", plugin.EnvDataDir, id)
+	fmt.Fprintf(&b, "Environment=%s=%s\n", protocol.EnvPluginID, id)
+	fmt.Fprintf(&b, "Environment=%s=%s\n", protocol.EnvHostSocket, unitEscape(hostSocket))
+	fmt.Fprintf(&b, "Environment=%s=/run/trinetra-plugin/%s/plugin.sock\n", protocol.EnvPluginSocket, id)
+	fmt.Fprintf(&b, "Environment=%s=/run/credentials/%%n/token\n", protocol.EnvTokenFile)
+	fmt.Fprintf(&b, "Environment=%s=%%S/trinetra-plugins/%s\n", protocol.EnvDataDir, id)
 	fmt.Fprintf(&b, "MemoryMax=%s\n", lim.MemoryMax)
 	b.WriteString("MemorySwapMax=0\n")
 	fmt.Fprintf(&b, "CPUQuota=%s\n", lim.CPUQuota)
@@ -180,7 +181,7 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	if !net {
 		b.WriteString("IPAddressDeny=any\n")
 	}
-	if filterSelf == "" && !has[plugin.PermNetListen] {
+	if filterSelf == "" && !has[manifest.PermNetListen] {
 		b.WriteString("SocketBindDeny=any\n")
 	}
 	for _, r := range logRoots {
@@ -188,7 +189,7 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 			fmt.Fprintf(&b, "InaccessiblePaths=-%s\n", p)
 		}
 	}
-	if has[plugin.PermHWGPU] {
+	if has[manifest.PermHWGPU] {
 		b.WriteString(gpuDeviceLines)
 	}
 	return b.String()

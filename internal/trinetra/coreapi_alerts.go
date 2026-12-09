@@ -5,7 +5,7 @@ package trinetra
 import (
 	"sort"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // severityString renders an ActiveAlert.Critical bool as the same "critical"/"warning"
@@ -19,17 +19,17 @@ func severityString(critical bool) string {
 
 // activeAlertRecords maps state.Active into []core.AlertRecord: Kind is left "" (an active
 // alert has no fire/recover distinction of its own -- see core.AlertRecord's doc).
-func activeAlertRecords(state *AlertState) []core.AlertRecord {
+func activeAlertRecords(state *AlertState) []protocol.AlertRecord {
 	keys := make([]string, 0, len(state.Active))
 	for k := range state.Active {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 
-	out := make([]core.AlertRecord, 0, len(keys))
+	out := make([]protocol.AlertRecord, 0, len(keys))
 	for _, k := range keys {
 		aa := state.Active[k]
-		out = append(out, core.AlertRecord{
+		out = append(out, protocol.AlertRecord{
 			Key:      k,
 			Severity: severityString(aa.Critical),
 			Kind:     "",
@@ -67,7 +67,7 @@ func deliveredChannels(ds []Delivery) []string {
 
 // alertHistoryRecords loads log's events since sinceUnix and maps each into a
 // core.AlertRecord.
-func alertHistoryRecords(log *AlertLog, sinceUnix int64, limit int) ([]core.AlertRecord, error) {
+func alertHistoryRecords(log *AlertLog, sinceUnix int64, limit int) ([]protocol.AlertRecord, error) {
 	evs, err := log.AlertEventsSince(sinceUnix)
 	if err != nil {
 		return nil, err
@@ -77,9 +77,9 @@ func alertHistoryRecords(log *AlertLog, sinceUnix int64, limit int) ([]core.Aler
 		evs = evs[:limit]
 	}
 
-	out := make([]core.AlertRecord, 0, len(evs))
+	out := make([]protocol.AlertRecord, 0, len(evs))
 	for _, ev := range evs {
-		out = append(out, core.AlertRecord{
+		out = append(out, protocol.AlertRecord{
 			Key:         ev.Key,
 			Severity:    ev.Severity,
 			Kind:        ev.Kind,

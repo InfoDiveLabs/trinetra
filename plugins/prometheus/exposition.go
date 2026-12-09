@@ -2,7 +2,7 @@ package main
 
 import (
 	"bufio"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 	"io"
 	"math"
 	"sort"

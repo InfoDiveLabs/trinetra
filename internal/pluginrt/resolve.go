@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // Plan implements plugin.Lifecycle.
@@ -21,7 +23,7 @@ func (m *Manager) Plan(ref string) (plugin.InstallPlan, error) {
 		return plugin.InstallPlan{}, err
 	}
 	defer v.cleanup()
-	if err := plugin.HostAPICompatible(v.pkg.Manifest.HostAPI); err != nil {
+	if err := protocol.HostAPICompatible(v.pkg.Manifest.HostAPI); err != nil {
 		return plugin.InstallPlan{}, err
 	}
 	p := &planner{m: m, recs: recs, cat: m.catalog(), minors: map[string]int{}, bindings: m.bindingsSnapshot()}
@@ -34,7 +36,7 @@ func (m *Manager) Plan(ref string) (plugin.InstallPlan, error) {
 	return plugin.InstallPlan{Steps: p.steps, Notes: p.notes, Choices: p.choices}, nil
 }
 
-func stepOf(mf plugin.Manifest, trust plugin.Trust, forID string, installed bool, sha string) plugin.PlanStep {
+func stepOf(mf manifest.Manifest, trust plugin.Trust, forID string, installed bool, sha string) plugin.PlanStep {
 	var details []string
 	for _, l := range plugin.ConsentLines(mf, mf.Permissions) {
 		for _, d := range l.Details {
@@ -57,9 +59,9 @@ type planner struct {
 }
 
 // resolve adds the providers mf's mandatory requirements need; chain alternates plugin ids and capability keys and ends with mf's id.
-func (p *planner) resolve(mf plugin.Manifest, chain []string, depth int) error {
+func (p *planner) resolve(mf manifest.Manifest, chain []string, depth int) error {
 	for _, q := range mf.Requires {
-		ref, err := plugin.ParseCapRef(q.Capability)
+		ref, err := manifest.ParseCapRef(q.Capability)
 		if err != nil || q.Optional {
 			continue
 		}
@@ -148,7 +150,7 @@ func (p *planner) addDefault(consumer, key string, floor int, chain []string, de
 		return noProvider()
 	}
 	id, verified, ok := p.cat.DefaultProvider(key)
-	if !ok || !verified || !plugin.IDPattern.MatchString(id) {
+	if !ok || !verified || !manifest.IDPattern.MatchString(id) {
 		return noProvider()
 	}
 	if i := slices.Index(chain, id); i >= 0 && i%2 == 0 {
@@ -167,7 +169,7 @@ func (p *planner) addDefault(consumer, key string, floor int, chain []string, de
 	if !isVerified(v.trust) || !slices.Contains(mf.Provides, key) || !hasContract || c.Minor < floor {
 		return noProvider()
 	}
-	if err := plugin.HostAPICompatible(mf.HostAPI); err != nil {
+	if err := protocol.HostAPICompatible(mf.HostAPI); err != nil {
 		return fmt.Errorf("%s: default provider %s: %w", key, id, err)
 	}
 	if err := p.resolve(mf, append(slices.Clone(chain), key, id), depth+1); err != nil {
@@ -221,7 +223,7 @@ func removeGuardError(id string, deps map[string][]string) error {
 	for i, k := range keys {
 		parts[i] = k + " to: " + strings.Join(deps[k], ", ")
 	}
-	return fmt.Errorf("%w: %s provides %s; uninstall them first or use --force", plugin.ErrRemoveGuard, id, strings.Join(parts, "; "))
+	return fmt.Errorf("%w: %s provides %s; uninstall them first or use --force", protocol.ErrRemoveGuard, id, strings.Join(parts, "; "))
 }
 
 func flatten(deps map[string][]string) []string {
@@ -315,10 +317,10 @@ func (m *Manager) restoreConsumers(ids []string, removed, actor, via string) {
 type capChanges struct{ newRequires, newProvides, removed, affected, rebind []string }
 
 // capDelta compares the capabilities mf declares with cur's: requirements and provided capabilities it adds or tightens, provided ones it drops, the consumers bound to those, and the explicit bindings it ends.
-func (m *Manager) capDelta(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) capChanges {
+func (m *Manager) capDelta(cur plugin.Installed, mf manifest.Manifest, trust plugin.Trust) capChanges {
 	var d capChanges
 	for _, q := range mf.Requires {
-		ref, err := plugin.ParseCapRef(q.Capability)
+		ref, err := manifest.ParseCapRef(q.Capability)
 		if err != nil {
 			continue
 		}
@@ -351,7 +353,7 @@ func (m *Manager) capDelta(cur plugin.Installed, mf plugin.Manifest, trust plugi
 			if b.Provider != cur.ID || !b.Manual || !b.BoundUnofficial || b.ContractHash == "" || !slices.Contains(mf.Provides, b.Capability) {
 				continue
 			}
-			wider := slices.ContainsFunc(reads, func(p plugin.Permission) bool { return !slices.Contains(b.ProviderReads, p) })
+			wider := slices.ContainsFunc(reads, func(p manifest.Permission) bool { return !slices.Contains(b.ProviderReads, p) })
 			if (mf.Contracts[b.Capability] != b.ContractHash || wider) && !slices.Contains(d.rebind, b.Consumer) {
 				d.rebind = append(d.rebind, b.Consumer)
 			}

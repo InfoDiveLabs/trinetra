@@ -8,13 +8,14 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
-func channelPluginStatus(state plugin.State, granted ...plugin.Permission) plugin.Status {
+func channelPluginStatus(state plugin.State, granted ...manifest.Permission) plugin.Status {
 	var st plugin.Status
 	st.ID, st.State, st.Granted = "channels", state, granted
-	st.Manifest = plugin.Manifest{ID: "channels", Name: "Channels", Contributes: plugin.Contributes{Channels: []plugin.ChannelDecl{
-		{Kind: "teams", Title: "Microsoft Teams", Fields: []plugin.ChannelField{
+	st.Manifest = manifest.Manifest{ID: "channels", Name: "Channels", Contributes: manifest.Contributes{Channels: []manifest.ChannelDecl{
+		{Kind: "teams", Title: "Microsoft Teams", Fields: []manifest.ChannelField{
 			{Key: "url", Title: "Webhook URL", Secret: true, Required: true},
 			{Key: "room", Title: "Room"},
 		}},
@@ -36,9 +37,9 @@ func TestChannelTypesListsPluginKinds(t *testing.T) {
 	prev := pluginWithClient
 	t.Cleanup(func() { pluginWithClient = prev })
 	mgr := &fakePluginMgr{list: []plugin.Status{
-		channelPluginStatus(plugin.StateEnabled, plugin.PermAlertsDeliver),
+		channelPluginStatus(plugin.StateEnabled, manifest.PermAlertsDeliver),
 		func() plugin.Status {
-			s := channelPluginStatus(plugin.StateInstalled, plugin.PermAlertsDeliver)
+			s := channelPluginStatus(plugin.StateInstalled, manifest.PermAlertsDeliver)
 			s.ID = "other"
 			return s
 		}(),

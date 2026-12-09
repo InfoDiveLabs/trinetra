@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 	"math"
 	"testing"
 	"time"

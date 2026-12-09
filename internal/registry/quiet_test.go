@@ -5,13 +5,13 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestRefreshWithoutKeysDoesNotLog(t *testing.T) {
 	var logs []string
 	r := New(Options{Dir: t.TempDir(), Logf: func(f string, a ...any) { logs = append(logs, f) }})
-	if err := r.Refresh(context.Background()); !errors.Is(err, plugin.ErrNoRegistryKeys) {
+	if err := r.Refresh(context.Background()); !errors.Is(err, protocol.ErrNoRegistryKeys) {
 		t.Fatalf("err = %v, want ErrNoRegistryKeys", err)
 	}
 	if len(logs) != 0 {

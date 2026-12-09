@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck/srclint"
 )
 
 func firstPartyCatalogDir(t *testing.T) string {
@@ -33,13 +35,13 @@ func TestFirstPartyPluginsLintClean(t *testing.T) {
 	if err != nil || len(dirs) == 0 {
 		t.Fatalf("no plugins found: %v", err)
 	}
-	cat, err := DirCatalog(firstPartyCatalogDir(t), "../../../plugins")
+	cat, err := capability.DirCatalog(firstPartyCatalogDir(t), "../../../plugins")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range dirs {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
-			fs, err := lint.DirWith(dir, lint.ModeRegistry, lint.Options{Catalog: cat})
+			fs, err := plugincheck.Lint(dir, plugincheck.ModeRegistry, plugincheck.Options{Catalog: cat, Source: srclint.Source})
 			if err != nil {
 				t.Fatal(err)
 			}

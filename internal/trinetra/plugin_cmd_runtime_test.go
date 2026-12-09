@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakePluginMgr struct {
@@ -58,7 +60,7 @@ func (f *fakePluginMgr) Enable(r plugin.EnableRequest) error {
 func (f *fakePluginMgr) Install(r plugin.InstallRequest) (plugin.InstallResult, error) {
 	f.installs = append(f.installs, r)
 	return plugin.InstallResult{ID: "demo", Version: "1.0.0", Trust: plugin.TrustVerified,
-		Permissions: []plugin.Permission{plugin.PermMetricsRead}}, nil
+		Permissions: []manifest.Permission{manifest.PermMetricsRead}}, nil
 }
 
 func (f *fakePluginMgr) SetConfig(r plugin.SetConfigRequest) error {
@@ -91,13 +93,13 @@ func runPluginCmd(t *testing.T, mgr plugin.Manager, stdin string, sub string, ar
 	return code, ob.String(), eb.String()
 }
 
-func statusWith(trust plugin.Trust, perms ...plugin.Permission) plugin.Status {
+func statusWith(trust plugin.Trust, perms ...manifest.Permission) plugin.Status {
 	return plugin.Status{Installed: plugin.Installed{ID: "demo", Version: "1.0.0", Trust: trust,
-		Manifest: plugin.Manifest{ID: "demo", Name: "Demo", Version: "1.0.0", Publisher: "Acme", Permissions: perms}}}
+		Manifest: manifest.Manifest{ID: "demo", Name: "Demo", Version: "1.0.0", Publisher: "Acme", Permissions: perms}}}
 }
 
 func TestPluginCmdEnableGroupsConsentByTier(t *testing.T) {
-	f := &fakePluginMgr{status: statusWith(plugin.TrustVerified, plugin.PermMetricsRead, plugin.PermHostPower, plugin.PermDockerControl)}
+	f := &fakePluginMgr{status: statusWith(plugin.TrustVerified, manifest.PermMetricsRead, manifest.PermHostPower, manifest.PermDockerControl)}
 	_, out, _ := runPluginCmd(t, f, "n\n", "enable", "demo")
 	crit, high, low := strings.Index(out, "Critical:"), strings.Index(out, "High:"), strings.Index(out, "Low:")
 	if crit < 0 || high < crit || low < high {
@@ -109,12 +111,12 @@ func TestPluginCmdEnableGroupsConsentByTier(t *testing.T) {
 }
 
 func TestPluginCmdEnableVerifiedSinglePrompt(t *testing.T) {
-	f := &fakePluginMgr{status: statusWith(plugin.TrustVerified, plugin.PermMetricsRead, plugin.PermNetOutbound)}
+	f := &fakePluginMgr{status: statusWith(plugin.TrustVerified, manifest.PermMetricsRead, manifest.PermNetOutbound)}
 	code, out, errOut := runPluginCmd(t, f, "y\n", "enable", "demo")
 	if code != 0 {
 		t.Fatalf("code %d %s", code, errOut)
 	}
-	if strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "    - metrics.read: "+plugin.Describe(plugin.PermMetricsRead)) {
+	if strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "    - metrics.read: "+manifest.Describe(manifest.PermMetricsRead)) {
 		t.Fatalf("out = %q", out)
 	}
 	if len(f.enabled) != 1 || len(f.enabled[0].Accepted) != 2 || f.enabled[0].AcknowledgedRisk || f.enabled[0].Via != "cli" {
@@ -128,7 +130,7 @@ func TestPluginCmdEnableVerifiedSinglePrompt(t *testing.T) {
 }
 
 func TestPluginCmdEnableUnverifiedPerPermission(t *testing.T) {
-	f := &fakePluginMgr{status: statusWith(plugin.TrustUnverified, plugin.PermMetricsRead, plugin.PermNetOutbound)}
+	f := &fakePluginMgr{status: statusWith(plugin.TrustUnverified, manifest.PermMetricsRead, manifest.PermNetOutbound)}
 	code, out, errOut := runPluginCmd(t, f, "yes\ny\ny\n", "enable", "demo")
 	if code != 0 {
 		t.Fatalf("code %d %s", code, errOut)
@@ -144,7 +146,7 @@ func TestPluginCmdEnableUnverifiedPerPermission(t *testing.T) {
 
 func TestPluginCmdEnableUnverifiedAbortOnAnyNo(t *testing.T) {
 	for _, in := range []string{"no\n", "yes\ny\nn\n", "yes\nn\n", ""} {
-		f := &fakePluginMgr{status: statusWith(plugin.TrustUnverified, plugin.PermMetricsRead, plugin.PermNetOutbound)}
+		f := &fakePluginMgr{status: statusWith(plugin.TrustUnverified, manifest.PermMetricsRead, manifest.PermNetOutbound)}
 		code, _, errOut := runPluginCmd(t, f, in, "enable", "demo")
 		if code == 0 || len(f.enabled) != 0 || !strings.Contains(errOut, "nothing granted") {
 			t.Errorf("input %q: code %d enabled %v err %q", in, code, f.enabled, errOut)
@@ -153,7 +155,7 @@ func TestPluginCmdEnableUnverifiedAbortOnAnyNo(t *testing.T) {
 }
 
 func TestPluginCmdEnableAcceptFlagMustMatch(t *testing.T) {
-	f := &fakePluginMgr{status: statusWith(plugin.TrustVerified, plugin.PermMetricsRead, plugin.PermNetOutbound)}
+	f := &fakePluginMgr{status: statusWith(plugin.TrustVerified, manifest.PermMetricsRead, manifest.PermNetOutbound)}
 	if code, _, errOut := runPluginCmd(t, f, "", "enable", "demo", "--accept=metrics.read"); code != 1 || !strings.Contains(errOut, "exactly") {
 		t.Fatalf("partial accept: %d %q", code, errOut)
 	}
@@ -166,7 +168,7 @@ func TestPluginCmdEnableAcceptFlagMustMatch(t *testing.T) {
 	if len(f.enabled) != 1 {
 		t.Fatalf("enabled = %+v", f.enabled)
 	}
-	u := &fakePluginMgr{status: statusWith(plugin.TrustUnverified, plugin.PermMetricsRead)}
+	u := &fakePluginMgr{status: statusWith(plugin.TrustUnverified, manifest.PermMetricsRead)}
 	if code, _, errOut := runPluginCmd(t, u, "", "enable", "demo", "--accept=metrics.read"); code != 1 || !strings.Contains(errOut, "--i-understand-the-risk") {
 		t.Fatalf("unverified without risk flag: %d %q", code, errOut)
 	}
@@ -176,9 +178,9 @@ func TestPluginCmdEnableAcceptFlagMustMatch(t *testing.T) {
 }
 
 func TestPluginCmdEnablePendingUsesStagedPermissions(t *testing.T) {
-	st := statusWith(plugin.TrustVerified, plugin.PermMetricsRead)
+	st := statusWith(plugin.TrustVerified, manifest.PermMetricsRead)
 	st.Pending = &plugin.PendingUpdate{Version: "2.0.0", Trust: plugin.TrustVerified,
-		Manifest: plugin.Manifest{Name: "Demo", Publisher: "Acme", Permissions: []plugin.Permission{plugin.PermMetricsRead, plugin.PermAlertsRaise}}}
+		Manifest: manifest.Manifest{Name: "Demo", Publisher: "Acme", Permissions: []manifest.Permission{manifest.PermMetricsRead, manifest.PermAlertsRaise}}}
 	f := &fakePluginMgr{status: st}
 	code, out, _ := runPluginCmd(t, f, "y\n", "enable", "demo")
 	if code != 0 || !strings.Contains(out, "alerts.raise") || !f.enabled[0].Pending || len(f.enabled[0].Accepted) != 2 {
@@ -246,7 +248,7 @@ func TestPluginCmdListTable(t *testing.T) {
 func TestPluginCmdUpdateShowsReconsent(t *testing.T) {
 	f := &fakePluginMgr{updates: []plugin.UpdateResult{
 		{ID: "a", From: "1.0.0", To: "1.1.0"},
-		{ID: "b", From: "1.0.0", To: "2.0.0", NeedsConsent: []plugin.Permission{plugin.PermNetOutbound}},
+		{ID: "b", From: "1.0.0", To: "2.0.0", NeedsConsent: []manifest.Permission{manifest.PermNetOutbound}},
 	}}
 	code, out, _ := runPluginCmd(t, f, "", "update", "--all")
 	if code != 0 || !strings.Contains(out, "a 1.0.0 -> 1.1.0") ||
@@ -259,10 +261,10 @@ func TestPluginCmdUpdateShowsReconsent(t *testing.T) {
 	}
 }
 
-func writeDevManifest(t *testing.T, dir string, perms ...plugin.Permission) {
+func writeDevManifest(t *testing.T, dir string, perms ...manifest.Permission) {
 	t.Helper()
-	b, err := json.Marshal(plugin.Manifest{Schema: 1, ID: "devplug", Name: "Dev", Version: "1.0.0", Publisher: "tester", Description: "d", HostAPI: "^1.0", Permissions: perms,
-		Binaries: []plugin.Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("a", 64), Size: 1}}})
+	b, err := json.Marshal(manifest.Manifest{Schema: 1, ID: "devplug", Name: "Dev", Version: "1.0.0", Publisher: "tester", Description: "d", HostAPI: "^1.0", Permissions: perms,
+		Binaries: []manifest.Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("a", 64), Size: 1}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +282,7 @@ func devTTY(t *testing.T, v bool) {
 
 func TestPluginCmdDevPromptsPerPermission(t *testing.T) {
 	dir := t.TempDir()
-	writeDevManifest(t, dir, plugin.PermMetricsRead, plugin.PermNetOutbound)
+	writeDevManifest(t, dir, manifest.PermMetricsRead, manifest.PermNetOutbound)
 	bin := filepath.Join(dir, "run.sh")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -301,7 +303,7 @@ func TestPluginCmdDevPromptsPerPermission(t *testing.T) {
 
 func TestPluginCmdDevRefusesWithoutTTY(t *testing.T) {
 	dir := t.TempDir()
-	writeDevManifest(t, dir, plugin.PermMetricsRead)
+	writeDevManifest(t, dir, manifest.PermMetricsRead)
 	f := &fakePluginMgr{devSess: plugin.DevSession{ID: "devplug", Token: "tok"}}
 	devTTY(t, false)
 	code, _, errOut := runPluginCmd(t, f, "y\n", "dev", dir)
@@ -315,7 +317,7 @@ func TestPluginCmdDevRefusesWithoutTTY(t *testing.T) {
 
 func TestPluginCmdDevAbortGrantsNothing(t *testing.T) {
 	dir := t.TempDir()
-	writeDevManifest(t, dir, plugin.PermMetricsRead)
+	writeDevManifest(t, dir, manifest.PermMetricsRead)
 	f := &fakePluginMgr{devSess: plugin.DevSession{ID: "devplug", Token: "tok"}}
 	devTTY(t, true)
 	code, _, _ := runPluginCmd(t, f, "n\n", "dev", dir)
@@ -331,7 +333,7 @@ func TestPluginCmdDevPrintsBanner(t *testing.T) {
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeDevManifest(t, dir, plugin.PermMetricsRead)
+	writeDevManifest(t, dir, manifest.PermMetricsRead)
 	f := &fakePluginMgr{devSess: plugin.DevSession{ID: "devplug", Token: "tok", HostSocket: "/h.sock", PluginSocket: "/p.sock"}}
 	devTTY(t, true)
 	code, out, errOut := runPluginCmd(t, f, "y\n", "dev", dir, "--bin", bin)
@@ -350,10 +352,10 @@ func TestPluginCmdDevPrintsBanner(t *testing.T) {
 }
 
 func TestPluginCmdStatusAndDaemonDown(t *testing.T) {
-	st := statusWith(plugin.TrustVerified, plugin.PermMetricsRead)
+	st := statusWith(plugin.TrustVerified, manifest.PermMetricsRead)
 	st.Running, st.Restarts, st.State = true, 2, plugin.StateEnabled
 	st.Consents = []plugin.ConsentRecord{{Actor: "root", Via: "cli", Version: "1.0.0", Permissions: st.Manifest.Permissions}}
-	st.Health = plugin.Health{Connected: true, Status: plugin.StatusReport{State: "ok"}, RecentLogs: []plugin.LogEntry{{Level: "info", Message: "hello"}}}
+	st.Health = plugin.Health{Connected: true, Status: protocol.StatusReport{State: "ok"}, RecentLogs: []protocol.LogEntry{{Level: "info", Message: "hello"}}}
 	f := &fakePluginMgr{status: st}
 	code, out, _ := runPluginCmd(t, f, "", "status", "demo")
 	for _, want := range []string{"running:  true (restarts 2)", "health:   ok", "root via cli", "[info] hello"} {
@@ -409,7 +411,7 @@ func (b *bindFake) Bind(r plugin.BindRequest) error { b.reqs = append(b.reqs, r)
 
 func TestInstallPrintsPlan(t *testing.T) {
 	f := &fakePluginMgr{plan: plugin.InstallPlan{Steps: []plugin.PlanStep{
-		{ID: "up", Name: "Uptime", Version: "0.3.0", Trust: plugin.TrustVerified, Provides: []string{"checks@1"}, Permissions: []plugin.Permission{plugin.PermMetricsRead}, For: "demo", SHA256: "aa", Details: []string{"logs.files: /var/log/x\x1b[31m"}},
+		{ID: "up", Name: "Uptime", Version: "0.3.0", Trust: plugin.TrustVerified, Provides: []string{"checks@1"}, Permissions: []manifest.Permission{manifest.PermMetricsRead}, For: "demo", SHA256: "aa", Details: []string{"logs.files: /var/log/x\x1b[31m"}},
 		{ID: "demo", Name: "Demo", Version: "1.0.0", SHA256: "bb"}}, Notes: []string{"choose a provider: trinetra plugin bind demo checks@1 comm"}}}
 	code, out, errOut := runPluginCmd(t, f, "y\n", "install", "demo")
 	if code != 0 || !strings.Contains(out, "also installs: Uptime 0.3.0 (provides checks@1) — asks for: metrics.read") {
@@ -447,30 +449,11 @@ func TestRemoveForceFlag(t *testing.T) {
 	}
 }
 
-func TestPluginLintCatalogFlag(t *testing.T) {
-	root := t.TempDir()
-	plug := filepath.Join(root, "plugins", "hello")
-	if err := os.MkdirAll(plug, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "capabilities"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	mf := `{"schema":1,"id":"hello","name":"Hello","version":"1.0.0","publisher":"InfoDive","description":"Says hello",
- "host_api":"^1.2","permissions":[],"binaries":[],"requires":[{"capability":"checks@1"}],"contributes":{}}`
-	if err := os.WriteFile(filepath.Join(plug, "plugin.json"), []byte(mf), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(plug, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, _, errOut := runPluginCmd(t, &fakePluginMgr{}, "", "lint", "--catalog", filepath.Join(root, "capabilities"), plug)
-	if !strings.Contains(errOut, "cap-unknown") {
-		t.Fatalf("with catalog: %q", errOut)
-	}
-	_, _, errOut = runPluginCmd(t, &fakePluginMgr{}, "", "lint", plug)
-	if strings.Contains(errOut, "cap-unknown") {
-		t.Fatalf("without catalog: %q", errOut)
+func TestPluginLintPointsToCLI(t *testing.T) {
+	code, out, errOut := runPluginCmd(t, &fakePluginMgr{}, "", "lint", filepath.Join(t.TempDir(), "missing"))
+	want := "plugin lint moved to the developer CLI: go install github.com/InfoDiveLabs/trinetra/sdk/cmd/trinetra-plugin@latest, then run trinetra-plugin check\n"
+	if code != 2 || out != "" || errOut != want {
+		t.Fatalf("%d %q %q", code, out, errOut)
 	}
 }
 
@@ -484,7 +467,7 @@ func TestInstallPlanMarksUpdatedProviders(t *testing.T) {
 }
 
 func TestEnablePendingPrintsCapabilityChanges(t *testing.T) {
-	st := statusWith(plugin.TrustVerified, plugin.PermMetricsRead)
+	st := statusWith(plugin.TrustVerified, manifest.PermMetricsRead)
 	st.Pending = &plugin.PendingUpdate{Version: "2.0.0", Trust: plugin.TrustVerified, Manifest: st.Manifest,
 		NewRequires: []string{"checks@1"}, NewProvides: []string{"inv@1"}, RemovedProvides: []string{"old@1"}, Affected: []string{"slo"}}
 	st.ConsentNotes = []string{"Uses Checks from Uptime\x1b[31m: reads check results"}
@@ -504,7 +487,7 @@ func TestEnablePendingPrintsCapabilityChanges(t *testing.T) {
 }
 
 func TestEnablePendingPrintsRebinds(t *testing.T) {
-	st := statusWith(plugin.TrustUnverified, plugin.PermMetricsRead)
+	st := statusWith(plugin.TrustUnverified, manifest.PermMetricsRead)
 	st.Pending = &plugin.PendingUpdate{Version: "2.0.0", Trust: plugin.TrustUnverified, Manifest: st.Manifest, Rebind: []string{"slo"}}
 	f := &fakePluginMgr{status: st}
 	_, out, _ := runPluginCmd(t, f, "y\ny\ny\n", "enable", "demo")

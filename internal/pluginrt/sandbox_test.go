@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite golden files")
@@ -33,7 +33,7 @@ func golden(t *testing.T, name, got string) {
 	}
 }
 
-func dropIn(perms ...plugin.Permission) string {
+func dropIn(perms ...manifest.Permission) string {
 	return RenderDropIn("demo", "/usr/local/lib/trinetra/plugins/demo/1.0.0/bin/linux-amd64/trinetra-plugin-demo",
 		"/run/trinetra-plugins/host.sock", "/var/lib/trinetra/plugins/demo/token", perms, DefaultLimits, nil, "")
 }
@@ -43,23 +43,23 @@ func TestRenderTemplateUnitGolden(t *testing.T) {
 }
 
 func TestRenderDropInNoNetwork(t *testing.T) {
-	golden(t, "dropin_nonet.golden", dropIn(plugin.PermMetricsRead))
+	golden(t, "dropin_nonet.golden", dropIn(manifest.PermMetricsRead))
 }
 
 func TestRenderDropInOutbound(t *testing.T) {
-	golden(t, "dropin_outbound.golden", dropIn(plugin.PermNetOutbound))
+	golden(t, "dropin_outbound.golden", dropIn(manifest.PermNetOutbound))
 }
 
 func TestRenderDropInListen(t *testing.T) {
-	golden(t, "dropin_listen.golden", dropIn(plugin.PermNetListen))
+	golden(t, "dropin_listen.golden", dropIn(manifest.PermNetListen))
 }
 
 func TestRenderDropInGPU(t *testing.T) {
-	golden(t, "dropin_gpu.golden", dropIn(plugin.PermHWGPU))
+	golden(t, "dropin_gpu.golden", dropIn(manifest.PermHWGPU))
 }
 
 func TestRenderDropInGPUOnlyWithPermission(t *testing.T) {
-	for _, perms := range [][]plugin.Permission{nil, {plugin.PermMetricsRead}, {plugin.PermNetOutbound, plugin.PermNetListen}} {
+	for _, perms := range [][]manifest.Permission{nil, {manifest.PermMetricsRead}, {manifest.PermNetOutbound, manifest.PermNetListen}} {
 		got := dropIn(perms...)
 		for _, bad := range []string{"PrivateDevices", "DevicePolicy", "DeviceAllow"} {
 			if strings.Contains(got, bad) {
@@ -67,7 +67,7 @@ func TestRenderDropInGPUOnlyWithPermission(t *testing.T) {
 			}
 		}
 	}
-	got := dropIn(plugin.PermHWGPU)
+	got := dropIn(manifest.PermHWGPU)
 	for _, want := range []string{"\nPrivateDevices=no\n", "\nDevicePolicy=closed\n", "\nDeviceAllow=/dev/nvidiactl rw\n"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q:\n%s", want, got)
@@ -82,14 +82,14 @@ func TestTemplateUnitKeepsPrivateDevices(t *testing.T) {
 }
 
 func TestRenderDropInCPUQuotaIsLiteral(t *testing.T) {
-	got := dropIn(plugin.PermMetricsRead)
+	got := dropIn(manifest.PermMetricsRead)
 	if !strings.Contains(got, "\nCPUQuota=50%\n") {
 		t.Fatalf("CPUQuota must carry a single %% (systemd does not expand specifiers there):\n%s", got)
 	}
 }
 
 func TestRenderDropInAvoidsSpecifiersMissingOnOlderSystemd(t *testing.T) {
-	got := dropIn(plugin.PermMetricsRead)
+	got := dropIn(manifest.PermMetricsRead)
 	if strings.Contains(got, "%d") {
 		t.Fatalf("%%d needs systemd 250; systemd 249 rejects it:\n%s", got)
 	}
@@ -156,7 +156,7 @@ func TestRlimits(t *testing.T) {
 
 func TestDropInHidesLogRoots(t *testing.T) {
 	roots := []string{"/var/log", "/srv/app/logs"}
-	for _, perms := range [][]plugin.Permission{nil, {plugin.PermLogsFiles}, {plugin.PermMetricsRead, plugin.PermNetOutbound}} {
+	for _, perms := range [][]manifest.Permission{nil, {manifest.PermLogsFiles}, {manifest.PermMetricsRead, manifest.PermNetOutbound}} {
 		got := RenderDropIn("demo", "/x", "/h", "/t", perms, DefaultLimits, roots, "")
 		for _, r := range roots {
 			if !strings.Contains(got, "\nInaccessiblePaths=-"+r+"\n") {
@@ -191,15 +191,15 @@ func TestTemplateDeniedSyscallsReturnEPERM(t *testing.T) {
 }
 
 func TestRenderDropInBindFilter(t *testing.T) {
-	render := func(self string, perms ...plugin.Permission) string {
+	render := func(self string, perms ...manifest.Permission) string {
 		return RenderDropIn("demo", "/x", "/h", "/t", perms, DefaultLimits, nil, self)
 	}
 	const self = "/usr/local/bin/trinetra"
-	got := render(self, plugin.PermNetOutbound)
+	got := render(self, manifest.PermNetOutbound)
 	if !strings.Contains(got, "ExecStartPre=\nExecStartPre=+"+self+" plugin-exec --bind-filter\n") || strings.Contains(got, "SocketBindDeny") {
 		t.Fatalf("outbound with the filter:\n%s", got)
 	}
-	got = render(self, plugin.PermNetListen)
+	got = render(self, manifest.PermNetListen)
 	if !strings.Contains(got, "ExecStartPre=\nExecStartPre=+"+self+" plugin-exec --sock-filter\n") || strings.Contains(got, "SocketBindDeny") || strings.Contains(got, "--bind-filter") {
 		t.Fatalf("listen with the filter:\n%s", got)
 	}
@@ -207,10 +207,10 @@ func TestRenderDropInBindFilter(t *testing.T) {
 	if !strings.Contains(got, "plugin-exec --bind-filter\n") {
 		t.Fatalf("no grants must still get the bind filter:\n%s", got)
 	}
-	if got = render("", plugin.PermNetOutbound); !strings.Contains(got, "SocketBindDeny=any\n") || strings.Contains(got, "ExecStartPre") {
+	if got = render("", manifest.PermNetOutbound); !strings.Contains(got, "SocketBindDeny=any\n") || strings.Contains(got, "ExecStartPre") {
 		t.Fatalf("outbound without the filter:\n%s", got)
 	}
-	if got = render("", plugin.PermNetListen); strings.Contains(got, "SocketBindDeny") || strings.Contains(got, "ExecStartPre") {
+	if got = render("", manifest.PermNetListen); strings.Contains(got, "SocketBindDeny") || strings.Contains(got, "ExecStartPre") {
 		t.Fatalf("listen without the filter:\n%s", got)
 	}
 	if line, ok := BindFilterExecStartPre("/opt/my dir/trinetra", true); ok || line != "" {

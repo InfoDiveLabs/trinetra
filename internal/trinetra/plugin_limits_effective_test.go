@@ -10,12 +10,13 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func raisedRecord(t *testing.T) (plugin.Installed, string) {
 	rec, bin := pluginTestRecord(t, "binary")
-	rec.Granted = []plugin.Permission{plugin.PermResourcesRaise}
-	rec.GrantedScope = plugin.Scope{Resources: &plugin.Resources{Memory: "512M", Tasks: 128}}
+	rec.Granted = []manifest.Permission{manifest.PermResourcesRaise}
+	rec.GrantedScope = manifest.Scope{Resources: &manifest.Resources{Memory: "512M", Tasks: 128}}
 	return rec, bin
 }
 
