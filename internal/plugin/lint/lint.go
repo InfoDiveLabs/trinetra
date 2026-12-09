@@ -105,6 +105,16 @@ func Manifest(m plugin.Manifest, mode Mode) []Finding {
 			add("perm-reason", "permission %s needs an entry in permission_reasons", p)
 		}
 	}
+	crit := 0
+	for _, p := range m.Permissions {
+		if plugin.InfoOf(p).Tier == plugin.TierCritical {
+			crit++
+		}
+	}
+	if len(m.Permissions) > 8 || crit >= 2 {
+		fs = append(fs, Finding{Rule: "perm-count", Warn: true,
+			Msg: fmt.Sprintf("%d permissions, %d critical; a plugin asking for more than 8, or for 2 or more critical ones, should be split", len(m.Permissions), crit)})
+	}
 	return fs
 }
 

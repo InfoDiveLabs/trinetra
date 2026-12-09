@@ -148,7 +148,7 @@ func TestReadmePermsMismatch(t *testing.T) {
 	fs, _ = readmeFindings(dir, m)
 	eq(t, fs)
 	b, _ := os.ReadFile(filepath.Join(dir, "README.md"))
-	if !strings.Contains(string(b), "- `metrics.publish`: publishes demo series") || !strings.Contains(string(b), "## Permissions") {
+	if !strings.Contains(string(b), "- `metrics.publish` (low): publishes demo series") || !strings.Contains(string(b), "## Permissions") {
 		t.Fatalf("%s", b)
 	}
 	write(t, dir, "README.md", strings.Replace(string(b), "publishes demo series", "stale", 1)+"tail\n")
@@ -271,7 +271,7 @@ func TestReadmeBlockListsScope(t *testing.T) {
 	m := scopedManifest([]plugin.Permission{plugin.PermLogsFiles, plugin.PermResourcesRaise}, []string{"/var/log/nginx/*.log"}, &plugin.Resources{Memory: "1G"})
 	m.PermissionReasons = map[plugin.Permission]string{plugin.PermLogsFiles: "tails nginx", plugin.PermResourcesRaise: "parses big logs"}
 	block := PermissionsBlock(m)
-	want := "- `logs.files`: tails nginx\n  - `/var/log/nginx/*.log`\n- `resources.raise`: parses big logs\n  - `memory 1G (default 256M)`\n"
+	want := "- `logs.files` (medium): tails nginx\n  - `/var/log/nginx/*.log`\n- `resources.raise` (medium): parses big logs\n  - `memory 1G (default 256M)`\n"
 	if !strings.Contains(block, want) {
 		t.Fatalf("%s", block)
 	}
@@ -365,4 +365,70 @@ func TestLogfilesDirectSkipsPathsGivenToHostMethods(t *testing.T) {
 	eq(t, srcFindings(t, m, mainHead+"const logPath = \"/var/log/nginx/access.log\"\n\nfunc f() { p.FollowLogFile(nil, logPath, nil) }\n"))
 	eq(t, srcFindings(t, m, mainHead+"func f() { p.ReadLogFile(plugin.ReadLogFileRequest{Path: \"/var/log/nginx/access.log\"}) }\n"))
 	eq(t, srcFindings(t, m, mainHead+"const other = \"/var/log/nginx/error.log\"\n\nfunc f() { p.LogFiles() }\n"), "logfiles-direct")
+}
+
+func withProbe(t *testing.T, name string, p plugin.Permission) {
+	t.Helper()
+	plugin.ProbePerm[name] = p
+	t.Cleanup(func() { delete(plugin.ProbePerm, name) })
+}
+
+func TestProbeLiteralMapsToPermission(t *testing.T) {
+	withProbe(t, "ps-list", plugin.PermProcRead)
+	m := goodManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = nil
+	src := mainHead + "func f() { p.Probe(\"ps-list\", \"\") }\n"
+	eq(t, srcFindings(t, m, src), "perm-undeclared")
+	m.Permissions = []plugin.Permission{plugin.PermProcRead}
+	eq(t, srcFindings(t, m, src))
+	m.HostAPI = "^1.2"
+	eq(t, srcFindings(t, m, src), "method-api")
+}
+
+func TestProbeDynamicWarns(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = nil
+	fs := srcFindings(t, m, mainHead+"func f(n string) { p.Probe(n, \"\") }\n")
+	eq(t, fs, "probe-dynamic")
+	if !fs[0].Warn {
+		t.Fatal("not a warning")
+	}
+}
+
+func TestPermCountWarns(t *testing.T) {
+	m := goodManifest()
+	m.Permissions = []plugin.Permission{plugin.PermHostPower, plugin.PermPackagesUpgrade}
+	m.PermissionReasons = map[plugin.Permission]string{plugin.PermHostPower: "r", plugin.PermPackagesUpgrade: "r"}
+	m.HostAPI = "^1.3"
+	fs := Manifest(m, ModeRegistry)
+	eq(t, fs, "perm-count")
+	if !fs[0].Warn {
+		t.Fatal("not a warning")
+	}
+	eq(t, Manifest(m, ModeAuthor))
+	m.Permissions = []plugin.Permission{plugin.PermHostPower}
+	eq(t, Manifest(m, ModeRegistry))
+	m.Permissions = []plugin.Permission{plugin.PermMetricsRead, plugin.PermMetricsPublish, plugin.PermAlertsRead, plugin.PermDockerRead, plugin.PermFleetRead, plugin.PermHWGPU, plugin.PermNetICMP, plugin.PermHostInfo, plugin.PermNetInfo}
+	m.PermissionReasons = nil
+	for _, p := range m.Permissions {
+		if m.PermissionReasons == nil {
+			m.PermissionReasons = map[plugin.Permission]string{}
+		}
+		m.PermissionReasons[p] = "r"
+	}
+	eq(t, Manifest(m, ModeRegistry), "perm-count")
+}
+
+func TestReadmeBlockListsTierAndVerbs(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = []plugin.Permission{plugin.PermDockerControl}
+	m.PermissionReasons = map[plugin.Permission]string{plugin.PermDockerControl: "restarts containers"}
+	m.PermScopes = map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Verbs: []string{"restart", "stop"}}}
+	want := "- `docker.control` (high): restarts containers\n  - `verbs: restart, stop`\n"
+	if block := PermissionsBlock(m); !strings.Contains(block, want) {
+		t.Fatalf("%s", block)
+	}
 }

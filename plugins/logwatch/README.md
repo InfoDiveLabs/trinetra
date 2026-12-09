@@ -54,8 +54,8 @@ PLUGIN_MATRIX=1 make plugins PLUGINS=logwatch   # linux amd64/arm64/arm
 ## Permissions
 
 <!-- trinetra:permissions -->
-- `docker.read`: Lists running containers to decide which logs match a rule's container pattern.
-- `logs.read`: Reads container log lines to match them against the configured patterns.
-- `alerts.raise`: Raises an alert when a rule's pattern matches.
-- `metrics.publish`: Publishes match counts per rule as metric series.
+- `docker.read` (low): Lists running containers to decide which logs match a rule's container pattern.
+- `logs.read` (medium): Reads container log lines to match them against the configured patterns.
+- `alerts.raise` (medium): Raises an alert when a rule's pattern matches.
+- `metrics.publish` (low): Publishes match counts per rule as metric series.
 <!-- /trinetra:permissions -->

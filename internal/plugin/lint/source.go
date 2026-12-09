@@ -33,6 +33,8 @@ var sdkMethods = map[string]string{
 	"CapSeries":     plugin.MethodCapSeries,
 	"Call":          plugin.MethodCallCapability,
 	"Ping":          plugin.MethodPing,
+	"JobStatus":     plugin.MethodJobStatus,
+	"Probe":         plugin.MethodProbe,
 
 	"LogFiles":          plugin.MethodLogFiles,
 	"ReadLogFile":       plugin.MethodReadLogFile,
@@ -309,6 +311,9 @@ func (s *scan) call(c *ast.CallExpr, pkgOf func(ast.Expr) string) {
 	if !ok || s.local[name] || (name == "Call" && len(c.Args) != 5) {
 		return
 	}
+	if name == "Probe" && len(c.Args) == 2 {
+		s.probe(c)
+	}
 	if name == "Call" || (name == "CapSeries" && len(c.Args) > 0) {
 		s.capCall(name, c)
 	}
@@ -316,6 +321,19 @@ func (s *scan) call(c *ast.CallExpr, pkgOf func(ast.Expr) string) {
 		s.calls[method] = s.at(c) + " calls " + name
 	}
 	s.keys(name, c)
+}
+
+func (s *scan) probe(c *ast.CallExpr) {
+	bl, ok := c.Args[0].(*ast.BasicLit)
+	if !ok || bl.Kind != token.STRING {
+		s.out = append(s.out, Finding{Rule: "probe-dynamic", Warn: true,
+			Msg: s.at(c) + " calls Probe with a name the linter cannot read; pass a string literal so the permission it needs can be checked"})
+		return
+	}
+	v, _ := strconv.Unquote(bl.Value)
+	if p, ok := plugin.ProbePerm[v]; ok {
+		s.use(p, s.at(c)+" probes "+v)
+	}
 }
 
 func (s *scan) keys(name string, c *ast.CallExpr) {

@@ -43,8 +43,8 @@ The Digest page shows the last report and a **Send now** button (admin, written 
 ## Permissions
 
 <!-- trinetra:permissions -->
-- `metrics.read`: Reads metric history for availability and disk growth figures in the report.
-- `alerts.read`: Reads alert history for the alert and incident counts in the report.
-- `notify.send`: Sends the finished report through your notification channels.
-- `fleet.read`: Lists fleet nodes so the report can cover every server.
+- `metrics.read` (low): Reads metric history for availability and disk growth figures in the report.
+- `alerts.read` (low): Reads alert history for the alert and incident counts in the report.
+- `notify.send` (medium): Sends the finished report through your notification channels.
+- `fleet.read` (low): Lists fleet nodes so the report can cover every server.
 <!-- /trinetra:permissions -->

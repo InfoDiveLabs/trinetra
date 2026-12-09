@@ -49,6 +49,9 @@ type (
 	NodeSummary         = core.NodeSummary
 	SeriesPoint         = core.SeriesPoint
 	AlertRecord         = core.AlertRecord
+	PermScope           = plugin.PermScope
+	JobStatus           = plugin.JobStatus
+	ProbeResponse       = plugin.ProbeResponse
 )
 
 // Errors the host's calls return; match them with errors.Is.
@@ -61,6 +64,9 @@ var (
 	ErrDeadline         = plugin.ErrDeadline
 	ErrBusy             = plugin.ErrBusy
 	ErrNoLogFile        = plugin.ErrNoLogFile
+	ErrTicket           = plugin.ErrTicket
+	ErrNeedsRoot        = plugin.ErrNeedsRoot
+	ErrNotAvailable     = plugin.ErrNotAvailable
 )
 
 const (

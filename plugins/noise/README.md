@@ -40,5 +40,5 @@ make plugins PLUGINS=noise
 ## Permissions
 
 <!-- trinetra:permissions -->
-- `alerts.read`: Reads the last 7 days of alert history to find noisy and flapping alerts.
+- `alerts.read` (low): Reads the last 7 days of alert history to find noisy and flapping alerts.
 <!-- /trinetra:permissions -->

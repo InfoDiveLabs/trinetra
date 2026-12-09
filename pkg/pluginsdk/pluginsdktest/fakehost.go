@@ -11,6 +11,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -68,6 +70,12 @@ type FakeHost struct {
 	nodeSer   map[string][]core.SeriesPoint
 	history   []core.AlertRecord
 	watchers  map[chan plugin.ConfigResponse]struct{}
+	scope     plugin.Scope
+	manifest  plugin.Manifest
+	jobs      map[string]plugin.JobStatus
+	probes    map[string]fakeProbe
+	issued    bool
+	tickets   []string
 	cancel    context.CancelFunc
 	done      chan struct{}
 }
@@ -496,6 +504,11 @@ func (h *FakeHost) Invoke(req plugin.ActionRequest) (plugin.ActionResult, error)
 	if req.User.Role == "" {
 		req.User = plugin.UserContext{Name: "tester", Role: plugin.RoleAdmin}
 	}
+	h.mu.Lock()
+	if decl, ok := h.manifest.ActionDecl(req.Action); ok && req.Ticket == "" && plugin.InfoOf(decl.Permission).Ticketed() {
+		req.Ticket, h.issued = FakeTicket, true
+	}
+	h.mu.Unlock()
 	var out plugin.ActionResult
 	err := h.Call(plugin.CallInvokeAction, req, &out)
 	return out, err
@@ -673,6 +686,9 @@ func (h *FakeHost) handleCall(req plugin.Request) (any, error) {
 func (h *FakeHost) handle(req plugin.Request) (any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if err := h.spend(req); err != nil {
+		return nil, err
+	}
 	switch req.Method {
 	case plugin.MethodHello:
 		var hr plugin.HelloRequest
@@ -686,7 +702,7 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			return nil, errors.New(h.helloErr)
 		}
 		h.hellos++
-		return plugin.HelloResponse{HostAPI: plugin.HostAPIString(), PluginID: h.id, Granted: h.granted, NodeID: "fake-node", TrinetraVersion: "fake"}, nil
+		return plugin.HelloResponse{HostAPI: plugin.HostAPIString(), PluginID: h.id, Granted: h.granted, NodeID: "fake-node", TrinetraVersion: "fake", Scope: h.scope}, nil
 	case plugin.MethodGetConfig:
 		return h.cfg, nil
 	case plugin.MethodSnapshot:
@@ -744,6 +760,22 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			out.RTTMicros[i] = 1000
 		}
 		return out, nil
+	case plugin.MethodJobStatus:
+		var r plugin.JobStatusRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		st, ok := h.jobs[r.ID]
+		if !ok {
+			return nil, errors.New("unknown job")
+		}
+		return st, nil
+	case plugin.MethodProbe:
+		var r plugin.ProbeRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		return h.probe(r)
 	case plugin.MethodLogFiles:
 		if h.logErr != "" {
 			return nil, errors.New(h.logErr)
@@ -847,4 +879,100 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		return nil, errString("pluginsdktest: " + req.Method + " is not implemented by the fake host")
 	}
 	return struct{}{}, nil
+}
+
+// FakeTicket is the ticket Invoke gives a request whose action declares a ticketed permission.
+const FakeTicket = "fake-ticket"
+
+var probeNameRE = regexp.MustCompile(`^[a-z][a-z0-9.-]{2,40}$`)
+
+type fakeProbe struct {
+	out  []byte
+	exit int
+	err  error
+}
+
+// SetScope sets the scope Hello reports as granted.
+func (h *FakeHost) SetScope(s plugin.Scope) {
+	h.mu.Lock()
+	h.scope = s
+	h.mu.Unlock()
+}
+
+// SetManifest gives the fake the manifest whose actions Invoke consults for ticketed permissions.
+func (h *FakeHost) SetManifest(m plugin.Manifest) {
+	h.mu.Lock()
+	h.manifest = m
+	h.mu.Unlock()
+}
+
+// SetJob makes st available to JobStatus under st.ID.
+func (h *FakeHost) SetJob(st plugin.JobStatus) {
+	h.mu.Lock()
+	if h.jobs == nil {
+		h.jobs = map[string]plugin.JobStatus{}
+	}
+	h.jobs[st.ID] = st
+	h.mu.Unlock()
+}
+
+// SetProbe sets what the probe name (and instance, when it has them) returns; err, when set, is returned instead.
+func (h *FakeHost) SetProbe(name, instance string, out []byte, exit int, err error) {
+	h.mu.Lock()
+	if h.probes == nil {
+		h.probes = map[string]fakeProbe{}
+	}
+	h.probes[name+"\x00"+instance] = fakeProbe{out, exit, err}
+	h.mu.Unlock()
+}
+
+// Tickets returns the tickets host calls arrived with, in order.
+func (h *FakeHost) Tickets() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.tickets)
+}
+
+func (h *FakeHost) spend(req plugin.Request) error {
+	var t struct {
+		Ticket string `json:"ticket"`
+	}
+	if len(req.Params) == 0 || json.Unmarshal(req.Params, &t) != nil || t.Ticket == "" {
+		return nil
+	}
+	h.tickets = append(h.tickets, t.Ticket)
+	if t.Ticket != FakeTicket || !h.issued {
+		return fmt.Errorf("%w: expired, spent or issued for another action", plugin.ErrTicket)
+	}
+	h.issued = false
+	return nil
+}
+
+func (h *FakeHost) probe(r plugin.ProbeRequest) (plugin.ProbeResponse, error) {
+	perm, mapped := plugin.ProbePerm[r.Name]
+	if !probeNameRE.MatchString(r.Name) {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: invalid probe name", plugin.ErrPermissionDenied)
+	}
+	listed := false
+	for k := range h.probes {
+		listed = listed || strings.HasPrefix(k, r.Name+"\x00")
+	}
+	if !listed || !mapped {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: unknown probe %q", plugin.ErrPermissionDenied, r.Name)
+	}
+	if len(plugin.Missing(h.granted, []plugin.Permission{perm})) > 0 {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: probe %s needs %s", plugin.ErrPermissionDenied, r.Name, perm)
+	}
+	p, ok := h.probes[r.Name+"\x00"+r.Instance]
+	if !ok {
+		return plugin.ProbeResponse{}, fmt.Errorf("probe: unknown instance: %s", r.Name)
+	}
+	if p.err != nil {
+		return plugin.ProbeResponse{}, p.err
+	}
+	out := plugin.ProbeResponse{Output: p.out, ExitCode: p.exit, At: time.Now().Unix()}
+	if len(out.Output) > plugin.DefaultProbeOutput {
+		out.Output, out.Truncated = out.Output[:plugin.DefaultProbeOutput], true
+	}
+	return out, nil
 }

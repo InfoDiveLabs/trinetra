@@ -62,6 +62,6 @@ Alert keys longer than 255 bytes (PagerDuty) or 512 bytes (Opsgenie) are replace
 ## Permissions
 
 <!-- trinetra:permissions -->
-- `alerts.deliver`: Receives alerts from the host so it can forward them to Teams, Matrix, PagerDuty, Opsgenie and Pushover.
-- `net.outbound`: Sends each alert to the chat or paging service's HTTPS API.
+- `alerts.deliver` (medium): Receives alerts from the host so it can forward them to Teams, Matrix, PagerDuty, Opsgenie and Pushover.
+- `net.outbound` (medium): Sends each alert to the chat or paging service's HTTPS API.
 <!-- /trinetra:permissions -->

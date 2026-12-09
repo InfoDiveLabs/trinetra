@@ -38,7 +38,7 @@ This plugin is the worked example in [docs/plugins/authoring.md](../../docs/plug
 ## Permissions
 
 <!-- trinetra:permissions -->
-- `metrics.read`: Reads the host's current metrics to expose them at /metrics.
-- `net.listen`: Opens the HTTP port that Prometheus scrapes.
-- `fleet.read`: Reads every fleet node's status to export per-node series on a master.
+- `metrics.read` (low): Reads the host's current metrics to expose them at /metrics.
+- `net.listen` (medium): Opens the HTTP port that Prometheus scrapes.
+- `fleet.read` (low): Reads every fleet node's status to export per-node series on a master.
 <!-- /trinetra:permissions -->
