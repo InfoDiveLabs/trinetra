@@ -55,6 +55,7 @@ type Service struct {
 	Actions   *Actions
 
 	notice func(id string, n plugin.EventNotice)
+	now    func() time.Time
 	tokens *control.Tokens
 	core   core.API
 	mu     sync.Mutex
@@ -97,7 +98,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 			return p.GrantedScope, ok
 		},
 		Deny:  d.ControlDeny,
-		Own:   func() Own { return Own{} },
+		Own:   func() Own { return Own{Unknown: true} },
 		Audit: d.Audit,
 		Emit:  svc.Broadcast,
 		Now:   d.Now,
@@ -110,7 +111,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		LogRoots: d.LogRoots,
 	})
 	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg), Caller: caller, Registrar: reg, Alerts: book,
-		Series: series, Logs: logs, Actions: actions, notice: caller.Event, tokens: tokens, core: d.Core}
+		Series: series, Logs: logs, Actions: actions, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
 	return svc, nil
 }
 
@@ -245,7 +246,7 @@ func (s *Service) Broadcast(kind string, perm plugin.Permission, payload any) {
 	if err != nil {
 		return
 	}
-	n := plugin.EventNotice{Kind: kind, Time: time.Now().Unix(), Payload: raw}
+	n := plugin.EventNotice{Kind: kind, Time: s.now().Unix(), Payload: raw}
 	for _, id := range s.Registrar.Holders(perm) {
 		s.notice(id, n)
 	}

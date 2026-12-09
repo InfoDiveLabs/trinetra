@@ -1,6 +1,7 @@
 package trinetra
 
 import (
+	"errors"
 	"sync/atomic"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
@@ -20,6 +21,11 @@ func alertFromPlugin(a pluginhost.AlertOut) Alert {
 	}
 	return Alert{Key: a.Key, Title: a.Title, Body: a.Body, Severity: sev, Kind: a.Kind, Source: a.Source, Time: a.Time}
 }
+
+// pluginActionAudit refuses every write until wireRuntime opens the audit log, so an unaudited action never runs.
+var pluginActionAudit = auditNotOpen
+
+func auditNotOpen(plugin.AuditEntry) error { return errors.New("the plugin audit log is not open") }
 
 func wireHost(d *pluginDeps) {
 	logf := d.logf
@@ -71,7 +77,7 @@ func wireHost(d *pluginDeps) {
 			}
 			return d.getCfg().PluginsControlDeny()
 		},
-		Audit: func(e plugin.AuditEntry) error { return pluginAudit(e) },
+		Audit: func(e plugin.AuditEntry) error { return pluginActionAudit(e) },
 	})
 	if err != nil {
 		logf("plugins: host API unavailable: %v", err)

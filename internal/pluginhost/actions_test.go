@@ -248,18 +248,22 @@ func TestProtectedBuiltins(t *testing.T) {
 	unit := func(n string) Call {
 		return Call{Plugin: "p", Perm: plugin.PermSystemdControl, Verb: "restart", Target: n, Kind: KindUnit}
 	}
-	for _, n := range []string{"sshd.service", "systemd-journald.service", "trinetra.service", "user@1000.service", "dbus.service"} {
+	for n, rule := range map[string]string{"sshd.service": "ssh*", "systemd-journald.service": "systemd-*", "trinetra.service": "trinetra*",
+		"user@1000.service": "user@*", "dbus.service": "dbus*", "getty@tty1.service": "getty@*", "NetworkManager.service": "NetworkManager*"} {
 		c := unit(n)
 		c.Ticket = e.mint(c)
-		if _, err := e.a.Begin(c); !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), "protected") {
+		if _, err := e.a.Begin(c); !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), "protected") || !strings.Contains(err.Error(), rule) {
 			t.Fatalf("%s: %v", n, err)
 		}
 	}
-	c := Call{Plugin: "p", Perm: plugin.PermProcSignal, Verb: "TERM", Target: "sshd", Kind: KindProcess}
-	c.Ticket = e.mint(c)
-	if _, err := e.a.Begin(c); !errors.Is(err, plugin.ErrPermissionDenied) {
-		t.Fatalf("process: %v", err)
+	for n, rule := range map[string]string{"sshd": "sshd", "init": "init", "trinetra-web": "trinetra*"} {
+		c := Call{Plugin: "p", Perm: plugin.PermProcSignal, Verb: "TERM", Target: n, Kind: KindProcess}
+		c.Ticket = e.mint(c)
+		if _, err := e.a.Begin(c); !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), rule) {
+			t.Fatalf("process %s: %v", n, err)
+		}
 	}
+	var c Call
 	c = e.call("trinetra")
 	c.ID = "abc123"
 	c.Ticket = e.mint(c)
@@ -407,13 +411,25 @@ func TestRefusedAuditIsCapped(t *testing.T) {
 	for range 100 {
 		_, _ = e.a.Begin(e.call("web"))
 	}
-	if len(e.lines) != plugin.RefusedAuditPerMinute {
+	if len(e.lines) != plugin.RefusedAuditPerMinute+1 || !strings.Contains(e.lines[60].Detail, "further refusals are suppressed") {
 		t.Fatalf("%d lines", len(e.lines))
 	}
 	e.now = e.now.Add(time.Minute + time.Second)
 	_, _ = e.a.Begin(e.call("web"))
-	if len(e.lines) != 62 || !strings.Contains(e.lines[60].Detail, "suppressed 40") {
-		t.Fatalf("%d lines, %+v", len(e.lines), e.lines[60:])
+	if len(e.lines) != 63 || !strings.Contains(e.lines[61].Detail, "suppressed 40") {
+		t.Fatalf("%d lines, %+v", len(e.lines), e.lines[61:])
+	}
+}
+
+func TestForgetFlushesSuppressedCount(t *testing.T) {
+	e := newActEnv(t)
+	for range 70 {
+		_, _ = e.a.Begin(e.call("web"))
+	}
+	n := len(e.lines)
+	e.a.Forget("p")
+	if len(e.lines) != n+1 || !strings.Contains(e.lines[n].Detail, "suppressed 10") {
+		t.Fatalf("%+v", e.lines[n:])
 	}
 }
 
@@ -454,5 +470,116 @@ func TestReadPermOf(t *testing.T) {
 		if got := readPermOf(p); got != want {
 			t.Fatalf("%s: %q", p, got)
 		}
+	}
+}
+
+func TestUnattendedMapStaysBounded(t *testing.T) {
+	e := newActEnv(t)
+	for i := range 50 {
+		_, _ = e.a.Begin(e.call(fmt.Sprint("t", i)))
+	}
+	e.scope["p"] = dockerScope(true, "web")
+	for i := range 50 {
+		_, _ = e.a.Begin(e.call(fmt.Sprint("t", i)))
+	}
+	if n := len(e.a.unattended); n != 0 {
+		t.Fatalf("%d keys after refusals", n)
+	}
+	e.scope["p"] = dockerScope(true, "all")
+	e.begin(e.call("a")).End(nil)
+	e.now = e.now.Add(2 * time.Hour)
+	e.begin(e.call("b")).End(nil)
+	if n := len(e.a.unattended); n != 1 {
+		t.Fatalf("%d keys, stale key kept", n)
+	}
+}
+
+func TestOversizedAndOddFieldsRefused(t *testing.T) {
+	e := newActEnv(t)
+	for name, mut := range map[string]func(*Call){
+		"long target": func(c *Call) { c.Target = strings.Repeat("a", 201) },
+		"odd target":  func(c *Call) { c.Target = "web\n; rm" },
+		"odd verb":    func(c *Call) { c.Verb = "re start" },
+		"no kind":     func(c *Call) { c.Kind = "" },
+		"bad kind":    func(c *Call) { c.Kind = "nope" },
+	} {
+		c := e.call("web")
+		mut(&c)
+		if _, err := e.a.Begin(c); !errors.Is(err, plugin.ErrPermissionDenied) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	c := e.call(strings.Repeat("a\n", 300))
+	_, _ = e.a.Begin(c)
+	for _, l := range e.lines {
+		if len(l.Detail) > 400 {
+			t.Fatalf("audit line not bounded: %d bytes", len(l.Detail))
+		}
+	}
+}
+
+func TestVerbRefusalBurnsTicket(t *testing.T) {
+	e := newActEnv(t)
+	c := e.call("web")
+	c.Verb = "pause"
+	c.Ticket = e.mint(c)
+	_, _ = e.a.Begin(c)
+	if e.a.tickets[c.Ticket].at != (time.Time{}) {
+		t.Fatal("ticket survived a grant refusal")
+	}
+}
+
+func TestMintNeedsUser(t *testing.T) {
+	e := newActEnv(t)
+	if _, err := e.a.Mint(Ticket{Plugin: "p", Perm: plugin.PermDockerControl, Verb: "restart", Target: "web"}); err == nil {
+		t.Fatal("empty user accepted")
+	}
+}
+
+func TestDenyChecksTargetAndMatch(t *testing.T) {
+	e := newActEnv(t)
+	e.deny = []string{"shown"}
+	c := e.call("shown")
+	c.Match = "other"
+	c.Ticket = e.mint(c)
+	if _, err := e.a.Begin(c); err == nil {
+		t.Fatal("deny on Target ignored when Match is set")
+	}
+}
+
+func TestSecondEndIsNoOp(t *testing.T) {
+	e := newActEnv(t)
+	r := e.begin(e.ticketed("web"))
+	r.End(nil)
+	n := len(e.lines)
+	other := e.begin(e.ticketed("web"))
+	r.End(nil)
+	if len(e.lines) != n+1 || e.a.inflight["p"] != 1 {
+		t.Fatalf("second End acted: lines %d inflight %d", len(e.lines), e.a.inflight["p"])
+	}
+	other.End(nil)
+}
+
+func TestConcurrentSameTicketOneWins(t *testing.T) {
+	e := newActEnv(t)
+	c := e.ticketed("web")
+	var wins, n = 0, 20
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if r, err := e.a.Begin(c); err == nil {
+				mu.Lock()
+				wins++
+				mu.Unlock()
+				r.End(nil)
+			}
+		}()
+	}
+	wg.Wait()
+	if wins != 1 {
+		t.Fatalf("%d winners", wins)
 	}
 }

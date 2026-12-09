@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -72,7 +73,7 @@ func NewActions(d ActionDeps) *Actions {
 
 // Mint returns a single-use ticket for t, valid for plugin.TicketTTL.
 func (a *Actions) Mint(t Ticket) (string, error) {
-	if t.Plugin == "" || t.Perm == "" || t.Verb == "" || t.Target == "" {
+	if t.Plugin == "" || t.Perm == "" || t.Verb == "" || t.Target == "" || t.User == "" {
 		return "", fmt.Errorf("%w: incomplete ticket", plugin.ErrTicket)
 	}
 	var b [16]byte
@@ -105,6 +106,10 @@ func (a *Actions) Forget(id string) {
 	a.mu.Lock()
 	delete(a.calls, id)
 	delete(a.inflight, id)
+	var dropped int
+	if w := a.windows[id]; w != nil {
+		dropped = w.dropped
+	}
 	delete(a.windows, id)
 	for k := range a.unattended {
 		if strings.HasPrefix(k, id+"\x00") {
@@ -112,6 +117,14 @@ func (a *Actions) Forget(id string) {
 		}
 	}
 	a.mu.Unlock()
+	a.flushSuppressed(id, dropped, a.d.Now())
+}
+
+func (a *Actions) flushSuppressed(id string, n int, now time.Time) {
+	if n > 0 && a.d.Audit != nil {
+		_ = a.d.Audit(plugin.AuditEntry{TS: now.Unix(), Actor: "daemon", Via: "plugin", Action: "plugin.action", Plugin: id,
+			Detail: fmt.Sprintf("suppressed %d refused calls", n)})
+	}
 }
 
 // DropTickets discards id's unspent tickets.
@@ -151,6 +164,32 @@ func pruneTimes(ts []time.Time, now time.Time, window time.Duration) []time.Time
 	return ts[i:]
 }
 
+const maxFieldLen = 200
+
+func validField(f string) bool {
+	for _, r := range f {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_.@:+/-", r)) {
+			return false
+		}
+	}
+	return true
+}
+
+func validKind(k TargetKind) bool {
+	switch k {
+	case KindContainer, KindProject, KindUnit, KindProcess, KindGuest, KindFolder, KindHost:
+		return true
+	}
+	return false
+}
+
+func show(s string) string {
+	if len(s) <= maxFieldLen && validField(s) {
+		return s
+	}
+	return fmt.Sprintf("%.40q", s)
+}
+
 func denied(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{plugin.ErrPermissionDenied}, args...)...)
 }
@@ -176,6 +215,20 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 	if c.Ticket == "" {
 		user = "unattended"
 	}
+	a.mu.Lock()
+	lt, found := a.tickets[c.Ticket]
+	if c.Ticket != "" {
+		delete(a.tickets, c.Ticket)
+	}
+	a.mu.Unlock()
+	for _, f := range []string{string(c.Perm), c.Verb, c.Target, c.Match, c.ID} {
+		if len(f) > maxFieldLen || (f != "" && !validField(f)) {
+			return user, via, denied("a call field is empty, too long or has characters a name cannot have")
+		}
+	}
+	if c.Perm == "" || c.Verb == "" || c.Target == "" || !validKind(c.Kind) {
+		return user, via, denied("the call lacks a permission, verb, target or known target kind")
+	}
 	info := plugin.InfoOf(c.Perm)
 	var sc plugin.Scope
 	var ok bool
@@ -184,17 +237,11 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 	}
 	granted, has := sc.Perms[c.Perm]
 	if !ok || !has || info.Tier == 0 {
-		return user, via, denied("%s is not granted to %s", c.Perm, c.Plugin)
+		return user, via, denied("%s is not granted to %s", show(string(c.Perm)), c.Plugin)
 	}
 	if len(info.Verbs) > 0 && !granted.AllowsVerb(c.Verb) {
 		return user, via, denied("%s %q is outside this plugin's grant", c.Perm, c.Verb)
 	}
-	a.mu.Lock()
-	lt, found := a.tickets[c.Ticket]
-	if c.Ticket != "" {
-		delete(a.tickets, c.Ticket)
-	}
-	a.mu.Unlock()
 	if c.Ticket != "" {
 		if !found || now.Sub(lt.at) > plugin.TicketTTL || lt.t.Plugin != c.Plugin || lt.t.Perm != c.Perm || lt.t.Verb != c.Verb || lt.t.Target != c.Target {
 			return user, via, fmt.Errorf("%w: expired, spent or issued for another action", plugin.ErrTicket)
@@ -215,18 +262,22 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 	if a.d.Own != nil {
 		own = a.d.Own()
 	}
-	if reason, ok := Protected(c.Kind, name, c.ID, own, deny); !ok {
-		return user, via, denied("%s is protected: %s", name, reason)
+	for _, n := range []string{name, c.Target} {
+		if reason, ok := Protected(c.Kind, n, c.ID, own, deny); !ok {
+			return user, via, denied("%s is protected: %s", n, reason)
+		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	ukey := c.Plugin + "\x00" + c.Target
-	a.calls[c.Plugin] = pruneTimes(a.calls[c.Plugin], now, time.Minute)
-	if c.Ticket == "" {
-		a.unattended[ukey] = pruneTimes(a.unattended[ukey], now, time.Hour)
-		if len(a.unattended[ukey]) >= plugin.UnattendedPerTargetHour {
-			return user, via, fmt.Errorf("%w: unattended calls on %s are capped at %d an hour", plugin.ErrRateLimited, c.Target, plugin.UnattendedPerTargetHour)
-		}
+	if cs := pruneTimes(a.calls[c.Plugin], now, time.Minute); len(cs) == 0 {
+		delete(a.calls, c.Plugin)
+	} else {
+		a.calls[c.Plugin] = cs
+	}
+	recent := pruneTimes(a.unattended[ukey], now, time.Hour)
+	if c.Ticket == "" && len(recent) >= plugin.UnattendedPerTargetHour {
+		return user, via, fmt.Errorf("%w: unattended calls on %s are capped at %d an hour", plugin.ErrRateLimited, c.Target, plugin.UnattendedPerTargetHour)
 	}
 	if len(a.calls[c.Plugin]) >= plugin.ActionsPerMinute {
 		return user, via, fmt.Errorf("%w: at most %d actions a minute", plugin.ErrRateLimited, plugin.ActionsPerMinute)
@@ -240,6 +291,13 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 	}
 	a.calls[c.Plugin] = append(a.calls[c.Plugin], now)
 	if c.Ticket == "" {
+		for k, ts := range a.unattended {
+			if ts = pruneTimes(ts, now, time.Hour); len(ts) == 0 {
+				delete(a.unattended, k)
+			} else {
+				a.unattended[k] = ts
+			}
+		}
 		a.unattended[ukey] = append(a.unattended[ukey], now)
 	}
 	a.busy[bkey] = true
@@ -247,35 +305,33 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 	return user, via, nil
 }
 
-func (a *Actions) release(r *Run) {
+func (a *Actions) release(r *Run) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if r.done {
-		return
+		return false
 	}
 	r.done = true
 	delete(a.busy, r.busy)
 	if a.inflight[r.c.Plugin] > 0 {
 		a.inflight[r.c.Plugin]--
 	}
-}
-
-type eventPayload struct {
-	Plugin string `json:"plugin"`
-	Verb   string `json:"verb"`
-	Target string `json:"target"`
-	User   string `json:"user"`
+	return true
 }
 
 // End releases the run's slots, audits the result and, on success, emits the run's event.
 func (r *Run) End(err error) {
-	r.a.release(r)
+	if !r.a.release(r) {
+		return
+	}
 	res := "ok"
 	if err != nil {
 		res = "failed: " + err.Error()
 	}
 	now := r.a.d.Now()
-	_ = r.a.audit(r.c, r.User, r.via, fmt.Sprintf("%s (%dms)", res, now.Sub(r.at).Milliseconds()), now)
+	if aerr := r.a.audit(r.c, r.User, r.via, fmt.Sprintf("%s (%dms)", res, now.Sub(r.at).Milliseconds()), now); aerr != nil {
+		fmt.Fprintf(os.Stderr, "plugins: result line for %s not audited: %v\n", r.c.Plugin, aerr)
+	}
 	if perm := readPermOf(r.c.Perm); err == nil && r.c.Event != "" && perm != "" && r.a.d.Emit != nil {
 		r.a.d.Emit(r.c.Event, perm, map[string]string{"plugin": r.c.Plugin, "verb": r.c.Verb, "target": r.c.Target, "user": r.User})
 	}
@@ -298,7 +354,7 @@ func (a *Actions) audit(c Call, user, via, result string, now time.Time) error {
 		return fmt.Errorf("no audit sink")
 	}
 	return a.d.Audit(plugin.AuditEntry{TS: now.Unix(), Actor: user, Via: via, Action: "plugin.action", Plugin: c.Plugin,
-		Detail: fmt.Sprintf("%s %s %s: %s", c.Perm, c.Verb, c.Target, result)})
+		Detail: fmt.Sprintf("%s %s %s: %s", show(string(c.Perm)), show(c.Verb), show(c.Target), result)})
 }
 
 func (a *Actions) refused(c Call, user, via string, err error, now time.Time) {
@@ -315,13 +371,15 @@ func (a *Actions) refused(c Call, user, via string, err error, now time.Time) {
 	}
 	w.n++
 	write := w.n <= plugin.RefusedAuditPerMinute
+	notice := w.n == plugin.RefusedAuditPerMinute+1
 	if !write {
 		w.dropped++
 	}
 	a.mu.Unlock()
-	if dropped > 0 && a.d.Audit != nil {
+	a.flushSuppressed(c.Plugin, dropped, now)
+	if notice && a.d.Audit != nil {
 		_ = a.d.Audit(plugin.AuditEntry{TS: now.Unix(), Actor: "daemon", Via: "plugin", Action: "plugin.action", Plugin: c.Plugin,
-			Detail: fmt.Sprintf("suppressed %d refused calls in the last minute", dropped)})
+			Detail: "further refusals are suppressed this minute"})
 	}
 	if write {
 		_ = a.audit(c, user, via, "refused: "+err.Error(), now)

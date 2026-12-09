@@ -195,7 +195,7 @@ func (c *Config) PluginsAllowUnverified() bool {
 	return c.Plugins.AllowUnverified == nil || *c.Plugins.AllowUnverified
 }
 
-// PluginsControlDeny lists the plugin ids and prefixes refused high and critical permissions.
+// PluginsControlDeny lists target names (containers, units, guests, programs; a trailing * is a prefix) no plugin may act on.
 func (c *Config) PluginsControlDeny() []string {
 	return append([]string(nil), c.Plugins.ControlDeny...)
 }

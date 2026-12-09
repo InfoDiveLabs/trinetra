@@ -3,6 +3,7 @@ package pluginhost
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -186,8 +187,33 @@ func TestBroadcastOnlyToHolders(t *testing.T) {
 	if len(got) != 1 || got["has"] != "container.action" {
 		t.Fatalf("%v", got)
 	}
+	svc.Registrar.ClearHello("has", "")
+	svc.Broadcast("container.action", plugin.PermDockerRead, nil)
+	if len(got) != 1 {
+		t.Fatal("broadcast reached a plugin that has not said hello")
+	}
 	svc.Broadcast("x", "", nil)
 	if len(got) != 1 {
 		t.Fatal("ungated event broadcast")
+	}
+}
+
+func TestUnregisterDropsTickets(t *testing.T) {
+	inv := newFakeInv()
+	inv.add(plugin.Installed{ID: "p", State: plugin.StateEnabled, GrantedScope: plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{
+		plugin.PermSystemdControl: {Verbs: []string{"restart"}, Targets: []string{"all"}}}}})
+	svc, err := NewService(ServiceDeps{StateDir: t.TempDir(), Inventory: func() plugin.Inventory { return inv },
+		Audit: func(plugin.AuditEntry) error { return nil }, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := svc.Actions.Mint(Ticket{Plugin: "p", Perm: plugin.PermSystemdControl, Verb: "restart", Target: "nginx.service", User: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Unregister("p")
+	c := Call{Plugin: "p", Perm: plugin.PermSystemdControl, Verb: "restart", Target: "nginx.service", Kind: KindUnit, Ticket: tk}
+	if _, err := svc.Actions.Begin(c); !errors.Is(err, plugin.ErrTicket) {
+		t.Fatalf("got %v", err)
 	}
 }
