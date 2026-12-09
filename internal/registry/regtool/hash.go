@@ -1,12 +1,9 @@
 package regtool
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,19 +13,6 @@ import (
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
-
-func decodeLoose(b []byte) (manifest.Manifest, error) {
-	var m manifest.Manifest
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
-		return m, fmt.Errorf("manifest: %w", err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return m, errors.New("manifest: trailing bytes after the JSON document")
-	}
-	return m, nil
-}
 
 func resolveManifest(buildDir, manifestPath string) string {
 	if filepath.IsAbs(manifestPath) {
@@ -66,7 +50,7 @@ func FillHashes(buildDir, manifestPath string) (manifest.Manifest, error) {
 	if err != nil {
 		return manifest.Manifest{}, err
 	}
-	m, err := decodeLoose(raw)
+	m, err := manifest.DecodeLoose(raw)
 	if err != nil {
 		return manifest.Manifest{}, err
 	}

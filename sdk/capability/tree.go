@@ -51,7 +51,7 @@ func ProvidersIn(pluginsDir string) (map[string][]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		m, err := decodeLoose(raw)
+		m, err := manifest.DecodeLoose(raw)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", mp, err)
 		}
@@ -71,19 +71,6 @@ func ProvidersIn(pluginsDir string) (map[string][]string, error) {
 		sort.Strings(out[k])
 	}
 	return out, nil
-}
-
-func decodeLoose(b []byte) (manifest.Manifest, error) {
-	var m manifest.Manifest
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
-		return m, fmt.Errorf("manifest: %w", err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return m, errors.New("manifest: trailing bytes after the JSON document")
-	}
-	return m, nil
 }
 
 // ReadTree reads <name>@<major>/<minor>.json and meta.json per capability under capDir, checks them against providers and returns the entries sorted by capability.

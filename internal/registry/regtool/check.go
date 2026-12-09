@@ -50,7 +50,7 @@ func CheckBasic(pluginDir string) error {
 	if err != nil {
 		return err
 	}
-	m, err := decodeLoose(raw)
+	m, err := manifest.DecodeLoose(raw)
 	if err != nil {
 		return err
 	}
