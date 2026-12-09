@@ -7,10 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -18,7 +16,7 @@ import (
 )
 
 // ErrProbeInstance is returned for an instance a probe does not list.
-var ErrProbeInstance = errors.New("probe: unknown instance")
+var ErrProbeInstance = plugin.ErrProbeInstance
 
 // Probe is one compiled-in read-only host command or file.
 type Probe struct {
@@ -40,36 +38,7 @@ var probeIsRoot = func() bool { return os.Geteuid() == 0 }
 var (
 	probeNameRE     = regexp.MustCompile(`^[a-z][a-z0-9.-]{2,40}$`)
 	probeInstanceRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,127}$`)
-	probeFileRoots  = []string{"/proc/", "/sys/", "/etc/", "/run/"}
-	probeNoArgv0    = []string{"sh", "bash", "env", "sudo", "xargs"}
-	probeDockerOK   = [][]string{{"ps"}, {"inspect"}, {"images"}, {"info"}, {"version"}, {"system", "df"}, {"stats", "--no-stream"},
-		{"top"}, {"port"}, {"network", "ls"}, {"network", "inspect"}, {"volume", "ls"}, {"volume", "inspect"}}
 )
-
-func checkProbeRow(p Probe) error {
-	if !probeNameRE.MatchString(p.Name) {
-		return fmt.Errorf("name %q", p.Name)
-	}
-	if (len(p.Argv) == 0) == (p.File == "") {
-		return errors.New("want exactly one of Argv and File")
-	}
-	if p.File != "" {
-		if p.Docker || p.Instances != nil {
-			return errors.New("a File row takes no Docker or Instances")
-		}
-		if !filepath.IsAbs(p.File) || filepath.Clean(p.File) != p.File || !slices.ContainsFunc(probeFileRoots, func(r string) bool { return strings.HasPrefix(p.File, r) }) {
-			return fmt.Errorf("file %q", p.File)
-		}
-		return nil
-	}
-	if strings.Contains(p.Argv[0], "/") || slices.Contains(probeNoArgv0, p.Argv[0]) || slices.Contains(p.Argv, "--") {
-		return fmt.Errorf("argv %q", p.Argv)
-	}
-	if p.Docker && !slices.ContainsFunc(probeDockerOK, func(a []string) bool { return slices.Equal(p.Argv[:min(len(a), len(p.Argv))], a) }) {
-		return fmt.Errorf("docker argv %q is not on the read-only list", p.Argv)
-	}
-	return nil
-}
 
 type probeCached struct {
 	exp  time.Time

@@ -19,7 +19,7 @@ import (
 const maxJobTail = 64 << 10
 
 // ErrUnknownJob is returned for a job id that does not exist, expired, or belongs to another plugin.
-var ErrUnknownJob = errors.New("unknown job")
+var ErrUnknownJob = plugin.ErrUnknownJob
 
 var errJobTimeout = errors.New("job timed out")
 
