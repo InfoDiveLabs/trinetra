@@ -68,10 +68,10 @@ func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 			return plugin.DevSession{}, fmt.Errorf("permission %s is not declared by %s", p, mf.ID)
 		}
 	}
-	scope, err := scopeWithTargets(grantedScope(req.Accepted, mf), req.Accepted, req.Targets)
-	if err != nil {
+	if err := plugin.CheckTargets(req.Accepted, req.Targets); err != nil {
 		return plugin.DevSession{}, err
 	}
+	scope := grantedScope(req.Accepted, mf).WithTargets(req.Targets)
 	tok, err := h.Register(mf.ID, req.Accepted, true)
 	if err != nil {
 		return plugin.DevSession{}, err

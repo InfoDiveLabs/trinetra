@@ -2,7 +2,6 @@ package pluginrt
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -56,10 +55,10 @@ func CheckEnable(rec plugin.Installed, req plugin.EnableRequest, pol EnablePolic
 	if strings.HasPrefix(req.Via, "fleet:") && top >= plugin.TierHigh && !pol.AcceptPushedControl {
 		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s", plugin.ErrPushedControl, PushedControlMsg)
 	}
-	scope, err := scopeWithTargets(mf.Scope(), perms, req.Targets)
-	if err != nil {
+	if err := plugin.CheckTargets(perms, req.Targets); err != nil {
 		return plugin.ConsentRecord{}, err
 	}
+	scope := mf.Scope().WithTargets(req.Targets)
 	granted := append([]plugin.Permission(nil), perms...)
 	sort.Slice(granted, func(i, j int) bool { return granted[i] < granted[j] })
 	return plugin.ConsentRecord{Time: now, Actor: req.Actor, Via: req.Via, Version: version,
@@ -77,28 +76,6 @@ func highestPerm(perms []plugin.Permission) plugin.Permission {
 		}
 	}
 	return best
-}
-
-// scopeWithTargets is scope with ts recorded on each permission; every key of ts must be one of perms and take targets.
-func scopeWithTargets(scope plugin.Scope, perms []plugin.Permission, ts map[plugin.Permission][]string) (plugin.Scope, error) {
-	for p, list := range ts {
-		if !containsPermission(perms, p) || plugin.InfoOf(p).Targets == "" {
-			return plugin.Scope{}, fmt.Errorf("targets given for %s, which this plugin does not request or which takes no targets", p)
-		}
-		if err := plugin.ValidTargets(p, list); err != nil {
-			return plugin.Scope{}, err
-		}
-		if len(list) == 0 {
-			continue
-		}
-		if scope.Perms == nil {
-			scope.Perms = map[plugin.Permission]plugin.PermScope{}
-		}
-		ps := scope.Perms[p]
-		ps.Targets = slices.Clone(list)
-		scope.Perms[p] = ps
-	}
-	return scope, nil
 }
 
 // PlanUpdate returns the permissions next adds over the current grant, including those whose scope it widens.

@@ -1,13 +1,15 @@
 package pluginrt
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"reflect"
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
-func (e *env) addDockerPkg(version string, perms []plugin.Permission, scopes map[plugin.Permission]plugin.PermScope) {
+func (e *env) addDockerPkg(version string, perms []plugin.Permission, scopes map[plugin.Permission]plugin.PermScope) string {
 	e.t.Helper()
 	m := testManifest("demo", func(m *plugin.Manifest) {
 		m.Version, m.HostAPI, m.Permissions, m.PermScopes = version, "^1.3", perms, scopes
@@ -15,6 +17,8 @@ func (e *env) addDockerPkg(version string, perms []plugin.Permission, scopes map
 	url := "https://reg.example/demo-" + version + ".tgz"
 	e.pkgs[url] = buildPackage(e.t, packageFiles(e.t, m, true))
 	e.reg.latest["demo"] = version
+	sum := sha256.Sum256(e.pkgs[url])
+	return plugin.ConsentDigest(m, perms, hex.EncodeToString(sum[:]))
 }
 
 func enableWithTargets(t *testing.T, e *env, ts ...string) {

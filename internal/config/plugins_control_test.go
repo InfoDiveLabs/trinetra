@@ -30,11 +30,19 @@ func TestPluginControlDenySet(t *testing.T) {
 	if v, _ := c.Get("plugins.control_deny"); v != "db,web-*" {
 		t.Fatalf("Get = %q", v)
 	}
+	for _, good := range []string{"nginx.service", "user@1000.service", "getty@*", "Web_1"} {
+		if err := c.Set("plugins.control_deny", good); err != nil {
+			t.Fatalf("%q refused: %v", good, err)
+		}
+	}
+	if err := c.Set("plugins.control_deny", "db,web-*"); err != nil {
+		t.Fatal(err)
+	}
 	var many []string
 	for i := 0; i < 65; i++ {
 		many = append(many, "p"+strconv.Itoa(i))
 	}
-	for _, bad := range []string{"DB", "Web-*", "a_b", "a.b", "a@b", "a:b", "a+b", "a" + strings.Repeat("b", 32), "a b", "*", "-x", "a,,b", "a*b", strings.Join(many, ","), "x" + strings.Repeat("a", 200)} {
+	for _, bad := range []string{"a b", "*", "-x", "a,,b", "a*b", strings.Join(many, ","), "x" + strings.Repeat("a", 200)} {
 		err := c.Set("plugins.control_deny", bad)
 		if err == nil || !strings.Contains(err.Error(), "plugins.control_deny") {
 			t.Fatalf("%.20q: err = %v", bad, err)

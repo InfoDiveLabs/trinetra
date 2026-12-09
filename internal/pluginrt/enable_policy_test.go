@@ -88,33 +88,6 @@ func TestPushedMediumStillAccepted(t *testing.T) {
 	}
 }
 
-func TestPendingUpdateAddingHighIsGated(t *testing.T) {
-	rec := recWith(plugin.TrustVerified, plugin.PermNetOutbound)
-	next := testManifest("demo", func(m *plugin.Manifest) {
-		m.Version = "2.0.0"
-		m.Permissions = []plugin.Permission{plugin.PermNetOutbound, plugin.PermDockerControl}
-	})
-	rec.Pending = &plugin.PendingUpdate{Version: "2.0.0", Manifest: next, Trust: plugin.TrustVerified}
-	req := plugin.EnableRequest{Pending: true, Accepted: next.Permissions, Via: "fleet:m1"}
-	if _, err := CheckEnable(rec, req, testPolicy, 1); !errors.Is(err, plugin.ErrPushedControl) {
-		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestEnableRecordsTargets(t *testing.T) {
-	rec := recWith(plugin.TrustVerified, plugin.PermDockerControl)
-	rec.Manifest.PermScopes = map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Verbs: []string{"restart"}}}
-	req := plugin.EnableRequest{Accepted: rec.Manifest.Permissions, ConsentDigest: plugin.ConsentDigest(rec.Manifest, rec.Manifest.Permissions, ""), Targets: map[plugin.Permission][]string{plugin.PermDockerControl: {"web-*", "db"}}}
-	c, err := CheckEnable(rec, req, testPolicy, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := plugin.PermScope{Verbs: []string{"restart"}, Targets: []string{"web-*", "db"}}
-	if got := c.Scope.Perms[plugin.PermDockerControl]; !reflect.DeepEqual(got, want) {
-		t.Fatalf("scope = %+v", got)
-	}
-}
-
 func TestEnableRefusesBadTargets(t *testing.T) {
 	e := newEnv(t)
 	grantable(t, plugin.PermDockerControl)

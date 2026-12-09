@@ -3,6 +3,7 @@ package plugin
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -295,4 +296,38 @@ func TargetsOf(s Scope) map[Permission][]string {
 		}
 	}
 	return out
+}
+
+// CheckTargets reports whether every key of ts is one of perms, takes targets, and holds valid ones.
+func CheckTargets(perms []Permission, ts map[Permission][]string) error {
+	for p, list := range ts {
+		if !slices.Contains(perms, p) || InfoOf(p).Targets == "" {
+			return fmt.Errorf("targets given for %s, which is not requested or takes no targets", p)
+		}
+		if err := ValidTargets(p, list); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// WithTargets returns s with the targets of each key of ts replaced; an empty list clears them and adds no entry.
+func (s Scope) WithTargets(ts map[Permission][]string) Scope {
+	perms := maps.Clone(s.Perms)
+	for p, list := range ts {
+		ps, ok := perms[p]
+		if !ok && len(list) == 0 {
+			continue
+		}
+		if perms == nil {
+			perms = map[Permission]PermScope{}
+		}
+		ps.Targets = nil
+		if len(list) > 0 {
+			ps.Targets = slices.Clone(list)
+		}
+		perms[p] = ps
+	}
+	s.Perms = perms
+	return s
 }

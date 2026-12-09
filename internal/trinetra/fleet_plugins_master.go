@@ -147,13 +147,8 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	if st.Trust == plugin.TrustUnverified && top >= plugin.TierHigh && req.TypedID != req.ID {
 		return plugin.PushResult{}, fmt.Errorf("%w: type the plugin id %q to confirm", plugin.ErrConsentRequired, req.ID)
 	}
-	for perm, ts := range req.Targets {
-		if !slices.Contains(st.Manifest.Permissions, perm) || plugin.InfoOf(perm).Targets == "" {
-			return plugin.PushResult{}, fmt.Errorf("targets given for %s, which %s does not request or which takes no targets", perm, req.ID)
-		}
-		if err := plugin.ValidTargets(perm, ts); err != nil {
-			return plugin.PushResult{}, err
-		}
+	if err := plugin.CheckTargets(st.Manifest.Permissions, req.Targets); err != nil {
+		return plugin.PushResult{}, err
 	}
 	pkg, err := lc.PackageFile(req.ID)
 	if err != nil {
@@ -163,6 +158,9 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 		return plugin.PushResult{}, fmt.Errorf("package size %d is outside the pushable range", pkg.Size)
 	}
 	targets, tooOld := splitByMinTrinetra(targets, st.Manifest.MinTrinetra)
+	if len(targets) == 0 {
+		return plugin.PushResult{}, errors.New(needsMsg(st.Manifest.MinTrinetra, tooOld[0].Version))
+	}
 	names := make([]string, len(targets))
 	for i, n := range targets {
 		names[i] = n.Name
@@ -197,15 +195,7 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	if st.Trust == plugin.TrustUnverified {
 		offer.Consent.Permissions = req.Accepted
 	}
-	for perm, ts := range req.Targets {
-		if len(ts) == 0 {
-			continue
-		}
-		if offer.Consent.Scope.Perms == nil {
-			offer.Consent.Scope.Perms = map[plugin.Permission]plugin.PermScope{}
-		}
-		offer.Consent.Scope.Perms[perm] = plugin.PermScope{Targets: slices.Clone(ts)}
-	}
+	offer.Consent.Scope = offer.Consent.Scope.WithTargets(req.Targets)
 	res := plugin.PushResult{Deps: depSteps, DepsDigest: depsDigest}
 	p.mu.Lock()
 	for _, n := range tooOld {

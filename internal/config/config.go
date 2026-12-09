@@ -180,7 +180,7 @@ type Config struct {
 		MaxCPU    string   `json:"max_cpu,omitempty"`
 		MaxTasks  int      `json:"max_tasks,omitempty"`
 		LogRoots  []string `json:"log_roots,omitempty"`
-		// ControlDeny names plugins (a trailing * is a prefix) that may never hold a high or critical permission.
+		// ControlDeny names targets (a trailing * is a prefix) that plugins may never act on.
 		ControlDeny         []string `json:"control_deny,omitempty"`
 		AcceptPushedControl bool     `json:"accept_pushed_control,omitempty"`
 		UnverifiedMaxRisk   string   `json:"unverified_max_risk,omitempty"`
@@ -226,7 +226,7 @@ func SamePlugins(a, b *Config) bool {
 	return errA == nil && errB == nil && string(x) == string(y)
 }
 
-var pluginControlDenyRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}\*?$`)
+var pluginControlDenyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,199}\*?$`)
 
 func parsePluginControlDeny(val string) ([]string, error) {
 	parts := strings.Split(val, ",")
@@ -235,7 +235,7 @@ func parsePluginControlDeny(val string) ([]string, error) {
 	}
 	for _, p := range parts {
 		if !pluginControlDenyRE.MatchString(p) {
-			return nil, fmt.Errorf("plugins.control_deny %q invalid: want lowercase plugin ids (a-z, 0-9, -), optionally ending in *, separated by commas", p)
+			return nil, fmt.Errorf("plugins.control_deny %q invalid: want names (containers, units, guests, programs), optionally ending in *, separated by commas", p)
 		}
 	}
 	return parts, nil
@@ -1629,7 +1629,7 @@ var keyCatalog = []KeyInfo{
 	{Name: "plugins.max_cpu", Group: "Plugins", Kind: "string", Help: "Largest CPU quota a plugin may be granted with resources.raise; 100% is one core (default 200%)."},
 	{Name: "plugins.max_tasks", Group: "Plugins", Kind: "int", Help: "Most tasks (processes and threads) a plugin may be granted with resources.raise (default 512)."},
 	{Name: "plugins.log_roots", Group: "Plugins", Kind: "csv", Help: "Comma-separated directories plugins with logs.files may read log files from (default /var/log)."},
-	{Name: "plugins.control_deny", Group: "Plugins", Kind: "csv", Help: "Plugin ids (a trailing * is a prefix) that may never be granted high or critical permissions. Host-only."},
+	{Name: "plugins.control_deny", Group: "Plugins", Kind: "csv", Help: "Target names (containers, units, guests, programs; a trailing * is a prefix) that plugins may never act on. Host-only."},
 	{Name: "plugins.accept_pushed_control", Group: "Plugins", Kind: "bool", Help: "Take fleet pushes of plugins holding high or critical permissions (default false). Host-only."},
 	{Name: "plugins.unverified_max_risk", Group: "Plugins", Kind: "enum", Help: "Highest risk tier an unverified plugin may be granted: low, medium, high or critical (default high). Host-only."},
 	{Name: "plugins.registry_url", Group: "Plugins", Kind: "string", Help: "https URL of the signed plugin registry index."},

@@ -134,3 +134,34 @@ func TestChildInstallsPushedControlWhenAccepted(t *testing.T) {
 		t.Fatalf("enable = %+v", en)
 	}
 }
+
+func TestSplitByMinTrinetra(t *testing.T) {
+	nodes := []fleet.Node{{ID: "a", Version: "0.7.0"}, {ID: "b", Version: "0.6.9"}, {ID: "c"}, {ID: "d", Version: "garbage"}, {ID: "e", Version: "dev"}, {ID: "f", Version: "0.8.0-beta.1"}}
+	ok, old := splitByMinTrinetra(nodes, "0.7.0")
+	ids := func(ns []fleet.Node) string {
+		var s string
+		for _, n := range ns {
+			s += n.ID
+		}
+		return s
+	}
+	if ids(ok) != "aef" || ids(old) != "bcd" {
+		t.Fatalf("ok %s old %s", ids(ok), ids(old))
+	}
+	if ok, old := splitByMinTrinetra(nodes, ""); len(ok) != len(nodes) || old != nil {
+		t.Fatal("no min must keep every node")
+	}
+}
+
+func TestPushWithNoQualifyingNodeRegistersNothing(t *testing.T) {
+	fx := newPusherFixture(t, plugin.TrustVerified)
+	controlPlugin(fx, func(m *plugin.Manifest) { m.MinTrinetra = "0.7.0" })
+	fx.nodes = []fleet.Node{{ID: "n1", Name: "web-1", Version: "0.6.0"}, {ID: "n2", Name: "web-2"}}
+	_, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1", "web-2"}, Actor: "root", Via: "web"})
+	if err == nil || !strings.Contains(err.Error(), "needs Trinetra 0.7.0 or newer") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(fx.frames) != 0 || len(fx.p.offers) != 0 {
+		t.Fatalf("frames %d offers %d", len(fx.frames), len(fx.p.offers))
+	}
+}

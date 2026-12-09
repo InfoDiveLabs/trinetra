@@ -529,11 +529,20 @@ func (m *Manager) fetchAndVerify(req plugin.InstallRequest) (v *verified, err er
 	return &verified{pkg: pkg, trust: trust, source: source, cleanup: cleanup}, nil
 }
 
+// pushedControlRefused reports whether a fleet-driven install of mf can change the host and this node does not accept that.
+func (m *Manager) pushedControlRefused(req plugin.InstallRequest, mf plugin.Manifest) bool {
+	fleet := strings.HasPrefix(req.Via, "fleet:") || req.Consent != nil && strings.HasPrefix(req.Consent.Via, "fleet:")
+	return fleet && plugin.MaxTier(mf.Permissions) >= plugin.TierHigh && !m.d.Policy().AcceptPushedControl
+}
+
 func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.InstallResult, error) {
 	mf := v.pkg.Manifest
 	res := plugin.InstallResult{ID: mf.ID, Version: mf.Version, Trust: v.trust, Permissions: mf.Permissions}
 	if _, dev := m.devSession(mf.ID); dev {
 		return res, fmt.Errorf("plugin %s is attached in dev mode", mf.ID)
+	}
+	if m.pushedControlRefused(req, mf) {
+		return res, fmt.Errorf("%w: %s", plugin.ErrPushedControl, PushedControlMsg)
 	}
 	cur, err := m.d.Store.Load(mf.ID)
 	if err != nil && !errors.Is(err, plugin.ErrNotFound) {
@@ -567,14 +576,14 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 	}
 	er := plugin.EnableRequest{ID: mf.ID, Actor: req.Actor, Via: req.Via, Accepted: req.Consent.Permissions,
 		AcknowledgedRisk: req.Consent.Unverified, Pending: pending, ConsentDigest: req.Consent.Digest, Targets: plugin.TargetsOf(req.Consent.Scope)}
-	if strings.HasPrefix(req.Via, "fleet:") {
-		er.TypedID = mf.ID
-	}
 	if req.Consent.Actor != "" {
 		er.Actor = req.Consent.Actor
 	}
 	if req.Consent.Via != "" {
 		er.Via = req.Consent.Via
+	}
+	if strings.HasPrefix(er.Via, "fleet:") {
+		er.TypedID = mf.ID
 	}
 	if err := m.enableLocked(er); err != nil {
 		return res, err
@@ -628,20 +637,15 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	return false, nil
 }
 
-// keepTargets copies the admin-picked targets of old onto the permissions next still grants.
+// keepTargets copies the admin-picked targets of old onto the permissions in granted.
 func keepTargets(next, old plugin.Scope, granted []plugin.Permission) plugin.Scope {
+	keep := map[plugin.Permission][]string{}
 	for p, ts := range plugin.TargetsOf(old) {
-		if !slices.Contains(granted, p) {
-			continue
+		if slices.Contains(granted, p) {
+			keep[p] = ts
 		}
-		if next.Perms == nil {
-			next.Perms = map[plugin.Permission]plugin.PermScope{}
-		}
-		ps := next.Perms[p]
-		ps.Targets = slices.Clone(ts)
-		next.Perms[p] = ps
 	}
-	return next
+	return next.WithTargets(keep)
 }
 
 // needsConsent reports whether replacing enabled cur with mf at trust must wait for consent.
@@ -697,9 +701,16 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 	case plugin.StateIncompatible:
 		return fmt.Errorf("%w: %s", plugin.ErrIncompatible, rec.Reason)
 	}
+	pushedUpdate := strings.HasPrefix(req.Via, "fleet:") && rec.State == plugin.StateEnabled
+	if pushedUpdate {
+		req.Targets = nil
+	}
 	consent, err := CheckEnable(rec, req, m.d.Policy(), m.now())
 	if err != nil {
 		return err
+	}
+	if pushedUpdate {
+		consent.Scope = keepTargets(consent.Scope, rec.GrantedScope, consent.Permissions)
 	}
 	old := rec.Version
 	next := rec
@@ -753,30 +764,18 @@ func (m *Manager) SetTargets(req plugin.SetTargetsRequest) error {
 	if err != nil {
 		return err
 	}
-	perms := make([]plugin.Permission, 0, len(req.Targets))
-	for p, ts := range req.Targets {
-		if !slices.Contains(rec.Granted, p) || plugin.InfoOf(p).Targets == "" {
-			return fmt.Errorf("%s is not granted %s or it takes no targets", req.ID, p)
-		}
-		if err := plugin.ValidTargets(p, ts); err != nil {
-			return err
-		}
-		perms = append(perms, p)
+	if len(req.Targets) == 0 {
+		return nil
 	}
-	slices.Sort(perms)
-	scope := rec.GrantedScope
-	scope.Perms = maps.Clone(scope.Perms)
-	if scope.Perms == nil {
-		scope.Perms = map[plugin.Permission]plugin.PermScope{}
+	if err := plugin.CheckTargets(rec.Granted, req.Targets); err != nil {
+		return fmt.Errorf("%s: %w", req.ID, err)
 	}
-	detail := make([]string, 0, len(perms))
-	for _, p := range perms {
-		ps := scope.Perms[p]
-		ps.Targets = slices.Clone(req.Targets[p])
-		scope.Perms[p] = ps
-		detail = append(detail, string(p)+"="+strings.Join(ps.Targets, ","))
+	perms := slices.Sorted(maps.Keys(req.Targets))
+	detail := make([]string, len(perms))
+	for i, p := range perms {
+		detail[i] = string(p) + "=" + strings.Join(req.Targets[p], ",")
 	}
-	rec.GrantedScope, rec.UpdatedAt = scope, m.now()
+	rec.GrantedScope, rec.UpdatedAt = rec.GrantedScope.WithTargets(req.Targets), m.now()
 	if err := m.d.Store.Save(rec); err != nil {
 		return err
 	}
