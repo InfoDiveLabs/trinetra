@@ -19,8 +19,9 @@ func Catalog(t testing.TB) capability.Catalog {
 	}
 	for dir := wd; ; {
 		capDir := filepath.Join(dir, "capabilities")
-		if fi, err := os.Stat(capDir); err == nil && fi.IsDir() {
-			cat, err := capability.DirCatalog(capDir, filepath.Join(dir, "plugins"))
+		pluginsDir := filepath.Join(dir, "plugins")
+		if isDir(capDir) && isDir(pluginsDir) {
+			cat, err := capability.DirCatalog(capDir, pluginsDir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -63,4 +64,9 @@ func Check(t testing.TB) {
 	for _, f := range res.Findings {
 		t.Errorf("%s", f)
 	}
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
