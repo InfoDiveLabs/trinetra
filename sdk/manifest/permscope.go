@@ -298,3 +298,44 @@ func (s Scope) WithTargets(ts map[Permission][]string) Scope {
 	s.Perms = perms
 	return s
 }
+
+// PermDetails lists the scope detail lines a consent screen shows for one permission's scope.
+func PermDetails(s PermScope) []string {
+	var d []string
+	if len(s.Verbs) > 0 {
+		d = append(d, "verbs: "+strings.Join(s.Verbs, ", "))
+	}
+	if len(s.Flags) > 0 {
+		d = append(d, "flags: "+strings.Join(s.Flags, ", "))
+	}
+	d = append(d, s.Names...)
+	if s.Unattended {
+		d = append(d, "unattended: can act on its own, without anyone asking")
+	}
+	return d
+}
+
+// ScopeDetails lists the scope detail lines a consent screen shows for permission p within sc.
+func ScopeDetails(sc Scope, p Permission) []string {
+	var d []string
+	switch p {
+	case PermLogsFiles:
+		d = slices.Clone(sc.LogFiles)
+	case PermResourcesRaise:
+		if r := sc.Resources; r != nil {
+			if r.Memory != "" {
+				d = append(d, fmt.Sprintf("memory %s (default %s)", r.Memory, DefaultResources.Memory))
+			}
+			if r.CPU != "" {
+				d = append(d, fmt.Sprintf("cpu %s (default %s)", r.CPU, DefaultResources.CPU))
+			}
+			if r.Tasks != 0 {
+				d = append(d, fmt.Sprintf("tasks %d (default %d)", r.Tasks, DefaultResources.Tasks))
+			}
+		}
+	}
+	if ps, ok := sc.Perms[p]; ok {
+		d = append(d, PermDetails(ps)...)
+	}
+	return d
+}

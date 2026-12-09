@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -504,8 +504,8 @@ func (m *Manager) fetchAndVerify(req plugin.InstallRequest) (v *verified, err er
 			return nil, fmt.Errorf("plugin install: package sha256 %s does not match the expected %s", pkg.SHA256, want)
 		}
 	}
-	hostFs := append(lint.Manifest(pkg.Manifest, lint.ModeHost), lint.Caps(pkg.Manifest, pkg.Contracts, nil, lint.ModeHost)...)
-	if errs := lint.Errors(hostFs, lint.ModeHost); len(errs) > 0 {
+	hostFs := append(plugincheck.Manifest(pkg.Manifest, plugincheck.ModeHost), plugincheck.Caps(pkg.Manifest, pkg.Contracts, nil, plugincheck.ModeHost)...)
+	if errs := plugincheck.Errors(hostFs, plugincheck.ModeHost); len(errs) > 0 {
 		return nil, fmt.Errorf("plugin install: %s", errs[0])
 	}
 	if err = CheckHostPolicy(pkg.Manifest.Scope(), m.hostPolicy()); err != nil {

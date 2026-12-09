@@ -1,16 +1,18 @@
-// Package lint is the one plugin validator: the host runs ModeHost at install, authors run ModeAuthor, the registry runs ModeRegistry.
-package lint
+// Package plugincheck is the one plugin validator: the host runs ModeHost at install, authors run ModeAuthor, the registry runs ModeRegistry.
+package plugincheck
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/internal/semver"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -58,14 +60,14 @@ func Manifest(m manifest.Manifest, mode Mode) []Finding {
 	if !manifest.IDPattern.MatchString(m.ID) {
 		add("id", "id %q must match %s", m.ID, manifest.IDPattern)
 	}
-	if _, err := update.ParseVersion(m.Version); err != nil {
+	if _, err := semver.Parse(m.Version); err != nil {
 		add("semver", "version %q is not semver: %v", m.Version, err)
 	}
 	if _, _, err := manifest.ParseHostAPI(m.HostAPI); err != nil {
 		add("host_api", "%v", err)
 	}
 	if m.ConfigSchema != nil {
-		for _, name := range sortedKeys(m.ConfigSchema.Properties) {
+		for _, name := range slices.Sorted(maps.Keys(m.ConfigSchema.Properties)) {
 			p := m.ConfigSchema.Properties[name]
 			if p == nil || strings.TrimSpace(p.Title) == "" || strings.TrimSpace(p.Description) == "" {
 				add("config-title", "config_schema property %q needs a title and a description", name)
@@ -119,11 +121,17 @@ func Manifest(m manifest.Manifest, mode Mode) []Finding {
 	return fs
 }
 
-// Dir lints the plugin source tree at dir without a capability catalog.
-func Dir(dir string, mode Mode) ([]Finding, error) { return DirWith(dir, mode, Options{}) }
+// SourceFunc scans the plugin source in dir against its manifest, contracts and catalog.
+type SourceFunc func(dir string, m manifest.Manifest, contracts map[string]capability.Contract, cat capability.Catalog) ([]Finding, error)
 
-// DirWith lints the plugin source tree at dir, comparing its capabilities with o.Catalog when set.
-func DirWith(dir string, mode Mode, o Options) ([]Finding, error) {
+// Options carries what Lint compares a plugin against; a nil Source skips the source rules.
+type Options struct {
+	Catalog capability.Catalog
+	Source  SourceFunc
+}
+
+// Lint lints the plugin source tree at dir, comparing its capabilities with o.Catalog when set.
+func Lint(dir string, mode Mode, o Options) ([]Finding, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
 	if err != nil {
 		return nil, err
@@ -138,13 +146,15 @@ func DirWith(dir string, mode Mode, o Options) ([]Finding, error) {
 	}
 	fs := Manifest(m, mode)
 	fs = append(fs, Caps(m, contracts, o.Catalog, mode)...)
-	src, err := source(dir, m, contracts, o.Catalog)
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range src {
-		if mode != ModeHost || f.Rule == "method-api" {
-			fs = append(fs, f)
+	if o.Source != nil {
+		src, err := o.Source(dir, m, contracts, o.Catalog)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range src {
+			if mode != ModeHost || f.Rule == "method-api" {
+				fs = append(fs, f)
+			}
 		}
 	}
 	if mode == ModeRegistry {

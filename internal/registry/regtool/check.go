@@ -14,10 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck/srclint"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -29,11 +30,11 @@ func CheckWith(pluginDir string, cat capability.Catalog) error {
 	if err := CheckBasic(pluginDir); err != nil {
 		return err
 	}
-	fs, err := lint.DirWith(pluginDir, lint.ModeRegistry, lint.Options{Catalog: cat})
+	fs, err := plugincheck.Lint(pluginDir, plugincheck.ModeRegistry, plugincheck.Options{Catalog: cat, Source: srclint.Source})
 	if err != nil {
 		return err
 	}
-	if errs := lint.Errors(fs, lint.ModeRegistry); len(errs) > 0 {
+	if errs := plugincheck.Errors(fs, plugincheck.ModeRegistry); len(errs) > 0 {
 		msgs := make([]string, len(errs))
 		for i, f := range errs {
 			msgs[i] = f.String()

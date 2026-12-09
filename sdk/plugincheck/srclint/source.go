@@ -1,17 +1,21 @@
-package lint
+// Package srclint scans plugin Go source for the permissions and capabilities it uses.
+package srclint
 
 import (
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -55,7 +59,7 @@ type scan struct {
 	uses    []capUse
 	logArgs map[string]bool
 	hostLog map[ast.Node]bool
-	out     []Finding
+	out     []plugincheck.Finding
 }
 
 func (s *scan) use(p manifest.Permission, why string) {
@@ -113,7 +117,7 @@ func isLogPath(v string) bool { return v == "/var/log" || strings.HasPrefix(v, "
 
 func (s *scan) direct(pos token.Pos, why string) {
 	p := s.fset.Position(pos)
-	s.out = append(s.out, Finding{Rule: "icmp-direct", Warn: true,
+	s.out = append(s.out, plugincheck.Finding{Rule: "icmp-direct", Warn: true,
 		Msg: fmt.Sprintf("%s:%d %s; open no ICMP or raw sockets, call Plugin.Ping with net.icmp instead", filepath.Base(p.Filename), p.Line, why)})
 }
 
@@ -122,12 +126,8 @@ func (s *scan) at(n ast.Node) string {
 	return fmt.Sprintf("%s:%d", filepath.Base(pos.Filename), pos.Line)
 }
 
-// Source scans the non-test Go files of dir for the permissions they exercise and compares them with m.
-func Source(dir string, m manifest.Manifest) ([]Finding, error) {
-	return source(dir, m, nil, nil)
-}
-
-func source(dir string, m manifest.Manifest, contracts map[string]capability.Contract, cat capability.Catalog) ([]Finding, error) {
+// Source scans the non-test Go files of dir for the permissions and capability calls they exercise and compares them with m.
+func Source(dir string, m manifest.Manifest, contracts map[string]capability.Contract, cat capability.Catalog) ([]plugincheck.Finding, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
@@ -167,12 +167,12 @@ func source(dir string, m manifest.Manifest, contracts map[string]capability.Con
 			s.use(p, why)
 		}
 		if err := protocol.MethodAllowedFor(method, m.HostAPI); err != nil {
-			s.out = append(s.out, Finding{Rule: "method-api", Msg: fmt.Sprintf("%s: %v", why, err)})
+			s.out = append(s.out, plugincheck.Finding{Rule: "method-api", Msg: fmt.Sprintf("%s: %v", why, err)})
 		}
 	}
 	s.capSource(m, contracts, cat)
 	implied := map[manifest.Permission]bool{}
-	for _, c := range resolveRequired(m, contracts, cat) {
+	for _, c := range plugincheck.ResolveRequired(m, contracts, cat) {
 		for _, p := range c.RequiresPermissions {
 			implied[p] = true
 		}
@@ -181,14 +181,14 @@ func source(dir string, m manifest.Manifest, contracts map[string]capability.Con
 	for _, p := range m.Permissions {
 		declared[p] = true
 	}
-	for _, p := range sortedKeys(s.used) {
+	for _, p := range slices.Sorted(maps.Keys(s.used)) {
 		if !declared[p] {
-			s.out = append(s.out, Finding{Rule: "perm-undeclared", Msg: fmt.Sprintf("%s is used (%s) but not declared in permissions", p, s.used[p])})
+			s.out = append(s.out, plugincheck.Finding{Rule: "perm-undeclared", Msg: fmt.Sprintf("%s is used (%s) but not declared in permissions", p, s.used[p])})
 		}
 	}
 	for _, p := range m.Permissions {
 		if _, ok := s.used[p]; !ok && !implied[p] {
-			s.out = append(s.out, Finding{Rule: "perm-unused", Msg: fmt.Sprintf("%s is declared but no code uses it", p), Warn: true})
+			s.out = append(s.out, plugincheck.Finding{Rule: "perm-unused", Msg: fmt.Sprintf("%s is declared but no code uses it", p), Warn: true})
 		}
 	}
 	sort.SliceStable(s.out, func(i, j int) bool { return s.out[i].Rule < s.out[j].Rule })
@@ -233,7 +233,7 @@ func (s *scan) file(f *ast.File) {
 				v, _ := strconv.Unquote(x.Value)
 				if isLogPath(v) && !s.hostLog[x] {
 					p := s.fset.Position(x.Pos())
-					s.out = append(s.out, Finding{Rule: "logfiles-direct", Warn: true,
+					s.out = append(s.out, plugincheck.Finding{Rule: "logfiles-direct", Warn: true,
 						Msg: fmt.Sprintf("%s:%d names %s; the jail hides the host's log directories, so read host logs through Plugin.ReadLogFile with logs.files instead", filepath.Base(p.Filename), p.Line, v)})
 				}
 				if isICMPNetwork(v) {
@@ -327,14 +327,14 @@ func (s *scan) call(c *ast.CallExpr, pkgOf func(ast.Expr) string) {
 func (s *scan) probe(c *ast.CallExpr) {
 	bl, ok := c.Args[0].(*ast.BasicLit)
 	if !ok || bl.Kind != token.STRING {
-		s.out = append(s.out, Finding{Rule: "probe-dynamic", Warn: true,
+		s.out = append(s.out, plugincheck.Finding{Rule: "probe-dynamic", Warn: true,
 			Msg: s.at(c) + " calls Probe with a name the linter cannot read; pass a string literal so the permission it needs can be checked"})
 		return
 	}
 	v, _ := strconv.Unquote(bl.Value)
 	p, ok := protocol.ProbePerm[v]
 	if !ok {
-		s.out = append(s.out, Finding{Rule: "probe-unknown", Warn: true, Msg: fmt.Sprintf("%s probes %q, which this host does not list", s.at(c), v)})
+		s.out = append(s.out, plugincheck.Finding{Rule: "probe-unknown", Warn: true, Msg: fmt.Sprintf("%s probes %q, which this host does not list", s.at(c), v)})
 		return
 	}
 	s.use(p, s.at(c)+" probes "+v)
@@ -348,7 +348,7 @@ func (s *scan) keys(name string, c *ast.CallExpr) {
 			return
 		}
 		if v, _ := strconv.Unquote(bl.Value); strings.HasPrefix(v, prefix) {
-			s.out = append(s.out, Finding{Rule: "series-prefix", Msg: fmt.Sprintf("%s: %q must not start with %q; the host adds the namespace", s.at(bl), v, prefix)})
+			s.out = append(s.out, plugincheck.Finding{Rule: "series-prefix", Msg: fmt.Sprintf("%s: %q must not start with %q; the host adds the namespace", s.at(bl), v, prefix)})
 		}
 	}
 	switch name {
@@ -366,13 +366,4 @@ func (s *scan) keys(name string, c *ast.CallExpr) {
 			})
 		}
 	}
-}
-
-func sortedKeys[K ~string, V any](m map[K]V) []K {
-	out := make([]K, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
 }

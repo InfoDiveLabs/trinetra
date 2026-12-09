@@ -1,4 +1,4 @@
-package lint
+package plugincheck
 
 import (
 	"errors"
@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
@@ -20,15 +19,11 @@ const (
 func PermissionsBlock(m manifest.Manifest) string {
 	var b strings.Builder
 	b.WriteString(permsOpen + "\n")
-	lines := map[string]plugin.ConsentLine{}
-	for _, l := range plugin.ConsentLines(m, m.Permissions) {
-		lines[l.Name] = l
-	}
+	sc := m.Scope()
 	for _, p := range m.Permissions {
-		l := lines[string(p)]
-		reason := strings.Join(strings.Fields(m.PermissionReasons[manifest.Permission(l.Name)]), " ")
-		fmt.Fprintf(&b, "- `%s` (%s): %s\n", l.Name, l.Tier, reason)
-		for _, d := range l.Details {
+		reason := strings.Join(strings.Fields(m.PermissionReasons[p]), " ")
+		fmt.Fprintf(&b, "- `%s` (%s): %s\n", p, manifest.InfoOf(p).Tier, reason)
+		for _, d := range manifest.ScopeDetails(sc, p) {
 			fmt.Fprintf(&b, "  - `%s`\n", d)
 		}
 	}
