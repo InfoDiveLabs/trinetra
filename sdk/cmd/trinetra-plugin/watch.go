@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -18,12 +19,13 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/plugincheck"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
 	envWatchDir = "TRINETRA_PLUGIN_WATCH_DIR"
 	envWatchSDK = "TRINETRA_PLUGIN_WATCH_SDK"
-	envPluginID = "TRINETRA_PLUGIN_ID"
 
 	manifestChanged = "plugin.json changed: permissions may have changed; run again"
 	defaultGrace    = 5 * time.Second
@@ -166,12 +168,20 @@ func scanFiles(dir string) (string, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if p != dir && (d.Name() == "testdata" || rel == "dist") {
+			if p != dir && plugincheck.SkipSourceDir(rel) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || strings.HasSuffix(d.Name(), "_test.go") || strings.HasSuffix(d.Name(), ".md") || rel == "meta.json" {
+		if !d.Type().IsRegular() || !plugincheck.SourceFile(rel) {
+			return nil
+		}
+		if rel == "plugin.json" {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			lines = append(lines, fmt.Sprintf("plugin.json\t%x", sha256.Sum256(b)))
 			return nil
 		}
 		info, err := d.Info()
@@ -193,6 +203,8 @@ type osProc struct {
 	done chan error
 }
 
+var procStart = startProc
+
 func startProc(bin string) (proc, error) {
 	cmd := exec.Command(bin)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -210,7 +222,7 @@ func (p *osProc) Done() <-chan error       { return p.done }
 
 // maybeSupervise runs the supervisor when this binary was started by a watching dev session.
 func maybeSupervise(stderr io.Writer) (int, bool) {
-	dir, id := os.Getenv(envWatchDir), os.Getenv(envPluginID)
+	dir, id := os.Getenv(envWatchDir), os.Getenv(protocol.EnvPluginID)
 	if dir == "" || id == "" {
 		return 0, false
 	}
@@ -219,15 +231,16 @@ func maybeSupervise(stderr io.Writer) (int, bool) {
 		return 1, true
 	}
 	sdk := os.Getenv(envWatchSDK)
-	bin := filepath.Join(dir, "dist", id, "bin", runtime.GOOS+"-"+runtime.GOARCH, manifest.BinaryName(id))
+	distDir := filepath.Join(dir, "dist", id)
+	bin := filepath.Join(distDir, "bin", runtime.GOOS+"-"+runtime.GOARCH, manifest.BinaryName(id))
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigs)
 	tk := time.NewTicker(time.Second)
 	defer tk.Stop()
 	s := &supervisor{
-		build: func() error { return rebuild(dir, sdk, bin) },
-		start: func() (proc, error) { return startProc(bin) },
+		build: func() error { return rebuild(dir, sdk, distDir, bin) },
+		start: func() (proc, error) { return procStart(bin) },
 		scan:  func() (string, error) { return scanFiles(dir) },
 		tick:  tk.C,
 		out:   stderr,
@@ -237,7 +250,7 @@ func maybeSupervise(stderr io.Writer) (int, bool) {
 }
 
 // rebuild builds the plugin next to bin and replaces bin only when the build succeeds.
-func rebuild(dir, sdk, bin string) error {
+func rebuild(dir, sdk, distDir, bin string) error {
 	w, err := prepare(dir, sdk, io.Discard)
 	if err != nil {
 		return err
@@ -253,5 +266,8 @@ func rebuild(dir, sdk, bin string) error {
 		}
 		return err
 	}
-	return os.Rename(next, bin)
+	if err := os.Rename(next, bin); err != nil {
+		return err
+	}
+	return copyAssets(w.dir, distDir)
 }

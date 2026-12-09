@@ -6,11 +6,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeProc struct {
@@ -293,4 +296,100 @@ func mustReal(t *testing.T, p string) string {
 		return p
 	}
 	return r
+}
+
+func TestWatchEndsWhenChildExitsCleanly(t *testing.T) {
+	r := newRig("a")
+	r.begin()
+	r.step(t)
+	r.procs[0].done <- nil
+	if code := r.finish(t); code != 0 {
+		t.Fatalf("code %d", code)
+	}
+}
+
+func TestManifestChangeIsByContent(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "plugin.json", "{}")
+	put(t, dir, "main.go", "a")
+	a, _ := scanFiles(dir)
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "plugin.json"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := scanFiles(dir); b != a {
+		t.Fatal("touching plugin.json changed the scan")
+	}
+	put(t, dir, "plugin.json", "{ }")
+	b, _ := scanFiles(dir)
+	if manifestLine(b) == manifestLine(a) {
+		t.Fatal("content change not seen")
+	}
+}
+
+func TestMaybeSupervise(t *testing.T) {
+	t.Setenv(envWatchDir, "")
+	t.Setenv(protocol.EnvPluginID, "")
+	var errb bytes.Buffer
+	if _, ok := maybeSupervise(&errb); ok {
+		t.Fatal("ran without the environment")
+	}
+	dir := t.TempDir()
+	put(t, dir, "plugin.json", "{}")
+	t.Setenv(envWatchDir, dir)
+	t.Setenv(protocol.EnvPluginID, "../evil")
+	if code, ok := maybeSupervise(&errb); !ok || code != 1 || !strings.Contains(errb.String(), "not valid") {
+		t.Fatalf("%d %v %q", code, ok, errb.String())
+	}
+	old := procStart
+	t.Cleanup(func() { procStart = old })
+	var got string
+	procStart = func(bin string) (proc, error) {
+		got = bin
+		p := newFakeProc()
+		p.done <- nil
+		return p, nil
+	}
+	t.Setenv(protocol.EnvPluginID, "demo")
+	if code, ok := maybeSupervise(&errb); !ok || code != 0 {
+		t.Fatalf("%d %v", code, ok)
+	}
+	want := filepath.Join(dir, "dist", "demo", "bin", runtime.GOOS+"-"+runtime.GOARCH, "trinetra-plugin-demo")
+	if got != want {
+		t.Fatalf("%q != %q", got, want)
+	}
+}
+
+func TestRebuildRefreshesAssets(t *testing.T) {
+	goVer(t)
+	oldGo := goCmd
+	t.Cleanup(func() { goCmd = oldGo })
+	goCmd = func(_ string, _ []string, _, _ io.Writer, args ...string) error {
+		for i, a := range args {
+			if a == "-o" {
+				return os.WriteFile(args[i+1], []byte("bin"), 0o755)
+			}
+		}
+		return nil
+	}
+	dir := filepath.Join(t.TempDir(), "demo")
+	writePlugin(t, dir, "demo")
+	put(t, dir, "files/a.txt", "one")
+	put(t, dir, "contracts/c.json", "{}")
+	dist := filepath.Join(dir, "dist", "demo")
+	bin := filepath.Join(dist, "bin", runtime.GOOS+"-"+runtime.GOARCH, "trinetra-plugin-demo")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "files/a.txt", "two")
+	os.Remove(filepath.Join(dir, "contracts/c.json"))
+	if err := rebuild(dir, "", dist, bin); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dist, "files", "a.txt")); string(b) != "two" {
+		t.Fatalf("files not copied: %q", b)
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Fatal(err)
+	}
 }

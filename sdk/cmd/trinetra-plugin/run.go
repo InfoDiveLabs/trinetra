@@ -1,12 +1,10 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 )
 
 var lookPath = exec.LookPath
@@ -69,6 +67,3 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 	return code
 }
-
-var _ = errors.New
-var _ = filepath.Join

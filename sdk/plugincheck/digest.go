@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -14,6 +15,16 @@ import (
 
 // DigestSchema is the version of the source digest layout.
 const DigestSchema = 2
+
+// SourceFile reports whether the slash-separated path rel, relative to a plugin directory, is part of the source digest.
+func SourceFile(rel string) bool {
+	return !strings.HasSuffix(rel, "_test.go") && !strings.HasSuffix(rel, ".md") && rel != "meta.json"
+}
+
+// SkipSourceDir reports whether the directory rel, relative to a plugin directory, is left out of the source digest.
+func SkipSourceDir(rel string) bool {
+	return rel == "dist" || path.Base(rel) == "testdata"
+}
 
 // SourceDigest is the schema 2 sha256 of the Go version and every shipped source file under pluginDir.
 func SourceDigest(pluginDir, goVersion string) (string, error) {
@@ -28,7 +39,7 @@ func SourceDigest(pluginDir, goVersion string) (string, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if p != pluginDir && (d.Name() == "testdata" || rel == "dist") {
+			if p != pluginDir && SkipSourceDir(rel) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -39,7 +50,7 @@ func SourceDigest(pluginDir, goVersion string) (string, error) {
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("%s: not a regular file", p)
 		}
-		if strings.HasSuffix(d.Name(), "_test.go") || strings.HasSuffix(d.Name(), ".md") || rel == "meta.json" {
+		if !SourceFile(rel) {
 			return nil
 		}
 		rels = append(rels, rel)
