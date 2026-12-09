@@ -11,7 +11,7 @@ In Go tests: `fakeproxmox.NewPVE(fakeproxmox.DefaultData(now), fakeproxmox.Optio
 
 Standalone (for Docker live checks):
 
-    GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o fakeproxmox ./test/fakeproxmox/cmd/fakeproxmox
+    GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o fakeproxmox ./plugins/proxmox/internal/fakeproxmox/cmd/fakeproxmox
     ./fakeproxmox -pve :8006 -pbs :8007 -ca-out /tmp/fakeproxmox-ca.pem
 
 It serves HTTPS with a generated self-signed certificate (`-tls=false` for plain HTTP). Plugin settings: `url=https://<host>:8006`, `token_id=monitor@pve!trinetra`, `token_secret=b9d1e3a5-2c4f-4a6b-8d7e-0f1a2b3c4d5e`, `pbs_url=https://<host>:8007`, `pbs_token_id=monitor@pbs!trinetra`, `pbs_token_secret=7f3c9a21-5b8d-4e60-9c1a-d2e4f6a8b0c3`, and either `verify_tls=false` or `ca_pem` set to the `-ca-out` file. `-pbs-no-system-audit` makes the PBS token see only its own tasks, like a token without Sys.Audit on `/system/tasks`.
