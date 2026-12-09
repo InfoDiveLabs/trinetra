@@ -27,10 +27,10 @@ func readDocs(t *testing.T) string {
 func TestDocsCoverEveryPermissionSlotAndWidget(t *testing.T) {
 	docs := readDocs(t)
 	var terms []string
-	for _, p := range V1Permissions {
+	for _, p := range Permissions {
 		terms = append(terms, string(p), Describe(p))
 	}
-	for _, p := range ReservedPermissions {
+	for p := range RefusedPermissions {
 		terms = append(terms, string(p))
 	}
 	for _, s := range V1Slots {

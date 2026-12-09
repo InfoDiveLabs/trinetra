@@ -28,7 +28,7 @@ A plugin can only do what its manifest requests and the operator approved. The c
 
 Calls that need no permission: `Plugin.Hello`, `Plugin.GetConfig`, `Plugin.WatchConfig`, `Plugin.ReportStatus`, `Plugin.Log`.
 
-Reserved names `docker.control` and `exec` are held for a later release. Manifests that request them are refused.
+Refused names (a manifest asking for one fails validation with the reason): `exec`, `docker.socket`, `files.read`, `files.write`, `net.unix`, `fleet.control`, `config.write` and `plugins.manage`.
 
 A call outside the grant fails with `method "<name>" not permitted for this token`. Request the smallest set you need: the `prometheus` plugin asks for `metrics.read`, `net.listen` and `fleet.read`, and nothing else.
 

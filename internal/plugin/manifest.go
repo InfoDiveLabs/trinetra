@@ -240,8 +240,8 @@ func (m Manifest) Validate() error {
 	}
 	seenPerm := map[Permission]bool{}
 	for _, p := range m.Permissions {
-		if p.Reserved() {
-			return fmt.Errorf("manifest: permissions: permission %q is reserved for a later release", p)
+		if reason, ok := RefusedPermissions[p]; ok {
+			return fmt.Errorf("manifest: permissions: permission %q: %s", p, reason)
 		}
 		if !p.Known() {
 			return fmt.Errorf("manifest: permissions: unknown permission %q", p)

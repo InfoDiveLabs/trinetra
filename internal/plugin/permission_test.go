@@ -8,7 +8,7 @@ import (
 
 func TestDescribeCoversEveryV1Permission(t *testing.T) {
 	seen := map[string]Permission{}
-	for _, p := range V1Permissions {
+	for _, p := range Permissions {
 		d := Describe(p)
 		if d == "" || d == "unknown permission" {
 			t.Fatalf("%s has no description", p)
@@ -23,15 +23,10 @@ func TestDescribeCoversEveryV1Permission(t *testing.T) {
 	}
 }
 
-func TestReservedPermissionsAreNotKnown(t *testing.T) {
-	for _, p := range ReservedPermissions {
-		if p.Known() || !p.Reserved() {
-			t.Fatalf("%s: known=%v reserved=%v", p, p.Known(), p.Reserved())
-		}
-	}
-	for _, p := range V1Permissions {
-		if !p.Known() || p.Reserved() {
-			t.Fatalf("%s should be known and not reserved", p)
+func TestEveryGrantablePermissionIsKnown(t *testing.T) {
+	for _, p := range Permissions {
+		if !p.Known() {
+			t.Fatalf("%s should be known", p)
 		}
 	}
 }

@@ -21,26 +21,58 @@ const (
 	PermHWGPU          Permission = "hw.gpu"
 	PermAlertsDeliver  Permission = "alerts.deliver"
 	PermNotifySend     Permission = "notify.send"
-	PermDockerControl  Permission = "docker.control"
-	PermExec           Permission = "exec"
 	PermLogsFiles      Permission = "logs.files"
 	PermNetICMP        Permission = "net.icmp"
 	PermResourcesRaise Permission = "resources.raise"
+
+	PermDockerControl   Permission = "docker.control"
+	PermDockerPrune     Permission = "docker.prune"
+	PermDockerUpdate    Permission = "docker.update"
+	PermSystemdRead     Permission = "systemd.read"
+	PermSystemdControl  Permission = "systemd.control"
+	PermLogsJournal     Permission = "logs.journal"
+	PermProcRead        Permission = "proc.read"
+	PermProcSignal      Permission = "proc.signal"
+	PermCronRead        Permission = "cron.read"
+	PermHostInfo        Permission = "host.info"
+	PermHostPower       Permission = "host.power"
+	PermPackagesRead    Permission = "packages.read"
+	PermPackagesUpgrade Permission = "packages.upgrade"
+	PermCommandsRun     Permission = "commands.run"
+	PermHWSmart         Permission = "hw.smart"
+	PermHWSensors       Permission = "hw.sensors"
+	PermStorageRead     Permission = "storage.read"
+	PermStorageMaintain Permission = "storage.maintain"
+	PermFilesUsage      Permission = "files.usage"
+	PermNetInfo         Permission = "net.info"
+	PermFirewallRead    Permission = "firewall.read"
+	PermCertsRead       Permission = "certs.read"
+	PermAuthRead        Permission = "auth.read"
+	PermGuestsRead      Permission = "guests.read"
+	PermGuestsControl   Permission = "guests.control"
+	PermAlertsManage    Permission = "alerts.manage"
+	PermStatusManage    Permission = "status.manage"
 )
 
-// V1Permissions is the grantable vocabulary of host_api 1.
-var V1Permissions = []Permission{PermMetricsRead, PermMetricsPublish, PermAlertsRead, PermAlertsRaise,
+// Permissions is the grantable vocabulary.
+var Permissions = []Permission{PermMetricsRead, PermMetricsPublish, PermAlertsRead, PermAlertsRaise,
 	PermDockerRead, PermLogsRead, PermFleetRead, PermNetOutbound, PermNetListen, PermHWGPU, PermAlertsDeliver, PermNotifySend,
 	PermLogsFiles, PermNetICMP, PermResourcesRaise}
 
-// ReservedPermissions are names held for wave 2 and refused in v1 manifests.
-var ReservedPermissions = []Permission{PermDockerControl, PermExec}
+// RefusedPermissions are names no plugin may hold, with the reason shown to the author.
+var RefusedPermissions = map[Permission]string{
+	"exec":           "exec is not available to plugins; see commands.run",
+	"docker.socket":  "the Docker socket is not available to plugins; see docker.control",
+	"files.read":     "general file reads are not available to plugins; see logs.files, logs.journal, certs.read, cron.read, auth.read and files.usage",
+	"files.write":    "plugins cannot write host files",
+	"net.unix":       "plugins cannot open host unix sockets; use TCP on localhost with net.outbound",
+	"fleet.control":  "a plugin acts only on the node it runs on",
+	"config.write":   "plugins cannot change Trinetra's configuration",
+	"plugins.manage": "plugins cannot manage plugins",
+}
 
-// Known reports whether p is in V1Permissions.
-func (p Permission) Known() bool { return containsPerm(V1Permissions, p) }
-
-// Reserved reports whether p is in ReservedPermissions.
-func (p Permission) Reserved() bool { return containsPerm(ReservedPermissions, p) }
+// Known reports whether p is in Permissions.
+func (p Permission) Known() bool { return containsPerm(Permissions, p) }
 
 func containsPerm(list []Permission, p Permission) bool {
 	for _, q := range list {

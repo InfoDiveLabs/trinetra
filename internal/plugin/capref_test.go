@@ -176,7 +176,7 @@ func TestMethodMinHostAPIForCaps(t *testing.T) {
 	if MethodMinHostAPI[MethodCapSeries] != "1.2" || MethodMinHostAPI[MethodCallCapability] != "1.2" {
 		t.Fatal(MethodMinHostAPI)
 	}
-	if HostAPIString() != "1.2" {
+	if HostAPIString() != "1.3" {
 		t.Fatal(HostAPIString())
 	}
 }
