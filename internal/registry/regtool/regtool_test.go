@@ -18,6 +18,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pack"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -58,7 +59,7 @@ func newBuild(t *testing.T, version string) string {
 func signedBuild(t *testing.T, version string) (dir string, ci, maint ed25519.PublicKey) {
 	t.Helper()
 	dir = newBuild(t, version)
-	if _, err := FillHashes(dir, "plugin.json"); err != nil {
+	if _, err := pack.FillHashes(dir, "plugin.json"); err != nil {
 		t.Fatal(err)
 	}
 	sign := func(sigName string) ed25519.PublicKey {
@@ -99,7 +100,7 @@ func TestKeygenWritesPrivate0600(t *testing.T) {
 
 func TestHashFillsBinaries(t *testing.T) {
 	dir := newBuild(t, "1.0.0")
-	m, err := FillHashes(dir, "plugin.json")
+	m, err := pack.FillHashes(dir, "plugin.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +112,7 @@ func TestHashFillsBinaries(t *testing.T) {
 		t.Fatalf("rewritten manifest invalid: %v", err)
 	}
 	os.RemoveAll(filepath.Join(dir, "bin"))
-	if _, err := FillHashes(dir, "plugin.json"); err == nil {
+	if _, err := pack.FillHashes(dir, "plugin.json"); err == nil {
 		t.Fatal("manifest without binaries accepted")
 	}
 }
@@ -334,7 +335,7 @@ func TestParseLifetime(t *testing.T) {
 
 func TestPackageUnsignedForCommunityShare(t *testing.T) {
 	dir := newBuild(t, "1.0.0")
-	if _, err := FillHashes(dir, "plugin.json"); err != nil {
+	if _, err := pack.FillHashes(dir, "plugin.json"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := Package(dir, "linux", "amd64", filepath.Join(t.TempDir(), "x.tgz")); err == nil {

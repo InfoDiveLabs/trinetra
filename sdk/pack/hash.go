@@ -1,4 +1,4 @@
-package regtool
+package pack
 
 import (
 	"crypto/sha256"
