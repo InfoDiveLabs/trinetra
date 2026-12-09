@@ -44,7 +44,7 @@ func gatedCalls(r *hostRig) map[string]func() error {
 			return err
 		},
 		plugin.MethodLogFiles: func() error { _, err := r.h.LogFiles(id); return err },
-		plugin.MethodProbe:    func() error { _, err := r.h.Probe(id, plugin.ProbeRequest{Name: "x"}); return err },
+		plugin.MethodProbe:    func() error { _, err := r.h.Probe(id, plugin.ProbeRequest{Name: "no.such.probe"}); return err },
 		plugin.MethodReadLogFile: func() error {
 			_, err := r.h.ReadLogFile(id, plugin.ReadLogFileRequest{Path: "/var/log/a.log"})
 			return err

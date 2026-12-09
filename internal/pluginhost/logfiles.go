@@ -1,6 +1,7 @@
 package pluginhost
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,8 @@ type logLimiter struct {
 	inflight map[string]int
 	calls    map[string][]logBurst
 	bytes    map[string][]logBurst
+
+	maxInflight, maxCalls int
 }
 
 func prune(bs []logBurst, now time.Time) ([]logBurst, int64) {
@@ -46,7 +49,7 @@ func (l *logLimiter) acquire(id string) bool {
 	if l.inflight == nil {
 		l.inflight = map[string]int{}
 	}
-	if l.inflight[id] >= plugin.MaxLogInflight {
+	if l.inflight[id] >= cmp.Or(l.maxInflight, plugin.MaxLogInflight) {
 		return false
 	}
 	l.inflight[id]++
@@ -68,7 +71,7 @@ func (l *logLimiter) call(id string, now time.Time) bool {
 		l.calls = map[string][]logBurst{}
 	}
 	kept, total := prune(l.calls[id], now)
-	if total >= plugin.LogCallsPerMinute {
+	if total >= int64(cmp.Or(l.maxCalls, plugin.LogCallsPerMinute)) {
 		l.calls[id] = kept
 		return false
 	}

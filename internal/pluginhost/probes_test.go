@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -62,7 +61,7 @@ func newProbeRig(t *testing.T, rows ...Probe) *probeRig {
 			}
 			return out, exit, err
 		},
-		ProbeRead: func(path string, max int) ([]byte, error) {
+		ProbeRead: func(ctx context.Context, path string, max int) ([]byte, error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.runs++
@@ -129,16 +128,6 @@ func TestProbeOutputCap(t *testing.T) {
 	r.out = bytes.Repeat([]byte("x"), 100<<10)
 	got, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"})
 	if err != nil || len(got.Output) != plugin.DefaultProbeOutput || !got.Truncated {
-		t.Fatalf("got %d %v %v", len(got.Output), got.Truncated, err)
-	}
-}
-
-func TestProbeLineCap(t *testing.T) {
-	r := newProbeRig(t, row("host.uptime"))
-	r.enable(t, "p", testProbePerm)
-	r.out = bytes.Repeat([]byte("\n"), probeMaxLines+50)
-	got, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.uptime"})
-	if err != nil || bytes.Count(got.Output, []byte("\n")) > probeMaxLines || !got.Truncated {
 		t.Fatalf("got %d %v %v", len(got.Output), got.Truncated, err)
 	}
 }
@@ -251,35 +240,130 @@ func TestProbeFileRow(t *testing.T) {
 }
 
 func TestProbeDockerRow(t *testing.T) {
-	var gotArgs []string
-	rw := Probe{Name: "docker.disk", Argv: []string{"system", "df"}, Docker: true, Timeout: time.Second}
-	r := newProbeRig(t, rw)
-	r.h.d.DockerRun = func(ctx context.Context, args ...string) ([]byte, error) { gotArgs = args; return []byte("d"), nil }
+	r := newProbeRig(t, Probe{Name: "docker.disk", Argv: []string{"system", "df"}, Docker: true, Timeout: time.Second})
+	r.h.d.DockerPrefix = func() []string { return []string{"sudo", "-n", "docker"} }
 	r.enable(t, "p", testProbePerm)
+	r.exit = 1
 	got, err := r.h.Probe("p", plugin.ProbeRequest{Name: "docker.disk"})
-	if err != nil || string(got.Output) != "d" || strings.Join(gotArgs, " ") != "system df" || r.count() != 0 {
-		t.Fatalf("got %+v %v %v", got, err, gotArgs)
+	if err != nil || got.ExitCode != 1 || strings.Join(r.argv[0], " ") != "sudo -n docker system df" {
+		t.Fatalf("got %+v %v %v", got, err, r.argv)
+	}
+	r.h.d.DockerPrefix = func() []string { return nil }
+	if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "docker.disk"}); !errors.Is(err, plugin.ErrNotAvailable) {
+		t.Fatalf("got %v", err)
 	}
 }
 
-var probeNameRE = regexp.MustCompile(`^[a-z][a-z0-9.-]{2,40}$`)
+func TestProbeAdmitsBeforeInstances(t *testing.T) {
+	calls := 0
+	rw := row("host.inst")
+	rw.Cache = 5 * time.Second
+	rw.Instances = func(HostDeps) []string { calls++; return []string{"a"} }
+	r := newProbeRig(t, rw)
+	r.enable(t, "p", testProbePerm)
+	for i := 0; i < plugin.ProbeCallsPerMinute+10; i++ {
+		r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "a"})
+	}
+	if calls != plugin.ProbeCallsPerMinute {
+		t.Fatalf("Instances called %d times", calls)
+	}
+	if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "zz"}); !errors.Is(err, plugin.ErrRateLimited) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestProbeInstanceRefusalSentinel(t *testing.T) {
+	rw := row("host.inst")
+	rw.Cache = 5 * time.Second
+	rw.Instances = func(HostDeps) []string { return []string{"a"} }
+	r := newProbeRig(t, rw)
+	r.enable(t, "p", testProbePerm)
+	if _, err := r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "b"}); !errors.Is(err, ErrProbeInstance) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestProbeBadNameNotEchoed(t *testing.T) {
+	r := newProbeRig(t, row("host.uptime"))
+	r.enable(t, "p", testProbePerm)
+	_, err := r.h.Probe("p", plugin.ProbeRequest{Name: "evil\x1b[31m" + strings.Repeat("A", 500)})
+	if !errors.Is(err, plugin.ErrPermissionDenied) || strings.Contains(err.Error(), "evil") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestProbeCacheEvictsAndForgetClears(t *testing.T) {
+	rw := row("host.inst")
+	rw.Cache = 5 * time.Second
+	rw.Instances = func(HostDeps) []string { return []string{"a", "b"} }
+	r := newProbeRig(t, rw)
+	r.enable(t, "p", testProbePerm)
+	r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "a"})
+	r.mu.Lock()
+	r.now = r.now.Add(6 * time.Second)
+	r.mu.Unlock()
+	r.h.Probe("p", plugin.ProbeRequest{Name: "host.inst", Instance: "b"})
+	if n := len(r.h.probes.cache); n != 1 {
+		t.Fatalf("cache holds %d", n)
+	}
+	r.h.Forget("p")
+	if len(r.h.probes.lim.calls["p"]) != 0 {
+		t.Fatal("calls kept")
+	}
+}
+
+func TestCheckProbeRow(t *testing.T) {
+	ok := []Probe{
+		{Name: "host.a", Argv: []string{"uptime"}},
+		{Name: "host.b", File: "/proc/meminfo"},
+		{Name: "docker.a", Argv: []string{"system", "df"}, Docker: true},
+		{Name: "docker.b", Argv: []string{"network", "ls", "-q"}, Docker: true},
+	}
+	for _, p := range ok {
+		if err := checkProbeRow(p); err != nil {
+			t.Errorf("%s: %v", p.Name, err)
+		}
+	}
+	inst := func(HostDeps) []string { return nil }
+	bad := []Probe{
+		{Name: "host.a", File: "proc/meminfo"},
+		{Name: "host.a", File: "/proc/../etc/shadow"},
+		{Name: "host.a", File: "/proc//meminfo"},
+		{Name: "host.a", File: "/home/x/y"},
+		{Name: "host.a", File: "/proc/meminfo", Instances: inst},
+		{Name: "host.a", File: "/proc/meminfo", Docker: true},
+		{Name: "host.a", File: "/proc/meminfo", Argv: []string{"ls"}},
+		{Name: "host.a", Argv: []string{"sh", "-c", "x"}},
+		{Name: "host.a", Argv: []string{"env"}},
+		{Name: "host.a", Argv: []string{"sudo", "ls"}},
+		{Name: "host.a", Argv: []string{"xargs"}},
+		{Name: "host.a", Argv: []string{"/bin/ls"}},
+		{Name: "host.a", Argv: []string{"ls", "--"}},
+		{Name: "docker.a", Argv: []string{"run", "x"}, Docker: true},
+		{Name: "docker.a", Argv: []string{"exec", "x"}, Docker: true},
+		{Name: "docker.a", Argv: []string{"system", "prune"}, Docker: true},
+		{Name: "docker.a", Argv: []string{"stats"}, Docker: true},
+		{Name: "docker.a", Argv: []string{"network", "rm"}, Docker: true},
+		{Name: "docker.a", Argv: []string{"sh"}, Docker: true},
+		{Name: "BAD", Argv: []string{"ls"}},
+	}
+	for _, p := range bad {
+		if checkProbeRow(p) == nil {
+			t.Errorf("accepted %+v", p)
+		}
+	}
+}
 
 func TestProbeTableShape(t *testing.T) {
 	seen := map[string]bool{}
 	for _, p := range probeTable {
-		if !probeNameRE.MatchString(p.Name) || seen[p.Name] {
-			t.Errorf("name %q", p.Name)
+		if err := checkProbeRow(p); err != nil || seen[p.Name] {
+			t.Errorf("%s: %v", p.Name, err)
 		}
 		seen[p.Name] = true
 		perm, ok := plugin.ProbePerm[p.Name]
 		if !ok || plugin.InfoOf(perm).Mode != plugin.ModeRead {
 			t.Errorf("%s: permission %q missing or not read", p.Name, perm)
-		}
-		if (len(p.Argv) == 0) == (p.File == "") {
-			t.Errorf("%s: want exactly one of Argv and File", p.Name)
-		}
-		if len(p.Argv) > 0 && strings.Contains(p.Argv[0], "/") {
-			t.Errorf("%s: argv0 has a slash", p.Name)
 		}
 		for _, a := range p.Argv {
 			if strings.ContainsAny(a, "%{$` \t\n") {

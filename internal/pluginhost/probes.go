@@ -1,26 +1,24 @@
 package pluginhost
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
-const (
-	probeMaxLines       = 5000
-	probeDefaultTimeout = 10 * time.Second
-	probeWindow         = time.Minute
-)
+// ErrProbeInstance is returned for an instance a probe does not list.
+var ErrProbeInstance = errors.New("probe: unknown instance")
 
 // Probe is one compiled-in read-only host command or file.
 type Probe struct {
@@ -39,128 +37,116 @@ var probeTable []Probe
 
 var probeIsRoot = func() bool { return os.Geteuid() == 0 }
 
-var probeInstanceRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,127}$`)
+var (
+	probeNameRE     = regexp.MustCompile(`^[a-z][a-z0-9.-]{2,40}$`)
+	probeInstanceRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,127}$`)
+	probeFileRoots  = []string{"/proc/", "/sys/", "/etc/", "/run/"}
+	probeNoArgv0    = []string{"sh", "bash", "env", "sudo", "xargs"}
+	probeDockerOK   = [][]string{{"ps"}, {"inspect"}, {"images"}, {"info"}, {"version"}, {"system", "df"}, {"stats", "--no-stream"},
+		{"top"}, {"port"}, {"network", "ls"}, {"network", "inspect"}, {"volume", "ls"}, {"volume", "inspect"}}
+)
+
+func checkProbeRow(p Probe) error {
+	if !probeNameRE.MatchString(p.Name) {
+		return fmt.Errorf("name %q", p.Name)
+	}
+	if (len(p.Argv) == 0) == (p.File == "") {
+		return errors.New("want exactly one of Argv and File")
+	}
+	if p.File != "" {
+		if p.Docker || p.Instances != nil {
+			return errors.New("a File row takes no Docker or Instances")
+		}
+		if !filepath.IsAbs(p.File) || filepath.Clean(p.File) != p.File || !slices.ContainsFunc(probeFileRoots, func(r string) bool { return strings.HasPrefix(p.File, r) }) {
+			return fmt.Errorf("file %q", p.File)
+		}
+		return nil
+	}
+	if strings.Contains(p.Argv[0], "/") || slices.Contains(probeNoArgv0, p.Argv[0]) || slices.Contains(p.Argv, "--") {
+		return fmt.Errorf("argv %q", p.Argv)
+	}
+	if p.Docker && !slices.ContainsFunc(probeDockerOK, func(a []string) bool { return slices.Equal(p.Argv[:min(len(a), len(p.Argv))], a) }) {
+		return fmt.Errorf("docker argv %q is not on the read-only list", p.Argv)
+	}
+	return nil
+}
 
 type probeCached struct {
-	at   time.Time
+	exp  time.Time
 	resp plugin.ProbeResponse
 }
 
 type probeState struct {
-	mu       sync.Mutex
-	inflight map[string]int
-	calls    map[string][]time.Time
-	cache    map[string]probeCached
+	lim   logLimiter
+	mu    sync.Mutex
+	cache map[string]probeCached
 }
 
-func (s *probeState) admit(id string, now time.Time) (release func(), err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.inflight == nil {
-		s.inflight, s.calls = map[string]int{}, map[string][]time.Time{}
-	}
-	if s.inflight[id] >= plugin.MaxProbeInflight {
-		return nil, fmt.Errorf("%w: too many probes in flight", plugin.ErrBusy)
-	}
-	kept := s.calls[id][:0]
-	for _, t := range s.calls[id] {
-		if now.Sub(t) < probeWindow {
-			kept = append(kept, t)
-		}
-	}
-	if len(kept) >= plugin.ProbeCallsPerMinute {
-		s.calls[id] = kept
-		return nil, fmt.Errorf("%w: probes rate limited to %d calls a minute", plugin.ErrRateLimited, plugin.ProbeCallsPerMinute)
-	}
-	s.calls[id] = append(kept, now)
-	s.inflight[id]++
-	return func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.inflight[id]--; s.inflight[id] <= 0 {
-			delete(s.inflight, id)
-		}
-	}, nil
+func newProbeState() probeState {
+	return probeState{lim: logLimiter{maxInflight: plugin.MaxProbeInflight, maxCalls: plugin.ProbeCallsPerMinute}, cache: map[string]probeCached{}}
 }
 
-func (s *probeState) cached(key string, ttl time.Duration, now time.Time) (plugin.ProbeResponse, bool) {
+func (s *probeState) cached(key string, ttl time.Duration, now time.Time, run func() (plugin.ProbeResponse, error)) (plugin.ProbeResponse, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	c, ok := s.cache[key]
-	if !ok || ttl <= 0 || now.Sub(c.at) >= ttl {
-		return plugin.ProbeResponse{}, false
+	s.mu.Unlock()
+	if ok && now.Before(c.exp) {
+		return c.resp, nil
 	}
-	return c.resp, true
-}
-
-func (s *probeState) store(key string, resp plugin.ProbeResponse, now time.Time) {
+	resp, err := run()
+	if err != nil || ttl <= 0 {
+		return resp, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cache == nil {
-		s.cache = map[string]probeCached{}
+	for k, e := range s.cache {
+		if !now.Before(e.exp) {
+			delete(s.cache, k)
+		}
 	}
-	s.cache[key] = probeCached{now, resp}
+	s.cache[key] = probeCached{now.Add(ttl), resp}
+	return resp, nil
 }
 
-func findProbe(name string) (Probe, bool) {
-	i := slices.IndexFunc(probeTable, func(p Probe) bool { return p.Name == name })
-	if i < 0 {
-		return Probe{}, false
-	}
-	return probeTable[i], true
-}
-
-func (h *Host) probeTarget(id string, r plugin.ProbeRequest) (Probe, error) {
+func (h *Host) probeFor(id string, r plugin.ProbeRequest) (Probe, error) {
 	if err := h.need(id, plugin.MethodProbe); err != nil {
 		return Probe{}, err
 	}
-	p, ok := findProbe(r.Name)
+	i := slices.IndexFunc(probeTable, func(p Probe) bool { return p.Name == r.Name })
 	perm, mapped := plugin.ProbePerm[r.Name]
-	if !ok || !mapped {
+	if !probeNameRE.MatchString(r.Name) {
+		return Probe{}, fmt.Errorf("%w: invalid probe name", plugin.ErrPermissionDenied)
+	}
+	if i < 0 || !mapped {
 		return Probe{}, fmt.Errorf("%w: unknown probe %q", plugin.ErrPermissionDenied, r.Name)
 	}
 	if err := h.need(id, plugin.MethodProbe, perm); err != nil {
-		return Probe{}, fmt.Errorf("%w: probe %s needs %s", plugin.ErrPermissionDenied, p.Name, perm)
+		return Probe{}, fmt.Errorf("%w: probe %s needs %s", plugin.ErrPermissionDenied, r.Name, perm)
 	}
-	if r.Instance != "" {
-		if p.Instances == nil {
-			return Probe{}, fmt.Errorf("probe %s takes no instance", p.Name)
-		}
-		if !probeInstanceRE.MatchString(r.Instance) || !slices.Contains(p.Instances(h.d), r.Instance) {
-			return Probe{}, fmt.Errorf("probe %s: unknown instance", p.Name)
-		}
-	}
-	if p.Root && !probeIsRoot() {
-		return Probe{}, fmt.Errorf("%w: probe %s", plugin.ErrNeedsRoot, p.Name)
-	}
-	return p, nil
+	return probeTable[i], nil
 }
 
 // Probe runs a compiled-in read-only probe for id and returns its capped output.
 func (h *Host) Probe(id string, r plugin.ProbeRequest) (plugin.ProbeResponse, error) {
-	p, err := h.probeTarget(id, r)
+	p, err := h.probeFor(id, r)
 	if err != nil {
 		return plugin.ProbeResponse{}, err
 	}
 	now := h.d.Now()
-	release, err := h.probes.admit(id, now)
-	if err != nil {
-		return plugin.ProbeResponse{}, err
+	if !h.probes.lim.acquire(id) {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: too many probes in flight", plugin.ErrBusy)
 	}
-	defer release()
-	key := p.Name + "\x00" + r.Instance
-	if resp, ok := h.probes.cached(key, p.Cache, now); ok {
-		return resp, nil
+	defer h.probes.lim.release(id)
+	if !h.probes.lim.call(id, now) {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: probes rate limited to %d calls a minute", plugin.ErrRateLimited, plugin.ProbeCallsPerMinute)
 	}
-	resp, err := h.runProbe(p, r.Instance)
-	if err != nil {
-		return plugin.ProbeResponse{}, err
+	if r.Instance != "" && (p.Instances == nil || !probeInstanceRE.MatchString(r.Instance) || !slices.Contains(p.Instances(h.d), r.Instance)) {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: %s", ErrProbeInstance, p.Name)
 	}
-	resp.At = h.d.Now().Unix()
-	if p.Cache > 0 {
-		h.probes.store(key, resp, h.d.Now())
+	if p.Root && !probeIsRoot() {
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: probe %s", plugin.ErrNeedsRoot, p.Name)
 	}
-	return resp, nil
+	return h.probes.cached(p.Name+"\x00"+r.Instance, p.Cache, now, func() (plugin.ProbeResponse, error) { return h.runProbe(p, r.Instance) })
 }
 
 func (h *Host) runProbe(p Probe, instance string) (plugin.ProbeResponse, error) {
@@ -168,73 +154,42 @@ func (h *Host) runProbe(p Probe, instance string) (plugin.ProbeResponse, error) 
 	if max <= 0 {
 		max = plugin.DefaultProbeOutput
 	}
-	max = min(max, plugin.MaxProbeOutput)
-	timeout := p.Timeout
-	if timeout <= 0 {
-		timeout = probeDefaultTimeout
-	}
-	timeout = min(timeout, plugin.MaxProbeTimeout)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), p.Timeout)
 	defer cancel()
-
-	argv := slices.Clone(p.Argv)
-	if instance != "" {
-		argv = append(argv, "--", instance)
-	}
 	var out []byte
 	var exit int
 	var err error
 	name := p.File
-	switch {
-	case p.File != "":
-		if h.d.ProbeRead == nil {
-			return plugin.ProbeResponse{}, plugin.ErrUnavailable
+	if p.File != "" {
+		out, err = h.d.ProbeRead(ctx, p.File, max+1)
+	} else {
+		argv := slices.Clone(p.Argv)
+		if instance != "" {
+			argv = append(argv, "--", instance)
 		}
-		out, err = h.d.ProbeRead(p.File, max+1)
-	case p.Docker:
-		name = "docker"
-		if h.d.DockerRun == nil {
-			return plugin.ProbeResponse{}, plugin.ErrUnavailable
-		}
-		out, err = h.d.DockerRun(ctx, argv...)
-		if err != nil && !errors.Is(err, plugin.ErrNotAvailable) && !errors.Is(err, context.DeadlineExceeded) && len(out) > 0 {
-			exit, err = 1, nil
-		}
-	default:
-		name = argv[0]
-		if h.d.ProbeRun == nil {
-			return plugin.ProbeResponse{}, plugin.ErrUnavailable
+		if name = argv[0]; p.Docker {
+			name = "docker"
+			pre := h.d.DockerPrefix()
+			if len(pre) == 0 {
+				return plugin.ProbeResponse{}, fmt.Errorf("%w: docker is not available on this host", plugin.ErrNotAvailable)
+			}
+			argv = append(slices.Clone(pre), argv...)
 		}
 		out, exit, err = h.d.ProbeRun(ctx, argv, max+1)
 	}
 	switch {
 	case err == nil:
-	case errors.Is(err, plugin.ErrNotAvailable), errors.Is(err, fs.ErrNotExist), errors.Is(err, exec.ErrNotFound):
-		return plugin.ProbeResponse{}, fmt.Errorf("%w: %s is not available on this host", plugin.ErrNotAvailable, name)
-	case errors.Is(err, context.DeadlineExceeded), ctx.Err() != nil:
+	case ctx.Err() != nil:
 		return plugin.ProbeResponse{}, fmt.Errorf("%w: probe %s timed out", plugin.ErrDeadline, p.Name)
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, exec.ErrNotFound):
+		return plugin.ProbeResponse{}, fmt.Errorf("%w: %s is not available on this host", plugin.ErrNotAvailable, name)
 	default:
 		return plugin.ProbeResponse{}, fmt.Errorf("probe %s failed", p.Name)
 	}
-	out, trunc := capProbe(out, max)
-	return plugin.ProbeResponse{Output: out, Truncated: trunc, ExitCode: exit}, nil
-}
-
-func capProbe(out []byte, max int) ([]byte, bool) {
-	trunc := false
-	if len(out) > max {
-		out, trunc = out[:max], true
+	resp := plugin.ProbeResponse{ExitCode: exit, At: h.d.Now().Unix()}
+	if resp.Truncated = len(out) > max; resp.Truncated {
+		out = out[:max]
 	}
-	n, at := 0, 0
-	for {
-		i := bytes.IndexByte(out[at:], '\n')
-		if i < 0 {
-			break
-		}
-		if n++; n > probeMaxLines {
-			return out[:at], true
-		}
-		at += i + 1
-	}
-	return out, trunc
+	resp.Output = out
+	return resp, nil
 }

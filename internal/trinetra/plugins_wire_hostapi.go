@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -96,7 +94,8 @@ func wireHost(d *pluginDeps) {
 		},
 		Audit: func(e plugin.AuditEntry) error { return pluginActionAudit(e) },
 
-		ProbeRun: runHostProbe, ProbeRead: readHostProbeFile, DockerRun: runProbeDocker,
+		ProbeRun: runHostProbe, ProbeRead: readHostProbeFile,
+		DockerPrefix: func() []string { return dockerPrefix(d.docker) },
 	})
 	if err != nil {
 		logf("plugins: host API unavailable: %v", err)
@@ -140,14 +139,11 @@ func (l lazyCaps) Resolve(consumer, ref string) (capability.Bound, error) {
 const probePath = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 type capWriter struct {
-	mu  sync.Mutex
 	buf bytes.Buffer
 	max int
 }
 
 func (w *capWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	if room := w.max - w.buf.Len(); room > 0 {
 		w.buf.Write(p[:min(room, len(p))])
 	}
@@ -172,12 +168,16 @@ func runHostProbe(ctx context.Context, argv []string, max int) ([]byte, int, err
 	}
 	w := &capWriter{max: max}
 	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
+	cmd.Dir = "/"
 	cmd.Env = []string{"LC_ALL=C", "PATH=" + probePath}
 	cmd.Stdout, cmd.Stderr = w, w
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	err = cmd.Run()
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	if ctx.Err() != nil {
 		return nil, 0, ctx.Err()
 	}
@@ -188,28 +188,41 @@ func runHostProbe(ctx context.Context, argv []string, max int) ([]byte, int, err
 	return w.buf.Bytes(), 0, err
 }
 
-func readHostProbeFile(path string, max int) ([]byte, error) {
-	f, err := os.Open(path)
+// readHostProbeFile reads at most max bytes of the regular file at path, refusing a final symlink and giving up when ctx ends.
+func readHostProbeFile(ctx context.Context, path string, max int) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, err
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, int64(max)))
+	f := os.NewFile(uintptr(fd), path)
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, errors.New("not a regular file")
+	}
+	type result struct {
+		b   []byte
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		defer f.Close()
+		b, err := io.ReadAll(io.LimitReader(f, int64(max)))
+		ch <- result{b, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.b, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
-// runProbeDocker runs the docker CLI through the access method the daemon already uses (plain or sudo).
-func runProbeDocker(ctx context.Context, args ...string) ([]byte, error) {
-	da := probeDocker(osExec{}, osFS{})
-	if !da.available {
-		return nil, fmt.Errorf("%w: docker is not available on this host", plugin.ErrNotAvailable)
+func dockerPrefix(da dockerAccess) []string {
+	switch {
+	case !da.available:
+		return nil
+	case da.sudo:
+		return []string{"sudo", "-n", "docker"}
 	}
-	argv := append([]string{"docker"}, args...)
-	if da.sudo {
-		argv = append([]string{"sudo"}, argv...)
-	}
-	out, exit, err := runHostProbe(ctx, argv, plugin.MaxProbeOutput+1)
-	if err == nil && exit != 0 {
-		err = fmt.Errorf("docker exited %d", exit)
-	}
-	return out, err
+	return []string{"docker"}
 }

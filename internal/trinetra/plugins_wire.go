@@ -28,6 +28,7 @@ type pluginDeps struct {
 	logf          func(format string, args ...any)
 	now           func() time.Time
 	coreVersion   string
+	docker        dockerAccess
 
 	registry  plugin.Registry
 	lifecycle plugin.Lifecycle
