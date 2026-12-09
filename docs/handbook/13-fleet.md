@@ -301,7 +301,15 @@ link-health columns (outbox bytes, oldest unacked age, gap count) are web-only
 today; `trinetra fleet status` and `fleet nodes` surface clock skew and
 cumulative replica-drop counts, but not per-node outbox depth.
 
-## Audit log
+## Plugin pushes and control
+
+A master can push a plugin to nodes (see [Plugins](15-plugins.md#pushing-plugins-to-a-fleet)). When the plugin holds a high or critical permission, which lets it change the host, the child accepts it only if its own `plugins.accept_pushed_control` is `true`. The default is `false`. The master cannot change that key.
+
+- The child keeps its own targets. A push does not set them on a plugin already enabled there. A pushed update that adds a permission that takes targets arrives with none, so the admin picks them on that host.
+- The master will not offer a plugin to a node older than the plugin's `min_trinetra`.
+- A click on a plugin action in the master's web UI can be relayed to a child. The child honours it for an admin, checks the plugin's grant and targets as for a local click, and audits it with `via: fleet`. A critical action still needs a fresh passkey assertion and the typed server name of the child.
+- `plugins.accept_pushed_control` gates pushes only. It does not stop a relayed click on a plugin already enabled on the child.
+
 
 `/fleet/audit`, admin-only, is a filterable, paginated record of every
 fleet mutation: node rename/tag/revoke/remove, token issuance,

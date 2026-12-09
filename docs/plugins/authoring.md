@@ -29,6 +29,8 @@ Declare what the plugin is, what it needs and what it shows. See the [manifest r
 "contributes": { "slots": [{"slot": "settings.form", "id": "settings", "title": "Prometheus exporter", "min_role": "admin"}] }
 ```
 
+A plugin that changes the host adds a `scope` with the verbs it needs and gives each button a `verb`. The admin picks the targets when enabling it. Ask for the fewest verbs; `trinetra plugin lint` warns about a manifest with more than 8 permissions or 2 critical ones. See [Permissions](permissions.md).
+
 Because `settings.form` is rendered by the host from `config_schema`, this plugin needs no UI code at all. The three settings become a form, the bearer token is a write-only `secret`, and `listen` carries a `pattern` so bad values are rejected before they reach you.
 
 ## 3. The program

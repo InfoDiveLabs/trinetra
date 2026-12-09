@@ -300,3 +300,8 @@ func (s *Store) ReadFile(id, version, rel string, max int64) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// ListRecords reads the installed records under stateDir without creating anything.
+func ListRecords(stateDir string) ([]plugin.Installed, error) {
+	return (&Store{stateDir: stateDir}).List()
+}

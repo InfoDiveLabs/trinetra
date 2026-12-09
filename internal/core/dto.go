@@ -306,6 +306,8 @@ type DoctorReport struct {
 	PluginPing string `json:"plugin_ping,omitempty"`
 	// PluginLogRoots lists the directories logs.files may read and whether the tier-1 unit hides them from plugins.
 	PluginLogRoots string `json:"plugin_log_roots,omitempty"`
+	// PluginControl lists the plugin control policy line and any plugin granted above the current cap.
+	PluginControl []string `json:"plugin_control,omitempty"`
 }
 
 // Event is one live daemon event pushed to a core.API.Subscribe stream.

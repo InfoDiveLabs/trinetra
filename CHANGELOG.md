@@ -8,6 +8,19 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+### Added
+
+- host_api 1.3 groundwork for plugin permissions: risk tiers, scoped grants with admin-picked targets, click tickets, an action and audit framework, a job runner and a probe runner. No new grantable permission yet; each lands with its broker in a later release.
+- Plugin consent is grouped by tier. Unverified plugins are capped at `high` and need the plugin id typed. Critical permissions are registry-only unless `plugins.unverified_max_risk` is raised.
+- `plugins.control_deny`, `plugins.accept_pushed_control` and `plugins.unverified_max_risk` config keys.
+- `trinetra plugin info`, `trinetra plugin scope <id> [--containers a,b|none]` and `--confirm-id`.
+- `trinetra doctor` prints a `plugin control:` line.
+- `trinetra plugin lint` warns about a manifest with more than 8 permissions or 2 critical ones.
+
+### Changed
+
+- Behaviour change: `plugins.*` config keys can be changed only on the host (config file plus `SIGHUP`, or `sudo trinetra config set`). The web UI, the control socket and fleet pushes now refuse to change them.
+
 ## [0.7.0-beta.4] - 2026-12-09
 
 Plugin CI and release tooling: version-bump enforcement, a single registry
