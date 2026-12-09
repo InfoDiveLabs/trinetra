@@ -157,11 +157,11 @@ func TestConsentLinesDetails(t *testing.T) {
 		[]string{"/var/log/nginx/*.log", "/var/log/syslog"}, &Resources{Memory: "1G", CPU: "200%", Tasks: 256})
 	got := ConsentLines(m, m.Permissions)
 	want := []ConsentLine{
-		{Name: "logs.files", Desc: "can read these log files on this host, which may contain secrets", Details: []string{"/var/log/nginx/*.log", "/var/log/syslog"}},
-		{Name: "net.icmp", Desc: "can send ping (ICMP echo) requests to any address and look up host names"},
-		{Name: "resources.raise", Desc: "can use more memory, CPU or tasks than the default plugin limits",
+		{Name: "logs.files", Tier: "medium", Desc: "can read these log files on this host, which may contain secrets", Details: []string{"/var/log/nginx/*.log", "/var/log/syslog"}},
+		{Name: "resources.raise", Tier: "medium", Desc: "can use more memory, CPU or tasks than the default plugin limits",
 			Details: []string{"memory 1G (default 256M)", "cpu 200% (default 50%)", "tasks 256 (default 64)"}},
-		{Name: "metrics.read", Desc: "can read this host's metrics and history"},
+		{Name: "metrics.read", Tier: "low", Desc: "can read this host's metrics and history"},
+		{Name: "net.icmp", Tier: "low", Desc: "can send ping (ICMP echo) requests to any address and look up host names"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)

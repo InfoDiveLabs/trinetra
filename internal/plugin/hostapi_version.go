@@ -78,6 +78,16 @@ func ManifestMinAPIErrors(m Manifest) []error {
 			errs = append(errs, fmt.Errorf("manifest: contributes.channels needs host_api ^1.1; plugin declares %s", m.HostAPI))
 		}
 	}
+	if maj, mn, err := HostAPIFloor(m.HostAPI); err != nil || maj < 1 || (maj == 1 && mn < 3) {
+		if len(m.PermScopes) > 0 {
+			errs = append(errs, fmt.Errorf("manifest: scope needs host_api ^1.3; plugin declares %s", m.HostAPI))
+		}
+		for _, a := range m.Contributes.Actions {
+			if a.Verb != "" {
+				errs = append(errs, fmt.Errorf("manifest: action %q verb needs host_api ^1.3; plugin declares %s", a.ID, m.HostAPI))
+			}
+		}
+	}
 	if err := CapsMinAPIError(m); err != nil {
 		errs = append(errs, err)
 	}

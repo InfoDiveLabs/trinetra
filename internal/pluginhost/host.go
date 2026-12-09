@@ -129,9 +129,15 @@ func (h *Host) Hello(id string, req plugin.HelloRequest) (plugin.HelloResponse, 
 	h.connected[id] = true
 	delete(h.refusals, id)
 	h.mu.Unlock()
+	var scope plugin.Scope
+	if inv := h.inventory(); inv != nil {
+		if p, ok := inv.Get(id); ok {
+			scope = p.GrantedScope
+		}
+	}
 	return plugin.HelloResponse{
 		HostAPI: plugin.HostAPIString(), PluginID: id, Granted: granted, NodeID: h.d.NodeID,
-		TrinetraVersion: h.d.CoreVersion, Dev: dev,
+		TrinetraVersion: h.d.CoreVersion, Dev: dev, Scope: scope,
 	}, nil
 }
 

@@ -40,8 +40,9 @@ const (
 
 // Scope is what a grant covers beyond the permission names.
 type Scope struct {
-	LogFiles  []string   `json:"log_files,omitempty"`
-	Resources *Resources `json:"resources,omitempty"`
+	LogFiles  []string                 `json:"log_files,omitempty"`
+	Resources *Resources               `json:"resources,omitempty"`
+	Perms     map[Permission]PermScope `json:"perms,omitempty"`
 }
 
 // Scope returns the scope m declares; a field counts only while its permission is declared.
@@ -53,6 +54,14 @@ func (m Manifest) Scope() Scope {
 	if containsPerm(m.Permissions, PermResourcesRaise) && m.Resources != nil {
 		r := *m.Resources
 		s.Resources = &r
+	}
+	for p, ps := range m.PermScopes {
+		if containsPerm(m.Permissions, p) {
+			if s.Perms == nil {
+				s.Perms = map[Permission]PermScope{}
+			}
+			s.Perms[p] = ps.clone()
+		}
 	}
 	return s
 }
@@ -163,7 +172,9 @@ func (r Resources) Validate() error {
 }
 
 // ValidLogPattern applies the shape rules of a log_files pattern.
-func ValidLogPattern(p string) error {
+func ValidLogPattern(p string) error { return validPattern(p, false) }
+
+func validPattern(p string, wildLastDir bool) error {
 	if len(p) > maxLogPatternLen {
 		return fmt.Errorf("log pattern %.40q...: at most %d bytes", p, maxLogPatternLen)
 	}
@@ -187,6 +198,9 @@ func ValidLogPattern(p string) error {
 	dir, base := filepath.Split(p)
 	if base == "" {
 		return fmt.Errorf("log pattern %q needs a file name", p)
+	}
+	if wildLastDir && strings.HasSuffix(dir, "/*/") {
+		dir = strings.TrimSuffix(dir, "*/")
 	}
 	if strings.ContainsAny(dir, `*?[\`) {
 		return fmt.Errorf("log pattern %q: the directory part must be literal (no * ? [ or \\)", p)
@@ -230,7 +244,7 @@ func (m Manifest) validateScope() error {
 			return fmt.Errorf("manifest: %w", err)
 		}
 	}
-	return nil
+	return m.validatePermScopes()
 }
 
 // ScopeWidened returns the permissions whose scope next widens over granted; a value it cannot parse counts as wider.
@@ -245,7 +259,7 @@ func ScopeWidened(granted, next Scope) []Permission {
 	if next.Resources != nil && resourcesWidened(granted.Resources, *next.Resources) {
 		out = append(out, PermResourcesRaise)
 	}
-	return out
+	return append(out, widenedPerms(granted.Perms, next.Perms)...)
 }
 
 func resourcesWidened(granted *Resources, next Resources) bool {
@@ -275,6 +289,7 @@ func resourcesWidened(granted *Resources, next Resources) bool {
 // ConsentLine is one permission as the consent screens show it.
 type ConsentLine struct {
 	Name    string
+	Tier    string
 	Desc    string
 	Details []string
 }
@@ -331,7 +346,7 @@ func ConsentLines(m Manifest, perms []Permission) []ConsentLine {
 	sc := m.Scope()
 	out := make([]ConsentLine, 0, len(perms))
 	for _, p := range perms {
-		l := ConsentLine{Name: string(p), Desc: Describe(p)}
+		l := ConsentLine{Name: string(p), Tier: InfoOf(p).Tier.String(), Desc: Describe(p)}
 		if p == PermNetOutbound && HostBindGap != nil {
 			switch HostBindGap() {
 			case "all":
@@ -356,8 +371,17 @@ func ConsentLines(m Manifest, perms []Permission) []ConsentLine {
 				}
 			}
 		}
+		if ps, ok := sc.Perms[p]; ok {
+			l.Details = append(l.Details, permDetails(ps)...)
+		}
 		out = append(out, l)
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if ti, tj := InfoOf(Permission(out[i].Name)).Tier, InfoOf(Permission(out[j].Name)).Tier; ti != tj {
+			return ti > tj
+		}
+		return out[i].Name < out[j].Name
+	})
 	return out
 }
 

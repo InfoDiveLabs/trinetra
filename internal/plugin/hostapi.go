@@ -146,6 +146,7 @@ type HelloResponse struct {
 	NodeID          string       `json:"node_id"`
 	TrinetraVersion string       `json:"trinetra_version"`
 	Dev             bool         `json:"dev,omitempty"`
+	Scope           Scope        `json:"scope,omitzero"`
 }
 
 type ConfigResponse struct {
