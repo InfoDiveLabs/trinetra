@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -15,7 +16,9 @@ import (
 
 type permLine struct {
 	Name        string
+	Tier        string
 	Desc        string
+	Picker      *pickerView
 	Details     []string
 	DetailLines []detailLine
 }
@@ -29,7 +32,7 @@ func permLines(m plugin.Manifest, ps []plugin.Permission) []permLine {
 	ls := plugin.ConsentLines(m, ps)
 	out := make([]permLine, len(ls))
 	for i, l := range ls {
-		out[i] = permLine{Name: l.Name, Desc: l.Desc, Details: l.Details}
+		out[i] = permLine{Name: l.Name, Tier: l.Tier, Desc: l.Desc, Details: l.Details}
 		for _, dl := range l.Details {
 			out[i].DetailLines = append(out[i].DetailLines, detailLine{Text: dl})
 		}
@@ -86,6 +89,7 @@ type IntegrationPageData struct {
 	NeedsConsent bool
 	HasPending   bool
 	Push         *pushView
+	Targets      []permLine
 	Caps         capsView
 	ForceRemove  bool
 	ForceWhom    []string
@@ -115,6 +119,21 @@ func flashReason(err error) string {
 	return msg
 }
 
+// grantedTargets lists the granted permissions that take targets, each with a picker preselecting the current choice.
+func grantedTargets(r *http.Request, d Deps, st plugin.Status) []permLine {
+	if st.State != plugin.StateEnabled {
+		return nil
+	}
+	var out []permLine
+	inv := inventoryNames(r, d)
+	for _, p := range st.Granted {
+		if pv := buildPicker(p, inv, st.GrantedScope.Perms[p].Targets); pv != nil {
+			out = append(out, permLine{Name: string(p), Tier: plugin.InfoOf(p).Tier.String(), Desc: plugin.Describe(p), Picker: pv, Details: st.GrantedScope.Perms[p].Targets})
+		}
+	}
+	return out
+}
+
 func renderEnableFailure(w http.ResponseWriter, r *http.Request, d Deps, id string, err error) {
 	renderIntegrationDetail(w, r, d, id, integrationPageOpts{
 		Flash:    "The plugin could not be enabled: " + flashReason(err),
@@ -134,6 +153,8 @@ func resolveIntegrationFlash(r *http.Request) (string, bool) {
 		return "Updated; the plugin is not enabled, so enable it to start it.", false
 	case "enable-error":
 		return "The plugin could not be enabled. See the daemon log for details.", true
+	case "targets":
+		return "Targets saved.", false
 	case "pushed":
 		return "Push started.", false
 	case "bound":
@@ -190,6 +211,7 @@ func renderIntegrationDetail(w http.ResponseWriter, r *http.Request, d Deps, id 
 	data.NeedsConsent = st.State != plugin.StateEnabled && st.State != plugin.StateRevoked && st.State != plugin.StateIncompatible
 	data.HasPending = st.Pending != nil
 	data.Push = buildPushView(r, d, m, st)
+	data.Targets = grantedTargets(r, d, st)
 	data.Caps = buildCapsView(m, st)
 	data.ForceRemove, data.ForceWhom = opts.Force, opts.ForceWhom
 	if err := renderIntegrationsPageStatus(w, "integration.html", data, status); err != nil {
@@ -205,17 +227,20 @@ func integrationDetailHandler(d Deps) http.HandlerFunc {
 
 type ConsentPageData struct {
 	PageData
-	Plugin     integrationRow
-	Perms      []permLine
-	Unverified bool
-	Disallowed bool
-	Pending    bool
-	Version    string
-	Warning    []string
-	Digest     string
-	Notes      []string
-	Changes    *pendingChanges
-	Paused     string
+	Plugin       integrationRow
+	Perms        []permLine
+	Groups       []tierGroup
+	Unverified   bool
+	Disallowed   bool
+	NeedsTypedID bool
+	CapNote      string
+	Pending      bool
+	Version      string
+	Warning      []string
+	Digest       string
+	Notes        []string
+	Changes      *pendingChanges
+	Paused       string
 }
 
 type pendingChanges struct {
@@ -294,9 +319,16 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides)+len(p.Rebind) > 0 {
 			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected, Rebind: p.Rebind}
 		}
+		attachPickers(data.Perms, inventoryNames(r, d))
+		data.Groups = groupByTier(data.Perms)
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true
 			data.Disallowed = !d.Cfg().PluginsAllowUnverified()
+			data.NeedsTypedID = plugin.MaxTier(mf.Permissions) >= plugin.TierHigh
+			if limit, err := plugin.ParseTier(d.Cfg().PluginsUnverifiedMaxRisk()); err == nil && plugin.MaxTier(mf.Permissions) > limit {
+				p := highestPerm(mf.Permissions)
+				data.CapNote = fmt.Sprintf("This plugin asks for %s (%s). This host grants unverified plugins at most %s (plugins.unverified_max_risk).", p, plugin.InfoOf(p).Tier, limit)
+			}
 			data.Warning = []string{strings.ReplaceAll(plugin.RiskWarning(mf.Name, mf.Version, mf.Publisher), "\n", " ")}
 		}
 		if err := renderIntegrationsPageStatus(w, "plugin_consent.html", data, http.StatusOK); err != nil {
@@ -352,6 +384,7 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 			expected[i] = string(p)
 		}
 		ack := false
+		typedID := r.PostForm.Get("typed_id")
 		if isUnverifiedTrust(trust) {
 			if !d.Cfg().PluginsAllowUnverified() {
 				http.Error(w, "unverified plugins are disabled", http.StatusForbidden)
@@ -365,17 +398,26 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 				http.Error(w, "the risk acknowledgement is required", http.StatusBadRequest)
 				return
 			}
+			if plugin.MaxTier(mf.Permissions) >= plugin.TierHigh && typedID != id {
+				http.Error(w, "type the plugin id to confirm", http.StatusBadRequest)
+				return
+			}
 			ack = true
 		}
 		accepted := perms
 		if pending {
 			accepted = mf.Permissions
 		}
-		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending, ConsentDigest: r.PostForm.Get("consent_digest")})
+		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending, ConsentDigest: r.PostForm.Get("consent_digest"),
+			Targets: targetsFromForm(r.PostForm, mf.Permissions, false), TypedID: typedID})
 		if err != nil {
 			log.Printf("web: plugin enable %q: %v", id, err)
 			if errors.Is(err, plugin.ErrUnverifiedDisallowed) {
 				http.Error(w, "unverified plugins are disabled", http.StatusForbidden)
+				return
+			}
+			if errors.Is(err, plugin.ErrRiskCapped) || errors.Is(err, plugin.ErrPushedControl) {
+				http.Error(w, flashReason(err), http.StatusForbidden)
 				return
 			}
 			renderEnableFailure(w, r, d, id, err)
@@ -384,6 +426,39 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 		logAudit(d, r, "plugin.consent", id, "", strings.Join(expected, ","))
 		logAudit(d, r, "plugin.enable", id, "", st.Manifest.Version)
 		redirectIntegrations(w, r, "/integrations/"+url.PathEscape(id), "enabled")
+	}
+}
+
+func integrationTargetsHandler(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		m := pluginManager(d)
+		if m == nil {
+			renderNotFound(w, r, d, "plugins are unavailable")
+			return
+		}
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "invalid form", http.StatusBadRequest)
+			return
+		}
+		st, err := m.Get(id)
+		if err != nil {
+			renderPluginErr(w, r, d, err)
+			return
+		}
+		ts := targetsFromForm(r.PostForm, st.Granted, true)
+		if err := m.SetTargets(plugin.SetTargetsRequest{ID: id, Targets: ts, Actor: auditUser(r), Via: "web"}); err != nil {
+			log.Printf("web: plugin targets %q: %v", id, err)
+			renderIntegrationDetail(w, r, d, id, integrationPageOpts{Flash: "The targets were not saved: " + flashReason(err), FlashErr: true}, http.StatusUnprocessableEntity)
+			return
+		}
+		perms := make([]string, 0, len(ts))
+		for p, list := range ts {
+			perms = append(perms, string(p)+"="+strings.Join(list, ","))
+		}
+		sort.Strings(perms)
+		logAudit(d, r, "plugin.scope", id, "", strings.Join(perms, " "))
+		redirectIntegrations(w, r, "/integrations/"+url.PathEscape(id), "targets")
 	}
 }
 

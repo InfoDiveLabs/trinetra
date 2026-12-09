@@ -131,7 +131,7 @@ func buildIntegrationsPageData(r *http.Request, d Deps) IntegrationsPageData {
 
 func renderIntegrationsPageStatus(w http.ResponseWriter, page string, data any, status int) error {
 	tmpl, err := template.New("base.html").Funcs(funcMap).
-		ParseFS(templatesFS, "templates/base.html", "templates/"+page)
+		ParseFS(templatesFS, "templates/base.html", "templates/plugin_picker.html", "templates/"+page)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return err

@@ -311,26 +311,8 @@ func finishLogin(w http.ResponseWriter, r *http.Request, wa *webauthn.WebAuthn, 
 	if matched == nil {
 		return fmt.Errorf("web: internal error: no user resolved for login")
 	}
-	// A counter that is still counting but did not advance is the textbook clone signal.
-	newCount := parsed.Response.AuthenticatorData.Counter
-	if cred.Authenticator.CloneWarning && newCount != 0 {
-		return fmt.Errorf("web: authenticator signature counter did not advance (possible cloned credential); login rejected")
-	}
-	cred.Authenticator.SignCount = newCount
-
-	found := false
-	for i := range matched.Credentials {
-		if bytes.Equal(matched.Credentials[i].ID, cred.ID) {
-			matched.Credentials[i].SignCount = cred.Authenticator.SignCount
-			found = true
-			break
-		}
-	}
-	if !found {
-		return fmt.Errorf("web: credential not found on resolved user")
-	}
-	if err := users.Put(matched); err != nil {
-		return fmt.Errorf("web: persist updated sign count: %w", err)
+	if err := recordAssertion(users, matched, cred, parsed); err != nil {
+		return err
 	}
 
 	newSess, err := sessions.New(matched.ID, ttl)
@@ -339,4 +321,24 @@ func finishLogin(w http.ResponseWriter, r *http.Request, wa *webauthn.WebAuthn, 
 	}
 	setSessionCookie(w, r, newSess, ttl)
 	return nil
+}
+
+// recordAssertion rejects a cloned authenticator and stores the credential's new sign count.
+func recordAssertion(users UserStore, matched *User, cred *webauthn.Credential, parsed *protocol.ParsedCredentialAssertionData) error {
+	// A counter that is still counting but did not advance is the textbook clone signal.
+	newCount := parsed.Response.AuthenticatorData.Counter
+	if cred.Authenticator.CloneWarning && newCount != 0 {
+		return fmt.Errorf("web: authenticator signature counter did not advance (possible cloned credential); login rejected")
+	}
+	cred.Authenticator.SignCount = newCount
+	for i := range matched.Credentials {
+		if bytes.Equal(matched.Credentials[i].ID, cred.ID) {
+			matched.Credentials[i].SignCount = cred.Authenticator.SignCount
+			if err := users.Put(matched); err != nil {
+				return fmt.Errorf("web: persist updated sign count: %w", err)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("web: credential not found on resolved user")
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
-const pluginPushUsage = "usage: trinetra plugin push <id> (--nodes a,b | --tag T) [--remove] [--accept=perm,perm --i-understand-the-risk] [--yes]"
+const pluginPushUsage = "usage: trinetra plugin push <id> (--nodes a,b | --tag T) [--remove] [--accept=perm,perm --i-understand-the-risk] [--containers a,b ...] [--confirm-id <id>] [--yes]"
 
 var pushStdin io.Reader = os.Stdin
 
@@ -50,6 +50,11 @@ func cmdPluginPush(args []string) int {
 	accept := fs.String("accept", "", "comma-separated permissions to accept (unverified plugins)")
 	risk := fs.Bool("i-understand-the-risk", false, "acknowledge the unverified-plugin risk without prompting")
 	yes := fs.Bool("yes", false, "install required providers on each node without asking")
+	confirmID := fs.String("confirm-id", "", "the plugin id, to confirm an unverified plugin with a high or critical permission")
+	kinds := map[string]*string{}
+	for _, k := range targetKinds {
+		kinds[k] = fs.String(k, "", "comma-separated "+k+" the pushed permissions may act on")
+	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -57,7 +62,13 @@ func cmdPluginPush(args []string) int {
 		fmt.Fprintln(stderr, pluginPushUsage)
 		return 2
 	}
-	req := plugin.PushRequest{ID: id, Nodes: splitList(*nodes), Tag: *tag, Actor: cliActor(), Via: "cli", Remove: *remove}
+	req := plugin.PushRequest{ID: id, Nodes: splitList(*nodes), Tag: *tag, Actor: cliActor(), Via: "cli", Remove: *remove, TypedID: *confirmID}
+	flags := map[string]string{}
+	fs.Visit(func(f *flag.Flag) {
+		if _, ok := kinds[f.Name]; ok {
+			flags[f.Name] = f.Value.String()
+		}
+	})
 	targets := describePushTargets(req)
 	in := pushPrompter{bufio.NewReader(pushStdin)}
 
@@ -72,6 +83,11 @@ func cmdPluginPush(args []string) int {
 			if err != nil {
 				return err
 			}
+			ts, err := targetsFromFlags(flags, st.Manifest.Permissions)
+			if err != nil {
+				return err
+			}
+			req.Targets = ts
 			if err := confirmPush(in, st, targets, *accept, *risk, &req); err != nil {
 				return err
 			}
@@ -141,6 +157,11 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 			return errPushDeclined
 		}
 		req.Accepted = append(req.Accepted, p)
+	}
+	if plugin.MaxTier(perms) >= plugin.TierHigh && req.TypedID == "" {
+		fmt.Fprint(stdout, "Type the plugin id to confirm: ")
+		line, _ := in.r.ReadString('\n')
+		req.TypedID = strings.TrimSpace(line)
 	}
 	return nil
 }

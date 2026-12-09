@@ -12,7 +12,7 @@ import (
 const pluginUsage = `usage:
   trinetra plugin catalog [--refresh]
   trinetra plugin install <id[@version] | file | url>
-  trinetra plugin enable <id>
+  trinetra plugin enable <id> [--containers a,b] [--projects ...] [--units ...] [--processes ...] [--guests ...] [--folders ...] [--confirm-id <id>]
   trinetra plugin disable <id>
   trinetra plugin remove <id>
   trinetra plugin update [<id> | --all]
@@ -20,7 +20,9 @@ const pluginUsage = `usage:
   trinetra plugin set <id> key=value [key=value ...]
   trinetra plugin list
   trinetra plugin status <id>
-  trinetra plugin push <id> (--nodes a,b | --tag T) [--remove]
+  trinetra plugin info <id>
+  trinetra plugin scope <id> [--containers a,b | --projects ... | --units ... | --processes ... | --guests ... | --folders ...]
+  trinetra plugin push <id> (--nodes a,b | --tag T) [--remove] [target flags] [--confirm-id <id>]
   trinetra plugin dev <dir>
   trinetra plugin lint [--fix] [--registry] <dir>`
 
@@ -41,7 +43,7 @@ func cmdPlugin(args []string) int {
 		return pluginCatalogHandler(args[1:])
 	case "push":
 		return pluginPushHandler(args[1:])
-	case "install", "enable", "disable", "remove", "update", "set", "bind", "list", "status", "dev", "lint":
+	case "install", "enable", "disable", "remove", "update", "set", "bind", "list", "status", "info", "scope", "dev", "lint":
 		return pluginRuntimeHandler(sub, args[1:])
 	}
 	fmt.Fprintln(stderr, pluginUsage)

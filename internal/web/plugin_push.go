@@ -24,6 +24,9 @@ type pushView struct {
 	States     []plugin.NodeState
 	Deps       []plugin.PlanStep
 	DepsDigest string
+	Pickers    []permLine
+	Gate       bool
+	TypedID    bool
 }
 
 func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) *pushView {
@@ -32,6 +35,13 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 		return nil
 	}
 	pv := &pushView{Perms: permLines(st.Manifest, st.Manifest.Permissions), ShownPerms: shownPermsFor(st.Manifest)}
+	for _, l := range pv.Perms {
+		if buildPicker(plugin.Permission(l.Name), nil, nil) != nil {
+			l.Picker = buildPicker(plugin.Permission(l.Name), nil, nil)
+			pv.Pickers = append(pv.Pickers, l)
+		}
+	}
+	pv.Gate = plugin.MaxTier(st.Manifest.Permissions) >= plugin.TierHigh
 	tags := map[string]bool{}
 	for _, n := range nodes {
 		if n.Self {
@@ -48,6 +58,7 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	sort.Strings(pv.Tags)
 	if isUnverifiedTrust(st.Trust) {
 		pv.Unverified = true
+		pv.TypedID = pv.Gate
 		pv.Warning = strings.Split(plugin.RiskWarningOn(st.Manifest.Name, st.Manifest.Version, st.Manifest.Publisher, "the nodes you select below"), "\n")
 	}
 	if pv2, err := m.Push(plugin.PushRequest{ID: st.ID, Preview: true, Actor: auditUser(r), Via: "web"}); err == nil {
@@ -113,7 +124,14 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 				http.Error(w, "every permission and the risk acknowledgement are required", http.StatusBadRequest)
 				return
 			}
+			if plugin.MaxTier(st.Manifest.Permissions) >= plugin.TierHigh && r.PostForm.Get("typed_id") != id {
+				http.Error(w, "type the plugin id to confirm", http.StatusBadRequest)
+				return
+			}
 			req.AcknowledgedRisk, req.Accepted = true, st.Manifest.Permissions
+		}
+		if !remove {
+			req.Targets, req.TypedID = targetsFromForm(r.PostForm, st.Manifest.Permissions, false), r.PostForm.Get("typed_id")
 		}
 		if _, err := m.Push(req); err != nil {
 			log.Printf("web: plugin push %q: %v", id, err)
