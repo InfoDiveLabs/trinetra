@@ -137,3 +137,24 @@ func TestCheckCatalogFlag(t *testing.T) {
 		t.Fatalf("without catalog: %q", e)
 	}
 }
+
+func TestSourceDigestCommand(t *testing.T) {
+	d := t.TempDir()
+	if err := os.WriteFile(filepath.Join(d, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mod := filepath.Join(t.TempDir(), "go.mod")
+	if err := os.WriteFile(mod, []byte("module x\n\ngo 1.27.5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, e := runCLI("source-digest", "-dir", d, "-gomod", mod)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, e)
+	}
+	if got := strings.TrimSuffix(out, "\n"); len(got) != 64 || strings.Trim(got, "0123456789abcdef") != "" || !strings.HasSuffix(out, "\n") {
+		t.Fatalf("output %q", out)
+	}
+	if code, _, e := runCLI("source-digest", "-gomod", mod); code != 1 || !strings.Contains(e, "-dir is required") {
+		t.Fatalf("missing -dir: %d %q", code, e)
+	}
+}

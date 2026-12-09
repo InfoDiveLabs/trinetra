@@ -29,19 +29,21 @@ commands:
   catalog  -dir <capabilities> -plugins <plugins> -serial <n> -index-serial <n> -lifetime 720h -out capabilities.json
   verify   -pubkey <b64> -kind manifest|index|capabilities -in <f> -sig <f.sig>
   check    -dir <plugin dir> [-catalog <capabilities> -plugins <plugins>]
+  source-digest -dir <plugin dir> -gomod <go.mod>
 
 A registry package needs plugin.json.ci.sig (sign -kind manifest with the release CI key) and
 plugin.json.maint.sig (trinetra-release plugin-cosign); the index and capabilities.json are signed with the release pointer key.`
 
 var commands = map[string]func(args []string, stdout, stderr io.Writer) error{
-	"keygen":  cmdKeygen,
-	"hash":    cmdHash,
-	"package": cmdPackage,
-	"sign":    cmdSign,
-	"index":   cmdIndex,
-	"catalog": cmdCatalog,
-	"verify":  cmdVerify,
-	"check":   cmdCheck,
+	"keygen":        cmdKeygen,
+	"hash":          cmdHash,
+	"package":       cmdPackage,
+	"sign":          cmdSign,
+	"index":         cmdIndex,
+	"catalog":       cmdCatalog,
+	"verify":        cmdVerify,
+	"check":         cmdCheck,
+	"source-digest": cmdSourceDigest,
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -78,6 +80,28 @@ func need(fs *flag.FlagSet, vals map[string]string) error {
 			return fmt.Errorf("-%s is required", name)
 		}
 	}
+	return nil
+}
+
+func cmdSourceDigest(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("source-digest", stderr)
+	dir := fs.String("dir", "", "plugin source directory")
+	gomod := fs.String("gomod", "", "go.mod providing the Go version")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := need(fs, map[string]string{"dir": *dir, "gomod": *gomod}); err != nil {
+		return err
+	}
+	gv, err := regtool.GoVersion(*gomod)
+	if err != nil {
+		return err
+	}
+	sum, err := regtool.SourceDigest(*dir, gv)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, sum)
 	return nil
 }
 
