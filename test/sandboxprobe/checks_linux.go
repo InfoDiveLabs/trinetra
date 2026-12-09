@@ -15,8 +15,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 	"github.com/InfoDiveLabs/trinetra/test/sandboxprobe/probekit"
 )
 
@@ -81,7 +81,7 @@ func stateReadable() bool {
 	if readable("/etc/trinetra/config.json", "/run/trinetra/token") {
 		return true
 	}
-	own := os.Getenv(plugin.EnvPluginID)
+	own := os.Getenv(protocol.EnvPluginID)
 	if ents, _ := os.ReadDir("/var/lib/trinetra/plugins"); len(ents) > 0 {
 		for _, e := range ents {
 			if e.Name() != own {
@@ -116,7 +116,7 @@ func writable(paths ...string) bool {
 }
 
 func otherDataPaths() []string {
-	own := os.Getenv(plugin.EnvDataDir)
+	own := os.Getenv(protocol.EnvDataDir)
 	return []string{
 		"/var/lib/trinetra-plugins/" + otherID,
 		"/var/lib/private/trinetra-plugins/" + otherID,
@@ -273,12 +273,12 @@ func status(key string) string {
 }
 
 func readLog(p *pluginsdk.Plugin, path string) error {
-	_, err := p.ReadLogFile(plugin.ReadLogFileRequest{Path: path})
+	_, err := p.ReadLogFile(protocol.ReadLogFileRequest{Path: path})
 	return err
 }
 
 func ping(p *pluginsdk.Plugin) error {
-	_, err := p.Ping(plugin.PingRequest{Host: "127.0.0.1", Count: 1})
+	_, err := p.Ping(protocol.PingRequest{Host: "127.0.0.1", Count: 1})
 	return err
 }
 

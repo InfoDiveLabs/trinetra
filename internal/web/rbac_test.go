@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // rbacTestDeps builds Deps + the UserStore/SessionStore instances pointed at
@@ -154,7 +154,7 @@ func TestRoleRankAndValid(t *testing.T) {
 // A responder may ack/unack alerts but must be denied every admin page and mutation.
 func TestResponderCanAckAlerts(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
+	d.API = fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)
@@ -219,7 +219,7 @@ func TestResponderDeniedAdminRoutes(t *testing.T) {
 
 func TestResponderCanUnackAlerts(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
+	d.API = fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)

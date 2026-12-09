@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // TestTopbarStatusCriticalAlertsFiring pins Part 3 of the field-feedback fix: N active
@@ -60,7 +60,7 @@ func TestTopbarStatusNoActiveAlertsIsOK(t *testing.T) {
 // TestLoadActiveAlertsDecodesCritical confirms activeAlertsViaAPI carries the per-record
 // severity.
 func TestLoadActiveAlertsDecodesCritical(t *testing.T) {
-	d := Deps{API: fakeAPI{active: []core.AlertRecord{
+	d := Deps{API: fakeAPI{active: []protocol.AlertRecord{
 		{Key: "disk:/", Time: 1, Source: "full", Severity: "critical"},
 		{Key: "cpu", Time: 2, Source: "hot", Severity: "warning"},
 	}}}
@@ -87,7 +87,7 @@ func TestLoadActiveAlertsDecodesCritical(t *testing.T) {
 // accurate.
 func TestConfigPageTopbarReflectsRealActiveCriticalAlert(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "disk full", Severity: "critical"}}}
+	d.API = fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "disk full", Severity: "critical"}}}
 
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
@@ -113,7 +113,7 @@ func TestConfigPageTopbarReflectsRealActiveCriticalAlert(t *testing.T) {
 // critical + 1 warning alert active.
 func TestConfigPageTopbarCountMatchesNavBadge(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{active: []core.AlertRecord{
+	d.API = fakeAPI{active: []protocol.AlertRecord{
 		{Key: "disk:/", Time: 1, Source: "disk full", Severity: "critical"},
 		{Key: "cpu", Time: 2, Source: "hot", Severity: "warning"},
 	}}

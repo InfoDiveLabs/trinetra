@@ -9,6 +9,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func goos() string   { return runtime.GOOS }
@@ -31,22 +33,22 @@ func (m *Manager) devSession(id string) (devSession, bool) {
 // DevAttach implements plugin.Lifecycle.
 func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 	if !m.d.AllowUnverified() {
-		return plugin.DevSession{}, plugin.ErrUnverifiedDisallowed
+		return plugin.DevSession{}, protocol.ErrUnverifiedDisallowed
 	}
 	h := m.host()
 	if h == nil {
-		return plugin.DevSession{}, plugin.ErrUnavailable
+		return plugin.DevSession{}, protocol.ErrUnavailable
 	}
 	b, err := os.ReadFile(filepath.Join(req.Dir, "plugin.json"))
 	if err != nil {
 		return plugin.DevSession{}, err
 	}
-	mf, err := plugin.DecodeManifest(b)
+	mf, err := manifest.Decode(b)
 	if err != nil {
 		return plugin.DevSession{}, err
 	}
-	if err := plugin.CapsMinAPIError(mf); err != nil {
-		return plugin.DevSession{}, fmt.Errorf("%w: %v", plugin.ErrIncompatible, err)
+	if err := manifest.CapsMinAPIError(mf); err != nil {
+		return plugin.DevSession{}, fmt.Errorf("%w: %v", protocol.ErrIncompatible, err)
 	}
 	contracts, _, err := capability.ReadDir(filepath.Join(req.Dir, "contracts"))
 	if err != nil {
@@ -68,7 +70,7 @@ func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 			return plugin.DevSession{}, fmt.Errorf("permission %s is not declared by %s", p, mf.ID)
 		}
 	}
-	if err := plugin.CheckTargets(req.Accepted, req.Targets); err != nil {
+	if err := manifest.CheckTargets(req.Accepted, req.Targets); err != nil {
 		return plugin.DevSession{}, err
 	}
 	scope := grantedScope(req.Accepted, mf).WithTargets(req.Targets)
@@ -93,7 +95,7 @@ func (m *Manager) DevDetach(id string) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	if _, ok := m.devSession(id); !ok {
-		return plugin.ErrNotFound
+		return protocol.ErrNotFound
 	}
 	if h := m.host(); h != nil {
 		h.Unregister(id)
@@ -112,7 +114,7 @@ type inventory struct{ m *Manager }
 
 func (i inventory) Get(id string) (plugin.Installed, bool) { return i.m.installed(id) }
 func (i inventory) Enabled() []plugin.Installed            { return i.m.Enabled() }
-func (i inventory) ConfigValues(id string) (plugin.ConfigResponse, error) {
+func (i inventory) ConfigValues(id string) (protocol.ConfigResponse, error) {
 	return i.m.ConfigValues(id)
 }
 

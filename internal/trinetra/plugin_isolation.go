@@ -20,6 +20,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const (
@@ -495,8 +496,8 @@ func daemonBindGap() string {
 }
 
 // requireBindFilter reports whether a jailed start must fail unless the bind filter attaches: the tier line claims it and the grant lacks net.listen.
-func requireBindFilter(info isolationInfo, userNS bool, granted []plugin.Permission) bool {
-	return info.BindFilter && !userNS && !slices.Contains(granted, plugin.PermNetListen)
+func requireBindFilter(info isolationInfo, userNS bool, granted []manifest.Permission) bool {
+	return info.BindFilter && !userNS && !slices.Contains(granted, manifest.PermNetListen)
 }
 
 // cgroupHint says how to get cgroup limits back; under a systemd init the daemon never delegates, so the way is the systemd tier.
@@ -548,9 +549,9 @@ var doctorPluginsFn = func() []plugin.Installed {
 
 // pluginControlLines reports the plugin control policy and the plugins granted above the unverified cap.
 func pluginControlLines(c *config.Config, recs []plugin.Installed, root bool) []string {
-	cap, err := plugin.ParseTier(c.PluginsUnverifiedMaxRisk())
+	cap, err := manifest.ParseTier(c.PluginsUnverifiedMaxRisk())
 	if err != nil {
-		cap = plugin.TierLow
+		cap = manifest.TierLow
 	}
 	pushed, deny, user := "refused", "none", "does not run as root"
 	if c.PluginsAcceptPushedControl() {
@@ -567,14 +568,14 @@ func pluginControlLines(c *config.Config, recs []plugin.Installed, root bool) []
 		if r.Trust != plugin.TrustUnverified {
 			continue
 		}
-		var top plugin.Permission
+		var top manifest.Permission
 		for _, p := range r.Granted {
-			if plugin.InfoOf(p).Tier > cap && (top == "" || plugin.InfoOf(p).Tier > plugin.InfoOf(top).Tier) {
+			if manifest.InfoOf(p).Tier > cap && (top == "" || manifest.InfoOf(p).Tier > manifest.InfoOf(top).Tier) {
 				top = p
 			}
 		}
 		if top != "" {
-			out = append(out, fmt.Sprintf("%s holds %s (%s), above the unverified cap (%s)", r.ID, top, plugin.InfoOf(top).Tier, cap))
+			out = append(out, fmt.Sprintf("%s holds %s (%s), above the unverified cap (%s)", r.ID, top, manifest.InfoOf(top).Tier, cap))
 		}
 	}
 	return out

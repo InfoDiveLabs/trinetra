@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // CatalogOptions configures BuildCatalog.
@@ -80,7 +80,7 @@ func BuildCatalog(o CatalogOptions) (registry.CapCatalog, []byte, error) {
 
 func buildCapEntry(dir, key string, providers []string) (registry.CapEntry, error) {
 	e := registry.CapEntry{Capability: key, Providers: providers, Minors: []registry.CapMinor{}}
-	if _, err := plugin.ParseCapKey(key); err != nil {
+	if _, err := manifest.ParseCapKey(key); err != nil {
 		return e, fmt.Errorf("regtool: catalog: directory %q: %w", key, err)
 	}
 	files, err := os.ReadDir(dir)
@@ -169,7 +169,7 @@ func providersByCapability(pluginsDir string) (map[string][]string, error) {
 		if len(m.Provides) == 0 {
 			continue
 		}
-		if !plugin.IDPattern.MatchString(m.ID) {
+		if !manifest.IDPattern.MatchString(m.ID) {
 			return nil, fmt.Errorf("regtool: %s: bad plugin id %q", mp, m.ID)
 		}
 		for _, k := range m.Provides {

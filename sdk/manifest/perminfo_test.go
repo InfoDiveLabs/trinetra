@@ -1,4 +1,4 @@
-package plugin
+package manifest
 
 import (
 	"reflect"
@@ -143,17 +143,5 @@ func TestMaxTier(t *testing.T) {
 	}
 	if MaxTier(nil) != 0 {
 		t.Fatal("empty")
-	}
-}
-
-func TestHostAPIIs13(t *testing.T) {
-	if HostAPIString() != "1.3" {
-		t.Fatal(HostAPIString())
-	}
-	if err := HostAPICompatible("^1.3"); err != nil {
-		t.Fatal(err)
-	}
-	if err := HostAPICompatible("^1.4"); err == nil {
-		t.Fatal("1.4 accepted")
 	}
 }

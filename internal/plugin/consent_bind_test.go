@@ -6,11 +6,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func TestConsentNotesBindGap(t *testing.T) {
-	m := Manifest{ID: "x", Version: "1.0.0", Permissions: []Permission{PermNetOutbound}}
-	perms := []Permission{PermNetOutbound}
+	m := manifest.Manifest{ID: "x", Version: "1.0.0", Permissions: []manifest.Permission{manifest.PermNetOutbound}}
+	perms := []manifest.Permission{manifest.PermNetOutbound}
 	t.Cleanup(func() { HostBindGap = nil })
 	gap := ""
 	HostBindGap = func() string { return gap }
@@ -32,7 +34,7 @@ func TestConsentNotesBindGap(t *testing.T) {
 	if ConsentDigest(m, perms, "") != digest {
 		t.Fatalf("the note changed the consent digest")
 	}
-	if l := ConsentLines(m, []Permission{PermNetListen})[0]; strings.Contains(l.Desc, "may also receive") {
+	if l := ConsentLines(m, []manifest.Permission{manifest.PermNetListen})[0]; strings.Contains(l.Desc, "may also receive") {
 		t.Fatalf("net.listen already says it: %q", l.Desc)
 	}
 	HostBindGap = nil

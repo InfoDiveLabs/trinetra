@@ -13,6 +13,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // fakeAPI is a minimal core.API test double: read fields back one read method
@@ -23,12 +24,12 @@ type fakeAPI struct {
 	followTail      int
 	followCh        chan core.LogLine
 	followCancelled chan struct{}
-	snapshot        core.DashboardView
+	snapshot        protocol.DashboardView
 	monitoring      core.MonitoringView
-	series          []core.SeriesPoint
+	series          []protocol.SeriesPoint
 	events          []core.DownEventView
-	active          []core.AlertRecord
-	history         []core.AlertRecord
+	active          []protocol.AlertRecord
+	history         []protocol.AlertRecord
 	cfg             *config.Config
 	doctor          core.DoctorReport
 	hostInfo        core.HostInfoView
@@ -71,10 +72,10 @@ type fakeAPI struct {
 	subscribeCancelled chan struct{}
 }
 
-func (f *fakeAPI) Snapshot() (core.DashboardView, error)    { return f.snapshot, nil }
-func (f *fakeAPI) Monitoring() (core.MonitoringView, error) { return f.monitoring, nil }
+func (f *fakeAPI) Snapshot() (protocol.DashboardView, error) { return f.snapshot, nil }
+func (f *fakeAPI) Monitoring() (core.MonitoringView, error)  { return f.monitoring, nil }
 
-func (f *fakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (f *fakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	return f.series, nil
 }
 
@@ -82,9 +83,9 @@ func (f *fakeAPI) Events(from, to int64) ([]core.DownEventView, error) {
 	return f.events, nil
 }
 
-func (f *fakeAPI) ActiveAlerts() ([]core.AlertRecord, error) { return f.active, nil }
+func (f *fakeAPI) ActiveAlerts() ([]protocol.AlertRecord, error) { return f.active, nil }
 
-func (f *fakeAPI) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (f *fakeAPI) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	return f.history, nil
 }
 
@@ -223,7 +224,7 @@ func sendRequest(t *testing.T, client net.Conn, r *bufio.Reader, id int, method 
 }
 
 func TestHandleConnSnapshotRoundTrip(t *testing.T) {
-	fake := &fakeAPI{snapshot: core.DashboardView{CPU: 42.5, Online: true, Cores: 8}}
+	fake := &fakeAPI{snapshot: protocol.DashboardView{CPU: 42.5, Online: true, Cores: 8}}
 	client, r, done := dialTestConn(t, fake)
 	defer client.Close()
 
@@ -235,7 +236,7 @@ func TestHandleConnSnapshotRoundTrip(t *testing.T) {
 	if resp.ID != 1 {
 		t.Errorf("resp.ID = %d, want 1", resp.ID)
 	}
-	var got core.DashboardView
+	var got protocol.DashboardView
 	if err := json.Unmarshal(resp.Result, &got); err != nil {
 		t.Fatalf("unmarshal result: %v", err)
 	}
@@ -520,7 +521,7 @@ func TestHandleConnWrongVersionHelloRejected(t *testing.T) {
 
 // TestHandleConnRightTokenAccepted: the configured token completes the handshake.
 func TestHandleConnRightTokenAccepted(t *testing.T) {
-	fake := &fakeAPI{snapshot: core.DashboardView{CPU: 1}}
+	fake := &fakeAPI{snapshot: protocol.DashboardView{CPU: 1}}
 	server, client := net.Pipe()
 	defer client.Close()
 

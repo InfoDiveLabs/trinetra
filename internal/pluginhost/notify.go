@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
@@ -38,12 +38,12 @@ func NewReports(deliver func(AlertOut), now func() time.Time) *Reports {
 }
 
 // Send delivers one report from id, at most plugin.NotifyPerHour per hour.
-func (r *Reports) Send(id string, req plugin.NotifyRequest) error {
-	if n := utf8.RuneCountInString(req.Title); n < 1 || n > plugin.MaxNotifyTitleRunes {
-		return fmt.Errorf("notify title must be 1-%d characters", plugin.MaxNotifyTitleRunes)
+func (r *Reports) Send(id string, req protocol.NotifyRequest) error {
+	if n := utf8.RuneCountInString(req.Title); n < 1 || n > protocol.MaxNotifyTitleRunes {
+		return fmt.Errorf("notify title must be 1-%d characters", protocol.MaxNotifyTitleRunes)
 	}
-	if len(req.Body) > plugin.MaxNotifyBody {
-		return fmt.Errorf("notify body is larger than %d bytes", plugin.MaxNotifyBody)
+	if len(req.Body) > protocol.MaxNotifyBody {
+		return fmt.Errorf("notify body is larger than %d bytes", protocol.MaxNotifyBody)
 	}
 	switch req.Severity {
 	case "info", "warning", "critical":
@@ -58,7 +58,7 @@ func (r *Reports) Send(id string, req plugin.NotifyRequest) error {
 			recent = append(recent, t)
 		}
 	}
-	if len(recent) >= plugin.NotifyPerHour {
+	if len(recent) >= protocol.NotifyPerHour {
 		r.sent[id] = recent
 		r.mu.Unlock()
 		return errors.New("notify rate limit: 6 per hour")

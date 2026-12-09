@@ -13,6 +13,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // ArchiveName is the kept copy of the installed package, used for fleet push.
@@ -52,7 +54,7 @@ func (s *Store) SetPlatform(goos, goarch string) { s.goos, s.goarch = goos, goar
 func (s *Store) root() string { return filepath.Join(s.stateDir, "plugins") }
 
 func (s *Store) dir(id string) (string, error) {
-	if !plugin.IDPattern.MatchString(id) {
+	if !manifest.IDPattern.MatchString(id) {
 		return "", fmt.Errorf("plugin id %q is invalid", id)
 	}
 	return filepath.Join(s.root(), id), nil
@@ -71,11 +73,11 @@ func (s *Store) Staging() (dir string, cleanup func(), err error) {
 func (s *Store) Load(id string) (plugin.Installed, error) {
 	d, err := s.dir(id)
 	if err != nil {
-		return plugin.Installed{}, plugin.ErrNotFound
+		return plugin.Installed{}, protocol.ErrNotFound
 	}
 	b, err := os.ReadFile(filepath.Join(d, plugin.RecordFileName))
 	if errors.Is(err, os.ErrNotExist) {
-		return plugin.Installed{}, plugin.ErrNotFound
+		return plugin.Installed{}, protocol.ErrNotFound
 	}
 	if err != nil {
 		return plugin.Installed{}, err
@@ -117,11 +119,11 @@ func (s *Store) ListSkipped() (recs []plugin.Installed, skipped []string, err er
 	}
 	var out []plugin.Installed
 	for _, e := range ents {
-		if !e.IsDir() || !plugin.IDPattern.MatchString(e.Name()) {
+		if !e.IsDir() || !manifest.IDPattern.MatchString(e.Name()) {
 			continue
 		}
 		rec, err := s.Load(e.Name())
-		if errors.Is(err, plugin.ErrNotFound) {
+		if errors.Is(err, protocol.ErrNotFound) {
 			continue
 		}
 		if err != nil {
@@ -146,21 +148,21 @@ func (s *Store) Delete(id string) error {
 }
 
 // ReadConfig returns the stored config; empty when none was written.
-func (s *Store) ReadConfig(id string) (plugin.ConfigResponse, error) {
+func (s *Store) ReadConfig(id string) (protocol.ConfigResponse, error) {
 	d, err := s.dir(id)
 	if err != nil {
-		return plugin.ConfigResponse{}, err
+		return protocol.ConfigResponse{}, err
 	}
 	b, err := os.ReadFile(filepath.Join(d, plugin.ConfigFileName))
 	if errors.Is(err, os.ErrNotExist) {
-		return plugin.ConfigResponse{Values: map[string]json.RawMessage{}}, nil
+		return protocol.ConfigResponse{Values: map[string]json.RawMessage{}}, nil
 	}
 	if err != nil {
-		return plugin.ConfigResponse{}, err
+		return protocol.ConfigResponse{}, err
 	}
-	var cfg plugin.ConfigResponse
+	var cfg protocol.ConfigResponse
 	if err := json.Unmarshal(b, &cfg); err != nil {
-		return plugin.ConfigResponse{}, fmt.Errorf("plugin %s: corrupt config: %w", id, err)
+		return protocol.ConfigResponse{}, fmt.Errorf("plugin %s: corrupt config: %w", id, err)
 	}
 	if cfg.Values == nil {
 		cfg.Values = map[string]json.RawMessage{}
@@ -169,7 +171,7 @@ func (s *Store) ReadConfig(id string) (plugin.ConfigResponse, error) {
 }
 
 // WriteConfig stores cfg atomically (0600) with the revision incremented.
-func (s *Store) WriteConfig(id string, cfg plugin.ConfigResponse) error {
+func (s *Store) WriteConfig(id string, cfg protocol.ConfigResponse) error {
 	d, err := s.dir(id)
 	if err != nil {
 		return err
@@ -215,7 +217,7 @@ func (s *Store) VersionDir(id, version string) string {
 // Install moves the extracted package into its version directory and keeps its archive for fleet push.
 func (s *Store) Install(p Package, version string) (string, error) {
 	id := p.Manifest.ID
-	if !plugin.IDPattern.MatchString(id) {
+	if !manifest.IDPattern.MatchString(id) {
 		return "", fmt.Errorf("plugin id %q is invalid", id)
 	}
 	if _, err := update.ParseVersion(version); err != nil {
@@ -240,12 +242,12 @@ func (s *Store) Install(p Package, version string) (string, error) {
 			return "", err
 		}
 	}
-	return filepath.Join(dest, filepath.FromSlash(plugin.BinaryPath(s.goos, s.goarch, id))), nil
+	return filepath.Join(dest, filepath.FromSlash(manifest.BinaryPath(s.goos, s.goarch, id))), nil
 }
 
 // PruneVersions removes every installed version of id except keep.
 func (s *Store) PruneVersions(id, keep string) error {
-	if !plugin.IDPattern.MatchString(id) {
+	if !manifest.IDPattern.MatchString(id) {
 		return fmt.Errorf("plugin id %q is invalid", id)
 	}
 	base := filepath.Join(s.libDir, id)
@@ -296,7 +298,7 @@ func (s *Store) ReadFile(id, version, rel string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(b)) > max {
-		return nil, plugin.ErrTooLarge
+		return nil, protocol.ErrTooLarge
 	}
 	return b, nil
 }

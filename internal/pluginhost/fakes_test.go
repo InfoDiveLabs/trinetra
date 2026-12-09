@@ -9,17 +9,19 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeInv struct {
 	mu        sync.Mutex
 	installed map[string]plugin.Installed
-	cfg       map[string]plugin.ConfigResponse
+	cfg       map[string]protocol.ConfigResponse
 	eps       map[string][2]string
 }
 
 func newFakeInv() *fakeInv {
-	return &fakeInv{installed: map[string]plugin.Installed{}, cfg: map[string]plugin.ConfigResponse{}, eps: map[string][2]string{}}
+	return &fakeInv{installed: map[string]plugin.Installed{}, cfg: map[string]protocol.ConfigResponse{}, eps: map[string][2]string{}}
 }
 
 func (f *fakeInv) add(p plugin.Installed) {
@@ -47,12 +49,12 @@ func (f *fakeInv) Enabled() []plugin.Installed {
 	return out
 }
 
-func (f *fakeInv) ConfigValues(id string) (plugin.ConfigResponse, error) {
+func (f *fakeInv) ConfigValues(id string) (protocol.ConfigResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, ok := f.cfg[id]
 	if !ok {
-		return plugin.ConfigResponse{}, errors.New("no config")
+		return protocol.ConfigResponse{}, errors.New("no config")
 	}
 	return c, nil
 }
@@ -70,10 +72,10 @@ func (f *fakeInv) setEndpoint(id, sock, tok string) {
 	f.mu.Unlock()
 }
 
-func enabledPlugin(id string, perms ...plugin.Permission) plugin.Installed {
+func enabledPlugin(id string, perms ...manifest.Permission) plugin.Installed {
 	return plugin.Installed{ID: id, Version: "1.0.0", State: plugin.StateEnabled, Granted: perms,
-		Manifest: plugin.Manifest{ID: id, Version: "1.0.0", HostAPI: "^1.1", Permissions: perms, ConfigSchema: &plugin.ConfigSchema{Type: "object",
-			Properties: map[string]*plugin.SchemaProp{"n": {Type: "integer", Title: "n", Default: json.RawMessage("7")}}}}}
+		Manifest: manifest.Manifest{ID: id, Version: "1.0.0", HostAPI: "^1.1", Permissions: perms, ConfigSchema: &manifest.ConfigSchema{Type: "object",
+			Properties: map[string]*manifest.SchemaProp{"n": {Type: "integer", Title: "n", Default: json.RawMessage("7")}}}}}
 }
 
 func sockDir(t testing.TB) string {
@@ -88,24 +90,24 @@ func sockDir(t testing.TB) string {
 
 type fakeCore struct {
 	core.API
-	snap       core.DashboardView
+	snap       protocol.DashboardView
 	lastMetric string
 	lastLines  int
 	mon        core.MonitoringView
-	alerts     []core.AlertRecord
-	history    []core.AlertRecord
+	alerts     []protocol.AlertRecord
+	history    []protocol.AlertRecord
 	histSince  int64
 	histLimit  int
 }
 
-func (c *fakeCore) Snapshot() (core.DashboardView, error) { return c.snap, nil }
-func (c *fakeCore) Series(m string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (c *fakeCore) Snapshot() (protocol.DashboardView, error) { return c.snap, nil }
+func (c *fakeCore) Series(m string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	c.lastMetric = m
-	return []core.SeriesPoint{{TS: from}}, nil
+	return []protocol.SeriesPoint{{TS: from}}, nil
 }
-func (c *fakeCore) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (c *fakeCore) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	c.histSince, c.histLimit = since, limit
-	var out []core.AlertRecord
+	var out []protocol.AlertRecord
 	for _, a := range c.history {
 		if a.Time >= since {
 			out = append(out, a)
@@ -117,7 +119,7 @@ func (c *fakeCore) AlertHistory(since int64, limit int) ([]core.AlertRecord, err
 	return out, nil
 }
 func (c *fakeCore) Monitoring() (core.MonitoringView, error)      { return c.mon, nil }
-func (c *fakeCore) ActiveAlerts() ([]core.AlertRecord, error)     { return c.alerts, nil }
+func (c *fakeCore) ActiveAlerts() ([]protocol.AlertRecord, error) { return c.alerts, nil }
 func (c *fakeCore) ContainerLogs(n string, l int) (string, error) { c.lastLines = l; return "log", nil }
 
 type fakeFleet struct{ core.FleetAPI }

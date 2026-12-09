@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeFleetOps struct {
@@ -27,14 +29,14 @@ func (f *fakeFleetOps) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	return plugin.PushResult{Deps: f.deps, Targets: []plugin.NodeState{{Node: "n1", NodeName: "web-1", Phase: "offered", Version: "1.0.0"}}}, nil
 }
 func (f *fakeFleetOps) NodeStates(string) ([]plugin.NodeState, error) { return nil, nil }
-func (f *fakeFleetOps) RelaySlots(string, plugin.Slot) ([]plugin.SlotOffer, error) {
+func (f *fakeFleetOps) RelaySlots(string, manifest.Slot) ([]plugin.SlotOffer, error) {
 	return nil, nil
 }
-func (f *fakeFleetOps) RelayRender(plugin.UIRequest) (plugin.RenderResult, error) {
-	return plugin.RenderResult{}, nil
+func (f *fakeFleetOps) RelayRender(plugin.UIRequest) (protocol.RenderResult, error) {
+	return protocol.RenderResult{}, nil
 }
-func (f *fakeFleetOps) RelayAction(plugin.UIActionRequest) (plugin.ActionResult, error) {
-	return plugin.ActionResult{}, nil
+func (f *fakeFleetOps) RelayAction(protocol.UIActionRequest) (protocol.ActionResult, error) {
+	return protocol.ActionResult{}, nil
 }
 
 type pushCLI struct {
@@ -46,8 +48,8 @@ type pushCLI struct {
 func setupPushCLI(t *testing.T, trust plugin.Trust, stdin string) *pushCLI {
 	t.Helper()
 	lc := newFleetFakeLifecycle()
-	lc.installed["xp"] = plugin.Status{Installed: plugin.Installed{ID: "xp", Version: "1.0.0", Trust: trust, Manifest: plugin.Manifest{
-		ID: "xp", Name: "Example", Publisher: "someone", Permissions: []plugin.Permission{"metrics.read", "metrics.write"}}}}
+	lc.installed["xp"] = plugin.Status{Installed: plugin.Installed{ID: "xp", Version: "1.0.0", Trust: trust, Manifest: manifest.Manifest{
+		ID: "xp", Name: "Example", Publisher: "someone", Permissions: []manifest.Permission{"metrics.read", "metrics.write"}}}}
 	ops := &fakeFleetOps{}
 	mgr := plugin.Compose(lc, nil, nil, ops)
 	prevWith, prevIn, prevOut, prevErr := pluginWithClient, pushStdin, stdout, stderr
@@ -134,7 +136,7 @@ func TestPluginPushRemoveAndUsage(t *testing.T) {
 }
 
 func TestPluginPushConfirmsProviderDeps(t *testing.T) {
-	dep := []plugin.PlanStep{{ID: "up", Name: "Uptime", Version: "0.3.0", Permissions: []plugin.Permission{"metrics.read"}}}
+	dep := []plugin.PlanStep{{ID: "up", Name: "Uptime", Version: "0.3.0", Permissions: []manifest.Permission{"metrics.read"}}}
 	c := setupPushCLI(t, plugin.TrustVerified, "y\ny\n")
 	c.ops.deps = dep
 	if code := cmdPluginPush([]string{"xp", "--nodes", "web-1"}); code != 0 {

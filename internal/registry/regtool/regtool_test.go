@@ -17,6 +17,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const manifestSrc = `{
@@ -105,7 +107,7 @@ func TestHashFillsBinaries(t *testing.T) {
 		t.Fatalf("binaries = %+v", m.Binaries)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "plugin.json"))
-	if _, err := plugin.DecodeManifest(b); err != nil {
+	if _, err := manifest.Decode(b); err != nil {
 		t.Fatalf("rewritten manifest invalid: %v", err)
 	}
 	os.RemoveAll(filepath.Join(dir, "bin"))
@@ -198,7 +200,7 @@ func TestSignVerifyRoundTripWithInternalRegistry(t *testing.T) {
 	if err := VerifyFile(ci, "manifest", filepath.Join(dir, "plugin.json"), filepath.Join(dir, plugin.ManifestCISigName)); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyFile(ci, "index", filepath.Join(dir, "plugin.json"), filepath.Join(dir, plugin.ManifestCISigName)); !errors.Is(err, plugin.ErrBadSignature) {
+	if err := VerifyFile(ci, "index", filepath.Join(dir, "plugin.json"), filepath.Join(dir, plugin.ManifestCISigName)); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("manifest sig accepted as index sig: %v", err)
 	}
 
@@ -306,7 +308,7 @@ func TestCheck(t *testing.T) {
 	}
 	future := filepath.Join(root, "future")
 	writeFile(t, filepath.Join(future, "plugin.json"), strings.Replace(strings.Replace(manifestSrc, `"hello"`, `"future"`, 1), "^1.0", "^7.0", 1), 0o644)
-	if err := CheckBasic(future); !errors.Is(err, plugin.ErrIncompatible) {
+	if err := CheckBasic(future); !errors.Is(err, protocol.ErrIncompatible) {
 		t.Fatalf("host_api: %v", err)
 	}
 	bad := filepath.Join(root, "bad")

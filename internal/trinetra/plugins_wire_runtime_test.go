@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type revokeRegistry struct {
@@ -33,7 +34,7 @@ func TestPluginRuntimeWireSetsLifecycleAndInventory(t *testing.T) {
 	if err != nil || len(l) != 0 {
 		t.Fatalf("List = %v %v", l, err)
 	}
-	if _, err := d.lifecycle.Get("nope"); !errors.Is(err, plugin.ErrNotFound) {
+	if _, err := d.lifecycle.Get("nope"); !errors.Is(err, protocol.ErrNotFound) {
 		t.Fatalf("Get = %v", err)
 	}
 	d.starts[0]()

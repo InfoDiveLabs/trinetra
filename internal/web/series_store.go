@@ -1,6 +1,8 @@
 package web
 
-import "github.com/InfoDiveLabs/trinetra/internal/core"
+import (
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
+)
 
 // SeriesPoint moved to internal/core.
-type SeriesPoint = core.SeriesPoint
+type SeriesPoint = protocol.SeriesPoint

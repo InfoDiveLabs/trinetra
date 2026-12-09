@@ -6,6 +6,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // pluginsParams is the single request shape of every Plugins.* method.
@@ -15,7 +17,7 @@ type pluginsParams struct {
 	Actor     string                   `json:"actor,omitempty"`
 	Via       string                   `json:"via,omitempty"`
 	Refresh   bool                     `json:"refresh,omitempty"`
-	Slot      plugin.Slot              `json:"slot,omitempty"`
+	Slot      manifest.Slot            `json:"slot,omitempty"`
 	Node      string                   `json:"node,omitempty"`
 	Install   plugin.InstallRequest    `json:"install"`
 	Enable    plugin.EnableRequest     `json:"enable"`
@@ -24,7 +26,7 @@ type pluginsParams struct {
 	SetConfig plugin.SetConfigRequest  `json:"set_config"`
 	Dev       plugin.DevRequest        `json:"dev"`
 	UI        plugin.UIRequest         `json:"ui"`
-	Action    plugin.UIActionRequest   `json:"action"`
+	Action    protocol.UIActionRequest `json:"action"`
 	Push      plugin.PushRequest       `json:"push"`
 	Bind      plugin.BindRequest       `json:"bind"`
 	Ref       string                   `json:"ref,omitempty"`
@@ -32,19 +34,19 @@ type pluginsParams struct {
 
 // pluginFileResult is the Plugins.File result.
 type pluginFileResult struct {
-	Decl plugin.FileDecl `json:"decl"`
-	Data []byte          `json:"data"`
+	Decl manifest.FileDecl `json:"decl"`
+	Data []byte            `json:"data"`
 }
 
 // dispatchPlugins serves the Plugins.* management methods against api's plugin.Manager.
 func dispatchPlugins(api core.API, method string, params json.RawMessage) (json.RawMessage, error) {
 	prov, ok := api.(plugin.ManagerProvider)
 	if !ok {
-		return nil, plugin.ErrUnavailable
+		return nil, protocol.ErrUnavailable
 	}
 	m := prov.Plugins()
 	if m == nil {
-		return nil, plugin.ErrUnavailable
+		return nil, protocol.ErrUnavailable
 	}
 	var p pluginsParams
 	if err := decodeParams(params, &p); err != nil {

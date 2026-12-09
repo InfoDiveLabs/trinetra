@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 type selectorOpt struct {
@@ -30,8 +30,8 @@ type pickerView struct {
 var selectorLabels = map[string]string{"all": "All", "label": "Only labelled trinetra.control=true"}
 
 // buildPicker returns the target picker for p, or nil when p takes no targets; cur preselects what is already granted.
-func buildPicker(p plugin.Permission, inv map[string][]string, cur []string) *pickerView {
-	in := plugin.InfoOf(p)
+func buildPicker(p manifest.Permission, inv map[string][]string, cur []string) *pickerView {
+	in := manifest.InfoOf(p)
 	if in.Targets == "" {
 		return nil
 	}
@@ -80,15 +80,15 @@ func inventoryNames(r *http.Request, d Deps) map[string][]string {
 
 func attachPickers(lines []permLine, inv map[string][]string) {
 	for i := range lines {
-		lines[i].Picker = buildPicker(plugin.Permission(lines[i].Name), inv, nil)
+		lines[i].Picker = buildPicker(manifest.Permission(lines[i].Name), inv, nil)
 	}
 }
 
 // targetsFromForm collects the picked targets of each target-taking permission in perms; with keepEmpty a permission with no choice is included, to clear it.
-func targetsFromForm(f url.Values, perms []plugin.Permission, keepEmpty bool) map[plugin.Permission][]string {
-	var out map[plugin.Permission][]string
+func targetsFromForm(f url.Values, perms []manifest.Permission, keepEmpty bool) map[manifest.Permission][]string {
+	var out map[manifest.Permission][]string
 	for _, p := range perms {
-		if plugin.InfoOf(p).Targets == "" {
+		if manifest.InfoOf(p).Targets == "" {
 			continue
 		}
 		var list []string
@@ -103,7 +103,7 @@ func targetsFromForm(f url.Values, perms []plugin.Permission, keepEmpty bool) ma
 			continue
 		}
 		if out == nil {
-			out = map[plugin.Permission][]string{}
+			out = map[manifest.Permission][]string{}
 		}
 		out[p] = list
 	}
@@ -131,10 +131,10 @@ func groupByTier(lines []permLine) []tierGroup {
 }
 
 // highestPerm is the permission with the highest tier among ps, ties broken by name.
-func highestPerm(ps []plugin.Permission) plugin.Permission {
-	var best plugin.Permission
+func highestPerm(ps []manifest.Permission) manifest.Permission {
+	var best manifest.Permission
 	for _, p := range ps {
-		if best == "" || plugin.InfoOf(p).Tier > plugin.InfoOf(best).Tier || plugin.InfoOf(p).Tier == plugin.InfoOf(best).Tier && p < best {
+		if best == "" || manifest.InfoOf(p).Tier > manifest.InfoOf(best).Tier || manifest.InfoOf(p).Tier == manifest.InfoOf(best).Tier && p < best {
 			best = p
 		}
 	}

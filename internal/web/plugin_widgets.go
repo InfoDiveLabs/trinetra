@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 var (
@@ -14,8 +16,8 @@ var (
 )
 
 // validateRender enforces widget limits and that charts and actions reference only what the plugin may use.
-func validateRender(res plugin.RenderResult, st plugin.Status) error {
-	if len(res.Widgets) > plugin.MaxWidgetsPerSlot {
+func validateRender(res protocol.RenderResult, st plugin.Status) error {
+	if len(res.Widgets) > protocol.MaxWidgetsPerSlot {
 		return fmt.Errorf("too many widgets: %d", len(res.Widgets))
 	}
 	for i, w := range res.Widgets {
@@ -26,12 +28,12 @@ func validateRender(res plugin.RenderResult, st plugin.Status) error {
 	return nil
 }
 
-func validateWidget(w plugin.Widget, st plugin.Status) error {
-	set := map[plugin.WidgetKind]bool{
-		plugin.WidgetTimeseries: w.Timeseries != nil, plugin.WidgetStat: w.Stat != nil,
-		plugin.WidgetTable: w.Table != nil, plugin.WidgetKV: w.KV != nil, plugin.WidgetLog: w.Log != nil,
-		plugin.WidgetForm: w.Form != nil, plugin.WidgetAction: w.Action != nil,
-		plugin.WidgetText: w.Text != nil, plugin.WidgetStatus: w.Status != nil,
+func validateWidget(w protocol.Widget, st plugin.Status) error {
+	set := map[protocol.WidgetKind]bool{
+		protocol.WidgetTimeseries: w.Timeseries != nil, protocol.WidgetStat: w.Stat != nil,
+		protocol.WidgetTable: w.Table != nil, protocol.WidgetKV: w.KV != nil, protocol.WidgetLog: w.Log != nil,
+		protocol.WidgetForm: w.Form != nil, protocol.WidgetAction: w.Action != nil,
+		protocol.WidgetText: w.Text != nil, protocol.WidgetStatus: w.Status != nil,
 	}
 	known, ok := set[w.Kind]
 	if !ok {
@@ -50,10 +52,10 @@ func validateWidget(w plugin.Widget, st plugin.Status) error {
 		return err
 	}
 	switch w.Kind {
-	case plugin.WidgetTimeseries:
+	case protocol.WidgetTimeseries:
 		t := w.Timeseries
-		if len(t.Series) == 0 || len(t.Series) > plugin.MaxSeriesPerChart {
-			return fmt.Errorf("timeseries needs 1-%d series", plugin.MaxSeriesPerChart)
+		if len(t.Series) == 0 || len(t.Series) > protocol.MaxSeriesPerChart {
+			return fmt.Errorf("timeseries needs 1-%d series", protocol.MaxSeriesPerChart)
 		}
 		if !widgetRanges[t.Range] {
 			return fmt.Errorf("bad range %q", t.Range)
@@ -69,40 +71,40 @@ func validateWidget(w plugin.Widget, st plugin.Status) error {
 				return err
 			}
 		}
-	case plugin.WidgetStat:
+	case protocol.WidgetStat:
 		s := w.Stat
 		if !widgetTones[s.Tone] {
 			return fmt.Errorf("bad tone %q", s.Tone)
 		}
 		return checkStrings(s.Value, s.Unit, s.Hint)
-	case plugin.WidgetTable:
+	case protocol.WidgetTable:
 		t := w.Table
-		if len(t.Columns) > plugin.MaxTableColumns || len(t.Rows) > plugin.MaxTableRows {
+		if len(t.Columns) > protocol.MaxTableColumns || len(t.Rows) > protocol.MaxTableRows {
 			return fmt.Errorf("table too large")
 		}
 		if err := checkStrings(t.Columns...); err != nil {
 			return err
 		}
 		for _, r := range t.Rows {
-			if len(r) > plugin.MaxTableColumns {
+			if len(r) > protocol.MaxTableColumns {
 				return fmt.Errorf("table row too wide")
 			}
 			if err := checkStrings(r...); err != nil {
 				return err
 			}
 		}
-	case plugin.WidgetKV:
+	case protocol.WidgetKV:
 		for _, kv := range w.KV.Items {
 			if err := checkStrings(kv.Key, kv.Value); err != nil {
 				return err
 			}
 		}
-	case plugin.WidgetLog:
-		if len(w.Log.Lines) > plugin.MaxLogLines {
+	case protocol.WidgetLog:
+		if len(w.Log.Lines) > protocol.MaxLogLines {
 			return fmt.Errorf("too many log lines")
 		}
 		return checkStrings(w.Log.Lines...)
-	case plugin.WidgetForm:
+	case protocol.WidgetForm:
 		f := w.Form
 		if _, ok := st.Manifest.ActionDecl(f.Action); !ok {
 			return fmt.Errorf("form action %q is not declared", f.Action)
@@ -115,7 +117,7 @@ func validateWidget(w plugin.Widget, st plugin.Status) error {
 				return err
 			}
 		}
-	case plugin.WidgetAction:
+	case protocol.WidgetAction:
 		if _, ok := st.Manifest.ActionDecl(w.Action.Action); !ok {
 			return fmt.Errorf("action %q is not declared", w.Action.Action)
 		}
@@ -124,14 +126,14 @@ func validateWidget(w plugin.Widget, st plugin.Status) error {
 				return err
 			}
 		}
-	case plugin.WidgetText:
+	case protocol.WidgetText:
 		if err := checkStrings(w.Text.Text); err != nil {
 			return err
 		}
 		if f := w.Text.Format; f != "" && f != "plain" && f != "lite" {
 			return fmt.Errorf("bad text format %q", f)
 		}
-	case plugin.WidgetStatus:
+	case protocol.WidgetStatus:
 		for _, it := range w.Status.Items {
 			if !widgetStates[it.State] {
 				return fmt.Errorf("bad status state %q", it.State)
@@ -152,7 +154,7 @@ func allowedMetric(metric string, st plugin.Status) error {
 		return fmt.Errorf("metric %q belongs to another plugin", metric)
 	}
 	for _, p := range st.Granted {
-		if p == plugin.PermMetricsRead {
+		if p == manifest.PermMetricsRead {
 			return nil
 		}
 	}
@@ -161,8 +163,8 @@ func allowedMetric(metric string, st plugin.Status) error {
 
 func checkStrings(ss ...string) error {
 	for _, s := range ss {
-		if len(s) > plugin.MaxWidgetString {
-			return fmt.Errorf("string exceeds %d bytes", plugin.MaxWidgetString)
+		if len(s) > protocol.MaxWidgetString {
+			return fmt.Errorf("string exceeds %d bytes", protocol.MaxWidgetString)
 		}
 	}
 	return nil

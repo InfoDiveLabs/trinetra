@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/extract/golden.json")
@@ -35,7 +36,7 @@ func TestExtractionKeepsDigests(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := plugin.DecodeSourceManifest(raw)
+		m, err := manifest.DecodeSource(raw)
 		if err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}

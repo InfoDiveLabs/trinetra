@@ -6,29 +6,29 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-func testView() core.DashboardView {
-	return core.DashboardView{
+func testView() protocol.DashboardView {
+	return protocol.DashboardView{
 		TS: 1700000000, CPU: 12.5, MemPct: 40, SwapPct: 0, Load1: 0.5, Load5: 0.25, Load15: 0.125, TempC: 55.5,
 		ContainersRunning: 2, ContainersTotal: 3,
-		Disks: []core.DiskView{
+		Disks: []protocol.DiskView{
 			{Mount: "/", UsagePct: 61.5, FreeBytes: 1000, SizeBytes: 4000},
 			{Mount: "/data", UsagePct: 10, FreeBytes: 9000, SizeBytes: 10000},
 		},
-		NetIfaces: []core.NetIfaceView{{Name: "eth0", RxBps: 100, TxBps: 50}},
-		TopCPUContainers: []core.ContainerView{
+		NetIfaces: []protocol.NetIfaceView{{Name: "eth0", RxBps: 100, TxBps: 50}},
+		TopCPUContainers: []protocol.ContainerView{
 			{Name: "web", State: "running", CPUPct: 3, MemMiB: 120},
 			{Name: "db", State: "running", CPUPct: 1, MemMiB: 512},
 		},
-		TopMemContainers: []core.ContainerView{
+		TopMemContainers: []protocol.ContainerView{
 			{Name: "db", State: "running", CPUPct: 1, MemMiB: 512},
 		},
 	}
 }
 
-func render(t *testing.T, v core.DashboardView, nodes []core.NodeSummary, fleet bool) string {
+func render(t *testing.T, v protocol.DashboardView, nodes []protocol.NodeSummary, fleet bool) string {
 	t.Helper()
 	var b bytes.Buffer
 	if err := writeExposition(&b, buildFamilies(v, nodes, fleet)); err != nil {
@@ -102,7 +102,7 @@ func TestExpositionGolden(t *testing.T) {
 }
 
 func TestExpositionOmitsMissingSensors(t *testing.T) {
-	got := render(t, core.DashboardView{TS: 1, CPU: 1}, nil, false)
+	got := render(t, protocol.DashboardView{TS: 1, CPU: 1}, nil, false)
 	for _, absent := range []string{"temperature", "disk", "network", "container"} {
 		if strings.Contains(got, absent) {
 			t.Errorf("output contains %q for an empty view:\n%s", absent, got)
@@ -111,7 +111,7 @@ func TestExpositionOmitsMissingSensors(t *testing.T) {
 }
 
 func TestExpositionEscapesLabels(t *testing.T) {
-	v := core.DashboardView{Disks: []core.DiskView{{Mount: "/a\\b\"c\nd", UsagePct: 1}}}
+	v := protocol.DashboardView{Disks: []protocol.DiskView{{Mount: "/a\\b\"c\nd", UsagePct: 1}}}
 	want := `trinetra_disk_usage_percent{mount="/a\\b\"c\nd"} 1`
 	if got := render(t, v, nil, false); !strings.Contains(got, want+"\n") {
 		t.Fatalf("missing %q in\n%s", want, got)
@@ -119,7 +119,7 @@ func TestExpositionEscapesLabels(t *testing.T) {
 }
 
 func TestExpositionNaNAndInf(t *testing.T) {
-	v := core.DashboardView{CPU: math.NaN(), MemPct: math.Inf(1), SwapPct: math.Inf(-1)}
+	v := protocol.DashboardView{CPU: math.NaN(), MemPct: math.Inf(1), SwapPct: math.Inf(-1)}
 	got := render(t, v, nil, false)
 	for _, want := range []string{"trinetra_cpu_usage_percent NaN\n", "trinetra_memory_usage_percent +Inf\n", "trinetra_swap_usage_percent -Inf\n"} {
 		if !strings.Contains(got, want) {
@@ -129,11 +129,11 @@ func TestExpositionNaNAndInf(t *testing.T) {
 }
 
 func TestExpositionFleet(t *testing.T) {
-	nodes := []core.NodeSummary{
+	nodes := []protocol.NodeSummary{
 		{ID: "n1", Name: "web-1", State: "online", CPU: 7},
 		{ID: "n2", Name: "db\"1", State: "down"},
 	}
-	got := render(t, core.DashboardView{}, nodes, true)
+	got := render(t, protocol.DashboardView{}, nodes, true)
 	for _, want := range []string{
 		`trinetra_node_up{node="web-1",id="n1"} 1`,
 		`trinetra_node_up{node="db\"1",id="n2"} 0`,
@@ -143,7 +143,7 @@ func TestExpositionFleet(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, got)
 		}
 	}
-	if off := render(t, core.DashboardView{}, nodes, false); strings.Contains(off, "trinetra_node_") {
+	if off := render(t, protocol.DashboardView{}, nodes, false); strings.Contains(off, "trinetra_node_") {
 		t.Errorf("fleet metrics present with include_fleet off:\n%s", off)
 	}
 }

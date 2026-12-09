@@ -13,6 +13,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type hostTestInventory struct {
@@ -47,21 +49,21 @@ func (i *hostTestInventory) Enabled() []plugin.Installed {
 	return out
 }
 
-func (i *hostTestInventory) ConfigValues(id string) (plugin.ConfigResponse, error) {
-	return plugin.ConfigResponse{Revision: 1, Values: map[string]json.RawMessage{}}, nil
+func (i *hostTestInventory) ConfigValues(id string) (protocol.ConfigResponse, error) {
+	return protocol.ConfigResponse{Revision: 1, Values: map[string]json.RawMessage{}}, nil
 }
 
 func (i *hostTestInventory) Endpoint(id string) (string, string, bool) { return "", "", false }
 
-func enabledInstalled(id string, perms ...plugin.Permission) plugin.Installed {
+func enabledInstalled(id string, perms ...manifest.Permission) plugin.Installed {
 	return plugin.Installed{ID: id, Version: "1.0.0", State: plugin.StateEnabled, Granted: perms,
-		Manifest: plugin.Manifest{ID: id, Permissions: perms}}
+		Manifest: manifest.Manifest{ID: id, Permissions: perms}}
 }
 
 // sdkInstalled is an enabled plugin whose manifest is the one pluginsdktest.ManifestJSON(id) embeds.
-func sdkInstalled(t *testing.T, id string, perms ...plugin.Permission) plugin.Installed {
+func sdkInstalled(t *testing.T, id string, perms ...manifest.Permission) plugin.Installed {
 	t.Helper()
-	m, err := plugin.DecodeSourceManifest(pluginsdktest.ManifestJSON(id))
+	m, err := manifest.DecodeSource(pluginsdktest.ManifestJSON(id))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +74,7 @@ func TestWireHostSetsRegistryAndUI(t *testing.T) {
 	var delivered []Alert
 	d := &pluginDeps{
 		stateDir:     t.TempDir(),
-		inventory:    newHostTestInventory(enabledInstalled("probe", plugin.PermAlertsRaise)),
+		inventory:    newHostTestInventory(enabledInstalled("probe", manifest.PermAlertsRaise)),
 		deliverAlert: func(a Alert) { delivered = append(delivered, a) },
 		submitSeries: func(int64, MetricSet) bool { return true },
 		now:          time.Now,
@@ -93,7 +95,7 @@ func TestWireHostSetsRegistryAndUI(t *testing.T) {
 	if d.hostReg.HostSocket() != "" {
 		t.Fatal("listener started without a host dir")
 	}
-	if _, err := d.hostReg.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false); err != nil {
+	if _, err := d.hostReg.Register("probe", []manifest.Permission{manifest.PermAlertsRaise}, false); err != nil {
 		t.Fatal(err)
 	}
 	d.hostReg.(*pluginhost.Service).Registrar.MarkHello("probe", "")
@@ -101,7 +103,7 @@ func TestWireHostSetsRegistryAndUI(t *testing.T) {
 		t.Fatal("alert book not registered with the inproc API")
 	}
 	svc := d.hostReg.(*pluginhost.Service)
-	if err := svc.Host.RaiseAlert("probe", plugin.AlertRequest{Key: "k", Severity: "critical", Title: "down"}); err != nil {
+	if err := svc.Host.RaiseAlert("probe", protocol.AlertRequest{Key: "k", Severity: "critical", Title: "down"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(delivered) != 1 || delivered[0].Severity != SevCritical || delivered[0].Source != "plugin:probe" ||
@@ -126,13 +128,13 @@ func TestWireHostStartsListenerOnHostDir(t *testing.T) {
 }
 
 func TestActiveAlertsIncludesPluginAlerts(t *testing.T) {
-	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(enabledInstalled("probe", plugin.PermAlertsRaise))}
+	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(enabledInstalled("probe", manifest.PermAlertsRaise))}
 	wireHost(d)
 	t.Cleanup(func() { d.stops[0]() })
 	svc := d.hostReg.(*pluginhost.Service)
-	_, _ = svc.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false)
+	_, _ = svc.Register("probe", []manifest.Permission{manifest.PermAlertsRaise}, false)
 	svc.Registrar.MarkHello("probe", "")
-	if err := svc.Host.RaiseAlert("probe", plugin.AlertRequest{Key: "check.down", Severity: "warning", Title: "T"}); err != nil {
+	if err := svc.Host.RaiseAlert("probe", protocol.AlertRequest{Key: "check.down", Severity: "warning", Title: "T"}); err != nil {
 		t.Fatal(err)
 	}
 	api := &inprocAPI{stateDir: t.TempDir()}
@@ -147,12 +149,12 @@ func TestActiveAlertsIncludesPluginAlerts(t *testing.T) {
 
 func TestFileAPIActiveAlertsIncludesPluginAlerts(t *testing.T) {
 	stateDir := t.TempDir()
-	d := &pluginDeps{stateDir: stateDir, inventory: newHostTestInventory(enabledInstalled("probe", plugin.PermAlertsRaise))}
+	d := &pluginDeps{stateDir: stateDir, inventory: newHostTestInventory(enabledInstalled("probe", manifest.PermAlertsRaise))}
 	wireHost(d)
 	svc := d.hostReg.(*pluginhost.Service)
-	_, _ = svc.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false)
+	_, _ = svc.Register("probe", []manifest.Permission{manifest.PermAlertsRaise}, false)
 	svc.Registrar.MarkHello("probe", "")
-	if err := svc.Host.RaiseAlert("probe", plugin.AlertRequest{Key: "check.down", Severity: "critical", Title: "T"}); err != nil {
+	if err := svc.Host.RaiseAlert("probe", protocol.AlertRequest{Key: "check.down", Severity: "critical", Title: "T"}); err != nil {
 		t.Fatal(err)
 	}
 	d.stops[0]()
@@ -171,13 +173,13 @@ func TestFileAPIActiveAlertsIncludesPluginAlerts(t *testing.T) {
 }
 
 func TestAckAlertRoutesPluginKeys(t *testing.T) {
-	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(enabledInstalled("probe", plugin.PermAlertsRaise))}
+	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(enabledInstalled("probe", manifest.PermAlertsRaise))}
 	wireHost(d)
 	t.Cleanup(func() { d.stops[0]() })
 	svc := d.hostReg.(*pluginhost.Service)
-	_, _ = svc.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false)
+	_, _ = svc.Register("probe", []manifest.Permission{manifest.PermAlertsRaise}, false)
 	svc.Registrar.MarkHello("probe", "")
-	_ = svc.Host.RaiseAlert("probe", plugin.AlertRequest{Key: "k", Severity: "info", Title: "T"})
+	_ = svc.Host.RaiseAlert("probe", protocol.AlertRequest{Key: "k", Severity: "info", Title: "T"})
 	api := &inprocAPI{stateDir: t.TempDir()}
 	if err := api.AckAlert("plugin.probe.k"); err != nil {
 		t.Fatal(err)
@@ -211,9 +213,9 @@ func hostapiShortDir(t testing.TB) string {
 }
 
 func actionTestInstalled() plugin.Installed {
-	in := enabledInstalled("probe", plugin.PermSystemdControl)
-	in.GrantedScope = plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{
-		plugin.PermSystemdControl: {Verbs: []string{"restart"}, Unattended: true, Targets: []string{"nginx.service"}}}}
+	in := enabledInstalled("probe", manifest.PermSystemdControl)
+	in.GrantedScope = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
+		manifest.PermSystemdControl: {Verbs: []string{"restart"}, Unattended: true, Targets: []string{"nginx.service"}}}}
 	return in
 }
 
@@ -228,7 +230,7 @@ func TestActionsFailClosedUntilAuditLogOpens(t *testing.T) {
 	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(actionTestInstalled()), now: time.Now}
 	wireHost(d)
 	svc := d.hostReg.(*pluginhost.Service)
-	c := pluginhost.Call{Plugin: "probe", Perm: plugin.PermSystemdControl, Verb: "restart", Target: "nginx.service", Kind: pluginhost.KindUnit}
+	c := pluginhost.Call{Plugin: "probe", Perm: manifest.PermSystemdControl, Verb: "restart", Target: "nginx.service", Kind: pluginhost.KindUnit}
 	_, err := svc.Actions.Begin(c)
 	if err == nil || !strings.Contains(err.Error(), "the plugin audit log is not open") {
 		t.Fatalf("got %v", err)
@@ -244,7 +246,7 @@ func TestActionsAuditToLogOnceRuntimeIsWired(t *testing.T) {
 	d.inventory = newHostTestInventory(actionTestInstalled())
 	wireHost(d)
 	svc := d.hostReg.(*pluginhost.Service)
-	c := pluginhost.Call{Plugin: "probe", Perm: plugin.PermSystemdControl, Verb: "restart", Target: "nginx.service", Kind: pluginhost.KindUnit}
+	c := pluginhost.Call{Plugin: "probe", Perm: manifest.PermSystemdControl, Verb: "restart", Target: "nginx.service", Kind: pluginhost.KindUnit}
 	r, err := svc.Actions.Begin(c)
 	if err != nil {
 		t.Fatal(err)

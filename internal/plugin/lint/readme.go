@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const (
@@ -16,7 +17,7 @@ const (
 )
 
 // PermissionsBlock renders the generated README block for m's declared permissions.
-func PermissionsBlock(m plugin.Manifest) string {
+func PermissionsBlock(m manifest.Manifest) string {
 	var b strings.Builder
 	b.WriteString(permsOpen + "\n")
 	lines := map[string]plugin.ConsentLine{}
@@ -25,7 +26,7 @@ func PermissionsBlock(m plugin.Manifest) string {
 	}
 	for _, p := range m.Permissions {
 		l := lines[string(p)]
-		reason := strings.Join(strings.Fields(m.PermissionReasons[plugin.Permission(l.Name)]), " ")
+		reason := strings.Join(strings.Fields(m.PermissionReasons[manifest.Permission(l.Name)]), " ")
 		fmt.Fprintf(&b, "- `%s` (%s): %s\n", l.Name, l.Tier, reason)
 		for _, d := range l.Details {
 			fmt.Fprintf(&b, "  - `%s`\n", d)
@@ -47,7 +48,7 @@ func blockSpan(readme string) (start, end int, ok bool) {
 	return start, start + e + len(permsClose), true
 }
 
-func readmeFindings(dir string, m plugin.Manifest) ([]Finding, error) {
+func readmeFindings(dir string, m manifest.Manifest) ([]Finding, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "README.md"))
 	if errors.Is(err, os.ErrNotExist) {
 		return []Finding{{Rule: "readme-perms", Msg: "README.md is missing"}}, nil
@@ -71,7 +72,7 @@ func Fix(dir string) error {
 	if err != nil {
 		return err
 	}
-	m, err := plugin.DecodeSourceManifest(raw)
+	m, err := manifest.DecodeSource(raw)
 	if err != nil {
 		return err
 	}

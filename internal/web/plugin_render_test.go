@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func slotReq(slotID string) plugin.UIRequest {
-	return plugin.UIRequest{PluginID: "demo", Request: plugin.SlotRequest{Slot: plugin.SlotNavPage, SlotID: slotID}}
+	return plugin.UIRequest{PluginID: "demo", Request: protocol.SlotRequest{Slot: manifest.SlotNavPage, SlotID: slotID}}
 }
 
 func renderWith(t *testing.T, m *fakeManager, req plugin.UIRequest) string {
@@ -25,7 +27,9 @@ func renderWith(t *testing.T, m *fakeManager, req plugin.UIRequest) string {
 
 func TestRenderSlotErrorCardOnError(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) { return plugin.RenderResult{}, errors.New("boom") }
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{}, errors.New("boom")
+	}
 	out := renderWith(t, m, slotReq("main"))
 	for _, want := range []string{"plugin-error", "Demo Plugin", "failed", "Details are in the plugin's log"} {
 		if !strings.Contains(out, want) {
@@ -49,7 +53,9 @@ func TestRenderSlotErrorCardOnTimeout(t *testing.T) {
 
 func TestRenderSlotErrorCardOnDeadlineError(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) { return plugin.RenderResult{}, plugin.ErrDeadline }
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{}, protocol.ErrDeadline
+	}
 	if out := renderWith(t, m, slotReq("main")); !strings.Contains(out, "timed out") {
 		t.Errorf("want timed out: %s", out)
 	}
@@ -57,8 +63,8 @@ func TestRenderSlotErrorCardOnDeadlineError(t *testing.T) {
 
 func TestRenderSlotNotRunning(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
-		return plugin.RenderResult{}, plugin.ErrNotRunning
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{}, protocol.ErrNotRunning
 	}
 	if out := renderWith(t, m, slotReq("main")); !strings.Contains(out, "is not running") {
 		t.Errorf("want not running: %s", out)
@@ -70,8 +76,8 @@ func TestRenderSlotNotRunning(t *testing.T) {
 
 func TestRenderSlotErrorCardOnInvalidSpec(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
-		return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetStat}}}, nil
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetStat}}}, nil
 	}
 	if out := renderWith(t, m, slotReq("main")); !strings.Contains(out, "returned an invalid view") {
 		t.Errorf("want invalid view: %s", out)
@@ -80,14 +86,14 @@ func TestRenderSlotErrorCardOnInvalidSpec(t *testing.T) {
 
 func TestRenderSlotNeverEchoesPluginErrorText(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
-		return plugin.RenderResult{}, errors.New("<b>SECRET-MSG</b>")
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{}, errors.New("<b>SECRET-MSG</b>")
 	}
 	if out := renderWith(t, m, slotReq("main")); strings.Contains(out, "SECRET-MSG") {
 		t.Errorf("plugin error text leaked: %s", out)
 	}
-	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
-		return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetStat, Stat: &plugin.StatWidget{Value: "1", Tone: "SECRET-TONE"}}}}, nil
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetStat, Stat: &protocol.StatWidget{Value: "1", Tone: "SECRET-TONE"}}}}, nil
 	}
 	if out := renderWith(t, m, slotReq("main")); strings.Contains(out, "SECRET-TONE") {
 		t.Errorf("validation text leaked: %s", out)
@@ -96,22 +102,22 @@ func TestRenderSlotNeverEchoesPluginErrorText(t *testing.T) {
 
 func TestRenderEachWidgetKind(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
-		return plugin.RenderResult{Widgets: []plugin.Widget{
-			{Kind: plugin.WidgetTimeseries, Title: "TS", Timeseries: &plugin.TimeseriesWidget{Series: []plugin.SeriesRef{{Metric: "plugin.demo.a", Label: "A"}, {Metric: "plugin.demo.b"}}, Range: "24h", Unit: "ms"}},
-			{Kind: plugin.WidgetStat, Title: "ST", Stat: &plugin.StatWidget{Value: "42", Unit: "ms", Hint: "hinty", Tone: "warn"}},
-			{Kind: plugin.WidgetTable, Table: &plugin.TableWidget{Columns: []string{"Col1"}, Rows: [][]string{{"<i>cell</i>"}}}},
-			{Kind: plugin.WidgetKV, KV: &plugin.KVWidget{Items: []plugin.KV{{Key: "k1", Value: "v1"}}}},
-			{Kind: plugin.WidgetLog, Log: &plugin.LogWidget{Lines: []string{"line-one", "line-two"}}},
-			{Kind: plugin.WidgetForm, Form: &plugin.FormWidget{Action: "ping", Submit: "Go", Fields: []plugin.FormField{
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{
+			{Kind: protocol.WidgetTimeseries, Title: "TS", Timeseries: &protocol.TimeseriesWidget{Series: []protocol.SeriesRef{{Metric: "plugin.demo.a", Label: "A"}, {Metric: "plugin.demo.b"}}, Range: "24h", Unit: "ms"}},
+			{Kind: protocol.WidgetStat, Title: "ST", Stat: &protocol.StatWidget{Value: "42", Unit: "ms", Hint: "hinty", Tone: "warn"}},
+			{Kind: protocol.WidgetTable, Table: &protocol.TableWidget{Columns: []string{"Col1"}, Rows: [][]string{{"<i>cell</i>"}}}},
+			{Kind: protocol.WidgetKV, KV: &protocol.KVWidget{Items: []protocol.KV{{Key: "k1", Value: "v1"}}}},
+			{Kind: protocol.WidgetLog, Log: &protocol.LogWidget{Lines: []string{"line-one", "line-two"}}},
+			{Kind: protocol.WidgetForm, Form: &protocol.FormWidget{Action: "ping", Submit: "Go", Fields: []protocol.FormField{
 				{Name: "host", Label: "Host", Type: "string", Value: "h1"},
 				{Name: "mode", Label: "Mode", Type: "enum", Options: []string{"a", "b"}},
 				{Name: "on", Label: "On", Type: "boolean", Value: "true"},
 				{Name: "pw", Label: "Pw", Type: "secret", Value: "leaky"},
 			}}},
-			{Kind: plugin.WidgetAction, Action: &plugin.ActionWidget{Action: "restart", Params: map[string]string{"svc": "x"}}},
-			{Kind: plugin.WidgetText, Text: &plugin.TextWidget{Text: "**bold** <u>x</u>", Format: "lite"}},
-			{Kind: plugin.WidgetStatus, Status: &plugin.StatusWidget{Items: []plugin.StatusItem{{Name: "svc", State: "down", Detail: "d"}}}},
+			{Kind: protocol.WidgetAction, Action: &protocol.ActionWidget{Action: "restart", Params: map[string]string{"svc": "x"}}},
+			{Kind: protocol.WidgetText, Text: &protocol.TextWidget{Text: "**bold** <u>x</u>", Format: "lite"}},
+			{Kind: protocol.WidgetStatus, Status: &protocol.StatusWidget{Items: []protocol.StatusItem{{Name: "svc", State: "down", Detail: "d"}}}},
 		}}, nil
 	}
 	out := renderWith(t, m, slotReq("main"))
@@ -136,8 +142,8 @@ func TestRenderEachWidgetKind(t *testing.T) {
 
 func TestTimeseriesUsesSeriesAPI(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
-		return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetTimeseries, Timeseries: &plugin.TimeseriesWidget{Series: []plugin.SeriesRef{{Metric: "plugin.demo.a"}}}}}}, nil
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetTimeseries, Timeseries: &protocol.TimeseriesWidget{Series: []protocol.SeriesRef{{Metric: "plugin.demo.a"}}}}}}, nil
 	}
 	out := renderWith(t, m, slotReq("main"))
 	if !strings.Contains(out, "data-plugin-chart") || !strings.Contains(out, `data-range="6h"`) {

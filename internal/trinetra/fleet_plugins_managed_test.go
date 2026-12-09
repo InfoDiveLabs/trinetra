@@ -9,20 +9,21 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
-func withManagedPluginSchema(t *testing.T, f func(id string) (*plugin.ConfigSchema, bool)) {
+func withManagedPluginSchema(t *testing.T, f func(id string) (*manifest.ConfigSchema, bool)) {
 	t.Helper()
 	prev := managedPluginSchema
 	managedPluginSchema = f
 	t.Cleanup(func() { managedPluginSchema = prev })
 }
 
-func uptimeSchema(id string) (*plugin.ConfigSchema, bool) {
+func uptimeSchema(id string) (*manifest.ConfigSchema, bool) {
 	if id != "uptime" {
 		return nil, false
 	}
-	return &plugin.ConfigSchema{Type: "object", Properties: map[string]*plugin.SchemaProp{"interval": {Type: "integer", Title: "Interval"}, "checks": {Type: "array", Title: "Checks"}}}, true
+	return &manifest.ConfigSchema{Type: "object", Properties: map[string]*manifest.SchemaProp{"interval": {Type: "integer", Title: "Interval"}, "checks": {Type: "array", Title: "Checks"}}}, true
 }
 
 func TestManagedAcceptsPluginKeys(t *testing.T) {

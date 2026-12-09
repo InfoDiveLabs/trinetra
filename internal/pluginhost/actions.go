@@ -10,29 +10,31 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // Ticket is what an admin's click is bound to.
 type Ticket struct {
 	Plugin                  string
-	Perm                    plugin.Permission
+	Perm                    manifest.Permission
 	Verb, Target, User, Via string
 }
 
 // ActionDeps are the daemon facilities Actions reads on every call.
 type ActionDeps struct {
-	Scope func(id string) (plugin.Scope, bool)
+	Scope func(id string) (manifest.Scope, bool)
 	Deny  func() []string
 	Own   func() Own
 	Audit func(plugin.AuditEntry) error
-	Emit  func(kind string, perm plugin.Permission, payload any)
+	Emit  func(kind string, perm manifest.Permission, payload any)
 	Now   func() time.Time
 }
 
 // Call describes one action a plugin asks the host to run; Match, when set, is what the grant and the deny list see instead of Target.
 type Call struct {
 	Plugin                   string
-	Perm                     plugin.Permission
+	Perm                     manifest.Permission
 	Verb, Target, ID, Ticket string
 	Kind                     TargetKind
 	Labelled                 bool
@@ -74,7 +76,7 @@ func NewActions(d ActionDeps) *Actions {
 // Mint returns a single-use ticket for t, valid for plugin.TicketTTL.
 func (a *Actions) Mint(t Ticket) (string, error) {
 	if t.Plugin == "" || t.Perm == "" || t.Verb == "" || t.Target == "" || t.User == "" {
-		return "", fmt.Errorf("%w: incomplete ticket", plugin.ErrTicket)
+		return "", fmt.Errorf("%w: incomplete ticket", protocol.ErrTicket)
 	}
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -87,22 +89,22 @@ func (a *Actions) Mint(t Ticket) (string, error) {
 	live := 0
 	for k, lt := range a.tickets {
 		switch {
-		case now.Sub(lt.at) > plugin.TicketTTL:
+		case now.Sub(lt.at) > protocol.TicketTTL:
 			delete(a.tickets, k)
 		case lt.t.Plugin == t.Plugin:
 			live++
 		}
 	}
-	if live >= plugin.MaxLiveTickets {
-		return "", fmt.Errorf("%w: too many unspent tickets for %s", plugin.ErrRateLimited, t.Plugin)
+	if live >= protocol.MaxLiveTickets {
+		return "", fmt.Errorf("%w: too many unspent tickets for %s", protocol.ErrRateLimited, t.Plugin)
 	}
 	a.tickets[tok] = liveTicket{t, now}
 	return tok, nil
 }
 
 // Grant returns id's current scope and the clock Actions uses.
-func (a *Actions) Grant(id string) (plugin.Scope, bool, time.Time) {
-	var sc plugin.Scope
+func (a *Actions) Grant(id string) (manifest.Scope, bool, time.Time) {
+	var sc manifest.Scope
 	var ok bool
 	if a.d.Scope != nil {
 		sc, ok = a.d.Scope(id)
@@ -201,7 +203,7 @@ func show(s string) string {
 }
 
 func denied(format string, args ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{plugin.ErrPermissionDenied}, args...)...)
+	return fmt.Errorf("%w: "+format, append([]any{protocol.ErrPermissionDenied}, args...)...)
 }
 
 // Begin runs every check, writes the audit line and reserves the slots; nothing runs when it errors.
@@ -240,8 +242,8 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 	if c.Perm == "" || c.Verb == "" || c.Target == "" || !validKind(c.Kind) {
 		return user, via, denied("the call lacks a permission, verb, target or known target kind")
 	}
-	info := plugin.InfoOf(c.Perm)
-	var sc plugin.Scope
+	info := manifest.InfoOf(c.Perm)
+	var sc manifest.Scope
 	var ok bool
 	if a.d.Scope != nil {
 		sc, ok = a.d.Scope(c.Plugin)
@@ -254,18 +256,18 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 		return user, via, denied("%s %q is outside this plugin's grant", c.Perm, c.Verb)
 	}
 	if c.Ticket != "" {
-		if !found || now.Sub(lt.at) > plugin.TicketTTL || lt.t.Plugin != c.Plugin || lt.t.Perm != c.Perm || lt.t.Verb != c.Verb || lt.t.Target != c.Target {
-			return user, via, fmt.Errorf("%w: expired, spent or issued for another action", plugin.ErrTicket)
+		if !found || now.Sub(lt.at) > protocol.TicketTTL || lt.t.Plugin != c.Plugin || lt.t.Perm != c.Perm || lt.t.Verb != c.Verb || lt.t.Target != c.Target {
+			return user, via, fmt.Errorf("%w: expired, spent or issued for another action", protocol.ErrTicket)
 		}
 		user, via = lt.t.User, lt.t.Via
 		if via == "" {
 			via = "plugin"
 		}
-	} else if !granted.Unattended || info.Mode != plugin.ModeInteractiveOrUnattended {
+	} else if !granted.Unattended || info.Mode != manifest.ModeInteractiveOrUnattended {
 		return user, via, denied("%s needs an admin's click; this plugin was not granted unattended use", c.Perm)
 	}
 	name := c.matchName()
-	if info.Targets != "" && !plugin.TargetMatch(granted.Targets, name, c.Labelled) {
+	if info.Targets != "" && !manifest.TargetMatch(granted.Targets, name, c.Labelled) {
 		return user, via, denied("%s is not among the %s this plugin was granted", name, info.Targets)
 	}
 	var deny []string
@@ -290,18 +292,18 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 		a.calls[c.Plugin] = cs
 	}
 	recent := pruneTimes(a.unattended[ukey], now, time.Hour)
-	if c.Ticket == "" && len(recent) >= plugin.UnattendedPerTargetHour {
-		return user, via, fmt.Errorf("%w: unattended calls on %s are capped at %d an hour", plugin.ErrRateLimited, c.Target, plugin.UnattendedPerTargetHour)
+	if c.Ticket == "" && len(recent) >= protocol.UnattendedPerTargetHour {
+		return user, via, fmt.Errorf("%w: unattended calls on %s are capped at %d an hour", protocol.ErrRateLimited, c.Target, protocol.UnattendedPerTargetHour)
 	}
-	if len(a.calls[c.Plugin]) >= plugin.ActionsPerMinute {
-		return user, via, fmt.Errorf("%w: at most %d actions a minute", plugin.ErrRateLimited, plugin.ActionsPerMinute)
+	if len(a.calls[c.Plugin]) >= protocol.ActionsPerMinute {
+		return user, via, fmt.Errorf("%w: at most %d actions a minute", protocol.ErrRateLimited, protocol.ActionsPerMinute)
 	}
 	bkey := string(c.Kind) + "\x00" + c.Target
 	switch {
 	case a.busy[bkey]:
-		return user, via, fmt.Errorf("%w: already running on %s", plugin.ErrBusy, c.Target)
-	case a.inflight[c.Plugin] >= plugin.MaxActionInflight:
-		return user, via, fmt.Errorf("%w: at most %d actions at once", plugin.ErrBusy, plugin.MaxActionInflight)
+		return user, via, fmt.Errorf("%w: already running on %s", protocol.ErrBusy, c.Target)
+	case a.inflight[c.Plugin] >= protocol.MaxActionInflight:
+		return user, via, fmt.Errorf("%w: at most %d actions at once", protocol.ErrBusy, protocol.MaxActionInflight)
 	}
 	a.calls[c.Plugin] = append(a.calls[c.Plugin], now)
 	if c.Ticket == "" {
@@ -351,14 +353,14 @@ func (r *Run) End(err error) {
 	}
 }
 
-func readPermOf(p plugin.Permission) plugin.Permission {
+func readPermOf(p manifest.Permission) manifest.Permission {
 	switch {
 	case strings.HasPrefix(string(p), "docker."):
-		return plugin.PermDockerRead
-	case p == plugin.PermSystemdControl:
-		return plugin.PermSystemdRead
-	case p == plugin.PermGuestsControl:
-		return plugin.PermGuestsRead
+		return manifest.PermDockerRead
+	case p == manifest.PermSystemdControl:
+		return manifest.PermSystemdRead
+	case p == manifest.PermGuestsControl:
+		return manifest.PermGuestsRead
 	}
 	return ""
 }
@@ -384,8 +386,8 @@ func (a *Actions) refused(c Call, user, via string, err error, now time.Time) {
 		*w = auditWindow{start: now}
 	}
 	w.n++
-	write := w.n <= plugin.RefusedAuditPerMinute
-	notice := w.n == plugin.RefusedAuditPerMinute+1
+	write := w.n <= protocol.RefusedAuditPerMinute
+	notice := w.n == protocol.RefusedAuditPerMinute+1
 	if !write {
 		w.dropped++
 	}

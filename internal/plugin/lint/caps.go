@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // Options carries what the capability rules compare a plugin against.
@@ -34,10 +34,10 @@ func resolveContract(cat capability.Catalog, own map[string]capability.Contract,
 	return capability.Contract{}, false
 }
 
-func resolveRequired(m plugin.Manifest, own map[string]capability.Contract, cat capability.Catalog) map[string]capability.Contract {
+func resolveRequired(m manifest.Manifest, own map[string]capability.Contract, cat capability.Catalog) map[string]capability.Contract {
 	out := map[string]capability.Contract{}
 	for _, q := range m.Requires {
-		r, err := plugin.ParseCapRef(q.Capability)
+		r, err := manifest.ParseCapRef(q.Capability)
 		if err != nil {
 			continue
 		}
@@ -49,7 +49,7 @@ func resolveRequired(m plugin.Manifest, own map[string]capability.Contract, cat 
 }
 
 // Caps applies the capability rules of mode to a manifest and the contracts it ships; cat may be nil.
-func Caps(m plugin.Manifest, contracts map[string]capability.Contract, cat capability.Catalog, mode Mode) []Finding {
+func Caps(m manifest.Manifest, contracts map[string]capability.Contract, cat capability.Catalog, mode Mode) []Finding {
 	var fs []Finding
 	add := func(rule, format string, a ...any) {
 		fs = append(fs, Finding{Rule: rule, Msg: fmt.Sprintf(format, a...)})
@@ -62,11 +62,11 @@ func Caps(m plugin.Manifest, contracts map[string]capability.Contract, cat capab
 		}
 	}
 	for _, q := range m.Requires {
-		if r, err := plugin.ParseCapRef(q.Capability); err == nil && provided[r.Key()] {
+		if r, err := manifest.ParseCapRef(q.Capability); err == nil && provided[r.Key()] {
 			add("cap-self", "%s is both provided and required", r.Key())
 		}
 	}
-	if err := plugin.CapsMinAPIError(m); err != nil {
+	if err := manifest.CapsMinAPIError(m); err != nil {
 		add("cap-api", "%v", err)
 	}
 	if mode == ModeHost {
@@ -91,7 +91,7 @@ func Caps(m plugin.Manifest, contracts map[string]capability.Contract, cat capab
 		}
 	}
 	for _, q := range m.Requires {
-		r, err := plugin.ParseCapRef(q.Capability)
+		r, err := manifest.ParseCapRef(q.Capability)
 		if err != nil {
 			continue
 		}
@@ -165,14 +165,14 @@ func (s *scan) capCall(name string, c *ast.CallExpr) {
 }
 
 // capSource checks the SDK capability calls found in the source against the manifest and contracts.
-func (s *scan) capSource(m plugin.Manifest, own map[string]capability.Contract, cat capability.Catalog) {
+func (s *scan) capSource(m manifest.Manifest, own map[string]capability.Contract, cat capability.Catalog) {
 	add := func(rule string, warn bool, format string, a ...any) {
 		s.out = append(s.out, Finding{Rule: rule, Warn: warn, Msg: fmt.Sprintf(format, a...)})
 	}
 	required := resolveRequired(m, own, cat)
 	reqKeys := map[string]bool{}
 	for _, q := range m.Requires {
-		if r, err := plugin.ParseCapRef(q.Capability); err == nil {
+		if r, err := manifest.ParseCapRef(q.Capability); err == nil {
 			reqKeys[r.Key()] = true
 		}
 	}
@@ -189,7 +189,7 @@ func (s *scan) capSource(m plugin.Manifest, own map[string]capability.Contract, 
 			dynUse = dynUse || u.kind != "Serve"
 			continue
 		}
-		r, err := plugin.ParseCapRef(u.ref)
+		r, err := manifest.ParseCapRef(u.ref)
 		if err != nil {
 			add("cap-unknown", false, "%s: %q is not a capability reference", u.at, u.ref)
 			continue
@@ -242,7 +242,7 @@ func (s *scan) capSource(m plugin.Manifest, own map[string]capability.Contract, 
 	}
 	if !dynUse {
 		for _, q := range m.Requires {
-			if r, err := plugin.ParseCapRef(q.Capability); err == nil && !used[r.Key()] {
+			if r, err := manifest.ParseCapRef(q.Capability); err == nil && !used[r.Key()] {
 				add("cap-unused", true, "%s is required but no code uses it", q.Capability)
 			}
 		}

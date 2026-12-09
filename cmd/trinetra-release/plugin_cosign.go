@@ -12,6 +12,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // cmdPluginCosign implements: plugin-cosign --dir BUILD --key FILE [--testkeys]
@@ -68,7 +69,7 @@ func pluginCosign(dir string, keys update.KeySet, out io.Writer, confirm func(wa
 	if err := update.VerifySignature(keys.CI, plugin.ManifestSigPrefix, mb, ciSig); err != nil {
 		return fmt.Errorf("plugin-cosign: CI signature: %w", err)
 	}
-	m, err := plugin.DecodeManifest(mb)
+	m, err := manifest.Decode(mb)
 	if err != nil {
 		return fmt.Errorf("plugin-cosign: %w", err)
 	}
@@ -77,7 +78,7 @@ func pluginCosign(dir string, keys update.KeySet, out io.Writer, confirm func(wa
 		fmt.Fprintln(out, "  (none)")
 	}
 	for _, p := range m.Permissions {
-		fmt.Fprintf(out, "  %s: %s\n", p, plugin.Describe(p))
+		fmt.Fprintf(out, "  %s: %s\n", p, manifest.Describe(p))
 	}
 	fmt.Fprintln(out, "binaries:")
 	for _, b := range m.Binaries {

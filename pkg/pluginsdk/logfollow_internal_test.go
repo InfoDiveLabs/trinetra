@@ -6,18 +6,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestFollowerListResetsBackoffAfterSuccess(t *testing.T) {
 	calls := 0
 	f := &follower{ctx: context.Background(), poll: time.Millisecond}
-	f.listFn = func() (plugin.LogFilesResponse, error) {
+	f.listFn = func() (protocol.LogFilesResponse, error) {
 		calls++
 		if calls < 3 {
-			return plugin.LogFilesResponse{}, fmt.Errorf("%w: slow down", plugin.ErrRateLimited)
+			return protocol.LogFilesResponse{}, fmt.Errorf("%w: slow down", protocol.ErrRateLimited)
 		}
-		return plugin.LogFilesResponse{}, nil
+		return protocol.LogFilesResponse{}, nil
 	}
 	if _, err := f.list(); err != nil {
 		t.Fatal(err)

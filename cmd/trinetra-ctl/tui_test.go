@@ -8,7 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // keyRunes builds a tea.KeyMsg for a single printable character, the same
@@ -310,7 +310,7 @@ func TestWizardEscBacksOutOfTextStep(t *testing.T) {
 // produces) lands in the model's home fields.
 func TestSnapshotMsgUpdatesHome(t *testing.T) {
 	m := newModel(&fakeAPI{})
-	got, _ := m.Update(snapshotMsg{view: core.DashboardView{CPU: 12.5}, err: nil})
+	got, _ := m.Update(snapshotMsg{view: protocol.DashboardView{CPU: 12.5}, err: nil})
 	gm := got.(model)
 	if gm.loading {
 		t.Error("loading should be false after a snapshotMsg")

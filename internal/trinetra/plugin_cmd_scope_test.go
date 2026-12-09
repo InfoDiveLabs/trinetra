@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func TestConfirmPushPrintsScopeDetails(t *testing.T) {
@@ -14,9 +15,9 @@ func TestConfirmPushPrintsScopeDetails(t *testing.T) {
 	t.Cleanup(func() { stdout = prev })
 	var out bytes.Buffer
 	stdout = &out
-	st := plugin.Status{Installed: plugin.Installed{ID: "demo", Version: "1.0.0", Trust: plugin.TrustVerified, Manifest: plugin.Manifest{
-		ID: "demo", Name: "Demo", Permissions: []plugin.Permission{plugin.PermLogsFiles, plugin.PermResourcesRaise},
-		LogFiles: []string{"/var/log/nginx/*.log"}, Resources: &plugin.Resources{Memory: "1G"}}}}
+	st := plugin.Status{Installed: plugin.Installed{ID: "demo", Version: "1.0.0", Trust: plugin.TrustVerified, Manifest: manifest.Manifest{
+		ID: "demo", Name: "Demo", Permissions: []manifest.Permission{manifest.PermLogsFiles, manifest.PermResourcesRaise},
+		LogFiles: []string{"/var/log/nginx/*.log"}, Resources: &manifest.Resources{Memory: "1G"}}}}
 	var req plugin.PushRequest
 	in := pushPrompter{r: bufio.NewReader(strings.NewReader("y\n"))}
 	if err := confirmPush(in, st, "web1", "", false, &req); err != nil {
@@ -34,7 +35,7 @@ func TestCLIConsentPrintsAreSanitised(t *testing.T) {
 	t.Cleanup(func() { stdout = prev })
 	var out bytes.Buffer
 	stdout = &out
-	mf := plugin.Manifest{Permissions: []plugin.Permission{plugin.PermLogsFiles}, LogFiles: []string{"/var/log/a\x1b[2Jb\n‮.log"}}
+	mf := manifest.Manifest{Permissions: []manifest.Permission{manifest.PermLogsFiles}, LogFiles: []string{"/var/log/a\x1b[2Jb\n‮.log"}}
 	printConsentLines(mf, mf.Permissions)
 	printConsentDetails(plugin.ConsentLine{Name: "logs.files", Details: []string{"x\x1by"}})
 	if strings.ContainsAny(out.String(), "\x1b‮") || strings.Count(out.String(), "\n") != 4 {
@@ -43,7 +44,7 @@ func TestCLIConsentPrintsAreSanitised(t *testing.T) {
 }
 
 func scopedCLIStatus() plugin.Status {
-	st := statusWith(plugin.TrustVerified, plugin.PermLogsFiles)
+	st := statusWith(plugin.TrustVerified, manifest.PermLogsFiles)
 	st.Manifest.LogFiles = []string{"/var/log/nginx/*.log"}
 	return st
 }

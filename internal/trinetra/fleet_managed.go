@@ -18,7 +18,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // managedFragmentAllowlistKeys is the exact, closed set of config.Config keys a
@@ -46,7 +46,7 @@ func randomManagedFragmentID() (string, error) {
 }
 
 // managedPluginSchema looks up an installed plugin's config schema on the master; wireFleet sets it.
-var managedPluginSchema func(id string) (*plugin.ConfigSchema, bool)
+var managedPluginSchema func(id string) (*manifest.ConfigSchema, bool)
 
 // splitManagedPluginKey splits plugin.<id>.<key>.
 func splitManagedPluginKey(k string) (id, key string, ok bool) {
@@ -70,10 +70,10 @@ func validateManagedPluginKey(k, v string) error {
 	if schema == nil || schema.Properties[key] == nil {
 		return fmt.Errorf("%q: %q is not a setting of plugin %q", k, key, id)
 	}
-	one := &plugin.ConfigSchema{Type: "object", Properties: map[string]*plugin.SchemaProp{key: schema.Properties[key]}}
-	typed, ferrs := plugin.CoerceStrings(one, map[string]string{key: v})
+	one := &manifest.ConfigSchema{Type: "object", Properties: map[string]*manifest.SchemaProp{key: schema.Properties[key]}}
+	typed, ferrs := manifest.CoerceStrings(one, map[string]string{key: v})
 	if len(ferrs) == 0 {
-		ferrs = plugin.ValidateValues(one, typed)
+		ferrs = manifest.ValidateValues(one, typed)
 	}
 	if msg, bad := ferrs[key]; bad {
 		return fmt.Errorf("%q: %s", k, msg)

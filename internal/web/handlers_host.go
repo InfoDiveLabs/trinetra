@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // HostPageData is what templates/host.html renders against: the static host hardware/OS
@@ -88,7 +88,7 @@ func shortCPU(h core.HostInfoView) string {
 
 func buildHostPageData(r *http.Request, d Deps) HostPageData {
 	data := HostPageData{PageData: newPageData(r, d, "Host", "Hardware and OS inventory")}
-	data.PluginSections = slotRefs(r, d, plugin.SlotHostSection)
+	data.PluginSections = slotRefs(r, d, manifest.SlotHostSection)
 	api := apiFor(r, d)
 	if api == nil {
 		return data

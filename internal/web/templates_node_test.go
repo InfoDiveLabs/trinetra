@@ -11,6 +11,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // ---- link audit: every same-origin href/action/hx-get on a node page is
@@ -54,9 +55,9 @@ var nodeSwitcherItemTag = regexp.MustCompile(`<a[^>]*\bclass="ns-item[^"]*"[^>]*
 
 // TestNodeScopedPagesLinkAudit renders every node-routable page under /n/child1/.
 func TestNodeScopedPagesLinkAudit(t *testing.T) {
-	master := fakeAPI{snap: core.DashboardView{TopCPUContainers: []core.ContainerView{{Name: "svc", State: "running"}}}}
-	child := fakeAPI{snap: core.DashboardView{TopCPUContainers: []core.ContainerView{{Name: "child-svc", State: "running"}}},
-		active: []core.AlertRecord{{Key: "k1", Time: 1, Source: "child alert"}}}
+	master := fakeAPI{snap: protocol.DashboardView{TopCPUContainers: []protocol.ContainerView{{Name: "svc", State: "running"}}}}
+	child := fakeAPI{snap: protocol.DashboardView{TopCPUContainers: []protocol.ContainerView{{Name: "child-svc", State: "running"}}},
+		active: []protocol.AlertRecord{{Key: "k1", Time: 1, Source: "child alert"}}}
 	d := nodeScopedDeps(t, master, child)
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
@@ -110,12 +111,12 @@ func TestNodeScopedNavHidesAdminGroup(t *testing.T) {
 
 // bannerFor renders a /n/child1/ dashboard for a child whose fleet roster
 // entry has the given NodeSummary fields, returning the response body.
-func bannerFor(t *testing.T, summary core.NodeSummary) string {
+func bannerFor(t *testing.T, summary protocol.NodeSummary) string {
 	t.Helper()
 	fleet := &fakeFleet{
 		status: core.FleetStatus{Role: config.RoleMaster},
-		nodes: []core.NodeSummary{
-			{ID: core.SelfNodeID, Self: true, State: "online"},
+		nodes: []protocol.NodeSummary{
+			{ID: protocol.SelfNodeID, Self: true, State: "online"},
 			summary,
 		},
 	}
@@ -136,7 +137,7 @@ func bannerFor(t *testing.T, summary core.NodeSummary) string {
 // TestNodeBannerOnlineState pins the online banner's exact text and the
 // verdigris (.led.ok) accent -- "verdigris is only for online/linked".
 func TestNodeBannerOnlineState(t *testing.T) {
-	body := bannerFor(t, core.NodeSummary{
+	body := bannerFor(t, protocol.NodeSummary{
 		ID: "child1", Name: "child1", State: "online",
 		LastSeen: time.Now().Add(-3 * time.Second).Unix(),
 	})
@@ -154,7 +155,7 @@ func TestNodeBannerOnlineState(t *testing.T) {
 // TestNodeBannerCatchingUpState pins the "catching up, N behind" text, sourced from
 // NodeSummary.OutboxBytes/OutboxOldest, with the neutral/amber "nb-behind" accent.
 func TestNodeBannerCatchingUpState(t *testing.T) {
-	body := bannerFor(t, core.NodeSummary{
+	body := bannerFor(t, protocol.NodeSummary{
 		ID: "child1", Name: "child1", State: "catching up",
 		OutboxBytes: 2 * 1 << 20, OutboxOldest: time.Now().Add(-4 * time.Minute).Unix(),
 	})
@@ -171,7 +172,7 @@ func TestNodeBannerCatchingUpState(t *testing.T) {
 
 // TestNodeBannerLaggingState pins that "lagging".
 func TestNodeBannerLaggingState(t *testing.T) {
-	body := bannerFor(t, core.NodeSummary{
+	body := bannerFor(t, protocol.NodeSummary{
 		ID: "child1", Name: "child1", State: "lagging",
 		OutboxBytes: 512 * 1024,
 	})
@@ -187,7 +188,7 @@ func TestNodeBannerLaggingState(t *testing.T) {
 // (.led.crit / .nb-down) accent -- the ONE state that gets ember.
 func TestNodeBannerDownState(t *testing.T) {
 	lastSeen := time.Date(2024, 1, 1, 14, 2, 0, 0, time.Local).Unix()
-	body := bannerFor(t, core.NodeSummary{ID: "child1", Name: "child1", State: "down", LastSeen: lastSeen})
+	body := bannerFor(t, protocol.NodeSummary{ID: "child1", Name: "child1", State: "down", LastSeen: lastSeen})
 	if !strings.Contains(body, "child1 is down since 14:02 — showing the last data received") {
 		t.Errorf("down banner missing exact text:\n%s", body)
 	}
@@ -203,7 +204,7 @@ func TestNodeBannerDownState(t *testing.T) {
 // "down" but WITHOUT the ember accent -- "ember accent only for down".
 func TestNodeBannerStaleState(t *testing.T) {
 	lastSeen := time.Date(2024, 1, 1, 14, 2, 0, 0, time.Local).Unix()
-	body := bannerFor(t, core.NodeSummary{ID: "child1", Name: "child1", State: "stale", LastSeen: lastSeen})
+	body := bannerFor(t, protocol.NodeSummary{ID: "child1", Name: "child1", State: "stale", LastSeen: lastSeen})
 	if !strings.Contains(body, "child1 is down since 14:02 — showing the last data received") {
 		t.Errorf("stale banner missing exact text:\n%s", body)
 	}
@@ -217,7 +218,7 @@ func TestNodeBannerStaleState(t *testing.T) {
 
 // TestNodeBannerRevokedState pins the revoked banner's exact, neutral text.
 func TestNodeBannerRevokedState(t *testing.T) {
-	body := bannerFor(t, core.NodeSummary{ID: "child1", Name: "child1", State: "revoked"})
+	body := bannerFor(t, protocol.NodeSummary{ID: "child1", Name: "child1", State: "revoked"})
 	if !strings.Contains(body, "child1 was revoked") {
 		t.Errorf("revoked banner missing exact text:\n%s", body)
 	}
@@ -229,8 +230,8 @@ func TestNodeBannerRevokedState(t *testing.T) {
 // TestNodeBannerAbsentOnSelfPages pins that the banner never renders for a
 // self-scoped page (master's own dashboard), even on a fleet master.
 func TestNodeBannerAbsentOnSelfPages(t *testing.T) {
-	fleet := &fakeFleet{status: core.FleetStatus{Role: config.RoleMaster}, nodes: []core.NodeSummary{
-		{ID: core.SelfNodeID, Self: true, State: "online"},
+	fleet := &fakeFleet{status: core.FleetStatus{Role: config.RoleMaster}, nodes: []protocol.NodeSummary{
+		{ID: protocol.SelfNodeID, Self: true, State: "online"},
 		{ID: "child1", State: "down"},
 	}}
 	d := fleetTestDeps(t, fakeAPI{fleet: fleet})
@@ -322,7 +323,7 @@ func TestChildTopbarPillAbsentWithoutFleetLink(t *testing.T) {
 // banner, no child badge, and no "/n/" link anywhere on its dashboard.
 func TestSoloRendersNoFleetMarkup(t *testing.T) {
 	fleet := &fakeFleet{status: core.FleetStatus{Role: config.RoleSolo, Nodes: 1}}
-	d := fleetTestDeps(t, fakeAPI{fleet: fleet, snap: core.DashboardView{TopCPUContainers: []core.ContainerView{{Name: "svc", State: "running"}}}})
+	d := fleetTestDeps(t, fakeAPI{fleet: fleet, snap: protocol.DashboardView{TopCPUContainers: []protocol.ContainerView{{Name: "svc", State: "running"}}}})
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)
@@ -351,7 +352,7 @@ func TestSoloRendersNoFleetMarkup(t *testing.T) {
 // (d.Fleet left nil entirely, as most of this package's pre-fleet tests do).
 func TestSoloDepsWithNoFleetRendersNoFleetMarkup(t *testing.T) {
 	d := enrollTestDeps(t)
-	d.API = fakeAPI{snap: core.DashboardView{}}
+	d.API = fakeAPI{snap: protocol.DashboardView{}}
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)
@@ -385,7 +386,7 @@ func (c countingFleet) Status() (core.FleetStatus, error) {
 	return c.FleetAPI.Status()
 }
 
-func (c countingFleet) Nodes(f core.NodeFilter) ([]core.NodeSummary, error) {
+func (c countingFleet) Nodes(f core.NodeFilter) ([]protocol.NodeSummary, error) {
 	if c.nodesCalls != nil {
 		*c.nodesCalls++
 	}
@@ -563,9 +564,9 @@ func TestAppJSDataFetchesGoThroughNodeURL(t *testing.T) {
 
 // switcherFixtureNodes is this section's shared roster: self (online), web1 (online), db1
 // (down).
-func switcherFixtureNodes() []core.NodeSummary {
-	return []core.NodeSummary{
-		{ID: core.SelfNodeID, Self: true, State: "online"},
+func switcherFixtureNodes() []protocol.NodeSummary {
+	return []protocol.NodeSummary{
+		{ID: protocol.SelfNodeID, Self: true, State: "online"},
 		{ID: "web1", Name: "web1", State: "online"},
 		{ID: "db1", Name: "db1", State: "down"},
 	}
@@ -573,7 +574,7 @@ func switcherFixtureNodes() []core.NodeSummary {
 
 // switcherTestDeps builds a master Deps whose fleet roster is nodes, with a fake per-node
 // core.API registered for every non-self id in nodes.
-func switcherTestDeps(t *testing.T, nodes []core.NodeSummary) Deps {
+func switcherTestDeps(t *testing.T, nodes []protocol.NodeSummary) Deps {
 	t.Helper()
 	perNode := map[string]core.API{}
 	for _, n := range nodes {

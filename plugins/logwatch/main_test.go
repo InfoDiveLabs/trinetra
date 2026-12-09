@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type jsonRaw = json.RawMessage
 
-var perms = []plugin.Permission{plugin.PermDockerRead, plugin.PermLogsRead, plugin.PermAlertsRaise, plugin.PermMetricsPublish}
+var perms = []manifest.Permission{manifest.PermDockerRead, manifest.PermLogsRead, manifest.PermAlertsRaise, manifest.PermMetricsPublish}
 
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("plugin.json")
@@ -31,14 +31,14 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
 	if m.ID != "logwatch" {
 		t.Fatalf("id = %q", m.ID)
 	}
-	want := map[plugin.Permission]bool{}
+	want := map[manifest.Permission]bool{}
 	for _, p := range perms {
 		want[p] = true
 	}
@@ -51,19 +51,19 @@ func TestManifestValid(t *testing.T) {
 		}
 	}
 	for _, s := range []struct {
-		slot plugin.Slot
+		slot manifest.Slot
 		id   string
-	}{{plugin.SlotSettingsForm, "settings"}, {plugin.SlotNavPage, "rules"}} {
+	}{{manifest.SlotSettingsForm, "settings"}, {manifest.SlotNavPage, "rules"}} {
 		if _, ok := m.SlotDecl(s.slot, s.id); !ok {
 			t.Errorf("slot %s/%s missing", s.slot, s.id)
 		}
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]jsonRaw{
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]jsonRaw{
 		"rules": jsonRaw(`["r container=web match=ERROR"]`), "quiet": jsonRaw(`"5m"`), "poll_interval": jsonRaw(`"30s"`),
 	}); len(errs) != 0 {
 		t.Fatalf("sample config invalid: %v", errs)
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]jsonRaw{"poll_interval": jsonRaw(`"1s"`)}); len(errs) == 0 {
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]jsonRaw{"poll_interval": jsonRaw(`"1s"`)}); len(errs) == 0 {
 		t.Fatal("poll interval below 10s should be rejected by the schema")
 	}
 }
@@ -116,7 +116,7 @@ func TestAgainstFakeHost(t *testing.T) {
 		"rules": []string{`errs container=web* match="ERROR|panic" count=2 within=10m severity=critical`, `ooms container=db match=OOM`},
 		"quiet": "10m",
 	})
-	h.SetContainers([]core.ContainerView{{Name: "web1", State: "running"}, {Name: "db", State: "running"}, {Name: "idle", State: "running"}, {Name: "web2", State: "exited"}})
+	h.SetContainers([]protocol.ContainerView{{Name: "web1", State: "running"}, {Name: "db", State: "running"}, {Name: "idle", State: "running"}, {Name: "web2", State: "exited"}})
 	h.SetContainerLogs("web1", "boot\nERROR old\n")
 	h.SetContainerLogs("db", "up\n")
 	h.SetContainerLogs("idle", "ERROR never read\n")
@@ -183,7 +183,7 @@ func TestAgainstFakeHost(t *testing.T) {
 
 func TestRulesPageAndStatus(t *testing.T) {
 	h, a := start(t, map[string]any{"rules": []string{`r container=web match=E`, "bogus line"}})
-	h.SetContainers([]core.ContainerView{{Name: "web", State: "running"}})
+	h.SetContainers([]protocol.ContainerView{{Name: "web", State: "running"}})
 	h.SetContainerLogs("web", "x\n")
 	a.pollOnce(time.Now())
 	h.SetContainerLogs("web", "x\nE\n")
@@ -193,11 +193,11 @@ func TestRulesPageAndStatus(t *testing.T) {
 	if msg := h.Status().Message; !strings.Contains(msg, "line 2") {
 		t.Errorf("status message %q does not name the bad line", msg)
 	}
-	res, err := h.Render("rules", plugin.SlotContext{})
+	res, err := h.Render("rules", protocol.SlotContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Widgets) != 3 || res.Widgets[0].Kind != plugin.WidgetText || res.Widgets[1].Kind != plugin.WidgetStatus || res.Widgets[2].Kind != plugin.WidgetTable {
+	if len(res.Widgets) != 3 || res.Widgets[0].Kind != protocol.WidgetText || res.Widgets[1].Kind != protocol.WidgetStatus || res.Widgets[2].Kind != protocol.WidgetTable {
 		t.Fatalf("widgets = %+v", res.Widgets)
 	}
 	row := res.Widgets[2].Table.Rows[0]
@@ -208,8 +208,8 @@ func TestRulesPageAndStatus(t *testing.T) {
 
 func TestEmptyRulesPage(t *testing.T) {
 	h, _ := start(t, map[string]any{"rules": []string{}})
-	res, err := h.Render("rules", plugin.SlotContext{})
-	if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != plugin.WidgetText {
+	res, err := h.Render("rules", protocol.SlotContext{})
+	if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != protocol.WidgetText {
 		t.Fatalf("widgets = %+v err = %v", res.Widgets, err)
 	}
 }
@@ -221,7 +221,7 @@ func TestSeriesWithinPluginCap(t *testing.T) {
 	}
 	h, a := start(t, map[string]any{"rules": rules})
 	h.SetSeriesCap(maxRules)
-	h.SetContainers([]core.ContainerView{{Name: "web", State: "running"}})
+	h.SetContainers([]protocol.ContainerView{{Name: "web", State: "running"}})
 	h.SetContainerLogs("web", "x\n")
 	a.pollOnce(time.Now())
 	pub := h.Published()
@@ -235,9 +235,9 @@ func TestSeriesWithinPluginCap(t *testing.T) {
 
 func TestOnlyFirstContainersAreRead(t *testing.T) {
 	h, a := start(t, map[string]any{"rules": []string{`r container=c* match=E`}})
-	var cs []core.ContainerView
+	var cs []protocol.ContainerView
 	for i := 0; i < maxPolled+5; i++ {
-		cs = append(cs, core.ContainerView{Name: fmt.Sprintf("c%03d", i), State: "running"})
+		cs = append(cs, protocol.ContainerView{Name: fmt.Sprintf("c%03d", i), State: "running"})
 	}
 	h.SetContainers(cs)
 	a.pollOnce(time.Now())

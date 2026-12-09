@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 var testNow = time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
@@ -39,10 +40,10 @@ func sampleIndex(serial int64) Index {
 		Plugins: []IndexPlugin{{
 			ID: "uptime", Name: "Uptime", Publisher: "InfoDive", Description: "Checks endpoints",
 			Versions: []IndexVersion{
-				{Version: "1.0.0", HostAPI: "^1.0", Permissions: []plugin.Permission{"metrics.write"}, Published: "2026-11-01", Packages: []IndexPackage{
+				{Version: "1.0.0", HostAPI: "^1.0", Permissions: []manifest.Permission{"metrics.write"}, Published: "2026-11-01", Packages: []IndexPackage{
 					{OS: "linux", Arch: "amd64", URL: "https://example.com/uptime-1.0.0-linux-amd64.tgz", SHA256: hex.EncodeToString(sum[:]), Size: 10},
 				}},
-				{Version: "1.1.0", HostAPI: "^1.0", Permissions: []plugin.Permission{"metrics.write"}, Published: "2026-11-10", Packages: []IndexPackage{
+				{Version: "1.1.0", HostAPI: "^1.0", Permissions: []manifest.Permission{"metrics.write"}, Published: "2026-11-10", Packages: []IndexPackage{
 					{OS: "linux", Arch: "amd64", URL: "https://example.com/uptime-1.1.0-linux-amd64.tgz", SHA256: hex.EncodeToString(sum[:]), Size: 11},
 					{OS: "linux", Arch: "arm64", URL: "https://example.com/uptime-1.1.0-linux-arm64.tgz", SHA256: hex.EncodeToString(sum[:]), Size: 12},
 				}},

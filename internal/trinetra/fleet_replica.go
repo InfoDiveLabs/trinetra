@@ -21,13 +21,13 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const maxReplicaSeries = 5000
 
 // maxReplicaPluginSeries is the separate per-node budget for plugin.* series.
-const maxReplicaPluginSeries = plugin.FleetPluginSeriesBudget
+const maxReplicaPluginSeries = protocol.FleetPluginSeriesBudget
 
 const pluginSeriesPrefix = "plugin."
 

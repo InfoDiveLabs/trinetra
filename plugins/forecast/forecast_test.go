@@ -5,16 +5,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 var t0 = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
-func hourly(hours int, at func(h int) float64) []core.SeriesPoint {
-	var pts []core.SeriesPoint
+func hourly(hours int, at func(h int) float64) []protocol.SeriesPoint {
+	var pts []protocol.SeriesPoint
 	for h := -hours + 1; h <= 0; h++ {
 		v := at(h)
-		pts = append(pts, core.SeriesPoint{TS: t0.Add(time.Duration(h) * time.Hour).Unix(), Min: v, Avg: v, Max: v})
+		pts = append(pts, protocol.SeriesPoint{TS: t0.Add(time.Duration(h) * time.Hour).Unix(), Min: v, Avg: v, Max: v})
 	}
 	return pts
 }
@@ -58,7 +58,7 @@ func TestAnalyzeTooFewPoints(t *testing.T) {
 }
 
 func TestAnalyzeToleratesGaps(t *testing.T) {
-	var pts []core.SeriesPoint
+	var pts []protocol.SeriesPoint
 	for _, p := range hourly(168, func(h int) float64 { return 60 + float64(h)/24 }) {
 		age := t0.Unix() - p.TS
 		if age > 60*3600 && age < 110*3600 {
@@ -127,7 +127,7 @@ func TestAnalyzeAlreadyFull(t *testing.T) {
 }
 
 func TestAnalyzeGarbage(t *testing.T) {
-	pts := []core.SeriesPoint{
+	pts := []protocol.SeriesPoint{
 		{TS: 0, Avg: math.NaN()}, {TS: -5, Avg: 3}, {TS: t0.Unix() + 99999, Avg: 50},
 		{TS: t0.Unix(), Avg: math.Inf(1)}, {TS: t0.Unix(), Avg: 1e308}, {TS: t0.Unix() - 3600, Avg: -4},
 	}

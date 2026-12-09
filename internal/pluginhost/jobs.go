@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const maxJobTail = 64 << 10
 
 // ErrUnknownJob is returned for a job id that does not exist, expired, or belongs to another plugin.
-var ErrUnknownJob = plugin.ErrUnknownJob
+var ErrUnknownJob = protocol.ErrUnknownJob
 
 var errJobTimeout = errors.New("job timed out")
 
@@ -61,7 +61,7 @@ func (t *tailBuf) String() string {
 }
 
 type job struct {
-	st       plugin.JobStatus
+	st       protocol.JobStatus
 	owner    string
 	key      string
 	running  bool
@@ -91,7 +91,7 @@ func NewJobs(now func() time.Time, notify func(id, kind string, payload any)) *J
 func (j *Jobs) Start(pluginID string, kind TargetKind, target string, o JobOpts, fn JobFunc) (string, error) {
 	tail := o.Tail
 	if tail <= 0 {
-		tail = plugin.JobOutputTail
+		tail = protocol.JobOutputTail
 	}
 	key := string(kind) + "\x00" + target
 	var b [8]byte
@@ -110,19 +110,19 @@ func (j *Jobs) Start(pluginID string, kind TargetKind, target string, o JobOpts,
 	n := 0
 	for _, x := range j.jobs {
 		if x.running && x.key == key {
-			n = plugin.MaxJobsPerPlugin
+			n = protocol.MaxJobsPerPlugin
 			break
 		}
 		if x.running && x.owner == pluginID {
 			n++
 		}
 	}
-	if n >= plugin.MaxJobsPerPlugin {
+	if n >= protocol.MaxJobsPerPlugin {
 		j.mu.Unlock()
-		return "", fmt.Errorf("%w: target busy or job limit reached", plugin.ErrBusy)
+		return "", fmt.Errorf("%w: target busy or job limit reached", protocol.ErrBusy)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	jb := &job{st: plugin.JobStatus{ID: id, State: plugin.JobRunning, Started: now.Unix()}, owner: pluginID, key: key, running: true,
+	jb := &job{st: protocol.JobStatus{ID: id, State: protocol.JobRunning, Started: now.Unix()}, owner: pluginID, key: key, running: true,
 		detached: o.Detached, cancel: cancel, out: &tailBuf{max: min(tail, maxJobTail)}}
 	j.jobs[id] = jb
 	if !o.Detached {
@@ -143,7 +143,7 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 		t = time.AfterFunc(o.Timeout, func() {
 			j.mu.Lock()
 			if jb.running {
-				jb.st.State = plugin.JobTimeout
+				jb.st.State = protocol.JobTimeout
 			}
 			j.mu.Unlock()
 			if !jb.detached {
@@ -185,14 +185,14 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 	jb.st.ExitCode = code
 	jb.st.Result = raw
 	switch {
-	case jb.st.State == plugin.JobTimeout:
+	case jb.st.State == protocol.JobTimeout:
 		if err == nil {
 			err = errJobTimeout
 		}
 	case err != nil:
-		jb.st.State = plugin.JobFailed
+		jb.st.State = protocol.JobFailed
 	default:
-		jb.st.State = plugin.JobOK
+		jb.st.State = protocol.JobOK
 	}
 	state, gone := jb.st.State, jb.gone
 	j.mu.Unlock()
@@ -200,18 +200,18 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 		o.Done(err)
 	}
 	if !gone {
-		j.notify(jb.owner, plugin.EventJobDone, map[string]string{"id": jb.st.ID, "state": state})
+		j.notify(jb.owner, protocol.EventJobDone, map[string]string{"id": jb.st.ID, "state": state})
 	}
 }
 
 // Status reports pluginID's job id.
-func (j *Jobs) Status(pluginID, id string) (plugin.JobStatus, error) {
+func (j *Jobs) Status(pluginID, id string) (protocol.JobStatus, error) {
 	j.mu.Lock()
 	j.prune(j.now())
 	jb := j.jobs[id]
 	if jb == nil || jb.owner != pluginID {
 		j.mu.Unlock()
-		return plugin.JobStatus{}, ErrUnknownJob
+		return protocol.JobStatus{}, ErrUnknownJob
 	}
 	st := jb.st
 	j.mu.Unlock()
@@ -224,13 +224,13 @@ func (j *Jobs) prune(now time.Time) {
 	for id, jb := range j.jobs {
 		switch {
 		case jb.running:
-		case now.Sub(jb.endedAt) >= plugin.JobKeep:
+		case now.Sub(jb.endedAt) >= protocol.JobKeep:
 			delete(j.jobs, id)
 		default:
 			kept++
 		}
 	}
-	for ; kept > plugin.MaxKeptJobs; kept-- {
+	for ; kept > protocol.MaxKeptJobs; kept-- {
 		oldest := ""
 		for id, jb := range j.jobs {
 			if !jb.running && (oldest == "" || jb.endedAt.Before(j.jobs[oldest].endedAt)) {

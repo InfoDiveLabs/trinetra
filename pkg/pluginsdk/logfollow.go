@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const maxFollowBackoff = 30 * time.Second
@@ -30,7 +30,7 @@ type follower struct {
 	poll time.Duration
 	cur  time.Duration
 
-	listFn func() (plugin.LogFilesResponse, error)
+	listFn func() (protocol.LogFilesResponse, error)
 }
 
 func (f *follower) sleep(d time.Duration) error {
@@ -54,19 +54,19 @@ func (f *follower) backoff() error {
 }
 
 func throttled(err error) bool {
-	return errors.Is(err, plugin.ErrRateLimited) || errors.Is(err, plugin.ErrBusy)
+	return errors.Is(err, protocol.ErrRateLimited) || errors.Is(err, protocol.ErrBusy)
 }
 
 // read is ReadLogFile that waits out host rate limits instead of failing.
-func (f *follower) read(req plugin.ReadLogFileRequest) (plugin.ReadLogFileResponse, error) {
+func (f *follower) read(req protocol.ReadLogFileRequest) (protocol.ReadLogFileResponse, error) {
 	for {
 		if err := f.ctx.Err(); err != nil {
-			return plugin.ReadLogFileResponse{}, err
+			return protocol.ReadLogFileResponse{}, err
 		}
 		r, err := f.p.ReadLogFile(req)
 		if throttled(err) {
 			if err := f.backoff(); err != nil {
-				return plugin.ReadLogFileResponse{}, err
+				return protocol.ReadLogFileResponse{}, err
 			}
 			continue
 		}
@@ -77,7 +77,7 @@ func (f *follower) read(req plugin.ReadLogFileRequest) (plugin.ReadLogFileRespon
 	}
 }
 
-func (f *follower) list() (plugin.LogFilesResponse, error) {
+func (f *follower) list() (protocol.LogFilesResponse, error) {
 	for {
 		listFn := f.listFn
 		if listFn == nil {
@@ -114,8 +114,8 @@ func (p *Plugin) FollowLogFileWith(ctx context.Context, path string, o LogFollow
 			return err
 		}
 		if !started {
-			r, err := f.read(plugin.ReadLogFileRequest{Path: path, Offset: -1, Max: 1})
-			if err != nil && !errors.Is(err, plugin.ErrNoLogFile) {
+			r, err := f.read(protocol.ReadLogFileRequest{Path: path, Offset: -1, Max: 1})
+			if err != nil && !errors.Is(err, protocol.ErrNoLogFile) {
 				return err
 			}
 			if err == nil {
@@ -123,8 +123,8 @@ func (p *Plugin) FollowLogFileWith(ctx context.Context, path string, o LogFollow
 			}
 			started = true
 		}
-		r, err := f.read(plugin.ReadLogFileRequest{Path: path, Offset: off, Max: plugin.MaxLogRead})
-		if errors.Is(err, plugin.ErrNoLogFile) {
+		r, err := f.read(protocol.ReadLogFileRequest{Path: path, Offset: off, Max: protocol.MaxLogRead})
+		if errors.Is(err, protocol.ErrNoLogFile) {
 			if err := f.sleep(f.poll); err != nil {
 				return err
 			}
@@ -181,7 +181,7 @@ func (f *follower) drain(id string, off int64, fn func([]byte) error, onGap func
 			continue
 		}
 		for off < e.Size {
-			r, err := f.read(plugin.ReadLogFileRequest{Path: e.Path, Offset: off, Max: plugin.MaxLogRead})
+			r, err := f.read(protocol.ReadLogFileRequest{Path: e.Path, Offset: off, Max: protocol.MaxLogRead})
 			if err := f.ctx.Err(); err != nil {
 				return err
 			}

@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // alertHistoryViaAPI reads the daemon's alert-log history over the control socket
 // (Deps.API.AlertHistory) rather than decoding the alertlog.jsonl file off disk.
-func alertHistoryViaAPI(r *http.Request, d Deps) []core.AlertRecord {
+func alertHistoryViaAPI(r *http.Request, d Deps) []protocol.AlertRecord {
 	api := apiFor(r, d)
 	if api == nil {
 		return nil
@@ -36,7 +37,7 @@ type alertHistoryRow struct {
 }
 
 // deliveredNames renders a history record's DeliveredTo.
-func deliveredNames(r core.AlertRecord) string {
+func deliveredNames(r protocol.AlertRecord) string {
 	if len(r.DeliveredTo) == 0 {
 		return "-"
 	}
@@ -47,7 +48,7 @@ func deliveredNames(r core.AlertRecord) string {
 // first, already alertHistoryViaAPI's order) for the "Recent history" table.
 const maxAlertHistoryRows = 100
 
-func alertHistoryRows(events []core.AlertRecord) []alertHistoryRow {
+func alertHistoryRows(events []protocol.AlertRecord) []alertHistoryRow {
 	if len(events) > maxAlertHistoryRows {
 		events = events[:maxAlertHistoryRows]
 	}
@@ -147,7 +148,7 @@ func resolveAlertsFlash(r *http.Request) (text string, isErr bool) {
 
 // resolvedInWindow counts "recover" events within the last window (relative
 // to now) -- the "Resolved · 7d" tile.
-func resolvedInWindow(events []core.AlertRecord, window time.Duration) int {
+func resolvedInWindow(events []protocol.AlertRecord, window time.Duration) int {
 	cutoff := time.Now().Add(-window).Unix()
 	n := 0
 	for _, ev := range events {

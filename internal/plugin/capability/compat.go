@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // Compatible reports why newer cannot replace older (a response object with additionalProperties:false is frozen for the whole major version): it must be the same capability at a higher minor, remove or retype nothing, add no required request field, and mark every addition with a since above older.Minor.
@@ -71,8 +71,8 @@ func Compatible(older, newer Contract) error {
 	return nil
 }
 
-func samePerms(a, b []plugin.Permission) bool {
-	return len(a) == len(b) && !slices.ContainsFunc(a, func(p plugin.Permission) bool { return !slices.Contains(b, p) })
+func samePerms(a, b []manifest.Permission) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(p manifest.Permission) bool { return !slices.Contains(b, p) })
 }
 
 // limitOK checks a numeric bound: a request may only loosen it, a response only tighten it.

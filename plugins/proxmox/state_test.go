@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func pveFromFixtures(t testing.TB) PVEData {
@@ -286,7 +286,7 @@ func TestSeriesCapOnLargeCluster(t *testing.T) {
 		t.Fatalf("limits = %+v", lim)
 	}
 	for name := range m {
-		if !plugin.MetricPattern.MatchString(name) {
+		if !manifest.MetricPattern.MatchString(name) {
 			t.Fatalf("series name %q is not valid", name)
 		}
 	}
@@ -332,7 +332,7 @@ func TestSeriesValuesAndNames(t *testing.T) {
 	picked, lim := sel.pick(d.Guests, nil)
 	m, _ := buildSeries(&d, picked, lim)
 	for name := range m {
-		if !plugin.MetricPattern.MatchString(name) {
+		if !manifest.MetricPattern.MatchString(name) {
 			t.Fatalf("series name %q is not valid", name)
 		}
 	}

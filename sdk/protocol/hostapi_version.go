@@ -1,9 +1,9 @@
-package plugin
+package protocol
 
 import (
 	"fmt"
-	"strconv"
-	"strings"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const (
@@ -11,24 +11,9 @@ const (
 	HostAPIMinor = 3
 )
 
-// ParseHostAPI parses "^MAJOR.MINOR" or "MAJOR.MINOR".
-func ParseHostAPI(rng string) (major, minor int, err error) {
-	s := strings.TrimPrefix(rng, "^")
-	a, b, ok := strings.Cut(s, ".")
-	if !ok {
-		return 0, 0, fmt.Errorf("host_api %q: want MAJOR.MINOR", rng)
-	}
-	major, err1 := strconv.Atoi(a)
-	minor, err2 := strconv.Atoi(b)
-	if err1 != nil || err2 != nil || major < 0 || minor < 0 {
-		return 0, 0, fmt.Errorf("host_api %q: want MAJOR.MINOR", rng)
-	}
-	return major, minor, nil
-}
-
 // HostAPICompatible returns nil when rng is served by this core.
 func HostAPICompatible(rng string) error {
-	major, minor, err := ParseHostAPI(rng)
+	major, minor, err := manifest.ParseHostAPI(rng)
 	if err != nil {
 		return err
 	}
@@ -48,10 +33,7 @@ func HostAPIString() string { return fmt.Sprintf("%d.%d", HostAPIMajor, HostAPIM
 var MethodMinHostAPI = map[string]string{MethodAlertHistory: "1.1", MethodNotify: "1.1", MethodCapSeries: "1.2", MethodCallCapability: "1.2", MethodPing: "1.2", MethodLogFiles: "1.2", MethodReadLogFile: "1.2", MethodJobStatus: "1.3", MethodProbe: "1.3"}
 
 // PermissionMinHostAPI lists the host_api minimum of permissions added after 1.0; a missing permission means 1.0.
-var PermissionMinHostAPI = map[Permission]string{PermLogsFiles: "1.2", PermNetICMP: "1.2", PermResourcesRaise: "1.2"}
-
-// HostAPIFloor returns the lower bound of a host_api range such as "^1.1".
-func HostAPIFloor(rng string) (major, minor int, err error) { return ParseHostAPI(rng) }
+var PermissionMinHostAPI = map[manifest.Permission]string{manifest.PermLogsFiles: "1.2", manifest.PermNetICMP: "1.2", manifest.PermResourcesRaise: "1.2"}
 
 // MethodAllowedFor returns ErrPermissionDenied when a plugin declaring host_api declared may not call method.
 func MethodAllowedFor(method, declared string) error {
@@ -59,11 +41,11 @@ func MethodAllowedFor(method, declared string) error {
 	if !ok {
 		return nil
 	}
-	wantMaj, wantMin, err := ParseHostAPI(min)
+	wantMaj, wantMin, err := manifest.ParseHostAPI(min)
 	if err != nil {
 		return err
 	}
-	maj, mn, err := HostAPIFloor(declared)
+	maj, mn, err := manifest.HostAPIFloor(declared)
 	if err != nil || maj < wantMaj || (maj == wantMaj && mn < wantMin) {
 		return fmt.Errorf("%w: %s needs host_api ^%s; plugin declares %s", ErrPermissionDenied, method, min, declared)
 	}
@@ -71,14 +53,14 @@ func MethodAllowedFor(method, declared string) error {
 }
 
 // ManifestMinAPIErrors reports declarations that need a newer host_api than the manifest declares.
-func ManifestMinAPIErrors(m Manifest) []error {
+func ManifestMinAPIErrors(m manifest.Manifest) []error {
 	var errs []error
 	if len(m.Contributes.Channels) > 0 {
-		if maj, mn, err := HostAPIFloor(m.HostAPI); err != nil || maj < 1 || (maj == 1 && mn < 1) {
+		if maj, mn, err := manifest.HostAPIFloor(m.HostAPI); err != nil || maj < 1 || (maj == 1 && mn < 1) {
 			errs = append(errs, fmt.Errorf("manifest: contributes.channels needs host_api ^1.1; plugin declares %s", m.HostAPI))
 		}
 	}
-	if maj, mn, err := HostAPIFloor(m.HostAPI); err != nil || maj < 1 || (maj == 1 && mn < 3) {
+	if maj, mn, err := manifest.HostAPIFloor(m.HostAPI); err != nil || maj < 1 || (maj == 1 && mn < 3) {
 		if len(m.PermScopes) > 0 {
 			errs = append(errs, fmt.Errorf("manifest: scope needs host_api ^1.3; plugin declares %s", m.HostAPI))
 		}
@@ -88,22 +70,22 @@ func ManifestMinAPIErrors(m Manifest) []error {
 			}
 		}
 	}
-	if err := CapsMinAPIError(m); err != nil {
+	if err := manifest.CapsMinAPIError(m); err != nil {
 		errs = append(errs, err)
 	}
 	return append(errs, PermsMinAPIErrors(m)...)
 }
 
 // PermsMinAPIErrors reports declared permissions that need a newer host_api than the manifest declares.
-func PermsMinAPIErrors(m Manifest) []error {
+func PermsMinAPIErrors(m manifest.Manifest) []error {
 	var errs []error
 	for _, p := range m.Permissions {
 		min, ok := PermissionMinHostAPI[p]
 		if !ok {
 			continue
 		}
-		wantMaj, wantMin, _ := ParseHostAPI(min)
-		if maj, mn, err := HostAPIFloor(m.HostAPI); err != nil || maj < wantMaj || (maj == wantMaj && mn < wantMin) {
+		wantMaj, wantMin, _ := manifest.ParseHostAPI(min)
+		if maj, mn, err := manifest.HostAPIFloor(m.HostAPI); err != nil || maj < wantMaj || (maj == wantMaj && mn < wantMin) {
 			errs = append(errs, fmt.Errorf("%s needs host_api ^%s; plugin declares %s", p, min, m.HostAPI))
 		}
 	}

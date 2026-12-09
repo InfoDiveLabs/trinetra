@@ -14,24 +14,25 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // fakeAPI is a minimal core.API test double for this package's handler tests: each read
 // field backs exactly one read method's return value (the zero value/nil error when unset).
 type fakeAPI struct {
-	snap       core.DashboardView
+	snap       protocol.DashboardView
 	snapErr    error
 	monitoring core.MonitoringView
 	monErr     error
 	// series maps a metric name straight to the points Series should return for it (ignoring
 	// from/to/res unless seriesErr is set), mirroring the now-removed fakeSeriesStore's shape.
-	series        map[string][]core.SeriesPoint
+	series        map[string][]protocol.SeriesPoint
 	seriesErr     error
 	events        []core.DownEventView
 	eventsErr     error
-	active        []core.AlertRecord
+	active        []protocol.AlertRecord
 	activeErr     error
-	history       []core.AlertRecord
+	history       []protocol.AlertRecord
 	histErr       error
 	hostInfo      core.HostInfoView
 	containerLogs string
@@ -60,10 +61,10 @@ type fakeAPI struct {
 	nodes map[string]core.API
 }
 
-func (f fakeAPI) Snapshot() (core.DashboardView, error)    { return f.snap, f.snapErr }
-func (f fakeAPI) Monitoring() (core.MonitoringView, error) { return f.monitoring, f.monErr }
+func (f fakeAPI) Snapshot() (protocol.DashboardView, error) { return f.snap, f.snapErr }
+func (f fakeAPI) Monitoring() (core.MonitoringView, error)  { return f.monitoring, f.monErr }
 
-func (f fakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (f fakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	if f.seriesErr != nil {
 		return nil, f.seriesErr
 	}
@@ -74,9 +75,9 @@ func (f fakeAPI) Events(from, to int64) ([]core.DownEventView, error) {
 	return f.events, f.eventsErr
 }
 
-func (f fakeAPI) ActiveAlerts() ([]core.AlertRecord, error) { return f.active, f.activeErr }
+func (f fakeAPI) ActiveAlerts() ([]protocol.AlertRecord, error) { return f.active, f.activeErr }
 
-func (f fakeAPI) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (f fakeAPI) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	return f.history, f.histErr
 }
 
@@ -165,7 +166,7 @@ func (f fakeAPI) Fleet() core.FleetAPI {
 }
 
 func (f fakeAPI) Node(id string) (core.API, error) {
-	if id == "" || id == core.SelfNodeID {
+	if id == "" || id == protocol.SelfNodeID {
 		return f, nil
 	}
 	if api, ok := f.nodes[id]; ok {
@@ -183,7 +184,7 @@ type fakeFleet struct {
 
 	status    core.FleetStatus
 	statusErr error
-	nodes     []core.NodeSummary
+	nodes     []protocol.NodeSummary
 	nodesErr  error
 
 	renamed        map[string]string
@@ -300,7 +301,7 @@ type fakeFleet struct {
 
 func (f *fakeFleet) Status() (core.FleetStatus, error) { return f.status, f.statusErr }
 
-func (f *fakeFleet) Nodes(core.NodeFilter) ([]core.NodeSummary, error) {
+func (f *fakeFleet) Nodes(core.NodeFilter) ([]protocol.NodeSummary, error) {
 	return f.nodes, f.nodesErr
 }
 
@@ -712,7 +713,7 @@ func (c *countingAPI) snapshotCallCount() int { return *c.snapshotCalls }
 // through this wrapper so far.
 func (c *countingAPI) activeAlertsCallCount() int { return *c.activeAlertsCalls }
 
-func (c *countingAPI) Snapshot() (core.DashboardView, error) {
+func (c *countingAPI) Snapshot() (protocol.DashboardView, error) {
 	*c.calls++
 	*c.snapshotCalls++
 	return c.api.Snapshot()
@@ -723,7 +724,7 @@ func (c *countingAPI) Monitoring() (core.MonitoringView, error) {
 	return c.api.Monitoring()
 }
 
-func (c *countingAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (c *countingAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	*c.calls++
 	return c.api.Series(metric, from, to, res)
 }
@@ -733,13 +734,13 @@ func (c *countingAPI) Events(from, to int64) ([]core.DownEventView, error) {
 	return c.api.Events(from, to)
 }
 
-func (c *countingAPI) ActiveAlerts() ([]core.AlertRecord, error) {
+func (c *countingAPI) ActiveAlerts() ([]protocol.AlertRecord, error) {
 	*c.calls++
 	*c.activeAlertsCalls++
 	return c.api.ActiveAlerts()
 }
 
-func (c *countingAPI) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (c *countingAPI) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	*c.calls++
 	return c.api.AlertHistory(since, limit)
 }
@@ -839,7 +840,7 @@ var _ core.API = (*countingAPI)(nil)
 // Snapshot() data rather than Deps.Snapshot().
 func TestDashboardReadsFromAPI(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{snap: core.DashboardView{CPU: 77}}
+	d.API = fakeAPI{snap: protocol.DashboardView{CPU: 77}}
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)

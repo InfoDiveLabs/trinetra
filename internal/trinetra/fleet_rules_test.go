@@ -11,6 +11,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // ---- grammar: parser round-trips ----------------------------------------
@@ -850,7 +851,7 @@ func TestSelfSelectorMatching(t *testing.T) {
 	if !rules.selfMatches(ruleSelector{Kind: "node", Value: "master1"}) {
 		t.Error("node:<glob> must match self's own ServerName()")
 	}
-	if !rules.selfMatches(ruleSelector{Kind: "node", Value: core.SelfNodeID}) {
+	if !rules.selfMatches(ruleSelector{Kind: "node", Value: protocol.SelfNodeID}) {
 		t.Error("node:self must match the exact self id")
 	}
 	if rules.selfMatches(ruleSelector{Kind: "node", Value: "someone-else"}) {

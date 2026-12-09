@@ -21,6 +21,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type e2eSink struct {
@@ -189,12 +191,12 @@ func TestPluginEndToEnd(t *testing.T) {
 	}
 
 	c := e.controlClient(t)
-	offers, err := c.Plugins().Slots("", plugin.SlotNavPage)
+	offers, err := c.Plugins().Slots("", manifest.SlotNavPage)
 	if err != nil || len(offers) != 1 || offers[0].PluginID != plugintest.ID || offers[0].SlotID != "main" {
 		t.Fatalf("slots %+v %v", offers, err)
 	}
-	rr, err := c.Plugins().RenderSlot(plugin.UIRequest{PluginID: plugintest.ID, Request: plugin.SlotRequest{
-		Slot: plugin.SlotNavPage, SlotID: "main", User: plugin.UserContext{Name: "alice", Role: plugin.RoleViewer},
+	rr, err := c.Plugins().RenderSlot(plugin.UIRequest{PluginID: plugintest.ID, Request: protocol.SlotRequest{
+		Slot: manifest.SlotNavPage, SlotID: "main", User: protocol.UserContext{Name: "alice", Role: manifest.RoleViewer},
 	}})
 	if err != nil {
 		t.Fatalf("render over control socket: %v", err)
@@ -258,7 +260,7 @@ func TestDaemonWithZeroPluginsUnchanged(t *testing.T) {
 	if err != nil || len(list) != 0 {
 		t.Fatalf("list %v %v", list, err)
 	}
-	offers, err := e.mgr.Slots("", plugin.SlotNavPage)
+	offers, err := e.mgr.Slots("", manifest.SlotNavPage)
 	if err != nil || len(offers) != 0 {
 		t.Fatalf("slots %v %v", offers, err)
 	}
@@ -301,7 +303,7 @@ func dialHostRaw(t *testing.T, sock, token string) (*rawHostConn, error) {
 	}
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 	h := &rawHostConn{c: c, r: bufio.NewReader(c)}
-	if err := plugin.WriteFrame(c, plugin.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion, Token: token}); err != nil {
+	if err := protocol.WriteFrame(c, protocol.Hello{Hello: protocol.ControlHelloMagic, Version: protocol.ControlProtocolVersion, Token: token}); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -309,25 +311,25 @@ func dialHostRaw(t *testing.T, sock, token string) (*rawHostConn, error) {
 		Hello string `json:"hello"`
 		Error string `json:"error"`
 	}
-	if err := plugin.ReadFrame(h.r, &rep); err != nil {
+	if err := protocol.ReadFrame(h.r, &rep); err != nil {
 		c.Close()
 		return nil, err
 	}
-	if rep.Hello != plugin.ControlHelloMagic {
+	if rep.Hello != protocol.ControlHelloMagic {
 		c.Close()
 		return nil, errors.New("hello refused: " + rep.Error)
 	}
 	return h, nil
 }
 
-func (h *rawHostConn) call(method string, params any) (plugin.Response, error) {
+func (h *rawHostConn) call(method string, params any) (protocol.Response, error) {
 	h.id++
 	raw, _ := json.Marshal(params)
-	if err := plugin.WriteFrame(h.c, plugin.Request{ID: h.id, Method: method, Params: raw}); err != nil {
-		return plugin.Response{}, err
+	if err := protocol.WriteFrame(h.c, protocol.Request{ID: h.id, Method: method, Params: raw}); err != nil {
+		return protocol.Response{}, err
 	}
-	var resp plugin.Response
-	err := plugin.ReadFrame(h.r, &resp)
+	var resp protocol.Response
+	err := protocol.ReadFrame(h.r, &resp)
 	return resp, err
 }
 
@@ -362,10 +364,10 @@ func TestRuntimeMintedPluginTokenIsConfinedToItsGrant(t *testing.T) {
 		t.Fatalf("plugin token refused on the host socket: %v", err)
 	}
 	defer h.c.Close()
-	if resp, err := h.call(plugin.MethodPublishSeries, plugin.PublishRequest{Metrics: map[string]float64{"other": 1}}); err != nil || !resp.OK {
+	if resp, err := h.call(protocol.MethodPublishSeries, protocol.PublishRequest{Metrics: map[string]float64{"other": 1}}); err != nil || !resp.OK {
 		t.Fatalf("granted method refused: %+v %v", resp, err)
 	}
-	for _, m := range []string{plugin.MethodSnapshot, plugin.MethodSeries, plugin.MethodActiveAlerts, plugin.MethodContainers, plugin.MethodFleetNodes, "Plugins.List", "Plugins.Install", "Snapshot", "Config", "AckAlert"} {
+	for _, m := range []string{protocol.MethodSnapshot, protocol.MethodSeries, protocol.MethodActiveAlerts, protocol.MethodContainers, protocol.MethodFleetNodes, "Plugins.List", "Plugins.Install", "Snapshot", "Config", "AckAlert"} {
 		resp, err := h.call(m, struct{}{})
 		if err != nil {
 			h.c.Close()

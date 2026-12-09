@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // selfReq is a plain unscoped request (no /n/{node} routing attached), for direct unit
@@ -22,7 +22,7 @@ var errTestActiveAlerts = errors.New("control: active alerts unavailable")
 // TestActiveAlertsViaAPIMapsAndSorts pins the core.AlertRecord -> activeAlertView
 // projection the web pages use in place of the old on-disk loadActiveAlerts.
 func TestActiveAlertsViaAPIMapsAndSorts(t *testing.T) {
-	d := Deps{API: fakeAPI{active: []core.AlertRecord{
+	d := Deps{API: fakeAPI{active: []protocol.AlertRecord{
 		{Key: "cpu", Severity: "critical", Source: "cpu = 95 >= 90", Time: 1000, Acked: false},
 		{Key: "mem", Severity: "warning", Source: "mem = 80 >= 75", Time: 3000, Acked: true},
 		{Key: "disk", Severity: "warning", Source: "disk full", Time: 2000},

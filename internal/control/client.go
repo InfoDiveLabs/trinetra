@@ -12,7 +12,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // callTimeout bounds how long Client.call waits for a response. call holds the client mutex
@@ -161,11 +161,11 @@ func (c *Client) Close() error {
 
 // wireErrSentinels lists the core sentinel errors a control-socket caller may need to
 // recover via errors.Is, checked by reconstructWireErr in order.
-var wireErrSentinels = append([]error{core.ErrNoSuchNode, core.ErrNotMaster, core.ErrConflict, core.ErrNotFound, core.ErrStatusPageOnChild, core.ErrRolloutUnsupported}, plugin.Sentinels...)
+var wireErrSentinels = append([]error{core.ErrNoSuchNode, core.ErrNotMaster, core.ErrConflict, core.ErrNotFound, core.ErrStatusPageOnChild, core.ErrRolloutUnsupported}, protocol.Sentinels...)
 
 // reconstructWireErr rebuilds a method error from resp.Error (plain text only) so errors.Is
 // matches the core or plugin sentinel it starts or ends with.
-func reconstructWireErr(msg string) error { return plugin.RebuildError(msg, wireErrSentinels) }
+func reconstructWireErr(msg string) error { return protocol.RebuildError(msg, wireErrSentinels) }
 
 // call sends one request frame and unmarshals the matching response into result (skipped if
 // nil), holding mu for the whole round trip.
@@ -235,8 +235,8 @@ func (c *Client) callWithin(timeout time.Duration, method string, params any, re
 	return json.Unmarshal(resp.Result, result)
 }
 
-func (c *Client) Snapshot() (core.DashboardView, error) {
-	var result core.DashboardView
+func (c *Client) Snapshot() (protocol.DashboardView, error) {
+	var result protocol.DashboardView
 	err := c.call("Snapshot", struct{}{}, &result)
 	return result, err
 }
@@ -247,14 +247,14 @@ func (c *Client) Monitoring() (core.MonitoringView, error) {
 	return result, err
 }
 
-func (c *Client) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (c *Client) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	params := struct {
 		Metric string `json:"metric"`
 		From   int64  `json:"from"`
 		To     int64  `json:"to"`
 		Res    int    `json:"res"`
 	}{Metric: metric, From: from, To: to, Res: int(res)}
-	var result []core.SeriesPoint
+	var result []protocol.SeriesPoint
 	err := c.call("Series", params, &result)
 	return result, err
 }
@@ -269,18 +269,18 @@ func (c *Client) Events(from, to int64) ([]core.DownEventView, error) {
 	return result, err
 }
 
-func (c *Client) ActiveAlerts() ([]core.AlertRecord, error) {
-	var result []core.AlertRecord
+func (c *Client) ActiveAlerts() ([]protocol.AlertRecord, error) {
+	var result []protocol.AlertRecord
 	err := c.call("ActiveAlerts", struct{}{}, &result)
 	return result, err
 }
 
-func (c *Client) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (c *Client) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	params := struct {
 		Since int64 `json:"since"`
 		Limit int   `json:"limit"`
 	}{Since: since, Limit: limit}
-	var result []core.AlertRecord
+	var result []protocol.AlertRecord
 	err := c.call("AlertHistory", params, &result)
 	return result, err
 }
@@ -404,7 +404,7 @@ func (c *Client) ValidateChannel(cc config.ChannelConfig) error {
 // Subscribe implements core.API over its own DEDICATED connection so the long-lived stream
 // never blocks (or is blocked by) the mutex-serialized primary conn.
 func (c *Client) Subscribe(ctx context.Context) (<-chan core.Event, error) {
-	if c.node != "" && c.node != core.SelfNodeID {
+	if c.node != "" && c.node != protocol.SelfNodeID {
 		return nil, errors.New("control: live event streams are not available for remote fleet nodes yet")
 	}
 	c.refreshToken()
@@ -480,7 +480,7 @@ func (c *Client) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 
 // FollowContainerLogs implements core.API over its own dedicated connection, like Subscribe.
 func (c *Client) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
-	if c.node != "" && c.node != core.SelfNodeID {
+	if c.node != "" && c.node != protocol.SelfNodeID {
 		return nil, errors.New("control: live log streams are not available for remote fleet nodes")
 	}
 	c.mu.Lock()
@@ -564,8 +564,8 @@ func (f fleetClient) Status() (core.FleetStatus, error) {
 	return v, err
 }
 
-func (f fleetClient) Nodes(filter core.NodeFilter) ([]core.NodeSummary, error) {
-	var v []core.NodeSummary
+func (f fleetClient) Nodes(filter core.NodeFilter) ([]protocol.NodeSummary, error) {
+	var v []protocol.NodeSummary
 	err := f.c.call("Fleet.Nodes", map[string]any{"filter": filter}, &v)
 	return v, err
 }

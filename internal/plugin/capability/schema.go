@@ -12,7 +12,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
@@ -64,7 +65,7 @@ func (s *Schema) check(depth int) error {
 		return fmt.Errorf("schema lists more than %d entries", maxSchemaFanout)
 	}
 	for k, p := range s.Properties {
-		if !plugin.KeyPattern.MatchString(k) {
+		if !manifest.KeyPattern.MatchString(k) {
 			return fmt.Errorf("property name %q is invalid", k)
 		}
 		if err := p.check(depth + 1); err != nil {
@@ -124,8 +125,8 @@ func (s *Schema) Validate(raw json.RawMessage) error {
 	if s == nil {
 		return errors.New("no schema to validate against")
 	}
-	if len(raw) > plugin.MaxCapPayload {
-		return fmt.Errorf("payload larger than %d bytes", plugin.MaxCapPayload)
+	if len(raw) > protocol.MaxCapPayload {
+		return fmt.Errorf("payload larger than %d bytes", protocol.MaxCapPayload)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()

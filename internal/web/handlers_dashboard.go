@@ -9,7 +9,7 @@ import (
 	"sort"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // activeAlertView is one row of the dashboard's "Active alerts" panel, projected from
@@ -135,7 +135,7 @@ func buildDashboardPageData(r *http.Request, d Deps) DashboardPageData {
 		View:          view,
 		Host:          buildHostSummary(r, d),
 		PluginPanels:  chosenPanels(r, d),
-		CanPickPanels: len(slotOffers(r, d, plugin.SlotDashboardPanel)) > 0,
+		CanPickPanels: len(slotOffers(r, d, manifest.SlotDashboardPanel)) > 0,
 		Alerts:        alerts,
 		TopCPUBars: containerBars(view.TopCPUContainers,
 			func(c ContainerView) float64 { return c.CPUPct },

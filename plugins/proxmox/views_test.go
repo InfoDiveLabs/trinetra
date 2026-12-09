@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func fullView(t testing.TB) *view {
@@ -17,7 +17,7 @@ func fullView(t testing.TB) *view {
 	return &view{Data: d, Picked: picked, Lim: lim, Now: fixedClock()}
 }
 
-func find(ws []plugin.Widget, title string) *plugin.Widget {
+func find(ws []protocol.Widget, title string) *protocol.Widget {
 	for i := range ws {
 		if ws[i].Title == title {
 			return &ws[i]
@@ -101,7 +101,7 @@ func TestClusterPageCapsRows(t *testing.T) {
 	v.Data.PVE = bigPVE(900, 3, 2)
 	ws := clusterPage(v)
 	g := find(ws, "Guests")
-	if len(g.Table.Rows) != plugin.MaxTableRows {
+	if len(g.Table.Rows) != protocol.MaxTableRows {
 		t.Fatalf("rows = %d", len(g.Table.Rows))
 	}
 	n := find(ws, "Notes")
@@ -113,7 +113,7 @@ func TestClusterPageCapsRows(t *testing.T) {
 func TestOverviewPanel(t *testing.T) {
 	v := fullView(t)
 	ws := overviewPanel(v)
-	stats := map[string]*plugin.StatWidget{}
+	stats := map[string]*protocol.StatWidget{}
 	for _, w := range ws {
 		if w.Stat != nil {
 			stats[w.Title] = w.Stat
@@ -135,7 +135,7 @@ func TestOverviewPanel(t *testing.T) {
 		t.Fatalf("panel has %d widgets, want the 4 stats", len(ws))
 	}
 	for _, w := range ws {
-		if w.Kind != plugin.WidgetStat {
+		if w.Kind != protocol.WidgetStat {
 			t.Fatalf("panel carries a %s widget %q", w.Kind, w.Title)
 		}
 	}
@@ -148,14 +148,14 @@ func TestOverviewPanel(t *testing.T) {
 }
 
 func TestEmptyViews(t *testing.T) {
-	if ws := clusterPage(nil); len(ws) != 1 || ws[0].Kind != plugin.WidgetText {
+	if ws := clusterPage(nil); len(ws) != 1 || ws[0].Kind != protocol.WidgetText {
 		t.Fatalf("nil view = %+v", ws)
 	}
 	empty := &view{Data: &Data{}, Now: time.Unix(fixedNow, 0)}
-	if ws := clusterPage(empty); len(ws) != 1 || ws[0].Kind != plugin.WidgetText {
+	if ws := clusterPage(empty); len(ws) != 1 || ws[0].Kind != protocol.WidgetText {
 		t.Fatalf("empty view = %+v", ws)
 	}
-	if ws := overviewPanel(empty); len(ws) != 1 || ws[0].Kind != plugin.WidgetText {
+	if ws := overviewPanel(empty); len(ws) != 1 || ws[0].Kind != protocol.WidgetText {
 		t.Fatalf("empty panel = %+v", ws)
 	}
 }

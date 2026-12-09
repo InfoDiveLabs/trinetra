@@ -18,6 +18,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // pluginAlertBook is the live plugin alert store consulted by the inproc core API.
@@ -41,7 +42,7 @@ func wireHost(d *pluginDeps) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	nodeID := core.SelfNodeID
+	nodeID := protocol.SelfNodeID
 	var fleetFn func() core.FleetAPI
 	var nodeAPI func(string) (core.API, error)
 	if d.fleet != nil {
@@ -131,7 +132,7 @@ type lazyCaps struct{ d *pluginDeps }
 
 func (l lazyCaps) Resolve(consumer, ref string) (capability.Bound, error) {
 	if l.d.caps == nil {
-		return capability.Bound{}, plugin.ErrUnavailable
+		return capability.Bound{}, protocol.ErrUnavailable
 	}
 	return l.d.caps.Resolve(consumer, ref)
 }

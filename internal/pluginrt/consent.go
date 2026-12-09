@@ -6,12 +6,14 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // EnablePolicy is the host's rule for what a new consent may grant.
 type EnablePolicy struct {
 	AllowUnverified     bool
-	UnverifiedMaxRisk   plugin.Tier
+	UnverifiedMaxRisk   manifest.Tier
 	AcceptPushedControl bool
 }
 
@@ -27,39 +29,39 @@ func CheckEnable(rec plugin.Installed, req plugin.EnableRequest, pol EnablePolic
 	unverified := trust != plugin.TrustVerified && trust != plugin.TrustFirstParty
 	if unverified {
 		if !pol.AllowUnverified {
-			return plugin.ConsentRecord{}, plugin.ErrUnverifiedDisallowed
+			return plugin.ConsentRecord{}, protocol.ErrUnverifiedDisallowed
 		}
 		if !req.AcknowledgedRisk {
-			return plugin.ConsentRecord{}, fmt.Errorf("%w: %s is unverified; the risk must be acknowledged", plugin.ErrConsentRequired, rec.ID)
+			return plugin.ConsentRecord{}, fmt.Errorf("%w: %s is unverified; the risk must be acknowledged", protocol.ErrConsentRequired, rec.ID)
 		}
 	}
-	if missing := plugin.Missing(req.Accepted, perms); len(missing) > 0 {
+	if missing := manifest.Missing(req.Accepted, perms); len(missing) > 0 {
 		names := make([]string, len(missing))
 		for i, p := range missing {
 			names[i] = string(p)
 		}
-		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s requires %s", plugin.ErrConsentRequired, rec.ID, strings.Join(names, ", "))
+		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s requires %s", protocol.ErrConsentRequired, rec.ID, strings.Join(names, ", "))
 	}
 	if want := plugin.ConsentDigest(mf, mf.Permissions, sha); req.ConsentDigest != want && (req.ConsentDigest != "" || plugin.HasConsentDetails(mf)) {
-		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s changed or was not shown with its scope; review the permissions again (consent digest %s)", plugin.ErrConsentRequired, rec.ID, want)
+		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s changed or was not shown with its scope; review the permissions again (consent digest %s)", protocol.ErrConsentRequired, rec.ID, want)
 	}
-	top := plugin.MaxTier(perms)
+	top := manifest.MaxTier(perms)
 	if unverified && top > pol.UnverifiedMaxRisk {
 		p := highestPerm(perms)
 		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s is unverified and asks for %s (%s); this host grants unverified plugins at most %s (plugins.unverified_max_risk)",
-			plugin.ErrRiskCapped, rec.ID, p, plugin.InfoOf(p).Tier, pol.UnverifiedMaxRisk)
+			protocol.ErrRiskCapped, rec.ID, p, manifest.InfoOf(p).Tier, pol.UnverifiedMaxRisk)
 	}
-	if unverified && top >= plugin.TierHigh && req.TypedID != rec.ID {
-		return plugin.ConsentRecord{}, fmt.Errorf("%w: type the plugin id %q to confirm", plugin.ErrConsentRequired, rec.ID)
+	if unverified && top >= manifest.TierHigh && req.TypedID != rec.ID {
+		return plugin.ConsentRecord{}, fmt.Errorf("%w: type the plugin id %q to confirm", protocol.ErrConsentRequired, rec.ID)
 	}
-	if strings.HasPrefix(req.Via, "fleet:") && top >= plugin.TierHigh && !pol.AcceptPushedControl {
-		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s", plugin.ErrPushedControl, PushedControlMsg)
+	if strings.HasPrefix(req.Via, "fleet:") && top >= manifest.TierHigh && !pol.AcceptPushedControl {
+		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s", protocol.ErrPushedControl, PushedControlMsg)
 	}
-	if err := plugin.CheckTargets(perms, req.Targets); err != nil {
+	if err := manifest.CheckTargets(perms, req.Targets); err != nil {
 		return plugin.ConsentRecord{}, err
 	}
 	scope := mf.Scope().WithTargets(req.Targets)
-	granted := append([]plugin.Permission(nil), perms...)
+	granted := append([]manifest.Permission(nil), perms...)
 	sort.Slice(granted, func(i, j int) bool { return granted[i] < granted[j] })
 	return plugin.ConsentRecord{Time: now, Actor: req.Actor, Via: req.Via, Version: version,
 		Permissions: granted, Unverified: unverified, Scope: scope}, nil
@@ -68,10 +70,10 @@ func CheckEnable(rec plugin.Installed, req plugin.EnableRequest, pol EnablePolic
 // PushedControlMsg is why a node refuses a pushed plugin that can change the host.
 const PushedControlMsg = "this node does not accept pushed plugins that can change the host (plugins.accept_pushed_control is false)"
 
-func highestPerm(perms []plugin.Permission) plugin.Permission {
-	var best plugin.Permission
+func highestPerm(perms []manifest.Permission) manifest.Permission {
+	var best manifest.Permission
 	for _, p := range perms {
-		if best == "" || plugin.InfoOf(p).Tier > plugin.InfoOf(best).Tier || plugin.InfoOf(p).Tier == plugin.InfoOf(best).Tier && p < best {
+		if best == "" || manifest.InfoOf(p).Tier > manifest.InfoOf(best).Tier || manifest.InfoOf(p).Tier == manifest.InfoOf(best).Tier && p < best {
 			best = p
 		}
 	}
@@ -79,8 +81,8 @@ func highestPerm(perms []plugin.Permission) plugin.Permission {
 }
 
 // PlanUpdate returns the permissions next adds over the current grant, including those whose scope it widens.
-func PlanUpdate(cur plugin.Installed, next plugin.Manifest) []plugin.Permission {
-	out := plugin.Missing(cur.Granted, next.Permissions)
+func PlanUpdate(cur plugin.Installed, next manifest.Manifest) []manifest.Permission {
+	out := manifest.Missing(cur.Granted, next.Permissions)
 	for _, p := range plugin.ScopeWidened(cur.GrantedScope, next.Scope()) {
 		if !containsPermission(out, p) {
 			out = append(out, p)

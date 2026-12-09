@@ -14,6 +14,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // eventsTestDeps builds Deps for the SSE tests: a distinctive fake Deps.Snapshot.
@@ -360,20 +361,20 @@ func TestEventsStreamFallsBackToTickerWhenSubscribeChannelCloses(t *testing.T) {
 type nodeSnapshotAPI struct {
 	fakeAPI
 	mu   sync.Mutex
-	snap core.DashboardView
+	snap protocol.DashboardView
 	err  error
 }
 
-func (n *nodeSnapshotAPI) Snapshot() (core.DashboardView, error) {
+func (n *nodeSnapshotAPI) Snapshot() (protocol.DashboardView, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.err != nil {
-		return core.DashboardView{}, n.err
+		return protocol.DashboardView{}, n.err
 	}
 	return n.snap, nil
 }
 
-func (n *nodeSnapshotAPI) setSnapshot(v core.DashboardView) {
+func (n *nodeSnapshotAPI) setSnapshot(v protocol.DashboardView) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.snap = v
@@ -400,7 +401,7 @@ func nodeEventsTestDeps(t *testing.T, child core.API, fastIntervalSec int) Deps 
 // TestEventsStreamRemoteNodePollsChildSnapshot pins that GET /n/child1/events streams an
 // initial "snapshot" frame built from the CHILD node's own core.API.Snapshot().
 func TestEventsStreamRemoteNodePollsChildSnapshot(t *testing.T) {
-	child := &nodeSnapshotAPI{snap: core.DashboardView{CPU: 77}}
+	child := &nodeSnapshotAPI{snap: protocol.DashboardView{CPU: 77}}
 	d := nodeEventsTestDeps(t, child, 1)
 	subscribeCalled := false
 	d.Subscribe = func(ctx context.Context) (<-chan LiveEvent, error) {
@@ -444,7 +445,7 @@ func TestEventsStreamRemoteNodePollsChildSnapshot(t *testing.T) {
 		t.Errorf("initial frame = %q, want it to contain child1's cpu value (77)", data)
 	}
 
-	child.setSnapshot(core.DashboardView{CPU: 88})
+	child.setSnapshot(protocol.DashboardView{CPU: 88})
 
 	event, data = readSSEFrame(t, r)
 	if event != "snapshot" {
@@ -462,7 +463,7 @@ func TestEventsStreamRemoteNodePollsChildSnapshot(t *testing.T) {
 // TestEventsStreamRemoteNodeStaleAfterThreeErrorsAndClearsOnRecovery pins the stale
 // indicator.
 func TestEventsStreamRemoteNodeStaleAfterThreeErrorsAndClearsOnRecovery(t *testing.T) {
-	child := &nodeSnapshotAPI{snap: core.DashboardView{CPU: 77}}
+	child := &nodeSnapshotAPI{snap: protocol.DashboardView{CPU: 77}}
 	d := nodeEventsTestDeps(t, child, 1)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)
@@ -538,7 +539,7 @@ func TestAppJSHandlesStaleSSEEvent(t *testing.T) {
 // plain, unprefixed /events request still takes the self-scope path.
 func TestEventsStreamSelfUnaffectedByRemoteNodePolling(t *testing.T) {
 	master := masterFakeAPI(masterFleetWithChild(), map[string]core.API{
-		"child1": &nodeSnapshotAPI{snap: core.DashboardView{CPU: 5}},
+		"child1": &nodeSnapshotAPI{snap: protocol.DashboardView{CPU: 5}},
 	})
 	d := fleetTestDeps(t, master)
 	cfg := config.Default()

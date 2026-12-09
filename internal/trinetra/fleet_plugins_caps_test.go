@@ -13,6 +13,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func (fx *pusherFixture) addProvider(t *testing.T, unverified bool) []byte {
@@ -23,7 +24,7 @@ func (fx *pusherFixture) addProvider(t *testing.T, unverified bool) []byte {
 		t.Fatal(err)
 	}
 	fx.lc.installed["up"] = plugin.Status{Installed: plugin.Installed{ID: "up", Version: "0.3.0", Trust: plugin.TrustVerified,
-		State: plugin.StateEnabled, PackageSHA256: shaOf(data), Manifest: plugin.Manifest{ID: "up", Permissions: []plugin.Permission{"metrics.read"}}}}
+		State: plugin.StateEnabled, PackageSHA256: shaOf(data), Manifest: manifest.Manifest{ID: "up", Permissions: []manifest.Permission{"metrics.read"}}}}
 	fx.lc.pkgs["up"] = plugin.PackageInfo{ID: "up", Version: "0.3.0", Path: path, SHA256: shaOf(data), Size: int64(len(data)), Trust: plugin.TrustVerified}
 	xp := fx.lc.installed["xp"]
 	xp.Requires = []plugin.RequirementStatus{{Capability: "checks@1", Provider: "up", State: plugin.ReqBound, Unverified: unverified}}
@@ -89,7 +90,7 @@ func TestPushRefusesWhenProviderChangedAfterPreview(t *testing.T) {
 		},
 		"consent": func() {
 			st := fx.lc.installed["up"]
-			st.Manifest.Permissions = []plugin.Permission{"metrics.read", "metrics.write"}
+			st.Manifest.Permissions = []manifest.Permission{"metrics.read", "metrics.write"}
 			fx.lc.installed["up"] = st
 		},
 	} {
@@ -131,9 +132,9 @@ func multiFetcher(pkgs map[string][]byte) chunkFetcher {
 func depOfferFrame(t *testing.T, root, dep []byte) (fleet.Frame, chunkFetcher) {
 	t.Helper()
 	d := fleet.PluginOffer{ID: "up", Version: "0.3.0", SHA256: shaOf(dep), Size: int64(len(dep)), Trust: plugin.TrustVerified, For: "checks@1",
-		Consent: plugin.ConsentRecord{Actor: "root", Via: "cli", Permissions: []plugin.Permission{"metrics.read"}}}
+		Consent: plugin.ConsentRecord{Actor: "root", Via: "cli", Permissions: []manifest.Permission{"metrics.read"}}}
 	o := fleet.PluginOffer{ID: "x", Version: "1.0.0", SHA256: shaOf(root), Size: int64(len(root)), Trust: plugin.TrustVerified,
-		Consent: plugin.ConsentRecord{Actor: "root", Via: "cli", Permissions: []plugin.Permission{"metrics.write"}}, Deps: []fleet.PluginOffer{d}}
+		Consent: plugin.ConsentRecord{Actor: "root", Via: "cli", Permissions: []manifest.Permission{"metrics.write"}}, Deps: []fleet.PluginOffer{d}}
 	b, err := json.Marshal(o)
 	if err != nil {
 		t.Fatal(err)

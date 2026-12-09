@@ -9,9 +9,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // Mode picks the rule set.
@@ -49,18 +50,18 @@ func Errors(fs []Finding, mode Mode) []Finding {
 var spdxLike = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+-]*( (AND|OR|WITH) [A-Za-z0-9][A-Za-z0-9.+-]*)*$`)
 
 // Manifest applies the manifest rules of mode.
-func Manifest(m plugin.Manifest, mode Mode) []Finding {
+func Manifest(m manifest.Manifest, mode Mode) []Finding {
 	var fs []Finding
 	add := func(rule, format string, a ...any) {
 		fs = append(fs, Finding{Rule: rule, Msg: fmt.Sprintf(format, a...)})
 	}
-	if !plugin.IDPattern.MatchString(m.ID) {
-		add("id", "id %q must match %s", m.ID, plugin.IDPattern)
+	if !manifest.IDPattern.MatchString(m.ID) {
+		add("id", "id %q must match %s", m.ID, manifest.IDPattern)
 	}
 	if _, err := update.ParseVersion(m.Version); err != nil {
 		add("semver", "version %q is not semver: %v", m.Version, err)
 	}
-	if _, _, err := plugin.ParseHostAPI(m.HostAPI); err != nil {
+	if _, _, err := manifest.ParseHostAPI(m.HostAPI); err != nil {
 		add("host_api", "%v", err)
 	}
 	if m.ConfigSchema != nil {
@@ -71,13 +72,13 @@ func Manifest(m plugin.Manifest, mode Mode) []Finding {
 			}
 		}
 	}
-	capsAPI := plugin.CapsMinAPIError(m)
+	capsAPI := manifest.CapsMinAPIError(m)
 	permAPI := map[string]bool{}
-	for _, err := range plugin.PermsMinAPIErrors(m) {
+	for _, err := range protocol.PermsMinAPIErrors(m) {
 		permAPI[err.Error()] = true
 		add("perm-api", "%v", err)
 	}
-	for _, err := range plugin.ManifestMinAPIErrors(m) {
+	for _, err := range protocol.ManifestMinAPIErrors(m) {
 		if (capsAPI == nil || err.Error() != capsAPI.Error()) && !permAPI[err.Error()] {
 			add("channels-api", "%v", err)
 		}
@@ -107,7 +108,7 @@ func Manifest(m plugin.Manifest, mode Mode) []Finding {
 	}
 	crit := 0
 	for _, p := range m.Permissions {
-		if plugin.InfoOf(p).Tier == plugin.TierCritical {
+		if manifest.InfoOf(p).Tier == manifest.TierCritical {
 			crit++
 		}
 	}
@@ -127,7 +128,7 @@ func DirWith(dir string, mode Mode, o Options) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := plugin.DecodeSourceManifest(raw)
+	m, err := manifest.DecodeSource(raw)
 	if err != nil {
 		return nil, err
 	}

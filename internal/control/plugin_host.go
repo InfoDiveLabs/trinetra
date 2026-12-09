@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func decodeParams(params json.RawMessage, v any) error {
@@ -21,134 +22,134 @@ func decodeParams(params json.RawMessage, v any) error {
 // dispatchPluginHost serves one Plugin.* call for the plugin named by grant; ctx ends a capability call early.
 func dispatchPluginHost(ctx context.Context, host plugin.Host, grant Grant, method string, params json.RawMessage) (json.RawMessage, error) {
 	if host == nil {
-		return nil, plugin.ErrUnavailable
+		return nil, protocol.ErrUnavailable
 	}
 	id := grant.PluginID
 	switch method {
-	case plugin.MethodHello:
-		var p plugin.HelloRequest
+	case protocol.MethodHello:
+		var p protocol.HelloRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		p.Session = grant.Token
 		v, err := host.Hello(id, p)
 		return marshalResult(v, err)
-	case plugin.MethodGetConfig:
+	case protocol.MethodGetConfig:
 		v, err := host.GetConfig(id)
 		return marshalResult(v, err)
-	case plugin.MethodReportStatus:
-		var p plugin.StatusReport
+	case protocol.MethodReportStatus:
+		var p protocol.StatusReport
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		return emptyOrErr(host.ReportStatus(id, p))
-	case plugin.MethodLog:
-		var p plugin.LogEntry
+	case protocol.MethodLog:
+		var p protocol.LogEntry
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		return emptyOrErr(host.Log(id, p))
-	case plugin.MethodPublishSeries:
-		var p plugin.PublishRequest
+	case protocol.MethodPublishSeries:
+		var p protocol.PublishRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		v, err := host.PublishSeries(id, p)
 		return marshalResult(v, err)
-	case plugin.MethodRaiseAlert:
-		var p plugin.AlertRequest
+	case protocol.MethodRaiseAlert:
+		var p protocol.AlertRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		return emptyOrErr(host.RaiseAlert(id, p))
-	case plugin.MethodResolveAlert:
-		var p plugin.ResolveRequest
+	case protocol.MethodResolveAlert:
+		var p protocol.ResolveRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		return emptyOrErr(host.ResolveAlert(id, p))
-	case plugin.MethodSnapshot:
+	case protocol.MethodSnapshot:
 		v, err := host.Snapshot(id)
 		return marshalResult(v, err)
-	case plugin.MethodSeries:
-		var p plugin.SeriesRequest
+	case protocol.MethodSeries:
+		var p protocol.SeriesRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		v, err := host.Series(id, p)
 		return marshalResult(v, err)
-	case plugin.MethodActiveAlerts:
+	case protocol.MethodActiveAlerts:
 		v, err := host.ActiveAlerts(id)
 		return marshalResult(v, err)
-	case plugin.MethodContainers:
+	case protocol.MethodContainers:
 		v, err := host.Containers(id)
 		return marshalResult(v, err)
-	case plugin.MethodContainerLogs:
-		var p plugin.ContainerLogsRequest
+	case protocol.MethodContainerLogs:
+		var p protocol.ContainerLogsRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		v, err := host.ContainerLogs(id, p)
 		return marshalResult(v, err)
-	case plugin.MethodAlertHistory:
-		var p plugin.AlertHistoryRequest
+	case protocol.MethodAlertHistory:
+		var p protocol.AlertHistoryRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		v, err := host.AlertHistory(id, p)
 		return marshalResult(v, err)
-	case plugin.MethodNotify:
-		var p plugin.NotifyRequest
+	case protocol.MethodNotify:
+		var p protocol.NotifyRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		return emptyOrErr(host.NotifyChannels(id, p))
-	case plugin.MethodCapSeries:
-		var p plugin.CapSeriesRequest
+	case protocol.MethodCapSeries:
+		var p protocol.CapSeriesRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		v, err := host.CapSeries(id, p)
 		return marshalResult(v, err)
-	case plugin.MethodCallCapability:
-		var p plugin.CapCallRequest
+	case protocol.MethodCallCapability:
+		var p protocol.CapCallRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		v, err := host.CallCapability(ctx, id, p)
 		return marshalResult(v, err)
-	case plugin.MethodPing:
-		var p plugin.PingRequest
+	case protocol.MethodPing:
+		var p protocol.PingRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		v, err := host.Ping(id, p)
 		return marshalResult(v, err)
-	case plugin.MethodLogFiles:
+	case protocol.MethodLogFiles:
 		v, err := host.LogFiles(id)
 		return marshalResult(v, err)
-	case plugin.MethodReadLogFile:
-		var p plugin.ReadLogFileRequest
+	case protocol.MethodReadLogFile:
+		var p protocol.ReadLogFileRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		v, err := host.ReadLogFile(id, p)
 		return marshalResult(v, err)
-	case plugin.MethodProbe:
-		var p plugin.ProbeRequest
+	case protocol.MethodProbe:
+		var p protocol.ProbeRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		v, err := host.Probe(id, p)
 		return marshalResult(v, err)
-	case plugin.MethodJobStatus:
-		var p plugin.JobStatusRequest
+	case protocol.MethodJobStatus:
+		var p protocol.JobStatusRequest
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
 		v, err := host.JobStatus(id, p)
 		return marshalResult(v, err)
-	case plugin.MethodFleetNodes:
+	case protocol.MethodFleetNodes:
 		v, err := host.FleetNodes(id)
 		return marshalResult(v, err)
 	}
@@ -187,7 +188,7 @@ func hangupContext(conn net.Conn, r *bufio.Reader) (context.Context, context.Can
 // streamWatchConfig switches conn into config streaming for Plugin.WatchConfig.
 func streamWatchConfig(host plugin.Host, id string, conn net.Conn, r *bufio.Reader, reqID int) {
 	if host == nil {
-		_ = writeFrame(conn, response{ID: reqID, Error: plugin.ErrUnavailable.Error()})
+		_ = writeFrame(conn, response{ID: reqID, Error: protocol.ErrUnavailable.Error()})
 		return
 	}
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
@@ -227,7 +228,7 @@ func streamWatchConfig(host plugin.Host, id string, conn net.Conn, r *bufio.Read
 			if err := conn.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil {
 				return
 			}
-			if err := plugin.WriteFrame(conn, response{ID: plugin.StreamID, OK: true, Result: result}); err != nil {
+			if err := protocol.WriteFrame(conn, response{ID: protocol.StreamID, OK: true, Result: result}); err != nil {
 				return
 			}
 		}

@@ -11,19 +11,21 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // Verify establishes trust and checks the binary for goos/goarch against the signed manifest.
 func Verify(p Package, reg plugin.Registry, goos, goarch, coreVersion string) (plugin.Trust, error) {
 	m := p.Manifest
-	if err := plugin.HostAPICompatible(m.HostAPI); err != nil {
-		if errors.Is(err, plugin.ErrIncompatible) {
+	if err := protocol.HostAPICompatible(m.HostAPI); err != nil {
+		if errors.Is(err, protocol.ErrIncompatible) {
 			return "", err
 		}
-		return "", fmt.Errorf("%w: %v", plugin.ErrIncompatible, err)
+		return "", fmt.Errorf("%w: %v", protocol.ErrIncompatible, err)
 	}
-	if errs := plugin.ManifestMinAPIErrors(m); len(errs) > 0 {
-		return "", fmt.Errorf("%w: %v", plugin.ErrIncompatible, errs[0])
+	if errs := protocol.ManifestMinAPIErrors(m); len(errs) > 0 {
+		return "", fmt.Errorf("%w: %v", protocol.ErrIncompatible, errs[0])
 	}
 	if m.MinTrinetra != "" && coreVersion != "" && coreVersion != "dev" {
 		need, err := update.ParseVersion(m.MinTrinetra)
@@ -36,7 +38,7 @@ func Verify(p Package, reg plugin.Registry, goos, goarch, coreVersion string) (p
 	}
 	if reg != nil {
 		if reason, revoked := reg.Revocation(m.ID, m.Version); revoked {
-			return "", fmt.Errorf("%w: %s", plugin.ErrRevoked, reason)
+			return "", fmt.Errorf("%w: %s", protocol.ErrRevoked, reason)
 		}
 	}
 	trust := plugin.TrustUnverified
@@ -55,7 +57,7 @@ func checkBinary(p Package, goos, goarch string) error {
 	if !ok {
 		return fmt.Errorf("plugin %s has no binary for %s/%s", m.ID, goos, goarch)
 	}
-	f, err := os.Open(filepath.Join(p.Dir, filepath.FromSlash(plugin.BinaryPath(goos, goarch, m.ID))))
+	f, err := os.Open(filepath.Join(p.Dir, filepath.FromSlash(manifest.BinaryPath(goos, goarch, m.ID))))
 	if err != nil {
 		return fmt.Errorf("plugin %s: binary for %s/%s is missing from the package", m.ID, goos, goarch)
 	}

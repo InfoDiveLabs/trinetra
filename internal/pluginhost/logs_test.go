@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestLogRateLimitDropsAndCounts(t *testing.T) {
 	var lines []string
 	l := NewLogSink(func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }, func() time.Time { return fixedNow })
 	for i := 0; i < 100; i++ {
-		if err := l.Log("probe", plugin.LogEntry{Level: "info", Message: "m"}); err != nil {
+		if err := l.Log("probe", protocol.LogEntry{Level: "info", Message: "m"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -31,7 +31,7 @@ func TestLogRateLimitDropsAndCounts(t *testing.T) {
 func TestLogStripsControlChars(t *testing.T) {
 	var lines []string
 	l := NewLogSink(func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }, func() time.Time { return fixedNow })
-	_ = l.Log("probe", plugin.LogEntry{Level: "warn", Message: "a\x1b[31mb\nc\x00d" + strings.Repeat("é", 2000)})
+	_ = l.Log("probe", protocol.LogEntry{Level: "warn", Message: "a\x1b[31mb\nc\x00d" + strings.Repeat("é", 2000)})
 	if len(lines) != 1 || strings.ContainsAny(lines[0], "\x1b\n\x00") {
 		t.Fatalf("%q", lines)
 	}
@@ -39,7 +39,7 @@ func TestLogStripsControlChars(t *testing.T) {
 	if !strings.HasPrefix(msg, "a[31mb cd") || len([]rune(msg)) != 1024 {
 		t.Fatalf("msg %q len=%d", msg[:20], len([]rune(msg)))
 	}
-	if err := l.Log("probe", plugin.LogEntry{Level: "trace", Message: "x"}); err == nil {
+	if err := l.Log("probe", protocol.LogEntry{Level: "trace", Message: "x"}); err == nil {
 		t.Fatal("bad level accepted")
 	}
 }
@@ -49,7 +49,7 @@ func TestRecentRingKeepsLast50(t *testing.T) {
 	l := NewLogSink(nil, func() time.Time { return now })
 	for i := 0; i < 80; i++ {
 		now = now.Add(time.Second)
-		_ = l.Log("probe", plugin.LogEntry{Level: "info", Message: fmt.Sprint(i)})
+		_ = l.Log("probe", protocol.LogEntry{Level: "info", Message: fmt.Sprint(i)})
 	}
 	r := l.Recent("probe")
 	if len(r) != 50 || r[0].Message != "30" || r[49].Message != "79" {
@@ -62,10 +62,10 @@ func TestRecentRingKeepsLast50(t *testing.T) {
 
 func TestStatusValidatesState(t *testing.T) {
 	l := NewLogSink(nil, nil)
-	if err := l.SetStatus("probe", plugin.StatusReport{State: "great"}, 5); err == nil {
+	if err := l.SetStatus("probe", protocol.StatusReport{State: "great"}, 5); err == nil {
 		t.Fatal("bad state accepted")
 	}
-	if err := l.SetStatus("probe", plugin.StatusReport{State: "degraded", Message: "slow"}, 9); err != nil {
+	if err := l.SetStatus("probe", protocol.StatusReport{State: "degraded", Message: "slow"}, 9); err != nil {
 		t.Fatal(err)
 	}
 	s, at := l.Status("probe")

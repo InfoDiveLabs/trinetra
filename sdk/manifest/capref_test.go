@@ -1,4 +1,4 @@
-package plugin
+package manifest
 
 import (
 	"encoding/json"
@@ -120,12 +120,12 @@ func TestSourceManifestRejectsContracts(t *testing.T) {
 	m := capsManifest()
 	m.Binaries = []Binary{}
 	b, _ := json.Marshal(m)
-	if _, err := DecodeSourceManifest(b); err == nil || !strings.Contains(err.Error(), "contracts must be empty") {
+	if _, err := DecodeSource(b); err == nil || !strings.Contains(err.Error(), "contracts must be empty") {
 		t.Fatalf("%v", err)
 	}
 	m.Contracts = nil
 	b, _ = json.Marshal(m)
-	if _, err := DecodeSourceManifest(b); err != nil {
+	if _, err := DecodeSource(b); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -141,42 +141,5 @@ func TestIdentityJSONOmitsContracts(t *testing.T) {
 	}
 	if a.Contracts == nil {
 		t.Fatal("receiver mutated")
-	}
-}
-
-func TestCapsMinAPIError(t *testing.T) {
-	m := capsManifest()
-	m.HostAPI = "^1.1"
-	if err := CapsMinAPIError(m); err == nil || !strings.Contains(err.Error(), "^1.2") {
-		t.Fatalf("%v", err)
-	}
-	m.HostAPI = "^1.2"
-	if err := CapsMinAPIError(m); err != nil {
-		t.Fatal(err)
-	}
-	m = validManifest()
-	m.HostAPI = "^1.0"
-	if err := CapsMinAPIError(m); err != nil {
-		t.Fatal(err)
-	}
-	m.Requires = []Requirement{{Capability: "x1@1"}}
-	if err := CapsMinAPIError(m); err == nil {
-		t.Fatal("requires below 1.2 accepted")
-	}
-	m.HostAPI = "garbage"
-	if err := CapsMinAPIError(m); err == nil {
-		t.Fatal("bad host_api accepted")
-	}
-	if len(ManifestMinAPIErrors(m)) == 0 {
-		t.Fatal("ManifestMinAPIErrors misses it")
-	}
-}
-
-func TestMethodMinHostAPIForCaps(t *testing.T) {
-	if MethodMinHostAPI[MethodCapSeries] != "1.2" || MethodMinHostAPI[MethodCallCapability] != "1.2" {
-		t.Fatal(MethodMinHostAPI)
-	}
-	if HostAPIString() != "1.3" {
-		t.Fatal(HostAPIString())
 	}
 }

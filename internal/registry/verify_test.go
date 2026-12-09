@@ -9,6 +9,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // keys is a release-shaped key set: CI 5, maintainer 6, pointer 7 (the index signer).
@@ -61,15 +62,15 @@ func TestVerifyIndexGoodSignature(t *testing.T) {
 
 func TestVerifyIndexBadSignature(t *testing.T) {
 	b, sig := marshalSigned(t, sampleIndex(5), testPriv(8))
-	if _, _, err := VerifyIndex(keys(), b, sig, testNow, State{}); !errors.Is(err, plugin.ErrBadSignature) {
+	if _, _, err := VerifyIndex(keys(), b, sig, testNow, State{}); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, _, err := VerifyIndex(keys(), b, []byte("garbage"), testNow, State{}); !errors.Is(err, plugin.ErrBadSignature) {
+	if _, _, err := VerifyIndex(keys(), b, []byte("garbage"), testNow, State{}); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("garbage sig: %v", err)
 	}
 	b, _ = marshalSigned(t, sampleIndex(5), testPriv(7))
 	manifestSig := signWith(testPriv(7), plugin.ManifestSigPrefix, b)
-	if _, _, err := VerifyIndex(keys(), b, manifestSig, testNow, State{}); !errors.Is(err, plugin.ErrBadSignature) {
+	if _, _, err := VerifyIndex(keys(), b, manifestSig, testNow, State{}); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("wrong domain prefix accepted: %v", err)
 	}
 }
@@ -138,7 +139,7 @@ func TestVerifyManifestNeedsCIAndMaintainer(t *testing.T) {
 	m := []byte(`{"id":"x"}`)
 	ci := signWith(testPriv(5), plugin.ManifestSigPrefix, m)
 	maint := signWith(testPriv(6), plugin.ManifestSigPrefix, m)
-	if err := VerifyManifest(update.KeySet{}, m, plugin.ManifestSigs{CI: ci, Maint: maint}); !errors.Is(err, plugin.ErrNoRegistryKeys) {
+	if err := VerifyManifest(update.KeySet{}, m, plugin.ManifestSigs{CI: ci, Maint: maint}); !errors.Is(err, protocol.ErrNoRegistryKeys) {
 		t.Fatalf("no keys: %v", err)
 	}
 	if err := VerifyManifest(keys(), m, plugin.ManifestSigs{CI: ci, Maint: maint}); err != nil {
@@ -155,11 +156,11 @@ func TestVerifyManifestNeedsCIAndMaintainer(t *testing.T) {
 		"unknown maintainer key": {CI: ci, Maint: signWith(testPriv(9), plugin.ManifestSigPrefix, m)},
 	}
 	for name, sigs := range cases {
-		if err := VerifyManifest(keys(), m, sigs); !errors.Is(err, plugin.ErrBadSignature) {
+		if err := VerifyManifest(keys(), m, sigs); !errors.Is(err, protocol.ErrBadSignature) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := VerifyManifest(keys(), []byte(`{"id":"y"}`), plugin.ManifestSigs{CI: ci, Maint: maint}); !errors.Is(err, plugin.ErrBadSignature) {
+	if err := VerifyManifest(keys(), []byte(`{"id":"y"}`), plugin.ManifestSigs{CI: ci, Maint: maint}); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("tampered: %v", err)
 	}
 }
@@ -167,7 +168,7 @@ func TestVerifyManifestNeedsCIAndMaintainer(t *testing.T) {
 func TestVerifyIndexNeedsThePointerKey(t *testing.T) {
 	b, _ := marshalSigned(t, sampleIndex(1), testPriv(7))
 	for _, k := range []byte{5, 6} {
-		if _, _, err := VerifyIndex(keys(), b, signWith(testPriv(k), plugin.IndexSigPrefix, b), testNow, State{}); !errors.Is(err, plugin.ErrBadSignature) {
+		if _, _, err := VerifyIndex(keys(), b, signWith(testPriv(k), plugin.IndexSigPrefix, b), testNow, State{}); !errors.Is(err, protocol.ErrBadSignature) {
 			t.Errorf("index signed by key %d: %v", k, err)
 		}
 	}

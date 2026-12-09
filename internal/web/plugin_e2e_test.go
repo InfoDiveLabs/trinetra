@@ -15,6 +15,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/plugintest"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type execSupervisor struct {
@@ -37,8 +39,8 @@ func (s *execSupervisor) Start(rec plugin.Installed, bin, token string) error {
 	dir := filepath.Join(s.stateDir, "plugins", rec.ID)
 	cmd := exec.Command(bin)
 	cmd.Env = []string{
-		plugin.EnvPluginID + "=" + rec.ID, plugin.EnvHostSocket + "=" + s.hostSock, plugin.EnvPluginSocket + "=" + sock,
-		plugin.EnvTokenFile + "=" + filepath.Join(dir, plugin.TokenFileName), plugin.EnvDataDir + "=" + filepath.Join(dir, "data"),
+		protocol.EnvPluginID + "=" + rec.ID, protocol.EnvHostSocket + "=" + s.hostSock, protocol.EnvPluginSocket + "=" + sock,
+		protocol.EnvTokenFile + "=" + filepath.Join(dir, plugin.TokenFileName), protocol.EnvDataDir + "=" + filepath.Join(dir, "data"),
 	}
 	if err := cmd.Start(); err != nil {
 		return err
@@ -108,7 +110,7 @@ func realPluginManager(t *testing.T) plugin.Manager {
 	mgr = pluginrt.NewManager(pluginrt.Deps{
 		Store: store, Host: func() plugin.HostRegistry { return svc }, Supervisor: sup,
 		AllowUnverified: func() bool { return true }, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Now: time.Now,
-		Validate: plugin.ValidateValues, Coerce: plugin.CoerceStrings, WithDefaults: plugin.WithDefaults, Redact: plugin.Redact,
+		Validate: manifest.ValidateValues, Coerce: manifest.CoerceStrings, WithDefaults: manifest.WithDefaults, Redact: manifest.Redact,
 		Logf: t.Logf,
 	})
 	t.Cleanup(mgr.StopAll)

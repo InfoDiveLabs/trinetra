@@ -20,6 +20,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // shortSocketPath returns a short temp socket path: t.TempDir() plus a long test
@@ -57,12 +58,12 @@ func falsePtr() *bool {
 
 func TestClientRoundTripsEveryMethod(t *testing.T) {
 	fake := &fakeAPI{
-		snapshot:    core.DashboardView{CPU: 42.5, Online: true, Cores: 8},
+		snapshot:    protocol.DashboardView{CPU: 42.5, Online: true, Cores: 8},
 		monitoring:  core.MonitoringView{FailedUnits: []string{"nginx.service"}},
-		series:      []core.SeriesPoint{{TS: 1, Min: 1, Avg: 2, Max: 3}},
+		series:      []protocol.SeriesPoint{{TS: 1, Min: 1, Avg: 2, Max: 3}},
 		events:      []core.DownEventView{{Type: "net_down", Start: 10, End: 20, DurationSec: 10}},
-		active:      []core.AlertRecord{{Key: "cpu", Severity: "warn", Kind: "threshold", Source: "cpu", Time: 5}},
-		history:     []core.AlertRecord{{Key: "mem", Severity: "crit", Kind: "threshold", Source: "mem", Time: 6, Acked: true}},
+		active:      []protocol.AlertRecord{{Key: "cpu", Severity: "warn", Kind: "threshold", Source: "cpu", Time: 5}},
+		history:     []protocol.AlertRecord{{Key: "mem", Severity: "crit", Kind: "threshold", Source: "mem", Time: 6, Acked: true}},
 		doctor:      core.DoctorReport{DockerAccess: "available=true method=socket", ThermalZones: 2},
 		hostInfo:    core.HostInfoView{Hostname: "attic-pi", Kernel: "6.1.0", OS: "Debian 12", CPUModel: "Test CPU", CPUCores: 4, CPUThreads: 8, MemTotalBytes: 8 << 30, BootTime: 1000, UptimeSec: 3600, Disks: []core.HostDiskView{{Device: "sda", Model: "SSD", SizeBytes: 512 << 30, FSType: "ext4", Mount: "/"}}},
 		ackAlertErr: nil,
@@ -373,7 +374,7 @@ func TestClientCallRejectsMismatchedResponseID(t *testing.T) {
 
 // TestDialWithMatchingTokenRoundTrips: a matching token completes the handshake.
 func TestDialWithMatchingTokenRoundTrips(t *testing.T) {
-	fake := &fakeAPI{snapshot: core.DashboardView{CPU: 7}}
+	fake := &fakeAPI{snapshot: protocol.DashboardView{CPU: 7}}
 	path := startTestServer(t, fake, "secret")
 
 	client, err := Dial(path, "secret")
@@ -394,7 +395,7 @@ func TestDialWithMatchingTokenRoundTrips(t *testing.T) {
 // TestDialWithWrongTokenRejected: a wrong token fails Dial itself, since the
 // rejection frame does not parse as a valid hello.
 func TestDialWithWrongTokenRejected(t *testing.T) {
-	fake := &fakeAPI{snapshot: core.DashboardView{CPU: 7}}
+	fake := &fakeAPI{snapshot: protocol.DashboardView{CPU: 7}}
 	path := startTestServer(t, fake, "secret")
 
 	if _, err := Dial(path, "wrong"); err == nil {
@@ -404,7 +405,7 @@ func TestDialWithWrongTokenRejected(t *testing.T) {
 
 // TestDialWithEmptyTokenRejectedWhenAuthConfigured: an empty token must not skip the check.
 func TestDialWithEmptyTokenRejectedWhenAuthConfigured(t *testing.T) {
-	fake := &fakeAPI{snapshot: core.DashboardView{CPU: 7}}
+	fake := &fakeAPI{snapshot: protocol.DashboardView{CPU: 7}}
 	path := startTestServer(t, fake, "secret")
 
 	if _, err := Dial(path, ""); err == nil {
@@ -488,7 +489,7 @@ func TestClientSubscribeCtxCancelUnsubscribesAndClosesChannel(t *testing.T) {
 // connection must not block calls on the primary connection.
 func TestClientNormalCallWorksWhileSubscriptionActive(t *testing.T) {
 	fake := &fakeAPI{
-		snapshot:           core.DashboardView{CPU: 7},
+		snapshot:           protocol.DashboardView{CPU: 7},
 		subscribeCh:        make(chan core.Event, 1),
 		subscribeCancelled: make(chan struct{}),
 	}
@@ -525,7 +526,7 @@ func TestClientReconnectsAfterTransportFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { ln.Close() })
 
-	want := core.DashboardView{CPU: 55, Cores: 8, Online: true}
+	want := protocol.DashboardView{CPU: 55, Cores: 8, Online: true}
 
 	go func() {
 		first := true
@@ -671,7 +672,7 @@ func TestWireErrSentinelsCoverEveryCoreSentinel(t *testing.T) {
 
 // serveClosingAfterOne answers one request per connection and then closes
 // it, the way the daemon drops a connection that sat past idleTimeout.
-func serveClosingAfterOne(t *testing.T, want core.DashboardView) (path string, accepts *atomic.Int32) {
+func serveClosingAfterOne(t *testing.T, want protocol.DashboardView) (path string, accepts *atomic.Int32) {
 	t.Helper()
 	path = shortSocketPath(t)
 	ln, err := net.Listen("unix", path)
@@ -711,7 +712,7 @@ func TestClientRedialsAfterIdleClose(t *testing.T) {
 	redialAfter = 50 * time.Millisecond
 	t.Cleanup(func() { redialAfter = orig })
 
-	want := core.DashboardView{CPU: 12, Cores: 64, Online: true}
+	want := protocol.DashboardView{CPU: 12, Cores: 64, Online: true}
 	path, accepts := serveClosingAfterOne(t, want)
 	client, err := Dial(path, "")
 	if err != nil {

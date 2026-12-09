@@ -8,18 +8,19 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // fakeAPI is a core.API stub returning canned values so run() (and, in tui_test.go, the TUI
 // model) can be driven without a real control socket.
 type fakeAPI struct {
-	snapshot      core.DashboardView
+	snapshot      protocol.DashboardView
 	doctor        core.DoctorReport
 	hostInfo      core.HostInfoView
 	containerLogs string
 	logErr        error
 	version       string
-	active        []core.AlertRecord
+	active        []protocol.AlertRecord
 
 	cfg       *config.Config
 	configErr error
@@ -50,16 +51,16 @@ type fakeAPI struct {
 	enrollCalls    int
 }
 
-func (f *fakeAPI) Snapshot() (core.DashboardView, error) { return f.snapshot, nil }
+func (f *fakeAPI) Snapshot() (protocol.DashboardView, error) { return f.snapshot, nil }
 func (f *fakeAPI) Monitoring() (core.MonitoringView, error) {
 	return core.MonitoringView{}, nil
 }
-func (f *fakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (f *fakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	return nil, nil
 }
 func (f *fakeAPI) Events(from, to int64) ([]core.DownEventView, error) { return nil, nil }
-func (f *fakeAPI) ActiveAlerts() ([]core.AlertRecord, error)           { return f.active, nil }
-func (f *fakeAPI) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (f *fakeAPI) ActiveAlerts() ([]protocol.AlertRecord, error)       { return f.active, nil }
+func (f *fakeAPI) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	return nil, nil
 }
 func (f *fakeAPI) Config() (*config.Config, error) {
@@ -129,7 +130,7 @@ func (f *fakeAPI) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 }
 
 func TestRunStatus(t *testing.T) {
-	api := &fakeAPI{snapshot: core.DashboardView{
+	api := &fakeAPI{snapshot: protocol.DashboardView{
 		TS:              1700000000,
 		Online:          true,
 		CPU:             42.5,
@@ -192,8 +193,8 @@ func TestRunHost(t *testing.T) {
 }
 
 func TestRunStatusShowsDegradedCollectors(t *testing.T) {
-	api := &fakeAPI{snapshot: core.DashboardView{
-		DegradedCollectors: []core.CollectorHealthView{
+	api := &fakeAPI{snapshot: protocol.DashboardView{
+		DegradedCollectors: []protocol.CollectorHealthView{
 			{Name: "docker", Fails: 4, LastError: "Cannot connect to the Docker daemon"},
 		},
 	}}
@@ -240,7 +241,7 @@ func TestRunLogs(t *testing.T) {
 }
 
 func TestRunAlerts(t *testing.T) {
-	api := &fakeAPI{active: []core.AlertRecord{
+	api := &fakeAPI{active: []protocol.AlertRecord{
 		{Key: "cpu", Severity: "crit", Source: "cpu>90", Time: 1700000000, Acked: true},
 		{Key: "disk-root", Severity: "warn", Source: "disk /", Time: 1700000100},
 	}}

@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func TestSDKNotifySendsReport(t *testing.T) {
-	h := pluginsdktest.New(t, "digest", []plugin.Permission{plugin.PermNotifySend}, nil)
+	h := pluginsdktest.New(t, "digest", []manifest.Permission{manifest.PermNotifySend}, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	if err := p.Notify("Weekly digest", "all quiet", "info"); err != nil {

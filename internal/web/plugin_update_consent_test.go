@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func TestWebUpdateWithNewPermissionsSendsAdminToConsent(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.updateRes = []plugin.UpdateResult{{ID: "demo", From: "1.0.0", To: "2.0.0", NeedsConsent: []plugin.Permission{plugin.PermFleetRead}}}
+	m.updateRes = []plugin.UpdateResult{{ID: "demo", From: "1.0.0", To: "2.0.0", NeedsConsent: []manifest.Permission{manifest.PermFleetRead}}}
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/demo/update", nil)
 	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/integrations/demo/enable?pending=1" {

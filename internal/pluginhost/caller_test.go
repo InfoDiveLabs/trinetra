@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakePlugin struct {
 	sock     string
 	tok      string
-	handler  func(req plugin.Request) (any, string)
+	handler  func(req protocol.Request) (any, string)
 	calls    atomic.Int64
 	hold     chan struct{}
 	badHello bool
@@ -65,26 +67,26 @@ func startFakePlugin(t *testing.T, inv *fakeInv, id string) *fakePlugin {
 
 func (fp *fakePlugin) serve(conn net.Conn) {
 	r := bufio.NewReader(conn)
-	var h plugin.Hello
-	if plugin.ReadFrame(r, &h) != nil {
+	var h protocol.Hello
+	if protocol.ReadFrame(r, &h) != nil {
 		return
 	}
 	if h.Token != fp.tok {
-		_ = plugin.WriteFrame(conn, plugin.Response{Error: "bad token"})
+		_ = protocol.WriteFrame(conn, protocol.Response{Error: "bad token"})
 		return
 	}
 	if fp.badHello {
-		_ = plugin.WriteFrame(conn, plugin.Hello{Hello: "not-trinetra", Version: 1})
+		_ = protocol.WriteFrame(conn, protocol.Hello{Hello: "not-trinetra", Version: 1})
 		return
 	}
-	_ = plugin.WriteFrame(conn, plugin.Hello{Hello: plugin.PluginHelloMagic, Version: plugin.PluginProtocolVersion})
-	var req plugin.Request
-	if plugin.ReadFrame(r, &req) != nil {
+	_ = protocol.WriteFrame(conn, protocol.Hello{Hello: protocol.PluginHelloMagic, Version: protocol.PluginProtocolVersion})
+	var req protocol.Request
+	if protocol.ReadFrame(r, &req) != nil {
 		return
 	}
 	fp.calls.Add(1)
 	if fp.bigReply {
-		_, _ = conn.Write([]byte(`{"id":1,"ok":true,"result":"` + strings.Repeat("x", plugin.MaxMessageBytes) + `"}` + "\n"))
+		_, _ = conn.Write([]byte(`{"id":1,"ok":true,"result":"` + strings.Repeat("x", protocol.MaxMessageBytes) + `"}` + "\n"))
 		return
 	}
 	var res any = map[string]any{}
@@ -93,11 +95,11 @@ func (fp *fakePlugin) serve(conn net.Conn) {
 		res, errMsg = fp.handler(req)
 	}
 	if errMsg != "" {
-		_ = plugin.WriteFrame(conn, plugin.Response{ID: req.ID, Error: errMsg})
+		_ = protocol.WriteFrame(conn, protocol.Response{ID: req.ID, Error: errMsg})
 		return
 	}
 	b, _ := json.Marshal(res)
-	_ = plugin.WriteFrame(conn, plugin.Response{ID: req.ID, OK: true, Result: b})
+	_ = protocol.WriteFrame(conn, protocol.Response{ID: req.ID, OK: true, Result: b})
 }
 
 func callerRig(t *testing.T) (*Caller, *fakeInv, *fakePlugin) {
@@ -108,21 +110,21 @@ func callerRig(t *testing.T) (*Caller, *fakeInv, *fakePlugin) {
 
 func TestCallerRenderSlot(t *testing.T) {
 	c, _, fp := callerRig(t)
-	fp.handler = func(req plugin.Request) (any, string) {
-		var sr plugin.SlotRequest
+	fp.handler = func(req protocol.Request) (any, string) {
+		var sr protocol.SlotRequest
 		_ = json.Unmarshal(req.Params, &sr)
-		return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetText, Title: sr.SlotID}}}, ""
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetText, Title: sr.SlotID}}}, ""
 	}
-	out, err := c.RenderSlot(context.Background(), "probe", plugin.SlotRequest{Slot: plugin.SlotNavPage, SlotID: "main"})
+	out, err := c.RenderSlot(context.Background(), "probe", protocol.SlotRequest{Slot: manifest.SlotNavPage, SlotID: "main"})
 	if err != nil || len(out.Widgets) != 1 || out.Widgets[0].Title != "main" {
 		t.Fatalf("%+v %v", out, err)
 	}
-	fp.handler = func(plugin.Request) (any, string) { return nil, "boom" }
-	if _, err := c.InvokeAction(context.Background(), "probe", plugin.ActionRequest{Action: "x"}); err == nil || err.Error() != "boom" {
+	fp.handler = func(protocol.Request) (any, string) { return nil, "boom" }
+	if _, err := c.InvokeAction(context.Background(), "probe", protocol.ActionRequest{Action: "x"}); err == nil || err.Error() != "boom" {
 		t.Fatalf("%v", err)
 	}
-	fp.handler = func(plugin.Request) (any, string) {
-		return plugin.ValidateConfigResult{Errors: map[string]string{"url": "bad"}}, ""
+	fp.handler = func(protocol.Request) (any, string) {
+		return protocol.ValidateConfigResult{Errors: map[string]string{"url": "bad"}}, ""
 	}
 	fe, err := c.ValidateConfig(context.Background(), "probe", map[string]json.RawMessage{"url": json.RawMessage(`"x"`)})
 	if err != nil || fe["url"] != "bad" {
@@ -132,13 +134,13 @@ func TestCallerRenderSlot(t *testing.T) {
 
 func TestCallerRenderSlotDeadline(t *testing.T) {
 	c, _, fp := callerRig(t)
-	fp.handler = func(plugin.Request) (any, string) {
+	fp.handler = func(protocol.Request) (any, string) {
 		<-fp.hold
 		return nil, ""
 	}
 	start := time.Now()
-	err := c.Call(context.Background(), "probe", plugin.CallRenderSlot, plugin.SlotRequest{}, nil, 200*time.Millisecond)
-	if !errors.Is(err, plugin.ErrDeadline) {
+	err := c.Call(context.Background(), "probe", protocol.CallRenderSlot, protocol.SlotRequest{}, nil, 200*time.Millisecond)
+	if !errors.Is(err, protocol.ErrDeadline) {
 		t.Fatalf("%v", err)
 	}
 	if el := time.Since(start); el > 400*time.Millisecond {
@@ -149,50 +151,50 @@ func TestCallerRenderSlotDeadline(t *testing.T) {
 func TestCallerRejectsOversizedResponse(t *testing.T) {
 	c, _, fp := callerRig(t)
 	fp.bigReply = true
-	err := c.Call(context.Background(), "probe", plugin.CallRenderSlot, plugin.SlotRequest{}, nil, 2*time.Second)
-	if !errors.Is(err, plugin.ErrTooLarge) {
+	err := c.Call(context.Background(), "probe", protocol.CallRenderSlot, protocol.SlotRequest{}, nil, 2*time.Second)
+	if !errors.Is(err, protocol.ErrTooLarge) {
 		t.Fatalf("%v", err)
 	}
 }
 
 func TestCallerBusyWhenInflightFull(t *testing.T) {
 	c, _, fp := callerRig(t)
-	fp.handler = func(plugin.Request) (any, string) {
+	fp.handler = func(protocol.Request) (any, string) {
 		<-fp.hold
 		return nil, ""
 	}
 	var wg sync.WaitGroup
-	for i := 0; i < plugin.MaxInflightCalls; i++ {
+	for i := 0; i < protocol.MaxInflightCalls; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = c.Call(context.Background(), "probe", plugin.CallRenderSlot, plugin.SlotRequest{}, nil, 3*time.Second)
+			_ = c.Call(context.Background(), "probe", protocol.CallRenderSlot, protocol.SlotRequest{}, nil, 3*time.Second)
 		}()
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	for fp.calls.Load() < int64(plugin.MaxInflightCalls) && time.Now().Before(deadline) {
+	for fp.calls.Load() < int64(protocol.MaxInflightCalls) && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	err := c.Call(context.Background(), "probe", plugin.CallRenderSlot, plugin.SlotRequest{}, nil, time.Second)
-	if !errors.Is(err, plugin.ErrBusy) {
+	err := c.Call(context.Background(), "probe", protocol.CallRenderSlot, protocol.SlotRequest{}, nil, time.Second)
+	if !errors.Is(err, protocol.ErrBusy) {
 		t.Fatalf("%v", err)
 	}
 	close(fp.hold)
 	wg.Wait()
-	if err := c.Call(context.Background(), "probe", plugin.CallRenderSlot, plugin.SlotRequest{}, nil, time.Second); err != nil {
+	if err := c.Call(context.Background(), "probe", protocol.CallRenderSlot, protocol.SlotRequest{}, nil, time.Second); err != nil {
 		t.Fatalf("after release: %v", err)
 	}
 }
 
 func TestOnEventDropsWhenQueueFull(t *testing.T) {
 	c, _, fp := callerRig(t)
-	fp.handler = func(plugin.Request) (any, string) {
+	fp.handler = func(protocol.Request) (any, string) {
 		<-fp.hold
 		return nil, ""
 	}
 	start := time.Now()
 	for i := 0; i < 100; i++ {
-		c.Event("probe", plugin.EventNotice{Kind: plugin.EventAlertFired, Time: int64(i)})
+		c.Event("probe", protocol.EventNotice{Kind: protocol.EventAlertFired, Time: int64(i)})
 	}
 	if time.Since(start) > 200*time.Millisecond {
 		t.Fatal("Event blocked")
@@ -205,17 +207,17 @@ func TestOnEventDropsWhenQueueFull(t *testing.T) {
 
 func TestEventDelivered(t *testing.T) {
 	c, _, fp := callerRig(t)
-	got := make(chan plugin.EventNotice, 4)
-	fp.handler = func(req plugin.Request) (any, string) {
-		var n plugin.EventNotice
+	got := make(chan protocol.EventNotice, 4)
+	fp.handler = func(req protocol.Request) (any, string) {
+		var n protocol.EventNotice
 		_ = json.Unmarshal(req.Params, &n)
 		got <- n
 		return map[string]any{}, ""
 	}
-	c.Event("probe", plugin.EventNotice{Kind: plugin.EventConfigChanged, Time: 5})
+	c.Event("probe", protocol.EventNotice{Kind: protocol.EventConfigChanged, Time: 5})
 	select {
 	case n := <-got:
-		if n.Kind != plugin.EventConfigChanged || n.Time != 5 {
+		if n.Kind != protocol.EventConfigChanged || n.Time != 5 {
 			t.Fatalf("%+v", n)
 		}
 	case <-time.After(2 * time.Second):
@@ -227,12 +229,12 @@ func TestEventDelivered(t *testing.T) {
 func TestCallerRejectsWrongPluginHello(t *testing.T) {
 	c, _, fp := callerRig(t)
 	fp.badHello = true
-	if err := c.Call(context.Background(), "probe", plugin.CallRenderSlot, plugin.SlotRequest{}, nil, time.Second); err == nil {
+	if err := c.Call(context.Background(), "probe", protocol.CallRenderSlot, protocol.SlotRequest{}, nil, time.Second); err == nil {
 		t.Fatal("accepted wrong hello")
 	}
 	fp.badHello = false
 	fp.tok = "other"
-	err := c.Call(context.Background(), "probe", plugin.CallRenderSlot, plugin.SlotRequest{}, nil, time.Second)
+	err := c.Call(context.Background(), "probe", protocol.CallRenderSlot, protocol.SlotRequest{}, nil, time.Second)
 	if err == nil || !strings.Contains(err.Error(), "bad token") {
 		t.Fatalf("%v", err)
 	}
@@ -241,11 +243,11 @@ func TestCallerRejectsWrongPluginHello(t *testing.T) {
 func TestCallerNotRunning(t *testing.T) {
 	inv := newFakeInv()
 	c := NewCaller(func() plugin.Inventory { return inv })
-	if err := c.Call(context.Background(), "ghost", plugin.CallRenderSlot, nil, nil, time.Second); !errors.Is(err, plugin.ErrNotRunning) {
+	if err := c.Call(context.Background(), "ghost", protocol.CallRenderSlot, nil, nil, time.Second); !errors.Is(err, protocol.ErrNotRunning) {
 		t.Fatalf("%v", err)
 	}
 	inv.setEndpoint("ghost", filepath.Join(sockDir(t), "none.sock"), "t")
-	if err := c.Call(context.Background(), "ghost", plugin.CallRenderSlot, nil, nil, time.Second); !errors.Is(err, plugin.ErrNotRunning) {
+	if err := c.Call(context.Background(), "ghost", protocol.CallRenderSlot, nil, nil, time.Second); !errors.Is(err, protocol.ErrNotRunning) {
 		t.Fatalf("dead socket: %v", err)
 	}
 }

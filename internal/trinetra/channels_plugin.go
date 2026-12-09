@@ -12,6 +12,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 var builtinChannelTypes = []string{"telegram", "email", "webhook", "slack", "discord", "ntfy", "gotify"}
@@ -42,7 +44,7 @@ func cmdChannelTypes() int {
 	}
 	first := true
 	for _, st := range list {
-		if st.State != plugin.StateEnabled || len(plugin.Missing(st.Granted, []plugin.Permission{plugin.PermAlertsDeliver})) > 0 {
+		if st.State != plugin.StateEnabled || len(manifest.Missing(st.Granted, []manifest.Permission{manifest.PermAlertsDeliver})) > 0 {
 			continue
 		}
 		for _, ch := range st.Manifest.Contributes.Channels {
@@ -73,7 +75,7 @@ func cmdChannelTypes() int {
 const pluginChannelPrefix = "plugin:"
 
 type pluginDeliverer interface {
-	Deliver(ctx context.Context, id string, req plugin.DeliverRequest) error
+	Deliver(ctx context.Context, id string, req protocol.DeliverRequest) error
 }
 
 // pluginDelivery is the live plugin caller; nil until the plugin host is wired.
@@ -85,7 +87,7 @@ func parsePluginChannelType(typ string) (id, kind string, err error) {
 	if ok {
 		id, kind, ok = strings.Cut(rest, "/")
 	}
-	if !ok || !plugin.IDPattern.MatchString(id) || !plugin.IDPattern.MatchString(kind) {
+	if !ok || !manifest.IDPattern.MatchString(id) || !manifest.IDPattern.MatchString(kind) {
 		return "", "", fmt.Errorf("channel type %q: want plugin:<plugin-id>/<kind>", typ)
 	}
 	return id, kind, nil
@@ -122,11 +124,11 @@ func (n *pluginNotifier) Send(ctx context.Context, a Alert) error {
 	if a.Key == "test" {
 		kind = "test"
 	}
-	err := (*d).Deliver(ctx, n.id, plugin.DeliverRequest{Kind: n.kind, Settings: n.settings, Alert: plugin.DeliverAlert{
-		Key: a.Key, Title: a.Title, Body: truncateUTF8(a.Body, plugin.MaxDeliverBody), Severity: a.Severity.String(),
+	err := (*d).Deliver(ctx, n.id, protocol.DeliverRequest{Kind: n.kind, Settings: n.settings, Alert: protocol.DeliverAlert{
+		Key: a.Key, Title: a.Title, Body: truncateUTF8(a.Body, protocol.MaxDeliverBody), Severity: a.Severity.String(),
 		Kind: kind, Source: a.Source, Node: n.node, Time: a.Time,
 	}})
-	if errors.Is(err, plugin.ErrNotRunning) {
+	if errors.Is(err, protocol.ErrNotRunning) {
 		return n.notRunning()
 	}
 	return err

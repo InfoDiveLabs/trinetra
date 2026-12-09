@@ -17,6 +17,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func pluginTestRecord(t *testing.T, body string) (plugin.Installed, string) {
@@ -27,9 +28,9 @@ func pluginTestRecord(t *testing.T, body string) (plugin.Installed, string) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte(body))
-	rec := plugin.Installed{ID: "demo", Version: "1.0.0", Manifest: plugin.Manifest{
+	rec := plugin.Installed{ID: "demo", Version: "1.0.0", Manifest: manifest.Manifest{
 		ID: "demo", Name: "Demo", Version: "1.0.0",
-		Binaries: []plugin.Binary{{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}},
+		Binaries: []manifest.Binary{{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}},
 	}}
 	return rec, bin
 }

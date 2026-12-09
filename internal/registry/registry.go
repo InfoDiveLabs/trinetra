@@ -14,6 +14,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const refreshEvery = 24 * time.Hour
@@ -145,7 +147,7 @@ func (r *Registry) Refresh(ctx context.Context) error {
 		r.lastErr = ""
 	}
 	r.mu.Unlock()
-	if err != nil && !errors.Is(err, plugin.ErrNoRegistryKeys) {
+	if err != nil && !errors.Is(err, protocol.ErrNoRegistryKeys) {
 		r.o.Logf("registry: refresh failed: %v", err)
 	}
 	return err
@@ -153,7 +155,7 @@ func (r *Registry) Refresh(ctx context.Context) error {
 
 func (r *Registry) refresh(ctx context.Context) error {
 	if len(r.o.Keys.Pointer) == 0 {
-		return plugin.ErrNoRegistryKeys
+		return protocol.ErrNoRegistryKeys
 	}
 	b, sig, err := r.fetchIndex(ctx)
 	if err != nil {
@@ -292,8 +294,8 @@ func (r *Registry) OnRevoke(f func([]plugin.Revocation)) {
 }
 
 // VerifyManifest checks plugin.json's CI and maintainer signatures against the release keys.
-func (r *Registry) VerifyManifest(manifest []byte, sigs plugin.ManifestSigs) error {
-	return VerifyManifest(r.o.Keys, manifest, sigs)
+func (r *Registry) VerifyManifest(mf []byte, sigs plugin.ManifestSigs) error {
+	return VerifyManifest(r.o.Keys, mf, sigs)
 }
 
 func (r *Registry) stale() bool {
@@ -367,7 +369,7 @@ func (r *Registry) latestLocked(p *IndexPlugin) (IndexVersion, bool) {
 		if best == nil || update.CompareVersions(pv, bv) > 0 {
 			best, bv = v, pv
 		}
-		if plugin.HostAPICompatible(v.HostAPI) == nil && (served == nil || update.CompareVersions(pv, sv) > 0) {
+		if protocol.HostAPICompatible(v.HostAPI) == nil && (served == nil || update.CompareVersions(pv, sv) > 0) {
 			served, sv = v, pv
 		}
 	}
@@ -394,22 +396,22 @@ func (r *Registry) Latest(id string) (string, bool) {
 // Resolve finds the package of id@version (empty = latest) for goos/goarch.
 func (r *Registry) Resolve(id, version, goos, goarch string) (plugin.PackageRef, error) {
 	if len(r.o.Keys.Pointer) == 0 {
-		return plugin.PackageRef{}, plugin.ErrNoRegistryKeys
+		return plugin.PackageRef{}, protocol.ErrNoRegistryKeys
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.stale() {
-		return plugin.PackageRef{}, plugin.ErrCatalogStale
+		return plugin.PackageRef{}, protocol.ErrCatalogStale
 	}
 	p := r.findPlugin(id)
 	if p == nil {
-		return plugin.PackageRef{}, fmt.Errorf("%w: %q is not in the registry", plugin.ErrNotFound, id)
+		return plugin.PackageRef{}, fmt.Errorf("%w: %q is not in the registry", protocol.ErrNotFound, id)
 	}
 	var v IndexVersion
 	if version == "" {
 		lv, ok := r.latestLocked(p)
 		if !ok {
-			return plugin.PackageRef{}, fmt.Errorf("%w: %q has no versions", plugin.ErrNotFound, id)
+			return plugin.PackageRef{}, fmt.Errorf("%w: %q has no versions", protocol.ErrNotFound, id)
 		}
 		v = lv
 	} else {
@@ -421,18 +423,18 @@ func (r *Registry) Resolve(id, version, goos, goarch string) (plugin.PackageRef,
 			}
 		}
 		if !found {
-			return plugin.PackageRef{}, fmt.Errorf("%w: %s@%s is not in the registry", plugin.ErrNotFound, id, version)
+			return plugin.PackageRef{}, fmt.Errorf("%w: %s@%s is not in the registry", protocol.ErrNotFound, id, version)
 		}
 	}
 	if reason, rev := r.revocationLocked(id, v.Version); rev {
-		return plugin.PackageRef{}, fmt.Errorf("%w: %s@%s: %s", plugin.ErrRevoked, id, v.Version, reason)
+		return plugin.PackageRef{}, fmt.Errorf("%w: %s@%s: %s", protocol.ErrRevoked, id, v.Version, reason)
 	}
 	for _, pk := range v.Packages {
 		if pk.OS == goos && pk.Arch == goarch {
 			return plugin.PackageRef{ID: id, Version: v.Version, URL: pk.URL, SHA256: pk.SHA256, Size: pk.Size}, nil
 		}
 	}
-	return plugin.PackageRef{}, fmt.Errorf("%w: %s@%s has no package for %s/%s", plugin.ErrNotFound, id, v.Version, goos, goarch)
+	return plugin.PackageRef{}, fmt.Errorf("%w: %s@%s has no package for %s/%s", protocol.ErrNotFound, id, v.Version, goos, goarch)
 }
 
 // Catalog lists the registry's plugins; with refresh it fetches a new index first.
@@ -450,7 +452,7 @@ func (r *Registry) Catalog(refresh bool) (plugin.Catalog, error) {
 	defer r.mu.Unlock()
 	c := plugin.Catalog{Stale: r.stale(), Error: r.lastErr, Entries: []plugin.CatalogEntry{}}
 	if len(r.o.Keys.Pointer) == 0 {
-		c.Error = plugin.ErrNoRegistryKeys.Error()
+		c.Error = protocol.ErrNoRegistryKeys.Error()
 		return c, nil
 	}
 	if r.index == nil {
@@ -468,7 +470,7 @@ func (r *Registry) Catalog(refresh bool) (plugin.Catalog, error) {
 			Latest: lv.Version, Permissions: lv.Permissions, Installed: installed[p.ID],
 		}
 		if e.Permissions == nil {
-			e.Permissions = []plugin.Permission{}
+			e.Permissions = []manifest.Permission{}
 		}
 		if reason, rev := r.revocationLocked(p.ID, lv.Version); rev {
 			e.Revoked = reason

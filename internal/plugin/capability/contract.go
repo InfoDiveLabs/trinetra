@@ -14,12 +14,12 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const (
 	MaxContractBytes      = 64 << 10
-	MaxContractsPerPlugin = plugin.MaxContractsPerPlugin
+	MaxContractsPerPlugin = manifest.MaxContractsPerPlugin
 	MaxResolveDepth       = 3
 
 	maxMinor    = 9999
@@ -29,8 +29,8 @@ const (
 var methodPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 // ReadPermissions are the only permissions a contract may require at its top level.
-var ReadPermissions = []plugin.Permission{plugin.PermMetricsRead, plugin.PermAlertsRead, plugin.PermDockerRead,
-	plugin.PermLogsRead, plugin.PermFleetRead, plugin.PermHWGPU}
+var ReadPermissions = []manifest.Permission{manifest.PermMetricsRead, manifest.PermAlertsRead, manifest.PermDockerRead,
+	manifest.PermLogsRead, manifest.PermFleetRead, manifest.PermHWGPU}
 
 // SeriesDecl declares one metric series pattern a provider publishes; Since is the minor that added it.
 type SeriesDecl struct {
@@ -42,23 +42,23 @@ type SeriesDecl struct {
 
 // ServiceDecl declares one method a provider serves.
 type ServiceDecl struct {
-	Method              string              `json:"method"`
-	Description         string              `json:"description,omitempty"`
-	Since               int                 `json:"since,omitempty"`
-	RequiresPermissions []plugin.Permission `json:"requires_permissions,omitempty"`
-	Request             *Schema             `json:"request"`
-	Response            *Schema             `json:"response"`
+	Method              string                `json:"method"`
+	Description         string                `json:"description,omitempty"`
+	Since               int                   `json:"since,omitempty"`
+	RequiresPermissions []manifest.Permission `json:"requires_permissions,omitempty"`
+	Request             *Schema               `json:"request"`
+	Response            *Schema               `json:"response"`
 }
 
 // Contract is the machine-checked interface of one capability at one minor version.
 type Contract struct {
-	Capability          string              `json:"capability"`
-	Minor               int                 `json:"minor"`
-	Title               string              `json:"title"`
-	Description         string              `json:"description,omitempty"`
-	RequiresPermissions []plugin.Permission `json:"requires_permissions,omitempty"`
-	Series              []SeriesDecl        `json:"series,omitempty"`
-	Services            []ServiceDecl       `json:"services,omitempty"`
+	Capability          string                `json:"capability"`
+	Minor               int                   `json:"minor"`
+	Title               string                `json:"title"`
+	Description         string                `json:"description,omitempty"`
+	RequiresPermissions []manifest.Permission `json:"requires_permissions,omitempty"`
+	Series              []SeriesDecl          `json:"series,omitempty"`
+	Services            []ServiceDecl         `json:"services,omitempty"`
 }
 
 // ParseContract strictly decodes and validates a contract file.
@@ -81,8 +81,8 @@ func ParseContract(b []byte) (Contract, error) {
 	return c, nil
 }
 
-func checkPerms(list []plugin.Permission, allowed func(plugin.Permission) bool) error {
-	seen := map[plugin.Permission]bool{}
+func checkPerms(list []manifest.Permission, allowed func(manifest.Permission) bool) error {
+	seen := map[manifest.Permission]bool{}
 	for _, p := range list {
 		if !allowed(p) {
 			return fmt.Errorf("permission %q is not allowed here", p)
@@ -96,7 +96,7 @@ func checkPerms(list []plugin.Permission, allowed func(plugin.Permission) bool) 
 }
 
 func (c Contract) validate() error {
-	if _, err := plugin.ParseCapKey(c.Capability); err != nil {
+	if _, err := manifest.ParseCapKey(c.Capability); err != nil {
 		return err
 	}
 	if c.Minor < 0 || c.Minor > maxMinor {
@@ -105,7 +105,7 @@ func (c Contract) validate() error {
 	if !runesIn(c.Title, 1, 64) || !runesIn(c.Description, 0, 280) {
 		return errors.New("title must be 1-64 and description at most 280 characters")
 	}
-	if err := checkPerms(c.RequiresPermissions, func(p plugin.Permission) bool { return slices.Contains(ReadPermissions, p) }); err != nil {
+	if err := checkPerms(c.RequiresPermissions, func(p manifest.Permission) bool { return slices.Contains(ReadPermissions, p) }); err != nil {
 		return fmt.Errorf("requires_permissions: %w (contract level allows only read permissions)", err)
 	}
 	if len(c.Series) > maxDeclared || len(c.Services) > maxDeclared {
@@ -147,7 +147,7 @@ func (c Contract) validate() error {
 		if s.Since < 0 || s.Since > c.Minor {
 			return fmt.Errorf("method %q: since %d is outside 0-%d", s.Method, s.Since, c.Minor)
 		}
-		if err := checkPerms(s.RequiresPermissions, plugin.Permission.Known); err != nil {
+		if err := checkPerms(s.RequiresPermissions, manifest.Permission.Known); err != nil {
 			return fmt.Errorf("method %q: requires_permissions: %w", s.Method, err)
 		}
 		if s.Request == nil || s.Response == nil {
@@ -199,7 +199,7 @@ func ReadDir(dir string) (map[string]Contract, map[string][]byte, error) {
 		if !isJSON || !e.Type().IsRegular() {
 			return nil, nil, fmt.Errorf("contracts: unexpected entry %q", name)
 		}
-		if _, err := plugin.ParseCapKey(key); err != nil {
+		if _, err := manifest.ParseCapKey(key); err != nil {
 			return nil, nil, fmt.Errorf("contracts: file %q: %w", name, err)
 		}
 		b, err := readCapped(filepath.Join(dir, name))
@@ -243,7 +243,7 @@ func readCapped(p string) ([]byte, error) {
 }
 
 // CheckPins verifies that the contracts are exactly the provided set and that each hash equals the manifest's pin.
-func CheckPins(m plugin.Manifest, contracts map[string]Contract) error {
+func CheckPins(m manifest.Manifest, contracts map[string]Contract) error {
 	for _, p := range m.Provides {
 		c, ok := contracts[p]
 		if !ok {
@@ -256,7 +256,7 @@ func CheckPins(m plugin.Manifest, contracts map[string]Contract) error {
 	return checkExact(m, contracts)
 }
 
-func checkExact(m plugin.Manifest, contracts map[string]Contract) error {
+func checkExact(m manifest.Manifest, contracts map[string]Contract) error {
 	for k := range contracts {
 		if !slices.Contains(m.Provides, k) {
 			return fmt.Errorf("plugin %s ships a contract for %s but does not provide it", m.ID, k)
@@ -271,6 +271,6 @@ func checkExact(m plugin.Manifest, contracts map[string]Contract) error {
 }
 
 // CheckProvided is CheckPins without the hash pin, for dev sessions.
-func CheckProvided(m plugin.Manifest, contracts map[string]Contract) error {
+func CheckProvided(m manifest.Manifest, contracts map[string]Contract) error {
 	return checkExact(m, contracts)
 }

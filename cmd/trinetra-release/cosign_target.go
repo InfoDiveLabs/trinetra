@@ -15,6 +15,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const (
@@ -123,7 +124,7 @@ func classifyTarget(t string) (cosignTarget, error) {
 		return cosignTarget{kind: kindRelease, version: strings.TrimPrefix(t, "v"), tag: t}, nil
 	}
 	plug := func(id, ver string) (cosignTarget, error) {
-		if !plugin.IDPattern.MatchString(id) || strings.HasPrefix(ver, "v") {
+		if !manifest.IDPattern.MatchString(id) || strings.HasPrefix(ver, "v") {
 			return cosignTarget{}, bad
 		}
 		if _, err := update.ParseVersion(ver); err != nil {
@@ -236,7 +237,7 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 	if err != nil {
 		return fmt.Errorf("cosign: %w", err)
 	}
-	m, err := plugin.DecodeManifest(mb)
+	m, err := manifest.Decode(mb)
 	if err != nil {
 		return fmt.Errorf("cosign: %w", err)
 	}

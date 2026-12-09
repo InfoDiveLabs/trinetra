@@ -16,6 +16,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // assetVersion is a short content hash over every embedded asset, appended as a ?v= query
@@ -356,9 +357,9 @@ type SwitcherNode struct {
 
 // buildSwitcherNodes projects nodes (the full, unfiltered fleet roster) into the
 // switcher/palette's ordering and per-node Href: self first, then down nodes (by name).
-func buildSwitcherNodes(nodes []core.NodeSummary, current nodeScope, targetPath string) []SwitcherNode {
-	var self *core.NodeSummary
-	var down, rest []core.NodeSummary
+func buildSwitcherNodes(nodes []protocol.NodeSummary, current nodeScope, targetPath string) []SwitcherNode {
+	var self *protocol.NodeSummary
+	var down, rest []protocol.NodeSummary
 	for i := range nodes {
 		n := nodes[i]
 		switch {
@@ -373,7 +374,7 @@ func buildSwitcherNodes(nodes []core.NodeSummary, current nodeScope, targetPath 
 	sort.Slice(down, func(i, j int) bool { return down[i].Name < down[j].Name })
 	sort.Slice(rest, func(i, j int) bool { return rest[i].Name < rest[j].Name })
 
-	ordered := make([]core.NodeSummary, 0, 1+len(down)+len(rest))
+	ordered := make([]protocol.NodeSummary, 0, 1+len(down)+len(rest))
 	if self != nil {
 		ordered = append(ordered, *self)
 	}
@@ -542,7 +543,7 @@ func buildNodeBanner(ns nodeScope) *NodeBanner {
 
 // behindText renders NodeBanner.Behind (the "catching up"/"lagging" banner's "N behind"
 // clause) from NodeSummary.OutboxBytes/OutboxOldest: the queued byte count.
-func behindText(n core.NodeSummary) string {
+func behindText(n protocol.NodeSummary) string {
 	var parts []string
 	if n.OutboxBytes > 0 {
 		parts = append(parts, humanBytes(uint64(n.OutboxBytes)))

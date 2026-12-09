@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // step is the TUI's top level screen.
@@ -48,12 +49,12 @@ type model struct {
 	step step
 
 	// home screen
-	snap    core.DashboardView
+	snap    protocol.DashboardView
 	snapErr error
 	loading bool
 	// alerts holds the latest ActiveAlerts() fetch, refreshed alongside the snapshot on Home
 	// so the ALERTS panel stays live.
-	alerts    []core.AlertRecord
+	alerts    []protocol.AlertRecord
 	alertsErr error
 	// cpuHist is the rolling CPU% history the home sparkline draws, capped at
 	// cpuHistCap and appended on each snapshotMsg.
@@ -125,7 +126,7 @@ func newModel(api core.API) model {
 // snapshotMsg carries the result of an api.Snapshot() call back into Update; err is non-nil
 // when the control socket call failed.
 type snapshotMsg struct {
-	view core.DashboardView
+	view protocol.DashboardView
 	err  error
 }
 
@@ -135,7 +136,7 @@ type tickMsg time.Time
 // alertsMsg carries the result of an api.ActiveAlerts() call back into Update; err is
 // non-nil when the control socket call failed.
 type alertsMsg struct {
-	alerts []core.AlertRecord
+	alerts []protocol.AlertRecord
 	err    error
 }
 
@@ -734,7 +735,7 @@ func (m model) disksPanel() string {
 	if len(m.snap.Disks) == 0 {
 		return ""
 	}
-	ds := append([]core.DiskView(nil), m.snap.Disks...)
+	ds := append([]protocol.DiskView(nil), m.snap.Disks...)
 	sort.Slice(ds, func(i, j int) bool { return ds[i].UsagePct > ds[j].UsagePct })
 	var b strings.Builder
 	b.WriteString(panelTitleStyle.Render("DISKS") + "\n")

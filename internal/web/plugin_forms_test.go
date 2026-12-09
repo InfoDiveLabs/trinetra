@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func f64(v float64) *float64 { return &v }
@@ -15,16 +17,16 @@ func f64(v float64) *float64 { return &v }
 func settingsFixture(t *testing.T) *fakeManager {
 	t.Helper()
 	st := demoStatus()
-	st.Manifest.ConfigSchema = &plugin.ConfigSchema{
+	st.Manifest.ConfigSchema = &manifest.ConfigSchema{
 		Type: "object",
-		Properties: map[string]*plugin.SchemaProp{
+		Properties: map[string]*manifest.SchemaProp{
 			"endpoint": {Type: "string", Title: "Endpoint"},
-			"token":    {Type: "string", Format: plugin.FormatSecret, Title: "Token"},
+			"token":    {Type: "string", Format: manifest.FormatSecret, Title: "Token"},
 			"interval": {Type: "integer", Title: "Interval", Minimum: f64(5), Maximum: f64(3600)},
 			"verbose":  {Type: "boolean", Title: "Verbose"},
 			"mode":     {Type: "string", Title: "Mode", Enum: []string{"fast", "slow"}},
-			"targets":  {Type: "array", Title: "Targets", Items: &plugin.SchemaProp{Type: "string"}},
-			"warn_ms":  {Type: "integer", Title: "Warn threshold", Section: plugin.SlotAlertRules},
+			"targets":  {Type: "array", Title: "Targets", Items: &manifest.SchemaProp{Type: "string"}},
+			"warn_ms":  {Type: "integer", Title: "Warn threshold", Section: manifest.SlotAlertRules},
 		},
 		Order: []string{"endpoint", "token", "interval", "verbose", "mode", "targets", "warn_ms"},
 	}
@@ -99,7 +101,7 @@ func TestSettingsSaveKeepsSecretWhenBlank(t *testing.T) {
 
 func TestSettingsShowsFieldErrors(t *testing.T) {
 	m := settingsFixture(t)
-	m.setCfgErr = plugin.FieldErrors{"endpoint": "must be an https URL"}
+	m.setCfgErr = manifest.FieldErrors{"endpoint": "must be an https URL"}
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleAdmin, "/integrations/demo/config", map[string][]string{
 		"section": {"settings"}, "endpoint": {"http://typed.example"}, "token": {"newsecret"}, "interval": {"60"},
@@ -148,11 +150,11 @@ func TestConfigAuditHasNoValues(t *testing.T) {
 
 func TestDetailShowsPermissionsLogsAndFiles(t *testing.T) {
 	st := demoStatus()
-	st.Health.RecentLogs = []plugin.LogEntry{{Level: "warn", Message: "disk <b>slow</b>"}}
-	st.Consents = []plugin.ConsentRecord{{Time: 1700000000, Actor: "alice", Via: "web", Version: "1.2.0", Permissions: []plugin.Permission{plugin.PermMetricsPublish}}}
+	st.Health.RecentLogs = []protocol.LogEntry{{Level: "warn", Message: "disk <b>slow</b>"}}
+	st.Consents = []plugin.ConsentRecord{{Time: 1700000000, Actor: "alice", Via: "web", Version: "1.2.0", Permissions: []manifest.Permission{manifest.PermMetricsPublish}}}
 	e := newPluginEnv(t, newFakeManager(st))
 	body := e.get(RoleAdmin, "/integrations/demo").Body.String()
-	for _, want := range []string{html.EscapeString(plugin.Describe(plugin.PermMetricsPublish)), "disk &lt;b&gt;slow&lt;/b&gt;", "alice", `href="/plugins/demo/files/report.csv"`} {
+	for _, want := range []string{html.EscapeString(manifest.Describe(manifest.PermMetricsPublish)), "disk &lt;b&gt;slow&lt;/b&gt;", "alice", `href="/plugins/demo/files/report.csv"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}

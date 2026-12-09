@@ -10,36 +10,37 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // sdkMethods maps pluginsdk.Plugin method names to the host method they call.
 var sdkMethods = map[string]string{
-	"Publish":       plugin.MethodPublishSeries,
-	"Snapshot":      plugin.MethodSnapshot,
-	"FleetNodes":    plugin.MethodFleetNodes,
-	"AlertHistory":  plugin.MethodAlertHistory,
-	"Series":        plugin.MethodSeries,
-	"NodeSeries":    plugin.MethodSeries,
-	"ActiveAlerts":  plugin.MethodActiveAlerts,
-	"Containers":    plugin.MethodContainers,
-	"ContainerLogs": plugin.MethodContainerLogs,
-	"RaiseAlert":    plugin.MethodRaiseAlert,
-	"ResolveAlert":  plugin.MethodResolveAlert,
-	"Notify":        plugin.MethodNotify,
-	"ReportStatus":  plugin.MethodReportStatus,
-	"Logf":          plugin.MethodLog,
-	"CapSeries":     plugin.MethodCapSeries,
-	"Call":          plugin.MethodCallCapability,
-	"Ping":          plugin.MethodPing,
-	"JobStatus":     plugin.MethodJobStatus,
-	"Probe":         plugin.MethodProbe,
+	"Publish":       protocol.MethodPublishSeries,
+	"Snapshot":      protocol.MethodSnapshot,
+	"FleetNodes":    protocol.MethodFleetNodes,
+	"AlertHistory":  protocol.MethodAlertHistory,
+	"Series":        protocol.MethodSeries,
+	"NodeSeries":    protocol.MethodSeries,
+	"ActiveAlerts":  protocol.MethodActiveAlerts,
+	"Containers":    protocol.MethodContainers,
+	"ContainerLogs": protocol.MethodContainerLogs,
+	"RaiseAlert":    protocol.MethodRaiseAlert,
+	"ResolveAlert":  protocol.MethodResolveAlert,
+	"Notify":        protocol.MethodNotify,
+	"ReportStatus":  protocol.MethodReportStatus,
+	"Logf":          protocol.MethodLog,
+	"CapSeries":     protocol.MethodCapSeries,
+	"Call":          protocol.MethodCallCapability,
+	"Ping":          protocol.MethodPing,
+	"JobStatus":     protocol.MethodJobStatus,
+	"Probe":         protocol.MethodProbe,
 
-	"LogFiles":          plugin.MethodLogFiles,
-	"ReadLogFile":       plugin.MethodReadLogFile,
-	"FollowLogFile":     plugin.MethodReadLogFile,
-	"FollowLogFileWith": plugin.MethodReadLogFile,
+	"LogFiles":          protocol.MethodLogFiles,
+	"ReadLogFile":       protocol.MethodReadLogFile,
+	"FollowLogFile":     protocol.MethodReadLogFile,
+	"FollowLogFileWith": protocol.MethodReadLogFile,
 }
 
 var gpuMarkers = []string{"/dev/nvidia", "/dev/dri", "nvidia-smi", "rocm-smi"}
@@ -48,7 +49,7 @@ type scan struct {
 	fset    *token.FileSet
 	id      string
 	methods map[string]string
-	used    map[plugin.Permission]string
+	used    map[manifest.Permission]string
 	calls   map[string]string
 	local   map[string]bool
 	uses    []capUse
@@ -57,7 +58,7 @@ type scan struct {
 	out     []Finding
 }
 
-func (s *scan) use(p plugin.Permission, why string) {
+func (s *scan) use(p manifest.Permission, why string) {
 	if _, ok := s.used[p]; !ok {
 		s.used[p] = why
 	}
@@ -122,17 +123,17 @@ func (s *scan) at(n ast.Node) string {
 }
 
 // Source scans the non-test Go files of dir for the permissions they exercise and compares them with m.
-func Source(dir string, m plugin.Manifest) ([]Finding, error) {
+func Source(dir string, m manifest.Manifest) ([]Finding, error) {
 	return source(dir, m, nil, nil)
 }
 
-func source(dir string, m plugin.Manifest, contracts map[string]capability.Contract, cat capability.Catalog) ([]Finding, error) {
+func source(dir string, m manifest.Manifest, contracts map[string]capability.Contract, cat capability.Catalog) ([]Finding, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
 	}
 	sort.Strings(paths)
-	s := &scan{fset: token.NewFileSet(), id: m.ID, used: map[plugin.Permission]string{}, calls: map[string]string{}, local: map[string]bool{}, logArgs: map[string]bool{}, hostLog: map[ast.Node]bool{}}
+	s := &scan{fset: token.NewFileSet(), id: m.ID, used: map[manifest.Permission]string{}, calls: map[string]string{}, local: map[string]bool{}, logArgs: map[string]bool{}, hostLog: map[ast.Node]bool{}}
 	var files []*ast.File
 	for _, p := range paths {
 		if strings.HasSuffix(p, "_test.go") {
@@ -156,27 +157,27 @@ func source(dir string, m plugin.Manifest, contracts map[string]capability.Contr
 		s.file(f)
 	}
 	if len(m.Contributes.Channels) > 0 {
-		s.use(plugin.PermAlertsDeliver, "contributes.channels")
+		s.use(manifest.PermAlertsDeliver, "contributes.channels")
 	}
 	if m.Resources != nil {
-		s.use(plugin.PermResourcesRaise, "resources")
+		s.use(manifest.PermResourcesRaise, "resources")
 	}
 	for method, why := range s.calls {
-		for _, p := range plugin.MethodPermissions[method] {
+		for _, p := range protocol.MethodPermissions[method] {
 			s.use(p, why)
 		}
-		if err := plugin.MethodAllowedFor(method, m.HostAPI); err != nil {
+		if err := protocol.MethodAllowedFor(method, m.HostAPI); err != nil {
 			s.out = append(s.out, Finding{Rule: "method-api", Msg: fmt.Sprintf("%s: %v", why, err)})
 		}
 	}
 	s.capSource(m, contracts, cat)
-	implied := map[plugin.Permission]bool{}
+	implied := map[manifest.Permission]bool{}
 	for _, c := range resolveRequired(m, contracts, cat) {
 		for _, p := range c.RequiresPermissions {
 			implied[p] = true
 		}
 	}
-	declared := map[plugin.Permission]bool{}
+	declared := map[manifest.Permission]bool{}
 	for _, p := range m.Permissions {
 		declared[p] = true
 	}
@@ -205,7 +206,7 @@ func (s *scan) file(f *ast.File) {
 		imports[name] = p
 		switch p {
 		case "net/smtp":
-			s.use(plugin.PermNetOutbound, "imports "+p)
+			s.use(manifest.PermNetOutbound, "imports "+p)
 		case "golang.org/x/net/icmp":
 			s.direct(im.Pos(), "imports "+p)
 		}
@@ -240,7 +241,7 @@ func (s *scan) file(f *ast.File) {
 				}
 				for _, g := range gpuMarkers {
 					if strings.Contains(v, g) {
-						s.use(plugin.PermHWGPU, s.at(x)+" mentions "+g)
+						s.use(manifest.PermHWGPU, s.at(x)+" mentions "+g)
 					}
 				}
 			}
@@ -248,7 +249,7 @@ func (s *scan) file(f *ast.File) {
 			if sel, ok := x.Type.(*ast.SelectorExpr); ok {
 				pkg, name := pkgOf(sel.X), sel.Sel.Name
 				if (pkg == "net/http" && (name == "Client" || name == "Transport")) || (pkg == "net" && name == "Dialer") {
-					s.use(plugin.PermNetOutbound, s.at(x)+" builds "+pkg+"."+name)
+					s.use(manifest.PermNetOutbound, s.at(x)+" builds "+pkg+"."+name)
 				}
 			}
 		case *ast.SelectorExpr:
@@ -269,7 +270,7 @@ func (s *scan) file(f *ast.File) {
 func (s *scan) selector(x *ast.SelectorExpr, pkgOf func(ast.Expr) string) {
 	name := x.Sel.Name
 	if pkgOf(x.X) == "net/http" && name == "DefaultClient" {
-		s.use(plugin.PermNetOutbound, s.at(x)+" uses http.DefaultClient")
+		s.use(manifest.PermNetOutbound, s.at(x)+" uses http.DefaultClient")
 		return
 	}
 	if pkgOf(x.X) != "" || s.local[name] || name == "Call" {
@@ -290,11 +291,11 @@ func (s *scan) call(c *ast.CallExpr, pkgOf func(ast.Expr) string) {
 	name, pkg := sel.Sel.Name, pkgOf(sel.X)
 	switch {
 	case pkg == "net" && strings.HasPrefix(name, "Listen"), pkg == "net/http" && strings.HasPrefix(name, "ListenAndServe"):
-		s.use(plugin.PermNetListen, s.at(c)+" calls "+pkg+"."+name)
+		s.use(manifest.PermNetListen, s.at(c)+" calls "+pkg+"."+name)
 		return
 	case strings.HasPrefix(name, "Dial"), pkg == "net" && strings.HasPrefix(name, "Lookup"), pkg == "" && strings.HasPrefix(name, "Lookup"),
 		pkg == "net/http" && (name == "Get" || name == "Post" || name == "PostForm" || name == "Head" || strings.HasPrefix(name, "NewRequest")):
-		s.use(plugin.PermNetOutbound, s.at(c)+" calls "+name)
+		s.use(manifest.PermNetOutbound, s.at(c)+" calls "+name)
 		return
 	case pkg != "":
 		return
@@ -304,7 +305,7 @@ func (s *scan) call(c *ast.CallExpr, pkgOf func(ast.Expr) string) {
 		return
 	}
 	if name == "HandleDeliver" && !s.local[name] {
-		s.use(plugin.PermAlertsDeliver, s.at(c)+" calls HandleDeliver")
+		s.use(manifest.PermAlertsDeliver, s.at(c)+" calls HandleDeliver")
 		return
 	}
 	method, ok := sdkMethods[name]
@@ -331,7 +332,7 @@ func (s *scan) probe(c *ast.CallExpr) {
 		return
 	}
 	v, _ := strconv.Unquote(bl.Value)
-	p, ok := plugin.ProbePerm[v]
+	p, ok := protocol.ProbePerm[v]
 	if !ok {
 		s.out = append(s.out, Finding{Rule: "probe-unknown", Warn: true, Msg: fmt.Sprintf("%s probes %q, which this host does not list", s.at(c), v)})
 		return

@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-func startPlugin(t *testing.T, perms ...plugin.Permission) (*pluginsdktest.FakeHost, *pluginsdk.Plugin) {
+func startPlugin(t *testing.T, perms ...manifest.Permission) (*pluginsdktest.FakeHost, *pluginsdk.Plugin) {
 	t.Helper()
 	h := pluginsdktest.New(t, "probe", perms, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
@@ -32,12 +33,12 @@ func TestSDKCallRoundTrip(t *testing.T) {
 
 func TestSDKCallErrorsAreSentinels(t *testing.T) {
 	h, p := startPlugin(t)
-	h.SetCapReply("checks@1", "list", nil, errors.New(plugin.ErrProvider.Error()+": boom"))
+	h.SetCapReply("checks@1", "list", nil, errors.New(protocol.ErrProvider.Error()+": boom"))
 	err := p.Call(context.Background(), "checks@1", "list", struct{}{}, nil)
 	if !errors.Is(err, pluginsdk.ErrProvider) || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("%v", err)
 	}
-	h.SetCapReply("checks@1", "list", nil, errors.New(plugin.ErrRateLimited.Error()+": slow down"))
+	h.SetCapReply("checks@1", "list", nil, errors.New(protocol.ErrRateLimited.Error()+": slow down"))
 	if err := p.Call(context.Background(), "checks@1", "list", struct{}{}, nil); !errors.Is(err, pluginsdk.ErrRateLimited) {
 		t.Fatalf("%v", err)
 	}
@@ -57,7 +58,7 @@ func TestSDKCallHonoursContext(t *testing.T) {
 }
 
 func TestSDKCallDoesNotBlockPublish(t *testing.T) {
-	h, p := startPlugin(t, plugin.PermMetricsPublish)
+	h, p := startPlugin(t, manifest.PermMetricsPublish)
 	gate := make(chan struct{})
 	h.SetCapGate(gate)
 	h.SetCapReply("checks@1", "list", map[string]any{}, nil)
@@ -124,7 +125,7 @@ func TestServeHandlerErrorAndPanic(t *testing.T) {
 }
 
 func TestServeHandlerTimeoutIsDeadline(t *testing.T) {
-	if want := plugin.CapCallTimeout - 500*time.Millisecond; pluginsdk.ServeTimeout() != want {
+	if want := protocol.CapCallTimeout - 500*time.Millisecond; pluginsdk.ServeTimeout() != want {
 		t.Fatalf("serve timeout %v, want %v", pluginsdk.ServeTimeout(), want)
 	}
 	defer pluginsdk.SetServeTimeout(100 * time.Millisecond)()
@@ -134,7 +135,7 @@ func TestServeHandlerTimeoutIsDeadline(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	_, err := h.CallServe("checks@1", "slow", "c", struct{}{})
-	if err == nil || !strings.HasPrefix(err.Error(), plugin.ErrDeadline.Error()) {
+	if err == nil || !strings.HasPrefix(err.Error(), protocol.ErrDeadline.Error()) {
 		t.Fatalf("%v", err)
 	}
 }

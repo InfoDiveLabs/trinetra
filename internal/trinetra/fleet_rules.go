@@ -16,6 +16,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // ruleTickInterval is how often TickRules actually evaluates rules (30s), self-gated inside
@@ -694,7 +695,7 @@ func (r *fleetRuleEvaluator) selfMatches(sel ruleSelector) bool {
 	case "all":
 		return true
 	case "node":
-		if sel.Value == core.SelfNodeID {
+		if sel.Value == protocol.SelfNodeID {
 			return true
 		}
 		name := r.selfNodeName()

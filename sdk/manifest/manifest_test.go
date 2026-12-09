@@ -1,4 +1,4 @@
-package plugin
+package manifest
 
 import (
 	"encoding/json"
@@ -110,24 +110,24 @@ func TestManifestRejectsRefusedPermission(t *testing.T) {
 
 func TestDecodeManifestRejectsUnknownField(t *testing.T) {
 	b, _ := json.Marshal(validManifest())
-	if _, err := DecodeManifest(b); err != nil {
+	if _, err := Decode(b); err != nil {
 		t.Fatal(err)
 	}
 	bad := strings.Replace(string(b), `{"schema"`, `{"extra":1,"schema"`, 1)
-	if _, err := DecodeManifest([]byte(bad)); err == nil {
+	if _, err := Decode([]byte(bad)); err == nil {
 		t.Fatal("unknown field accepted")
 	}
 }
 
 func TestDecodeManifestRejectsTrailingBytes(t *testing.T) {
 	b, _ := json.Marshal(validManifest())
-	if _, err := DecodeManifest(append(b, []byte(` {}`)...)); err == nil {
+	if _, err := Decode(append(b, []byte(` {}`)...)); err == nil {
 		t.Fatal("trailing bytes accepted")
 	}
 }
 
 func TestDecodeManifestRejectsOversize(t *testing.T) {
-	if _, err := DecodeManifest(make([]byte, MaxManifestBytes+1)); err == nil {
+	if _, err := Decode(make([]byte, MaxManifestBytes+1)); err == nil {
 		t.Fatal("oversize accepted")
 	}
 }
