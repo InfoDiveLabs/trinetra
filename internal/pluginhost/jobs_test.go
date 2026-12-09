@@ -289,3 +289,71 @@ func TestJobDoneEvent(t *testing.T) {
 		t.Fatalf("%v", e.events)
 	}
 }
+
+func TestJobPanicFails(t *testing.T) {
+	e := newJobEnv()
+	calls := make(chan error, 3)
+	id, _ := e.j.Start("p", KindHost, "h", JobOpts{Done: func(err error) { calls <- err }}, func(context.Context, io.Writer) (any, error) {
+		panic("boom")
+	})
+	waitState(t, e.j, "p", id, plugin.JobFailed)
+	if err := <-calls; err == nil {
+		t.Fatal("Done got nil")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if len(calls) != 0 {
+		t.Fatal("Done called twice")
+	}
+	if _, err := e.j.Start("p", KindHost, "h", JobOpts{}, func(context.Context, io.Writer) (any, error) { return nil, nil }); err != nil {
+		t.Fatalf("target still busy: %v", err)
+	}
+}
+
+func TestForgetCancelsAndDrops(t *testing.T) {
+	e := newJobEnv()
+	cancelled := make(chan struct{})
+	run, _ := e.j.Start("p", KindHost, "a", JobOpts{}, func(ctx context.Context, out io.Writer) (any, error) {
+		<-ctx.Done()
+		close(cancelled)
+		return nil, ctx.Err()
+	})
+	fin, _ := e.j.Start("p", KindHost, "b", JobOpts{}, func(context.Context, io.Writer) (any, error) { return nil, nil })
+	waitState(t, e.j, "p", fin, plugin.JobOK)
+	e.j.Forget("p")
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("running job not cancelled")
+	}
+	if _, err := e.j.Status("p", fin); !errors.Is(err, ErrUnknownJob) {
+		t.Fatalf("finished job kept: %v", err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	e.mu.Lock()
+	n := len(e.events)
+	e.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d events, want only the pre-Forget one (%s)", n, run)
+	}
+}
+
+func TestDetachedTimeoutPassesError(t *testing.T) {
+	e := newJobEnv()
+	rel := make(chan struct{})
+	got := make(chan error, 1)
+	id, _ := e.j.Start("p", KindHost, "h", JobOpts{Detached: true, Timeout: 20 * time.Millisecond, Done: func(err error) { got <- err }},
+		func(context.Context, io.Writer) (any, error) { <-rel; return nil, nil })
+	waitState(t, e.j, "p", id, plugin.JobTimeout)
+	close(rel)
+	if err := <-got; err == nil {
+		t.Fatal("Done(nil) after timeout")
+	}
+}
+
+func TestStartRefusedAfterStopAll(t *testing.T) {
+	e := newJobEnv()
+	e.j.StopAll()
+	if _, err := e.j.Start("p", KindHost, "h", JobOpts{}, func(context.Context, io.Writer) (any, error) { return nil, nil }); err == nil {
+		t.Fatal("started after StopAll")
+	}
+}

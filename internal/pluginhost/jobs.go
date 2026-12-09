@@ -9,11 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"sort"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
@@ -22,6 +20,8 @@ const maxJobTail = 64 << 10
 
 // ErrUnknownJob is returned for a job id that does not exist, expired, or belongs to another plugin.
 var ErrUnknownJob = errors.New("unknown job")
+
+var errJobTimeout = errors.New("job timed out")
 
 // JobFunc is the work of a job; whatever it writes to out keeps its last bytes.
 type JobFunc func(ctx context.Context, out io.Writer) (result any, err error)
@@ -57,11 +57,7 @@ func (t *tailBuf) Write(p []byte) (int, error) {
 func (t *tailBuf) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	b := t.b[max(0, len(t.b)-t.max):]
-	for len(b) > 0 && !utf8.RuneStart(b[0]) {
-		b = b[1:]
-	}
-	return strings.ToValidUTF8(string(b), "")
+	return strings.ToValidUTF8(string(t.b[max(0, len(t.b)-t.max):]), "")
 }
 
 type job struct {
@@ -69,11 +65,10 @@ type job struct {
 	owner    string
 	key      string
 	running  bool
-	timedOut bool
+	gone     bool
 	detached bool
 	cancel   context.CancelFunc
 	out      *tailBuf
-	done     chan struct{}
 	endedAt  time.Time
 }
 
@@ -83,13 +78,12 @@ type Jobs struct {
 	notify func(id, kind string, payload any)
 	mu     sync.Mutex
 	jobs   map[string]*job
+	closed bool
+	wg     sync.WaitGroup
 }
 
 // NewJobs returns a runner that tells a job's owner through notify when it ends.
 func NewJobs(now func() time.Time, notify func(id, kind string, payload any)) *Jobs {
-	if now == nil {
-		now = time.Now
-	}
 	return &Jobs{now: now, notify: notify, jobs: map[string]*job{}}
 }
 
@@ -99,7 +93,6 @@ func (j *Jobs) Start(pluginID string, kind TargetKind, target string, o JobOpts,
 	if tail <= 0 {
 		tail = plugin.JobOutputTail
 	}
-	tail = min(tail, maxJobTail)
 	key := string(kind) + "\x00" + target
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -107,32 +100,34 @@ func (j *Jobs) Start(pluginID string, kind TargetKind, target string, o JobOpts,
 	}
 	id := hex.EncodeToString(b[:])
 	now := j.now()
-	ctx, cancel := context.WithCancel(context.Background())
-	jb := &job{st: plugin.JobStatus{ID: id, State: plugin.JobRunning, Started: now.Unix()}, owner: pluginID, key: key, running: true,
-		detached: o.Detached, cancel: cancel, out: &tailBuf{max: tail}, done: make(chan struct{})}
 
 	j.mu.Lock()
+	if j.closed {
+		j.mu.Unlock()
+		return "", errors.New("job runner stopped")
+	}
 	j.prune(now)
 	n := 0
 	for _, x := range j.jobs {
-		if !x.running {
-			continue
+		if x.running && x.key == key {
+			n = plugin.MaxJobsPerPlugin
+			break
 		}
-		if x.key == key {
-			j.mu.Unlock()
-			cancel()
-			return "", fmt.Errorf("%w: a job is already running on %s", plugin.ErrBusy, target)
-		}
-		if x.owner == pluginID {
+		if x.running && x.owner == pluginID {
 			n++
 		}
 	}
 	if n >= plugin.MaxJobsPerPlugin {
 		j.mu.Unlock()
-		cancel()
-		return "", fmt.Errorf("%w: at most %d jobs at once", plugin.ErrBusy, plugin.MaxJobsPerPlugin)
+		return "", fmt.Errorf("%w: target busy or job limit reached", plugin.ErrBusy)
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	jb := &job{st: plugin.JobStatus{ID: id, State: plugin.JobRunning, Started: now.Unix()}, owner: pluginID, key: key, running: true,
+		detached: o.Detached, cancel: cancel, out: &tailBuf{max: min(tail, maxJobTail)}}
 	j.jobs[id] = jb
+	if !o.Detached {
+		j.wg.Add(1)
+	}
 	j.mu.Unlock()
 
 	go j.run(ctx, jb, o, fn)
@@ -140,11 +135,14 @@ func (j *Jobs) Start(pluginID string, kind TargetKind, target string, o JobOpts,
 }
 
 func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
+	if !jb.detached {
+		defer j.wg.Done()
+	}
+	var t *time.Timer
 	if o.Timeout > 0 {
-		t := time.AfterFunc(o.Timeout, func() {
+		t = time.AfterFunc(o.Timeout, func() {
 			j.mu.Lock()
 			if jb.running {
-				jb.timedOut = true
 				jb.st.State = plugin.JobTimeout
 			}
 			j.mu.Unlock()
@@ -152,9 +150,8 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 				jb.cancel()
 			}
 		})
-		defer t.Stop()
 	}
-	var res any
+	var raw []byte
 	var err error
 	func() {
 		defer func() {
@@ -162,14 +159,15 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 				err = fmt.Errorf("job panicked: %v", r)
 			}
 		}()
-		res, err = fn(ctx, jb.out)
+		var res any
+		if res, err = fn(ctx, jb.out); err == nil && res != nil {
+			raw, err = json.Marshal(res)
+		}
 	}()
-	jb.cancel()
-	var raw []byte
-	var merr error
-	if err == nil && res != nil {
-		raw, merr = json.Marshal(res)
+	if t != nil {
+		t.Stop()
 	}
+	jb.cancel()
 	var ee *exec.ExitError
 	code := 0
 	switch {
@@ -179,9 +177,6 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 		code = -1
 		fmt.Fprintf(jb.out, "\n%v", err)
 	}
-	if merr != nil {
-		err, code = merr, -1
-	}
 	now := j.now()
 	j.mu.Lock()
 	jb.running = false
@@ -189,19 +184,22 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 	jb.st.Ended = now.Unix()
 	jb.st.ExitCode = code
 	jb.st.Result = raw
-	if !jb.timedOut {
-		jb.st.State = plugin.JobOK
-		if err != nil {
-			jb.st.State = plugin.JobFailed
+	switch {
+	case jb.st.State == plugin.JobTimeout:
+		if err == nil {
+			err = errJobTimeout
 		}
+	case err != nil:
+		jb.st.State = plugin.JobFailed
+	default:
+		jb.st.State = plugin.JobOK
 	}
-	state := jb.st.State
+	state, gone := jb.st.State, jb.gone
 	j.mu.Unlock()
-	close(jb.done)
 	if o.Done != nil {
 		o.Done(err)
 	}
-	if j.notify != nil {
+	if !gone {
 		j.notify(jb.owner, plugin.EventJobDone, map[string]string{"id": jb.st.ID, "state": state})
 	}
 }
@@ -222,55 +220,59 @@ func (j *Jobs) Status(pluginID, id string) (plugin.JobStatus, error) {
 }
 
 func (j *Jobs) prune(now time.Time) {
-	var fin []string
+	kept := 0
 	for id, jb := range j.jobs {
 		switch {
 		case jb.running:
 		case now.Sub(jb.endedAt) >= plugin.JobKeep:
 			delete(j.jobs, id)
 		default:
-			fin = append(fin, id)
+			kept++
 		}
 	}
-	if len(fin) <= plugin.MaxKeptJobs {
-		return
-	}
-	sort.Slice(fin, func(a, b int) bool { return j.jobs[fin[a]].endedAt.Before(j.jobs[fin[b]].endedAt) })
-	for _, id := range fin[:len(fin)-plugin.MaxKeptJobs] {
-		delete(j.jobs, id)
+	for ; kept > plugin.MaxKeptJobs; kept-- {
+		oldest := ""
+		for id, jb := range j.jobs {
+			if !jb.running && (oldest == "" || jb.endedAt.Before(j.jobs[oldest].endedAt)) {
+				oldest = id
+			}
+		}
+		delete(j.jobs, oldest)
 	}
 }
 
-// StopAll cancels every running job that is not detached and waits briefly for them to return.
-func (j *Jobs) StopAll() { j.stop("") }
-
-// Forget stops id's jobs that are not detached and drops its finished ones.
-func (j *Jobs) Forget(id string) { j.stop(id) }
-
-func (j *Jobs) stop(owner string) {
-	var wait []chan struct{}
+// StopAll refuses new jobs, cancels every running job that is not detached and waits up to 5s for them to return.
+func (j *Jobs) StopAll() {
 	j.mu.Lock()
-	for id, jb := range j.jobs {
-		if owner != "" && jb.owner != owner {
-			continue
-		}
-		switch {
-		case !jb.running:
-			if owner != "" {
-				delete(j.jobs, id)
-			}
-		case !jb.detached:
+	j.closed = true
+	for _, jb := range j.jobs {
+		if jb.running && !jb.detached {
 			jb.cancel()
-			wait = append(wait, jb.done)
 		}
 	}
 	j.mu.Unlock()
-	deadline := time.After(5 * time.Second)
-	for _, d := range wait {
-		select {
-		case <-d:
-		case <-deadline:
-			return
+	done := make(chan struct{})
+	go func() { j.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
+}
+
+// Forget cancels id's jobs that are not detached, drops its finished ones and silences the rest.
+func (j *Jobs) Forget(id string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for k, jb := range j.jobs {
+		switch {
+		case jb.owner != id:
+		case !jb.running:
+			delete(j.jobs, k)
+		default:
+			jb.gone = true
+			if !jb.detached {
+				jb.cancel()
+			}
 		}
 	}
 }
