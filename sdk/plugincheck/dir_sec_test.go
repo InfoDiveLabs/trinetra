@@ -212,6 +212,7 @@ func TestSwap(t *testing.T) {
 `
 
 func TestTestCannotOverwriteTheArtifact(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
 	_, dir := registry(t)
 	put(t, dir, "main_test.go", overwriteStage)
 	o := opts(t)

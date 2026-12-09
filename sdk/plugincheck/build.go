@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"slices"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,7 +94,19 @@ func (c *checker) verifyStage() {
 	if err == nil && maps.Equal(now, c.record) {
 		return
 	}
-	c.add("output-modified", "the built artifact changed while the plugin's code ran; nothing was written to the output directory")
+	var diff []string
+	for rel, h := range now {
+		if c.record[rel] != h {
+			diff = append(diff, rel)
+		}
+	}
+	for rel := range c.record {
+		if _, ok := now[rel]; !ok {
+			diff = append(diff, rel)
+		}
+	}
+	slices.Sort(diff)
+	c.add("output-modified", "the built artifact changed while the plugin's code ran (%s); nothing was written to the output directory", strings.Join(diff, ", "))
 }
 
 // publish copies the verified staged build to Out/<id>, hashing each file as it is copied.
