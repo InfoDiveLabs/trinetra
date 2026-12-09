@@ -192,6 +192,9 @@ func (v releaseView) has(name string) bool {
 // cosignPlugin co-signs a registry plugin draft: it downloads the CI-signed build, shows
 // what is being signed, signs plugin.json, uploads the signature and starts release.yml.
 func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySession, out io.Writer) error {
+	if o.sweeps == nil {
+		return errors.New("cosign: internal error: no dispatch queue")
+	}
 	raw, err := ghOutput("release", "view", tg.tag, "--repo", o.repo, "--json", "isDraft,assets")
 	if err != nil {
 		return fmt.Errorf("cosign: look up %s in %s: %w", tg.tag, o.repo, err)
@@ -241,7 +244,7 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 		return fmt.Errorf("cosign: the draft's plugin.json is %s %s, which does not match target %s", m.ID, m.Version, tg.tag)
 	}
 
-	fmt.Fprintf(out, "built from:  %s\n", buildInfoLine(o, tg, view, dl))
+	fmt.Fprintf(out, "%s\n", buildInfoLine(o, tg, view, dl))
 	confirm := func(want string) error { return requireInteractiveConfirmation(want) }
 	if err := pluginCosign(build, prod, out, confirm, sess.load); err != nil {
 		return err
@@ -255,35 +258,54 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 	return nil
 }
 
+const buildInfoLabel = "built from (reported by CI, unsigned): "
+
 type buildInfo struct {
 	Ref    string `json:"trinetra_ref"`
 	Commit string `json:"trinetra_commit"`
 	Go     string `json:"go"`
 }
 
+// cleanCI caps a CI-supplied value at 64 bytes and replaces anything outside [A-Za-z0-9._+-] with '?'.
+func cleanCI(v string) string {
+	if len(v) > 64 {
+		v = v[:64]
+	}
+	b := []byte(v)
+	for i, c := range b {
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '+' || c == '-'
+		if !ok {
+			b[i] = '?'
+		}
+	}
+	return string(b)
+}
+
 // buildInfoLine describes the CI-reported build environment; it is unsigned and shown sanitised.
 func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) string {
 	if !view.has("build-info.json") {
-		return "not recorded"
+		return buildInfoLabel + "not recorded"
 	}
 	if err := ghRun("release", "download", tg.tag, "--repo", o.repo, "--pattern", "build-info.json", "--dir", dl); err != nil {
-		return "unavailable (download failed)"
+		return buildInfoLabel + "unavailable (download failed)"
 	}
 	f, err := os.Open(filepath.Join(dl, "build-info.json"))
 	if err != nil {
-		return "unavailable (not downloaded)"
+		return buildInfoLabel + "unavailable (not downloaded)"
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxBuildFileBytes+1))
 	if err != nil || len(b) > maxBuildFileBytes {
-		return "unavailable (unreadable or too large)"
+		return buildInfoLabel + "unavailable (unreadable or too large)"
 	}
 	var bi buildInfo
 	if err := json.Unmarshal(b, &bi); err != nil {
-		return "unavailable (not valid JSON)"
+		return buildInfoLabel + "unavailable (not valid JSON)"
 	}
-	san := plugin.SanitizePrintable
-	return fmt.Sprintf("trinetra %s (%s), %s  [reported by CI, unsigned]", san(bi.Ref), san(bi.Commit), san(bi.Go))
+	if bi.Ref == "" || bi.Commit == "" {
+		return buildInfoLabel + "not recorded (fields missing)"
+	}
+	return fmt.Sprintf("%strinetra %s (%s), %s", buildInfoLabel, cleanCI(bi.Ref), cleanCI(bi.Commit), cleanCI(bi.Go))
 }
 
 // extractBuild unpacks plugin.json and its CI signature from the build tarball into dir;

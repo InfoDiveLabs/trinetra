@@ -85,9 +85,6 @@ func (f *fakeGH) install(t *testing.T) {
 		}
 		if len(args) > 1 && args[0] == "release" && args[1] == "download" {
 			for i, a := range args {
-				if a == "build-info.json" {
-					continue
-				}
 				if a == "--dir" || a == "-D" {
 					if strings.Contains(strings.Join(args, " "), "--pattern build-info.json") {
 						return os.WriteFile(filepath.Join(args[i+1], "build-info.json"), []byte(f.buildInfo), 0o644)
@@ -131,7 +128,7 @@ func buildTgz(t *testing.T, manifest string, ciPriv ed25519.PrivateKey) []byte {
 const draftView = `{"isDraft":true,"assets":[{"name":"uptime-0.1.0-build.tgz"}]}`
 
 func pluginOpts() cosignOpts {
-	return cosignOpts{target: "uptime-v0.1.0", repo: "InfoDiveLabs/trinetra-plugins", keyFile: "k"}
+	return cosignOpts{target: "uptime-v0.1.0", repo: "InfoDiveLabs/trinetra-plugins", keyFile: "k", sweeps: &sweepQueue{}}
 }
 
 func newSess() *keySession {

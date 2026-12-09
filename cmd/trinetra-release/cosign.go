@@ -65,9 +65,16 @@ func cmdCosign(args []string) error {
 	if o.target == "" {
 		return cosignInteractive(o, prod, sess, os.Stdout)
 	}
+	return cosignSingle(o, tg, prod, sess, os.Stdout)
+}
+
+// cosignSingle runs one target and starts the registry workflow for what it uploaded.
+func cosignSingle(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySession, out io.Writer) error {
 	o.sweeps = &sweepQueue{}
-	err = cosignOne(o, tg, prod, sess, os.Stdout)
-	return errors.Join(err, o.sweeps.flush(os.Stdout))
+	stop := watchInterrupt(o.sweeps, out, make(chan os.Signal, 1))
+	defer stop()
+	err := cosignOne(o, tg, prod, sess, out)
+	return errors.Join(err, o.sweeps.flush(out))
 }
 
 // cosignOne runs the flow for one resolved target.
@@ -81,12 +88,14 @@ func cosignOne(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySessi
 		}
 		return cosignPlugin(o, tg, prod, sess, out)
 	}
-	if err := cosignRelease(o, tg.tag, prod, sess); err != nil {
+	if err := cosignReleaseFn(o, tg.tag, prod, sess); err != nil {
 		return err
 	}
 	queueRegistryAfterRelease(o)
 	return nil
 }
+
+var cosignReleaseFn = cosignRelease
 
 // cosignRelease co-signs a Trinetra release draft and publishes it.
 func cosignRelease(o cosignOpts, version string, prod update.KeySet, sess *keySession) error {

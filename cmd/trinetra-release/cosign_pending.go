@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -246,6 +247,8 @@ func cosignInteractive(o cosignOpts, prod update.KeySet, sess *keySession, out i
 		chosen[i] = items[p]
 	}
 	o.sweeps = &sweepQueue{}
+	stop := watchInterrupt(o.sweeps, out, make(chan os.Signal, 1))
+	defer stop()
 	s := runItems(chosen, func(it pendingItem) error {
 		oi := o
 		oi.target, oi.repo = it.target, it.repo

@@ -7,7 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
 func recordRun(t *testing.T, fail func(string) bool) *[]string {
@@ -92,7 +95,6 @@ func TestSweepQueueOptionalFailureIsWarning(t *testing.T) {
 	}
 }
 
-// batchGH stubs gh for a batch of plugin drafts named <id>-v0.1.0.
 func batchGH(t *testing.T, ids []string, failUpload string) *[]string {
 	t.Helper()
 	origRun, origOut := ghRun, ghOutput
@@ -207,7 +209,7 @@ func TestCosignPluginShowsBuildInfo(t *testing.T) {
 	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "built from:  trinetra v0.7.0?[31m (abc123), go1.27.5  [reported by CI, unsigned]") {
+	if !strings.Contains(out.String(), "built from (reported by CI, unsigned): trinetra v0.7.0??31m (abc123), go1.27.5") {
 		t.Fatalf("out = %q", out.String())
 	}
 	if strings.ContainsRune(out.String(), 0x1b) {
@@ -224,7 +226,108 @@ func TestCosignPluginWithoutBuildInfo(t *testing.T) {
 	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "built from:  not recorded") {
+	if !strings.Contains(out.String(), "built from (reported by CI, unsigned): not recorded") {
 		t.Fatalf("out = %q", out.String())
+	}
+}
+
+func TestBuildInfoLabelFirstAndBounded(t *testing.T) {
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+	view := `{"isDraft":true,"assets":[{"name":"uptime-0.1.0-build.tgz"},{"name":"build-info.json"}]}`
+	pad := strings.Repeat(" ", 500) + "\\nco-signed OK"
+	f := &fakeGH{view: view, tgz: buildTgz(t, cosignManifest, pluginKey(1)),
+		buildInfo: `{"trinetra_ref":"` + pad + `","trinetra_commit":"abc","go":"` + strings.Repeat("g", 1000) + `"}`}
+	f.install(t)
+	var out bytes.Buffer
+	tg, _ := classifyTarget("uptime-v0.1.0")
+	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err != nil {
+		t.Fatal(err)
+	}
+	var line string
+	for _, l := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(l, "built from") {
+			line = l
+		}
+	}
+	if !strings.HasPrefix(line, "built from (reported by CI, unsigned): trinetra ") {
+		t.Fatalf("label not first: %q", out.String())
+	}
+	if len(line) > len(buildInfoLabel)+len("trinetra  (), ")+3*64 || strings.Contains(line, "  ") {
+		t.Fatalf("not bounded/clean (%d): %q", len(line), line)
+	}
+}
+
+func TestBuildInfoMissingFields(t *testing.T) {
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+	view := `{"isDraft":true,"assets":[{"name":"uptime-0.1.0-build.tgz"},{"name":"build-info.json"}]}`
+	f := &fakeGH{view: view, tgz: buildTgz(t, cosignManifest, pluginKey(1)), buildInfo: `{"go":"go1.27.5"}`}
+	f.install(t)
+	var out bytes.Buffer
+	tg, _ := classifyTarget("uptime-v0.1.0")
+	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "built from (reported by CI, unsigned): not recorded (fields missing)") {
+		t.Fatalf("out = %q", out.String())
+	}
+}
+
+func TestCosignPluginRequiresQueue(t *testing.T) {
+	f := &fakeGH{view: draftView, tgz: buildTgz(t, cosignManifest, pluginKey(1))}
+	f.install(t)
+	o := pluginOpts()
+	o.sweeps = nil
+	tg, _ := classifyTarget("uptime-v0.1.0")
+	if err := cosignPlugin(o, tg, pluginKeys(), newSess(), io.Discard); err == nil || f.ran("release upload") {
+		t.Fatalf("err=%v calls=%v", err, f.calls)
+	}
+}
+
+func TestShellQuoteManualCommand(t *testing.T) {
+	if got := shellQuote("a b'c"); got != `'a b'\''c'` {
+		t.Fatalf("got %s", got)
+	}
+	if got := shellQuote("tag=x-v1.0.0+b"); got != "tag=x-v1.0.0+b" {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestSingleReleaseTargetStartsRegistryThroughCosignSingle(t *testing.T) {
+	calls := recordRun(t, nil)
+	origFn := cosignReleaseFn
+	t.Cleanup(func() { cosignReleaseFn = origFn })
+	cosignReleaseFn = func(cosignOpts, string, update.KeySet, *keySession) error { return nil }
+	tg, _ := classifyTarget("v0.7.0")
+	o := cosignOpts{target: "v0.7.0", repo: defaultReleaseRepo, keyFile: "k"}
+	if err := cosignSingle(o, tg, pluginKeys(), newSess(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 1 || (*calls)[0] != "workflow run release.yml -R InfoDiveLabs/trinetra-plugins" {
+		t.Fatalf("calls: %v", *calls)
+	}
+}
+
+func TestInterruptFlushesQueueAndExits130(t *testing.T) {
+	calls := recordRun(t, nil)
+	origExit, origIE := exitProcess, interruptExit
+	t.Cleanup(func() { exitProcess, interruptExit = origExit, origIE })
+	code := make(chan int, 2)
+	exitProcess = func(c int) { code <- c }
+	q := &sweepQueue{}
+	q.add("r", "a-v1.0.0", true)
+	sigs := make(chan os.Signal, 1)
+	stop := watchInterrupt(q, io.Discard, sigs)
+	defer stop()
+	sigs <- syscall.SIGINT
+	if c := <-code; c != 130 {
+		t.Fatalf("exit %d", c)
+	}
+	if len(*calls) != 1 || (*calls)[0] != "workflow run release.yml -R r -f tag=a-v1.0.0" {
+		t.Fatalf("calls: %v", *calls)
+	}
+	q.add("r2", "", false)
+	interruptExit()
+	if c := <-code; c != 130 || len(*calls) != 2 {
+		t.Fatalf("passphrase path: exit %d calls %v", c, *calls)
 	}
 }

@@ -165,6 +165,9 @@ var openTTY = func() (*os.File, error) {
 
 // readPassphrase returns a maintainer key passphrase, from the file named by
 // TRINETRA_MAINT_PASSPHRASE_FILE.
+// interruptExit ends the process when the passphrase prompt is interrupted.
+var interruptExit = func() { os.Exit(130) }
+
 func readPassphrase(prompt string) ([]byte, error) {
 	if p := os.Getenv("TRINETRA_MAINT_PASSPHRASE_FILE"); p != "" {
 		fi, err := os.Stat(p)
@@ -200,7 +203,7 @@ func readPassphrase(prompt string) ([]byte, error) {
 		case <-sigCh:
 			sttyEcho(tty, true)
 			fmt.Fprintln(tty)
-			os.Exit(130)
+			interruptExit()
 		case <-restored:
 		}
 	}()
