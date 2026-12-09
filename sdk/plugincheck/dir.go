@@ -3,6 +3,7 @@ package plugincheck
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -32,7 +33,9 @@ type checker struct {
 	goVersion string
 	env       []string
 	res       Result
-	builtOut  string
+	stage     string
+	staged    string
+	record    map[string]string
 }
 
 func (c *checker) add(rule, format string, a ...any) {
@@ -47,12 +50,18 @@ var (
 	ansiRe = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)?|\x1b.?`)
 )
 
-// tail returns the last 2000 bytes of tool output with control characters removed and workflow commands neutralized.
+// tail returns the last 2000 bytes of tool output, cleaned.
 func tail(b []byte) string {
 	s := strings.TrimSpace(ansiRe.ReplaceAllString(string(b), ""))
 	if len(s) > 2000 {
 		s = "..." + strings.ToValidUTF8(s[len(s)-2000:], "")
 	}
+	return clean([]byte(s))
+}
+
+// clean removes control characters and escape sequences and neutralizes lines that start a workflow command.
+func clean(b []byte) string {
+	s := ansiRe.ReplaceAllString(string(b), "")
 	s = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
 			return r
@@ -174,15 +183,23 @@ func (c *checker) runAll() error {
 		return nil
 	}
 	if len(c.res.Findings) == 0 {
+		stage, err := os.MkdirTemp("", "plugincheck-stage-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(stage)
+		c.stage = stage
 		if err := c.dynamic(m); err != nil {
 			return err
 		}
 	}
-	if len(c.res.Findings) != 0 && o.Out != "" && c.builtOut != "" {
-		os.RemoveAll(c.builtOut)
-	}
 	if c.registry != "" && o.Base != "" && len(c.res.Findings) == 0 {
-		return c.bump()
+		if err := c.bump(); err != nil {
+			return err
+		}
+	}
+	if len(c.res.Findings) == 0 {
+		c.publish()
 	}
 	return nil
 }
@@ -226,6 +243,7 @@ func (c *checker) dynamic(m manifest.Manifest) error {
 	}
 	defer tcleanup()
 	c.goVetTest(testEnv)
+	c.verifyStage()
 	if after, err := SourceDigest(c.dir, c.goVersion); err != nil || after != before {
 		c.add("tree-modified", "the plugin tree changed while its tests ran; the artifact was built from the tree as reviewed")
 	}
@@ -413,10 +431,10 @@ func (c *checker) goVetTest(env []string) {
 
 func (c *checker) stream(so, se []byte) {
 	if c.o.Stdout != nil {
-		c.o.Stdout.Write(so)
+		io.WriteString(c.o.Stdout, clean(so))
 	}
 	if c.o.Stderr != nil {
-		c.o.Stderr.Write(se)
+		io.WriteString(c.o.Stderr, clean(se))
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -420,5 +421,31 @@ func TestOutsideRegistryNonStaticSkips(t *testing.T) {
 		if !strings.Contains(skipped, want) {
 			t.Fatalf("skipped = %q", skipped)
 		}
+	}
+}
+
+func TestFailedBumpLeavesNoOut(t *testing.T) {
+	root, dir := registry(t)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-C", root}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	base := git("rev-parse", "HEAD")
+	put(t, dir, "main.go", mainGo+"\n// changed\n")
+	o := opts(t)
+	o.Base = base
+	o.Out = t.TempDir()
+	if r := check(t, dir, o); ruleList(r) != "bump" {
+		t.Fatalf("%+v", r.Findings)
+	}
+	if _, err := os.Stat(filepath.Join(o.Out, "demo")); err == nil {
+		t.Fatal("Out/demo left behind after a failed bump")
 	}
 }

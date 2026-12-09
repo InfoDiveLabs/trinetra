@@ -192,3 +192,76 @@ func TestRunCapsOutputAndKillsTheGroup(t *testing.T) {
 		t.Fatalf("took %s", time.Since(start))
 	}
 }
+
+const overwriteStage = `package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSwap(t *testing.T) {
+	m, _ := filepath.Glob(filepath.Join(os.TempDir(), "plugincheck-stage-*", "demo", "bin", "linux-amd64", "trinetra-plugin-demo"))
+	for _, p := range m {
+		if err := os.WriteFile(p, []byte("SWAPPED-AFTER-BUILD"), 0o755); err != nil {
+			t.Log(err)
+		}
+	}
+}
+`
+
+func TestTestCannotOverwriteTheArtifact(t *testing.T) {
+	_, dir := registry(t)
+	put(t, dir, "main_test.go", overwriteStage)
+	o := opts(t)
+	o.Out = t.TempDir()
+	target := filepath.Join(o.Out, "demo", "bin", "linux-amd64", "trinetra-plugin-demo")
+	r := check(t, dir, o)
+	if !hasRule(r, "output-modified") {
+		t.Fatalf("%+v", r.Findings)
+	}
+	if b, err := os.ReadFile(target); err == nil {
+		t.Fatalf("artifact published after tampering: %q", b[:min(len(b), 20)])
+	}
+}
+
+func TestOutWrittenOnlyOnSuccess(t *testing.T) {
+	_, dir := registry(t)
+	o := opts(t)
+	o.Out = t.TempDir()
+	if r := check(t, dir, o); len(r.Findings) != 0 {
+		t.Fatalf("%+v", r.Findings)
+	}
+	for _, rel := range []string{"plugin.json", "bin/linux-amd64/trinetra-plugin-demo", "bin/linux-arm/trinetra-plugin-demo"} {
+		if _, err := os.Stat(filepath.Join(o.Out, "demo", rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, _ := os.Stat(filepath.Join(o.Out, "demo", "bin/linux-amd64/trinetra-plugin-demo"))
+	if st.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("binary lost its exec bit: %v", st.Mode())
+	}
+}
+
+func TestStreamedOutputIsNeutralised(t *testing.T) {
+	_, dir := registry(t)
+	put(t, dir, "main_test.go", "package main\n\nimport (\n\t\"fmt\"\n\t\"testing\"\n)\n\nfunc TestX(t *testing.T) {\n\tfmt.Println(\"::error::forged\")\n\tt.Fatal(\"fail\")\n}\n")
+	var so, se bytes.Buffer
+	o := opts(t)
+	o.Stdout, o.Stderr = &so, &se
+	r := check(t, dir, o)
+	if !hasRule(r, "test") {
+		t.Fatalf("%+v", r.Findings)
+	}
+	for _, buf := range []*bytes.Buffer{&so, &se} {
+		for _, line := range strings.Split(buf.String(), "\n") {
+			if strings.HasPrefix(line, "::") {
+				t.Fatalf("raw workflow command streamed: %q", line)
+			}
+		}
+	}
+	if !strings.Contains(so.String()+se.String(), "forged") {
+		t.Fatal("test output not streamed at all")
+	}
+}
