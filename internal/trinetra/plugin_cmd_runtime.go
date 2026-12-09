@@ -19,7 +19,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
-	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -844,7 +844,7 @@ func pluginLint(args []string) error {
 			}
 			plugins = filepath.Dir(abs)
 		}
-		cat, err := regtool.DirCatalog(dir, plugins)
+		cat, err := capability.DirCatalog(dir, plugins)
 		if err != nil {
 			return err
 		}

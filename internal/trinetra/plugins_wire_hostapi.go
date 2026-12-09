@@ -15,9 +15,9 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 

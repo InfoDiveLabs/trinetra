@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 )
 
 type emptyCatalog struct{}
