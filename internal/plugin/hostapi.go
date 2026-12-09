@@ -34,6 +34,8 @@ const (
 	MethodReadLogFile    = "Plugin.ReadLogFile"
 )
 
+const MethodProbe = "Plugin.Probe"
+
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
 var MethodPermissions = map[string][]Permission{
 	MethodHello: nil, MethodGetConfig: nil, MethodWatchConfig: nil, MethodReportStatus: nil, MethodLog: nil,
@@ -53,6 +55,7 @@ var MethodPermissions = map[string][]Permission{
 	MethodPing:           {PermNetICMP},
 	MethodLogFiles:       {PermLogsFiles},
 	MethodReadLogFile:    {PermLogsFiles},
+	MethodProbe:          nil,
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -137,6 +140,28 @@ const (
 	LogCallsPerMinute = 600
 	MaxLogInflight    = 2
 )
+
+const (
+	DefaultProbeOutput  = 64 << 10
+	MaxProbeOutput      = 1 << 20
+	ProbeCallsPerMinute = 60
+	MaxProbeInflight    = 2
+	MaxProbeTimeout     = 20 * time.Second
+)
+
+// ProbeRequest runs the compiled-in read-only probe Name; Instance picks one of the listed instances of probes that have them.
+type ProbeRequest struct {
+	Name     string `json:"name"`
+	Instance string `json:"instance,omitempty"`
+}
+
+// ProbeResponse is the capped output of a probe, its exit code and the time it ran.
+type ProbeResponse struct {
+	Output    []byte `json:"output"`
+	Truncated bool   `json:"truncated,omitempty"`
+	ExitCode  int    `json:"exit_code"`
+	At        int64  `json:"at"`
+}
 
 type HelloRequest struct {
 	HostAPI       string `json:"host_api"`
@@ -332,6 +357,7 @@ type Host interface {
 	Ping(id string, r PingRequest) (PingResponse, error)
 	LogFiles(id string) (LogFilesResponse, error)
 	ReadLogFile(id string, r ReadLogFileRequest) (ReadLogFileResponse, error)
+	Probe(id string, r ProbeRequest) (ProbeResponse, error)
 }
 
 type ValidateConfigRequest struct {

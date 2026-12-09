@@ -90,6 +90,9 @@ func (h *fakeHost) LogFiles(id string) (plugin.LogFilesResponse, error) {
 func (h *fakeHost) ReadLogFile(id string, r plugin.ReadLogFileRequest) (plugin.ReadLogFileResponse, error) {
 	return plugin.ReadLogFileResponse{Data: []byte(r.Path), Offset: r.Offset, ID: id}, nil
 }
+func (h *fakeHost) Probe(id string, r plugin.ProbeRequest) (plugin.ProbeResponse, error) {
+	return plugin.ProbeResponse{Output: []byte(r.Name)}, nil
+}
 
 var _ plugin.Host = (*fakeHost)(nil)
 

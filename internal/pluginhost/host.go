@@ -45,6 +45,10 @@ type HostDeps struct {
 	LogRoots func() []string
 	LogOpen  func(p hostlog.Policy, path string) (*os.File, os.FileInfo, error)
 	LogList  func(p hostlog.Policy, max int) ([]plugin.LogFileInfo, bool, error)
+
+	ProbeRun  func(ctx context.Context, argv []string, max int) (out []byte, exit int, err error)
+	ProbeRead func(path string, max int) ([]byte, error)
+	DockerRun func(ctx context.Context, args ...string) ([]byte, error)
 }
 
 type watcher struct{ ch chan plugin.ConfigResponse }
@@ -59,6 +63,7 @@ type Host struct {
 	ping      pingLimiter
 	capCalls  capLimiter
 	logRead   logLimiter
+	probes    probeState
 }
 
 var _ plugin.Host = (*Host)(nil)
