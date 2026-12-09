@@ -6,8 +6,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )

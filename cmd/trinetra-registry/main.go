@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 )
 
 const usage = `usage: trinetra-registry <command> [flags]

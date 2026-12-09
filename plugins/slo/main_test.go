@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -255,7 +255,7 @@ func checksCatalog(t *testing.T) capability.Catalog {
 	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"default_provider":"uptime"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cat, err := regtool.DirCatalog(filepath.Dir(dir), "..")
+	cat, err := capability.DirCatalog(filepath.Dir(dir), "..")
 	if err != nil {
 		t.Fatal(err)
 	}
