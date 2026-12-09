@@ -97,6 +97,8 @@ func TestGoVersion(t *testing.T) {
 	}{
 		{"go only", "module x\n\ngo 1.27.5\n", "1.27.5", false},
 		{"toolchain wins", "module x\n\ngo 1.27.5\n\ntoolchain go1.27.6\n", "1.27.6", false},
+		{"comment", "module x\n\ngo 1.27.5 // x\n", "1.27.5", false},
+		{"toolchain default", "module x\n\ngo 1.27.5\n\ntoolchain default\n", "1.27.5", false},
 		{"neither", "module x\n", "", true},
 	}
 	for _, c := range cases {
@@ -108,5 +110,14 @@ func TestGoVersion(t *testing.T) {
 		if c.bad != (err != nil) || got != c.want {
 			t.Errorf("%s: got %q, %v", c.name, got, err)
 		}
+	}
+}
+
+func TestSourceDigestGolden(t *testing.T) {
+	d := t.TempDir()
+	writeTree(t, d, map[string]string{"main.go": "package main\n", "plugin.json": "{}\n", "files/a.txt": "a"})
+	const want = "afa1a06a683107fae9e8465e162a18be1a9283beaf2bf39fbf5f496461ce2adb"
+	if got := digestOf(t, d, "1.27.5"); got != want {
+		t.Fatalf("digest %s, want %s", got, want)
 	}
 }

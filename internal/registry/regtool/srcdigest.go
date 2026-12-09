@@ -20,6 +20,9 @@ func GoVersion(gomodPath string) (string, error) {
 	}
 	var goDir, toolchain string
 	for _, line := range strings.Split(string(b), "\n") {
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = line[:i]
+		}
 		f := strings.Fields(line)
 		if len(f) != 2 {
 			continue
@@ -28,7 +31,9 @@ func GoVersion(gomodPath string) (string, error) {
 		case "go":
 			goDir = f[1]
 		case "toolchain":
-			toolchain = strings.TrimPrefix(f[1], "go")
+			if f[1] != "default" {
+				toolchain = strings.TrimPrefix(f[1], "go")
+			}
 		}
 	}
 	if toolchain != "" {
