@@ -282,3 +282,17 @@ func permDetails(s PermScope) []string {
 	}
 	return d
 }
+
+// TargetsOf returns the admin-picked targets of each permission in s.
+func TargetsOf(s Scope) map[Permission][]string {
+	var out map[Permission][]string
+	for p, ps := range s.Perms {
+		if len(ps.Targets) > 0 {
+			if out == nil {
+				out = map[Permission][]string{}
+			}
+			out[p] = ps.Targets
+		}
+	}
+	return out
+}

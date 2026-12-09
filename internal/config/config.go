@@ -226,7 +226,7 @@ func SamePlugins(a, b *Config) bool {
 	return errA == nil && errB == nil && string(x) == string(y)
 }
 
-var pluginControlDenyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,199}\*?$`)
+var pluginControlDenyRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}\*?$`)
 
 func parsePluginControlDeny(val string) ([]string, error) {
 	parts := strings.Split(val, ",")
@@ -235,7 +235,7 @@ func parsePluginControlDeny(val string) ([]string, error) {
 	}
 	for _, p := range parts {
 		if !pluginControlDenyRE.MatchString(p) {
-			return nil, fmt.Errorf("plugins.control_deny %q invalid: want plugin ids, optionally ending in *, separated by commas", p)
+			return nil, fmt.Errorf("plugins.control_deny %q invalid: want lowercase plugin ids (a-z, 0-9, -), optionally ending in *, separated by commas", p)
 		}
 	}
 	return parts, nil

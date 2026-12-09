@@ -10,23 +10,24 @@ import (
 
 // pluginsParams is the single request shape of every Plugins.* method.
 type pluginsParams struct {
-	ID        string                  `json:"id,omitempty"`
-	Name      string                  `json:"name,omitempty"`
-	Actor     string                  `json:"actor,omitempty"`
-	Via       string                  `json:"via,omitempty"`
-	Refresh   bool                    `json:"refresh,omitempty"`
-	Slot      plugin.Slot             `json:"slot,omitempty"`
-	Node      string                  `json:"node,omitempty"`
-	Install   plugin.InstallRequest   `json:"install"`
-	Enable    plugin.EnableRequest    `json:"enable"`
-	Update    plugin.UpdateRequest    `json:"update"`
-	SetConfig plugin.SetConfigRequest `json:"set_config"`
-	Dev       plugin.DevRequest       `json:"dev"`
-	UI        plugin.UIRequest        `json:"ui"`
-	Action    plugin.UIActionRequest  `json:"action"`
-	Push      plugin.PushRequest      `json:"push"`
-	Bind      plugin.BindRequest      `json:"bind"`
-	Ref       string                  `json:"ref,omitempty"`
+	ID        string                   `json:"id,omitempty"`
+	Name      string                   `json:"name,omitempty"`
+	Actor     string                   `json:"actor,omitempty"`
+	Via       string                   `json:"via,omitempty"`
+	Refresh   bool                     `json:"refresh,omitempty"`
+	Slot      plugin.Slot              `json:"slot,omitempty"`
+	Node      string                   `json:"node,omitempty"`
+	Install   plugin.InstallRequest    `json:"install"`
+	Enable    plugin.EnableRequest     `json:"enable"`
+	Targets   plugin.SetTargetsRequest `json:"set_targets"`
+	Update    plugin.UpdateRequest     `json:"update"`
+	SetConfig plugin.SetConfigRequest  `json:"set_config"`
+	Dev       plugin.DevRequest        `json:"dev"`
+	UI        plugin.UIRequest         `json:"ui"`
+	Action    plugin.UIActionRequest   `json:"action"`
+	Push      plugin.PushRequest       `json:"push"`
+	Bind      plugin.BindRequest       `json:"bind"`
+	Ref       string                   `json:"ref,omitempty"`
 }
 
 // pluginFileResult is the Plugins.File result.
@@ -58,6 +59,8 @@ func dispatchPlugins(api core.API, method string, params json.RawMessage) (json.
 		return marshalResult(m.Install(p.Install))
 	case "Plugins.Enable":
 		return emptyOrErr(m.Enable(p.Enable))
+	case "Plugins.SetTargets":
+		return emptyOrErr(m.SetTargets(p.Targets))
 	case "Plugins.Disable":
 		return emptyOrErr(m.Disable(p.ID, p.Actor, p.Via))
 	case "Plugins.Remove":

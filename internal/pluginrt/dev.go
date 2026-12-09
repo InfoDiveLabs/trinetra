@@ -68,6 +68,10 @@ func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 			return plugin.DevSession{}, fmt.Errorf("permission %s is not declared by %s", p, mf.ID)
 		}
 	}
+	scope, err := scopeWithTargets(grantedScope(req.Accepted, mf), req.Accepted, req.Targets)
+	if err != nil {
+		return plugin.DevSession{}, err
+	}
 	tok, err := h.Register(mf.ID, req.Accepted, true)
 	if err != nil {
 		return plugin.DevSession{}, err
@@ -75,7 +79,7 @@ func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 	sock := filepath.Join(os.TempDir(), "trinetra-plugin-dev-"+mf.ID+".sock")
 	now := m.now()
 	rec := plugin.Installed{ID: mf.ID, Version: mf.Version, Trust: plugin.TrustDev, Manifest: mf, State: plugin.StateEnabled,
-		Granted: req.Accepted, GrantedScope: grantedScope(req.Accepted, mf), Source: "dev:" + req.Dir, InstalledAt: now, UpdatedAt: now}
+		Granted: req.Accepted, GrantedScope: scope, Source: "dev:" + req.Dir, InstalledAt: now, UpdatedAt: now}
 	m.rmu.Lock()
 	m.dev[mf.ID] = devSession{rec: rec, token: tok, socket: sock, contracts: contracts}
 	m.rmu.Unlock()

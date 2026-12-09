@@ -40,8 +40,12 @@ func (m *fakeManager) Install(r plugin.InstallRequest) (plugin.InstallResult, er
 	return plugin.InstallResult{ID: "x"}, nil
 }
 func (m *fakeManager) Enable(r plugin.EnableRequest) error { m.rec("Enable", r); return nil }
-func (m *fakeManager) Disable(id, a, v string) error       { m.rec("Disable", idArgs{id, a, v}); return nil }
-func (m *fakeManager) Bind(r plugin.BindRequest) error     { m.rec("Bind", r); return nil }
+func (m *fakeManager) SetTargets(r plugin.SetTargetsRequest) error {
+	m.rec("SetTargets", r)
+	return nil
+}
+func (m *fakeManager) Disable(id, a, v string) error   { m.rec("Disable", idArgs{id, a, v}); return nil }
+func (m *fakeManager) Bind(r plugin.BindRequest) error { m.rec("Bind", r); return nil }
 func (m *fakeManager) Plan(ref string) (plugin.InstallPlan, error) {
 	m.rec("Plan", ref)
 	return plugin.InstallPlan{Steps: []plugin.PlanStep{{ID: "x"}}}, nil
@@ -157,6 +161,7 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 	ui := plugin.UIRequest{PluginID: "demo", Node: "n1", Request: plugin.SlotRequest{Slot: plugin.SlotNavPage, SlotID: "main",
 		Context: plugin.SlotContext{Container: "c"}, User: plugin.UserContext{Name: "u", Role: plugin.RoleAdmin}}}
 	act := plugin.UIActionRequest{PluginID: "demo", Request: plugin.ActionRequest{Action: "go", Params: map[string]string{"a": "b"}, Confirmed: true}}
+	st := plugin.SetTargetsRequest{ID: "demo", Targets: map[plugin.Permission][]string{"docker.control": {"web-*"}}, Actor: "a", Via: "cli"}
 	bind := plugin.BindRequest{Consumer: "slo", Capability: "checks@1", Provider: "uptime", Actor: "a", Via: "cli"}
 	push := plugin.PushRequest{ID: "demo", Nodes: []string{"a", "b"}, Tag: "t", Actor: "a", Via: "cli", Remove: true, AcknowledgedRisk: true}
 
@@ -169,6 +174,7 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 		{"Get", func() error { _, e := p.Get("demo"); return e }, "demo"},
 		{"Install", func() error { _, e := p.Install(inst); return e }, inst},
 		{"Enable", func() error { return p.Enable(en) }, en},
+		{"SetTargets", func() error { return p.SetTargets(st) }, st},
 		{"Disable", func() error { return p.Disable("demo", "a", "cli") }, idArgs{"demo", "a", "cli"}},
 		{"Remove", func() error { return p.Remove("demo", "a", "cli") }, idArgs{"demo", "a", "cli"}},
 		{"Update", func() error { _, e := p.Update(up); return e }, up},

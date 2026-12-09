@@ -18,6 +18,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
 const pluginOfferTTL = 24 * time.Hour
@@ -142,6 +143,18 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	default:
 		return plugin.PushResult{}, fmt.Errorf("%s plugins cannot be pushed", st.Trust)
 	}
+	top := plugin.MaxTier(st.Manifest.Permissions)
+	if st.Trust == plugin.TrustUnverified && top >= plugin.TierHigh && req.TypedID != req.ID {
+		return plugin.PushResult{}, fmt.Errorf("%w: type the plugin id %q to confirm", plugin.ErrConsentRequired, req.ID)
+	}
+	for perm, ts := range req.Targets {
+		if !slices.Contains(st.Manifest.Permissions, perm) || plugin.InfoOf(perm).Targets == "" {
+			return plugin.PushResult{}, fmt.Errorf("targets given for %s, which %s does not request or which takes no targets", perm, req.ID)
+		}
+		if err := plugin.ValidTargets(perm, ts); err != nil {
+			return plugin.PushResult{}, err
+		}
+	}
 	pkg, err := lc.PackageFile(req.ID)
 	if err != nil {
 		return plugin.PushResult{}, err
@@ -149,6 +162,7 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	if pkg.Size <= 0 || pkg.Size > fleet.MaxPluginPackage {
 		return plugin.PushResult{}, fmt.Errorf("package size %d is outside the pushable range", pkg.Size)
 	}
+	targets, tooOld := splitByMinTrinetra(targets, st.Manifest.MinTrinetra)
 	names := make([]string, len(targets))
 	for i, n := range targets {
 		names[i] = n.Name
@@ -183,8 +197,22 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	if st.Trust == plugin.TrustUnverified {
 		offer.Consent.Permissions = req.Accepted
 	}
+	for perm, ts := range req.Targets {
+		if len(ts) == 0 {
+			continue
+		}
+		if offer.Consent.Scope.Perms == nil {
+			offer.Consent.Scope.Perms = map[plugin.Permission]plugin.PermScope{}
+		}
+		offer.Consent.Scope.Perms[perm] = plugin.PermScope{Targets: slices.Clone(ts)}
+	}
 	res := plugin.PushResult{Deps: depSteps, DepsDigest: depsDigest}
 	p.mu.Lock()
+	for _, n := range tooOld {
+		ns := plugin.NodeState{Node: n.ID, NodeName: n.Name, Version: st.Version, Phase: phaseFailed, Error: needsMsg(st.Manifest.MinTrinetra, n.Version)}
+		p.setStateLocked(req.ID, ns)
+		res.Targets = append(res.Targets, ns)
+	}
 	for _, n := range targets {
 		if p.offers[n.ID] == nil {
 			p.offers[n.ID] = map[string]*pluginOfferState{}
@@ -219,6 +247,30 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	}
 	_ = p.audit.Append(req.Actor, "fleet.plugin.push", req.ID, detail, now.Unix())
 	return res, nil
+}
+
+func needsMsg(min, have string) string {
+	if have == "" {
+		have = "an unknown version"
+	}
+	return fmt.Sprintf("needs Trinetra %s or newer (node runs %s)", min, have)
+}
+
+// splitByMinTrinetra separates the nodes that run at least min from those that do not or report no version.
+func splitByMinTrinetra(nodes []fleet.Node, min string) (ok, old []fleet.Node) {
+	need, err := update.ParseVersion(min)
+	if min == "" || err != nil {
+		return nodes, nil
+	}
+	for _, n := range nodes {
+		have, err := update.ParseVersion(n.Version)
+		if n.Version != "dev" && (err != nil || update.CompareVersions(have, need) < 0) {
+			old = append(old, n)
+			continue
+		}
+		ok = append(ok, n)
+	}
+	return ok, old
 }
 
 func scopeDetails(mf plugin.Manifest) []string {

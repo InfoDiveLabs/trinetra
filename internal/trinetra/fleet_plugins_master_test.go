@@ -31,6 +31,7 @@ type pusherFixture struct {
 	audit  string
 	pkg    string
 	data   []byte
+	nodes  []fleet.Node
 }
 
 func newPusherFixture(t *testing.T, trust plugin.Trust) *pusherFixture {
@@ -47,6 +48,9 @@ func newPusherFixture(t *testing.T, trust plugin.Trust) *pusherFixture {
 	}}
 	fx.audit = filepath.Join(t.TempDir(), "audit.jsonl")
 	nodes := func() []fleet.Node {
+		if fx.nodes != nil {
+			return fx.nodes
+		}
 		return []fleet.Node{
 			{ID: "n1", Name: "web-1", Tags: []string{"prod"}},
 			{ID: "n2", Name: "web-2", Tags: []string{"prod", "eu"}},

@@ -34,7 +34,7 @@ func TestPluginControlDenySet(t *testing.T) {
 	for i := 0; i < 65; i++ {
 		many = append(many, "p"+strconv.Itoa(i))
 	}
-	for _, bad := range []string{"a b", "*", "-x", "a,,b", "a*b", strings.Join(many, ","), "x" + strings.Repeat("a", 200)} {
+	for _, bad := range []string{"DB", "Web-*", "a_b", "a.b", "a@b", "a:b", "a+b", "a" + strings.Repeat("b", 32), "a b", "*", "-x", "a,,b", "a*b", strings.Join(many, ","), "x" + strings.Repeat("a", 200)} {
 		err := c.Set("plugins.control_deny", bad)
 		if err == nil || !strings.Contains(err.Error(), "plugins.control_deny") {
 			t.Fatalf("%.20q: err = %v", bad, err)

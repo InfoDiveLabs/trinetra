@@ -79,7 +79,8 @@ func wireFleetChild(d *pluginDeps, lifecycle func() plugin.Lifecycle) {
 	masterID := pluginMasterIdentity(d.fleet.masterURL)
 	registry := func() plugin.Registry { return d.registry }
 	allow := func() bool { return d.getCfg == nil || d.getCfg() == nil || d.getCfg().PluginsAllowUnverified() }
-	pc := newPluginChild(lifecycle, registry, allow, masterID, filepath.Join(d.stateDir, "plugin-fleet-dl"), d.logf)
+	accept := func() bool { return d.getCfg != nil && d.getCfg() != nil && d.getCfg().PluginsAcceptPushedControl() }
+	pc := newPluginChild(lifecycle, registry, allow, accept, masterID, filepath.Join(d.stateDir, "plugin-fleet-dl"), d.logf)
 	activePluginChild.Store(pc)
 	if d.ui != nil {
 		setLocalPluginUI(d.ui)

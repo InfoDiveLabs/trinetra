@@ -43,7 +43,9 @@ func (f *fakePluginMgr) RemoveForce(id, _, _ string) ([]string, error) {
 	return []string{"slo"}, nil
 }
 
-func (f *fakePluginMgr) Get(string) (plugin.Status, error) { return f.status, nil }
+func (f *fakePluginMgr) Get(string) (plugin.Status, error)         { return f.status, nil }
+func (f *fakePluginMgr) SetTargets(plugin.SetTargetsRequest) error { return nil }
+
 func (f *fakePluginMgr) Enable(r plugin.EnableRequest) error {
 	f.enabled = append(f.enabled, r)
 	return nil

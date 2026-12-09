@@ -44,6 +44,17 @@ func wireRuntime(d *pluginDeps) {
 		}
 	})
 	allow := func() bool { return d.getCfg == nil || d.getCfg().PluginsAllowUnverified() }
+	policy := func() pluginrt.EnablePolicy {
+		if d.getCfg == nil || d.getCfg() == nil {
+			return pluginrt.EnablePolicy{AllowUnverified: true, UnverifiedMaxRisk: plugin.TierHigh}
+		}
+		c := d.getCfg()
+		top, err := plugin.ParseTier(c.PluginsUnverifiedMaxRisk())
+		if err != nil {
+			top = plugin.TierLow
+		}
+		return pluginrt.EnablePolicy{AllowUnverified: c.PluginsAllowUnverified(), UnverifiedMaxRisk: top, AcceptPushedControl: c.PluginsAcceptPushedControl()}
+	}
 	mgr = pluginrt.NewManager(pluginrt.Deps{
 		Store:           store,
 		Registry:        func() plugin.Registry { return d.registry },
@@ -51,6 +62,7 @@ func wireRuntime(d *pluginDeps) {
 		Supervisor:      sup,
 		Fetch:           pluginFetch,
 		AllowUnverified: allow,
+		Policy:          policy,
 		CoreVersion:     d.coreVersion,
 		GOOS:            runtime.GOOS,
 		GOARCH:          runtime.GOARCH,

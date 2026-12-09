@@ -113,6 +113,8 @@ func (f *fakeManager) Install(r plugin.InstallRequest) (plugin.InstallResult, er
 	return plugin.InstallResult{ID: id, Version: "1.0.0", Trust: trust, Pending: f.pending[id]}, nil
 }
 
+func (f *fakeManager) SetTargets(plugin.SetTargetsRequest) error { return nil }
+
 func (f *fakeManager) Enable(r plugin.EnableRequest) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

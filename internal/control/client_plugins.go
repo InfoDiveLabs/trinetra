@@ -95,6 +95,10 @@ func (p pluginsClient) Update(r plugin.UpdateRequest) ([]plugin.UpdateResult, er
 	return out, err
 }
 
+func (p pluginsClient) SetTargets(r plugin.SetTargetsRequest) error {
+	return p.c.call("Plugins.SetTargets", pluginsParams{Targets: r}, nil)
+}
+
 func (p pluginsClient) SetConfig(r plugin.SetConfigRequest) error {
 	return p.c.call("Plugins.SetConfig", pluginsParams{SetConfig: r}, nil)
 }
