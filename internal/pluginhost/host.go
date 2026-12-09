@@ -26,6 +26,7 @@ type HostDeps struct {
 	Alerts      *AlertBook
 	Logs        *LogSink
 	Reports     *Reports
+	Actions     *Actions
 	Core        core.API
 	Caps        capability.Resolver
 	Fleet       func() core.FleetAPI
@@ -185,6 +186,9 @@ func (h *Host) Forget(id string) {
 	h.logRead.mu.Unlock()
 	if h.d.Reports != nil {
 		h.d.Reports.forget(id)
+	}
+	if h.d.Actions != nil {
+		h.d.Actions.Forget(id)
 	}
 }
 

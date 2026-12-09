@@ -168,3 +168,26 @@ func TestServiceRegistryFacade(t *testing.T) {
 	s.NotifyConfig("probe", plugin.ConfigResponse{Revision: 1})
 	s.Unregister("probe")
 }
+
+func TestBroadcastOnlyToHolders(t *testing.T) {
+	svc, err := NewService(ServiceDeps{StateDir: t.TempDir(), Inventory: func() plugin.Inventory { return newFakeInv() }, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, g := range map[string][]plugin.Permission{"has": {plugin.PermDockerRead}, "lacks": {plugin.PermMetricsRead}} {
+		if _, err := svc.Register(id, g, false); err != nil {
+			t.Fatal(err)
+		}
+		svc.Registrar.MarkHello(id, "")
+	}
+	got := map[string]string{}
+	svc.notice = func(id string, n plugin.EventNotice) { got[id] = n.Kind }
+	svc.Broadcast("container.action", plugin.PermDockerRead, map[string]string{"a": "b"})
+	if len(got) != 1 || got["has"] != "container.action" {
+		t.Fatalf("%v", got)
+	}
+	svc.Broadcast("x", "", nil)
+	if len(got) != 1 {
+		t.Fatal("ungated event broadcast")
+	}
+}

@@ -39,6 +39,8 @@ type ServiceDeps struct {
 	Logf        func(format string, args ...any)
 	Now         func() time.Time
 	LogRoots    func() []string
+	ControlDeny func() []string
+	Audit       func(plugin.AuditEntry) error
 }
 
 // Service bundles the host pieces and implements plugin.HostRegistry.
@@ -50,7 +52,9 @@ type Service struct {
 	Alerts    *AlertBook
 	Series    *SeriesGate
 	Logs      *LogSink
+	Actions   *Actions
 
+	notice func(id string, n plugin.EventNotice)
 	tokens *control.Tokens
 	core   core.API
 	mu     sync.Mutex
@@ -79,14 +83,35 @@ func NewService(d ServiceDeps) (*Service, error) {
 	if d.Report != nil {
 		reports = NewReports(d.Report, d.Now)
 	}
+	svc := &Service{}
+	actions := NewActions(ActionDeps{
+		Scope: func(id string) (plugin.Scope, bool) {
+			if d.Inventory == nil {
+				return plugin.Scope{}, false
+			}
+			inv := d.Inventory()
+			if inv == nil {
+				return plugin.Scope{}, false
+			}
+			p, ok := inv.Get(id)
+			return p.GrantedScope, ok
+		},
+		Deny:  d.ControlDeny,
+		Own:   func() Own { return Own{} },
+		Audit: d.Audit,
+		Emit:  svc.Broadcast,
+		Now:   d.Now,
+	})
 	host := NewHost(HostDeps{
+		Actions:   actions,
 		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core, Caps: d.Caps,
 		Serve: caller.Serve, Catalog: d.Catalog,
 		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
 		LogRoots: d.LogRoots,
 	})
-	return &Service{Host: host, UI: NewUI(d.Inventory, caller, reg), Caller: caller, Registrar: reg, Alerts: book,
-		Series: series, Logs: logs, tokens: tokens, core: d.Core}, nil
+	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg), Caller: caller, Registrar: reg, Alerts: book,
+		Series: series, Logs: logs, Actions: actions, notice: caller.Event, tokens: tokens, core: d.Core}
+	return svc, nil
 }
 
 // Listen creates hostDir (0750) and serves hostDir/host.sock (0660), group-owned by trinetra-plugin when that group exists.
@@ -161,6 +186,9 @@ func (s *Service) HelloRefusal(id string) error { return s.Host.HelloRefusal(id)
 // Unregister revokes id's token and ends its streams and queued events.
 func (s *Service) Unregister(id string) {
 	s.Registrar.Unregister(id)
+	if s.Actions != nil {
+		s.Actions.DropTickets(id)
+	}
 	s.Host.Disconnect(id)
 	s.Host.clearRefusal(id)
 	s.Caller.Stop(id)
@@ -206,4 +234,19 @@ func (s *Service) HostSocket() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sock
+}
+
+// Broadcast sends an EventNotice to every helloed plugin granted perm; an empty perm reaches none.
+func (s *Service) Broadcast(kind string, perm plugin.Permission, payload any) {
+	if perm == "" {
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	n := plugin.EventNotice{Kind: kind, Time: time.Now().Unix(), Payload: raw}
+	for _, id := range s.Registrar.Holders(perm) {
+		s.notice(id, n)
+	}
 }

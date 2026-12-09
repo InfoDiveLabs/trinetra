@@ -29,12 +29,16 @@ var (
 	ErrRemoveGuard          = errors.New("plugin: removal blocked")
 	ErrRiskCapped           = errors.New("plugin: above this host's risk cap")
 	ErrPushedControl        = errors.New("plugin: pushed control refused")
+	ErrTicket               = errors.New("plugin: action ticket refused")
+	ErrNeedsRoot            = errors.New("plugin: needs root")
+	ErrNotAvailable         = errors.New("plugin: not available on this host")
 )
 
 // Sentinels lists every error above, for control's wire-error reconstruction.
 var Sentinels = []error{ErrUnavailable, ErrNotFound, ErrConsentRequired, ErrUnverifiedDisallowed, ErrIncompatible,
 	ErrRevoked, ErrPermissionDenied, ErrDeadline, ErrTooLarge, ErrBusy, ErrNotRunning, ErrBadSignature,
-	ErrNoRegistryKeys, ErrCatalogStale, ErrProvider, ErrRateLimited, ErrNoLogFile, ErrRemoveGuard, ErrRiskCapped, ErrPushedControl}
+	ErrNoRegistryKeys, ErrCatalogStale, ErrProvider, ErrRateLimited, ErrNoLogFile, ErrRemoveGuard, ErrRiskCapped, ErrPushedControl,
+	ErrTicket, ErrNeedsRoot, ErrNotAvailable}
 
 type wireError struct {
 	msg    string

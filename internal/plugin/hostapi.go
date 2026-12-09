@@ -113,6 +113,13 @@ const (
 	MaxServeInflight  = 8
 	MaxCapSeries      = 500
 
+	TicketTTL               = 10 * time.Second
+	ActionsPerMinute        = 30
+	MaxActionInflight       = 2
+	UnattendedPerTargetHour = 6
+	MaxLiveTickets          = 64
+	RefusedAuditPerMinute   = 60
+
 	MaxPingCount         = 5
 	MinPingTimeout       = 100 * time.Millisecond
 	MaxPingTimeout       = 5 * time.Second
