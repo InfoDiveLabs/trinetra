@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func integrationsMutation(d Deps, next http.HandlerFunc) http.HandlerFunc {
@@ -113,7 +115,7 @@ func buildIntegrationsPageData(r *http.Request, d Deps) IntegrationsPageData {
 	}
 	cat, err := m.Catalog(false)
 	switch {
-	case errors.Is(err, plugin.ErrNoRegistryKeys):
+	case errors.Is(err, protocol.ErrNoRegistryKeys):
 		data.NotConfigured = true
 	case err != nil:
 		log.Printf("web: plugin catalog: %v", err)
@@ -163,7 +165,7 @@ func validInstallRef(ref string) bool {
 		return err == nil && u.Host != "" && !strings.ContainsAny(ref, " \t\r\n")
 	}
 	id, ver, hasVer := strings.Cut(ref, "@")
-	if !plugin.IDPattern.MatchString(id) {
+	if !manifest.IDPattern.MatchString(id) {
 		return false
 	}
 	return !hasVer || (ver != "" && !strings.ContainsAny(ver, "/\\ ") && !strings.Contains(ver, ".."))
@@ -213,7 +215,7 @@ func integrationsRefreshHandler(d Deps) http.HandlerFunc {
 			redirectIntegrations(w, r, "/integrations", "refresh-error")
 			return
 		}
-		if _, err := m.Catalog(true); err != nil && !errors.Is(err, plugin.ErrNoRegistryKeys) {
+		if _, err := m.Catalog(true); err != nil && !errors.Is(err, protocol.ErrNoRegistryKeys) {
 			log.Printf("web: plugin catalog refresh: %v", err)
 			redirectIntegrations(w, r, "/integrations", "refresh-error")
 			return

@@ -22,6 +22,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -62,10 +64,10 @@ func newManagedPluginApplier(lifecycle func() plugin.Lifecycle, via string) Mana
 	return func(id string, values, last map[string]string) (bool, error) {
 		lc := lifecycle()
 		if lc == nil {
-			return false, plugin.ErrUnavailable
+			return false, protocol.ErrUnavailable
 		}
 		cur, err := lc.Config(id)
-		if errors.Is(err, plugin.ErrNotFound) {
+		if errors.Is(err, protocol.ErrNotFound) {
 			return false, nil
 		}
 		if err != nil {
@@ -174,7 +176,7 @@ func (c *pluginChild) handleOffer(o fleet.PluginOffer, fetch chunkFetcher) {
 		c.report(rep)
 		return
 	}
-	if plugin.MaxTier(o.Consent.Permissions) >= plugin.TierHigh && (c.acceptControl == nil || !c.acceptControl()) {
+	if manifest.MaxTier(o.Consent.Permissions) >= manifest.TierHigh && (c.acceptControl == nil || !c.acceptControl()) {
 		rep.Phase, rep.Error = phaseFailed, pluginrt.PushedControlMsg
 		c.report(rep)
 		return
@@ -247,7 +249,7 @@ func (c *pluginChild) installDeps(ctx context.Context, deps []fleet.PluginOffer,
 			return installed, fmt.Errorf("dependency %s: requirements nest deeper than %d levels", d.ID, capability.MaxResolveDepth)
 		}
 		sha := strings.ToLower(d.SHA256)
-		if d.Trust != plugin.TrustVerified || !plugin.IDPattern.MatchString(d.ID) || !sha256Pattern.MatchString(sha) {
+		if d.Trust != plugin.TrustVerified || !manifest.IDPattern.MatchString(d.ID) || !sha256Pattern.MatchString(sha) {
 			return installed, fmt.Errorf("dependency %s: not a verified package offer", d.ID)
 		}
 		sub, err := c.installDeps(ctx, d.Deps, fetch, depth+1)
@@ -339,9 +341,9 @@ func (c *pluginChild) installShared(ctx context.Context, d fleet.PluginOffer, sh
 func (c *pluginChild) decide(d fleet.PluginOffer, sha string) (skip bool, by string, err error) {
 	lc := c.lifecycle()
 	if lc == nil {
-		return false, "", plugin.ErrUnavailable
+		return false, "", protocol.ErrUnavailable
 	}
-	ref, perr := plugin.ParseCapRef(d.For)
+	ref, perr := manifest.ParseCapRef(d.For)
 	if perr != nil {
 		return false, "", perr
 	}
@@ -419,8 +421,8 @@ func (c *pluginChild) installOne(ctx context.Context, o fleet.PluginOffer, sha s
 	}
 	lc := c.lifecycle()
 	if lc == nil {
-		fail(plugin.ErrUnavailable)
-		return plugin.ErrUnavailable
+		fail(protocol.ErrUnavailable)
+		return protocol.ErrUnavailable
 	}
 	if o.For != "" {
 		skip, by, err := c.decide(o, sha)
@@ -461,7 +463,7 @@ func (c *pluginChild) installOne(ctx context.Context, o fleet.PluginOffer, sha s
 	}
 	if !res.Enabled {
 		err := lc.Enable(plugin.EnableRequest{ID: o.ID, Actor: "fleet", Via: c.via(), Accepted: consent.Permissions, AcknowledgedRisk: consent.Unverified, ConsentDigest: consent.Digest,
-			Targets: plugin.TargetsOf(consent.Scope), TypedID: o.ID})
+			Targets: manifest.TargetsOf(consent.Scope), TypedID: o.ID})
 		if err != nil {
 			fail(err)
 			return err
@@ -490,8 +492,8 @@ func (c *pluginChild) handleRemove(r fleet.PluginRemove) {
 		rep := fleet.PluginReport{ID: r.ID, Phase: phaseRemoved}
 		lc := c.lifecycle()
 		if lc == nil {
-			rep.Phase, rep.Error = phaseFailed, plugin.ErrUnavailable.Error()
-		} else if err := lc.Remove(r.ID, "fleet", c.via()); err != nil && !errors.Is(err, plugin.ErrNotFound) {
+			rep.Phase, rep.Error = phaseFailed, protocol.ErrUnavailable.Error()
+		} else if err := lc.Remove(r.ID, "fleet", c.via()); err != nil && !errors.Is(err, protocol.ErrNotFound) {
 			rep.Phase, rep.Error = phaseFailed, err.Error()
 		}
 		c.report(rep)

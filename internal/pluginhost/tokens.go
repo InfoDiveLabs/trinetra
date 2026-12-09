@@ -7,12 +7,13 @@ import (
 	"sync"
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type entry struct {
 	token   string
-	granted []plugin.Permission
+	granted []manifest.Permission
 	dev     bool
 	hello   bool
 }
@@ -30,7 +31,7 @@ func NewRegistrar(t *control.Tokens) *Registrar {
 }
 
 // Register mints a 32-byte hex token scoped to the methods granted allows, replacing any previous token for id.
-func (r *Registrar) Register(id string, granted []plugin.Permission, dev bool) (string, error) {
+func (r *Registrar) Register(id string, granted []manifest.Permission, dev bool) (string, error) {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
@@ -41,8 +42,8 @@ func (r *Registrar) Register(id string, granted []plugin.Permission, dev bool) (
 	if old, ok := r.byID[id]; ok {
 		r.tokens.Remove(old.token)
 	}
-	r.tokens.Set(tok, control.Grant{Name: "plugin:" + id, PluginID: id, Methods: plugin.AllowedMethods(granted)})
-	r.byID[id] = entry{token: tok, granted: append([]plugin.Permission(nil), granted...), dev: dev}
+	r.tokens.Set(tok, control.Grant{Name: "plugin:" + id, PluginID: id, Methods: protocol.AllowedMethods(granted)})
+	r.byID[id] = entry{token: tok, granted: append([]manifest.Permission(nil), granted...), dev: dev}
 	return tok, nil
 }
 
@@ -93,14 +94,14 @@ func (r *Registrar) Helloed(id string) bool {
 }
 
 // Granted returns id's permissions, whether it is a dev session, and whether id is registered.
-func (r *Registrar) Granted(id string) ([]plugin.Permission, bool, bool) {
+func (r *Registrar) Granted(id string) ([]manifest.Permission, bool, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.byID[id]
 	if !ok {
 		return nil, false, false
 	}
-	return append([]plugin.Permission(nil), e.granted...), e.dev, true
+	return append([]manifest.Permission(nil), e.granted...), e.dev, true
 }
 
 // Token returns id's current token.
@@ -112,7 +113,7 @@ func (r *Registrar) Token(id string) (string, bool) {
 }
 
 // Holders lists the plugins whose registration completed Hello and was granted perm.
-func (r *Registrar) Holders(perm plugin.Permission) []string {
+func (r *Registrar) Holders(perm manifest.Permission) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []string

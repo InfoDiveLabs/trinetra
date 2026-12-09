@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fleetFake struct {
@@ -71,9 +72,9 @@ func (f *fleetFake) Node(id string) (core.API, error) {
 func (a fleetFakeAPI) Status() (core.FleetStatus, error) {
 	return core.FleetStatus{Role: "master", Nodes: 2}, nil
 }
-func (a fleetFakeAPI) Nodes(f core.NodeFilter) ([]core.NodeSummary, error) {
-	all := []core.NodeSummary{{ID: "self", Name: "m", Self: true, State: "online"}, {ID: "n1", Name: "web-1", State: "down", Tags: []string{"web"}}}
-	var out []core.NodeSummary
+func (a fleetFakeAPI) Nodes(f core.NodeFilter) ([]protocol.NodeSummary, error) {
+	all := []protocol.NodeSummary{{ID: "self", Name: "m", Self: true, State: "online"}, {ID: "n1", Name: "web-1", State: "down", Tags: []string{"web"}}}
+	var out []protocol.NodeSummary
 	for _, n := range all {
 		if f.Match(n) {
 			out = append(out, n)
@@ -199,8 +200,8 @@ func (a fleetFakeAPI) FleetSeries(metric string, filter core.NodeFilter, agg cor
 }
 
 func TestClientRoutesToNode(t *testing.T) {
-	remote := &fakeAPI{snapshot: core.DashboardView{CPU: 77}}
-	f := &fleetFake{fakeAPI: &fakeAPI{snapshot: core.DashboardView{CPU: 11}}, nodes: map[string]core.API{"n1": remote}}
+	remote := &fakeAPI{snapshot: protocol.DashboardView{CPU: 77}}
+	f := &fleetFake{fakeAPI: &fakeAPI{snapshot: protocol.DashboardView{CPU: 11}}, nodes: map[string]core.API{"n1": remote}}
 	c, err := Dial(startTestServer(t, f, "tok"), "tok")
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +226,7 @@ func TestClientRoutesToNode(t *testing.T) {
 	} else if !errors.Is(err, core.ErrNoSuchNode) {
 		t.Errorf("unknown node err = %v, want errors.Is(err, core.ErrNoSuchNode) after a real control-socket round trip", err)
 	}
-	self, _ := c.ForNode(core.SelfNodeID).Snapshot()
+	self, _ := c.ForNode(protocol.SelfNodeID).Snapshot()
 	if self.CPU != 11 {
 		t.Fatalf("self view cpu = %v", self.CPU)
 	}

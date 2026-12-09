@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func mustFail(t *testing.T, data []byte) string {
@@ -81,7 +81,7 @@ func TestReadPackageRejectsDuplicateEntry(t *testing.T) {
 func TestReadPackageRejectsTooManyEntries(t *testing.T) {
 	m := testManifest("demo")
 	for i := 0; i < MaxPackageEntries+1; i++ {
-		m.Contributes.Files = append(m.Contributes.Files, plugin.FileDecl{Name: "f" + strconv.Itoa(i), Title: "t", ContentType: "text/plain"})
+		m.Contributes.Files = append(m.Contributes.Files, manifest.FileDecl{Name: "f" + strconv.Itoa(i), Title: "t", ContentType: "text/plain"})
 	}
 	files := packageFiles(t, m, false)
 	for _, f := range m.Contributes.Files {
@@ -111,8 +111,8 @@ func TestReadPackageRejectsUndeclaredFile(t *testing.T) {
 }
 
 func TestReadPackageAcceptsDeclaredFile(t *testing.T) {
-	m := testManifest("demo", func(m *plugin.Manifest) {
-		m.Contributes.Files = []plugin.FileDecl{{Name: "x", Title: "X", ContentType: "text/plain"}}
+	m := testManifest("demo", func(m *manifest.Manifest) {
+		m.Contributes.Files = []manifest.FileDecl{{Name: "x", Title: "X", ContentType: "text/plain"}}
 	})
 	files := packageFiles(t, m, false)
 	files["files/x"] = []byte("hello")

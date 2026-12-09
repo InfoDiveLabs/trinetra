@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type rawHostConn struct {
@@ -27,7 +29,7 @@ func dialHost(t *testing.T, sock, token string) (*rawHostConn, string) {
 	}
 	t.Cleanup(func() { conn.Close() })
 	c := &rawHostConn{conn: conn, r: bufio.NewReader(conn)}
-	if err := plugin.WriteFrame(conn, plugin.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion, Token: token}); err != nil {
+	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion, Token: token}); err != nil {
 		t.Fatal(err)
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -35,21 +37,21 @@ func dialHost(t *testing.T, sock, token string) (*rawHostConn, string) {
 		Hello string `json:"hello"`
 		Error string `json:"error"`
 	}
-	if err := plugin.ReadFrame(c.r, &resp); err != nil {
+	if err := protocol.ReadFrame(c.r, &resp); err != nil {
 		t.Fatal(err)
 	}
 	return c, resp.Error
 }
 
-func (c *rawHostConn) call(t *testing.T, method string, params any) plugin.Response {
+func (c *rawHostConn) call(t *testing.T, method string, params any) protocol.Response {
 	t.Helper()
 	c.n++
 	raw, _ := json.Marshal(params)
-	if err := plugin.WriteFrame(c.conn, plugin.Request{ID: c.n, Method: method, Params: raw}); err != nil {
+	if err := protocol.WriteFrame(c.conn, protocol.Request{ID: c.n, Method: method, Params: raw}); err != nil {
 		t.Fatal(err)
 	}
-	var resp plugin.Response
-	if err := plugin.ReadFrame(c.r, &resp); err != nil {
+	var resp protocol.Response
+	if err := protocol.ReadFrame(c.r, &resp); err != nil {
 		t.Fatal(err)
 	}
 	return resp
@@ -99,7 +101,7 @@ func TestServiceListenSocketModes(t *testing.T) {
 func TestServiceRejectsFullAccessTokenOnHostSocket(t *testing.T) {
 	var out []AlertOut
 	inv := newFakeInv()
-	ip := enabledPlugin("probe", plugin.PermMetricsPublish)
+	ip := enabledPlugin("probe", manifest.PermMetricsPublish)
 	probeManifest := ip.Manifest
 	inv.add(ip)
 	s := newService(t, inv, &out)
@@ -111,7 +113,7 @@ func TestServiceRejectsFullAccessTokenOnHostSocket(t *testing.T) {
 	if _, errMsg := dialHost(t, sock, "launch-full-access-token"); errMsg == "" {
 		t.Fatal("arbitrary token accepted")
 	}
-	tok, err := s.Register("probe", []plugin.Permission{plugin.PermMetricsPublish}, false)
+	tok, err := s.Register("probe", []manifest.Permission{manifest.PermMetricsPublish}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,10 +121,10 @@ func TestServiceRejectsFullAccessTokenOnHostSocket(t *testing.T) {
 	if errMsg != "" {
 		t.Fatal(errMsg)
 	}
-	if r := c.call(t, plugin.MethodHello, identityReq(t, probeManifest)); !r.OK {
+	if r := c.call(t, protocol.MethodHello, identityReq(t, probeManifest)); !r.OK {
 		t.Fatalf("hello: %+v", r)
 	}
-	if r := c.call(t, plugin.MethodPublishSeries, plugin.PublishRequest{Metrics: map[string]float64{"a": 1}}); !r.OK {
+	if r := c.call(t, protocol.MethodPublishSeries, protocol.PublishRequest{Metrics: map[string]float64{"a": 1}}); !r.OK {
 		t.Fatalf("publish: %+v", r)
 	}
 	for _, m := range []string{"Snapshot", "Plugins.List", "Plugin.Snapshot", "ApplyConfig"} {
@@ -146,14 +148,14 @@ func TestServiceRejectsFullAccessTokenOnHostSocket(t *testing.T) {
 func TestServiceRegistryFacade(t *testing.T) {
 	var out []AlertOut
 	inv := newFakeInv()
-	inv.add(enabledPlugin("probe", plugin.PermAlertsRaise))
+	inv.add(enabledPlugin("probe", manifest.PermAlertsRaise))
 	s := newService(t, inv, &out)
-	if err := s.Host.RaiseAlert("probe", plugin.AlertRequest{Key: "k", Severity: "warning", Title: "t"}); err == nil {
+	if err := s.Host.RaiseAlert("probe", protocol.AlertRequest{Key: "k", Severity: "warning", Title: "t"}); err == nil {
 		t.Fatal("raise without registration should be denied")
 	}
-	_, _ = s.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false)
+	_, _ = s.Register("probe", []manifest.Permission{manifest.PermAlertsRaise}, false)
 	s.Registrar.MarkHello("probe", "")
-	if err := s.Host.RaiseAlert("probe", plugin.AlertRequest{Key: "k", Severity: "warning", Title: "t"}); err != nil {
+	if err := s.Host.RaiseAlert("probe", protocol.AlertRequest{Key: "k", Severity: "warning", Title: "t"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.Alerts.Active()) != 1 || len(out) != 1 {
@@ -166,7 +168,7 @@ func TestServiceRegistryFacade(t *testing.T) {
 	if fe, err := s.ValidateConfig("probe", nil); err == nil || fe != nil {
 		t.Fatalf("validate without endpoint: %v %v", fe, err)
 	}
-	s.NotifyConfig("probe", plugin.ConfigResponse{Revision: 1})
+	s.NotifyConfig("probe", protocol.ConfigResponse{Revision: 1})
 	s.Unregister("probe")
 }
 
@@ -175,20 +177,20 @@ func TestBroadcastOnlyToHolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, g := range map[string][]plugin.Permission{"has": {plugin.PermDockerRead}, "lacks": {plugin.PermMetricsRead}} {
+	for id, g := range map[string][]manifest.Permission{"has": {manifest.PermDockerRead}, "lacks": {manifest.PermMetricsRead}} {
 		if _, err := svc.Register(id, g, false); err != nil {
 			t.Fatal(err)
 		}
 		svc.Registrar.MarkHello(id, "")
 	}
 	got := map[string]string{}
-	svc.notice = func(id string, n plugin.EventNotice) { got[id] = n.Kind }
-	svc.Broadcast("container.action", plugin.PermDockerRead, map[string]string{"a": "b"})
+	svc.notice = func(id string, n protocol.EventNotice) { got[id] = n.Kind }
+	svc.Broadcast("container.action", manifest.PermDockerRead, map[string]string{"a": "b"})
 	if len(got) != 1 || got["has"] != "container.action" {
 		t.Fatalf("%v", got)
 	}
 	svc.Registrar.ClearHello("has", "")
-	svc.Broadcast("container.action", plugin.PermDockerRead, nil)
+	svc.Broadcast("container.action", manifest.PermDockerRead, nil)
 	if len(got) != 1 {
 		t.Fatal("broadcast reached a plugin that has not said hello")
 	}
@@ -200,20 +202,20 @@ func TestBroadcastOnlyToHolders(t *testing.T) {
 
 func TestUnregisterDropsTickets(t *testing.T) {
 	inv := newFakeInv()
-	inv.add(plugin.Installed{ID: "p", State: plugin.StateEnabled, GrantedScope: plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{
-		plugin.PermSystemdControl: {Verbs: []string{"restart"}, Targets: []string{"all"}}}}})
+	inv.add(plugin.Installed{ID: "p", State: plugin.StateEnabled, GrantedScope: manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
+		manifest.PermSystemdControl: {Verbs: []string{"restart"}, Targets: []string{"all"}}}}})
 	svc, err := NewService(ServiceDeps{StateDir: t.TempDir(), Inventory: func() plugin.Inventory { return inv },
 		Audit: func(plugin.AuditEntry) error { return nil }, Now: time.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tk, err := svc.Actions.Mint(Ticket{Plugin: "p", Perm: plugin.PermSystemdControl, Verb: "restart", Target: "nginx.service", User: "a"})
+	tk, err := svc.Actions.Mint(Ticket{Plugin: "p", Perm: manifest.PermSystemdControl, Verb: "restart", Target: "nginx.service", User: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc.Unregister("p")
-	c := Call{Plugin: "p", Perm: plugin.PermSystemdControl, Verb: "restart", Target: "nginx.service", Kind: KindUnit, Ticket: tk}
-	if _, err := svc.Actions.Begin(c); !errors.Is(err, plugin.ErrTicket) {
+	c := Call{Plugin: "p", Perm: manifest.PermSystemdControl, Verb: "restart", Target: "nginx.service", Kind: KindUnit, Ticket: tk}
+	if _, err := svc.Actions.Begin(c); !errors.Is(err, protocol.ErrTicket) {
 		t.Fatalf("got %v", err)
 	}
 }

@@ -9,18 +9,18 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeDeliverer struct {
 	mu   sync.Mutex
 	id   string
-	reqs []plugin.DeliverRequest
+	reqs []protocol.DeliverRequest
 	err  error
 	hang chan struct{}
 }
 
-func (f *fakeDeliverer) Deliver(ctx context.Context, id string, req plugin.DeliverRequest) error {
+func (f *fakeDeliverer) Deliver(ctx context.Context, id string, req protocol.DeliverRequest) error {
 	if f.hang != nil {
 		<-f.hang
 	}
@@ -100,7 +100,7 @@ func TestPluginNotifierNotRunningErrors(t *testing.T) {
 	if err := n.Send(context.Background(), Alert{Key: "k"}); err == nil || err.Error() != "plugin channels is not running" {
 		t.Fatalf("no deliverer: %v", err)
 	}
-	setPluginDeliverer(t, &fakeDeliverer{err: plugin.ErrNotRunning})
+	setPluginDeliverer(t, &fakeDeliverer{err: protocol.ErrNotRunning})
 	if err := n.Send(context.Background(), Alert{Key: "k"}); err == nil || err.Error() != "plugin channels is not running" {
 		t.Fatalf("not running: %v", err)
 	}
@@ -114,9 +114,9 @@ func TestPluginNotifierTruncatesBody(t *testing.T) {
 	fd := &fakeDeliverer{}
 	setPluginDeliverer(t, fd)
 	n, _ := buildNotifier(config.ChannelConfig{Name: "n", Type: "plugin:channels/teams"}, config.Default())
-	_ = n.Send(context.Background(), Alert{Key: "k", Body: strings.Repeat("é", plugin.MaxDeliverBody)})
+	_ = n.Send(context.Background(), Alert{Key: "k", Body: strings.Repeat("é", protocol.MaxDeliverBody)})
 	got := fd.reqs[0].Alert.Body
-	if len(got) > plugin.MaxDeliverBody || !strings.HasPrefix(got, "é") {
+	if len(got) > protocol.MaxDeliverBody || !strings.HasPrefix(got, "é") {
 		t.Fatalf("body len %d", len(got))
 	}
 }

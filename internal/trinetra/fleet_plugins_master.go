@@ -14,11 +14,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const pluginOfferTTL = 24 * time.Hour
@@ -69,7 +70,7 @@ func (p *pluginPusher) resolveTargets(req plugin.PushRequest) ([]fleet.Node, err
 		}
 	}
 	for _, want := range req.Nodes {
-		if want == core.SelfNodeID {
+		if want == protocol.SelfNodeID {
 			continue
 		}
 		found := false
@@ -101,7 +102,7 @@ func (p *pluginPusher) resolveTargets(req plugin.PushRequest) ([]fleet.Node, err
 	return out, nil
 }
 
-func samePermissions(a, b []plugin.Permission) bool {
+func samePermissions(a, b []manifest.Permission) bool {
 	x, y := slices.Clone(a), slices.Clone(b)
 	slices.Sort(x)
 	slices.Sort(y)
@@ -110,7 +111,7 @@ func samePermissions(a, b []plugin.Permission) bool {
 
 // Push offers (or removes) a plugin on the target nodes.
 func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
-	if !plugin.IDPattern.MatchString(req.ID) {
+	if !manifest.IDPattern.MatchString(req.ID) {
 		return plugin.PushResult{}, fmt.Errorf("invalid plugin id %q", req.ID)
 	}
 	if req.Preview && !req.Remove {
@@ -125,7 +126,7 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	}
 	lc := p.lifecycle()
 	if lc == nil {
-		return plugin.PushResult{}, plugin.ErrUnavailable
+		return plugin.PushResult{}, protocol.ErrUnavailable
 	}
 	st, err := lc.Get(req.ID)
 	if err != nil {
@@ -143,11 +144,11 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	default:
 		return plugin.PushResult{}, fmt.Errorf("%s plugins cannot be pushed", st.Trust)
 	}
-	top := plugin.MaxTier(st.Manifest.Permissions)
-	if st.Trust == plugin.TrustUnverified && top >= plugin.TierHigh && req.TypedID != req.ID {
-		return plugin.PushResult{}, fmt.Errorf("%w: type the plugin id %q to confirm", plugin.ErrConsentRequired, req.ID)
+	top := manifest.MaxTier(st.Manifest.Permissions)
+	if st.Trust == plugin.TrustUnverified && top >= manifest.TierHigh && req.TypedID != req.ID {
+		return plugin.PushResult{}, fmt.Errorf("%w: type the plugin id %q to confirm", protocol.ErrConsentRequired, req.ID)
 	}
-	if err := plugin.CheckTargets(st.Manifest.Permissions, req.Targets); err != nil {
+	if err := manifest.CheckTargets(st.Manifest.Permissions, req.Targets); err != nil {
 		return plugin.PushResult{}, err
 	}
 	pkg, err := lc.PackageFile(req.ID)
@@ -263,7 +264,7 @@ func splitByMinTrinetra(nodes []fleet.Node, min string) (ok, old []fleet.Node) {
 	return ok, old
 }
 
-func scopeDetails(mf plugin.Manifest) []string {
+func scopeDetails(mf manifest.Manifest) []string {
 	var out []string
 	for _, l := range plugin.ConsentLines(mf, mf.Permissions) {
 		for _, d := range l.Details {
@@ -293,7 +294,7 @@ func stepsOf(pkgs []depPackage) []plugin.PlanStep {
 func (p *pluginPusher) previewDeps(req plugin.PushRequest) (plugin.PushResult, error) {
 	lc := p.lifecycle()
 	if lc == nil {
-		return plugin.PushResult{}, plugin.ErrUnavailable
+		return plugin.PushResult{}, protocol.ErrUnavailable
 	}
 	st, err := lc.Get(req.ID)
 	if err != nil {
@@ -318,7 +319,7 @@ func (p *pluginPusher) providerDeps(lc plugin.Lifecycle, st plugin.Status, depth
 		if rs.Optional {
 			continue
 		}
-		ref, err := plugin.ParseCapRef(rs.Capability)
+		ref, err := manifest.ParseCapRef(rs.Capability)
 		if err != nil {
 			return nil, err
 		}

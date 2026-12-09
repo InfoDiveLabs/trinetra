@@ -12,13 +12,14 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var perms = []plugin.Permission{plugin.PermHWGPU, plugin.PermMetricsPublish, plugin.PermAlertsRaise}
+var perms = []manifest.Permission{manifest.PermHWGPU, manifest.PermMetricsPublish, manifest.PermAlertsRaise}
 
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("plugin.json")
@@ -31,14 +32,14 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
 	if m.ID != "gpu" || m.HostAPI != "^1.1" {
 		t.Fatalf("id=%q host_api=%q", m.ID, m.HostAPI)
 	}
-	want := map[plugin.Permission]bool{plugin.PermHWGPU: true, plugin.PermMetricsPublish: true, plugin.PermAlertsRaise: true}
+	want := map[manifest.Permission]bool{manifest.PermHWGPU: true, manifest.PermMetricsPublish: true, manifest.PermAlertsRaise: true}
 	if len(m.Permissions) != len(want) {
 		t.Fatalf("permissions = %v", m.Permissions)
 	}
@@ -48,18 +49,18 @@ func TestManifestValid(t *testing.T) {
 		}
 	}
 	for _, s := range []struct {
-		slot plugin.Slot
+		slot manifest.Slot
 		id   string
-	}{{plugin.SlotSettingsForm, "settings"}, {plugin.SlotAlertRules, "rules"}, {plugin.SlotDashboardPanel, "overview"}, {plugin.SlotHostSection, "gpus"}} {
+	}{{manifest.SlotSettingsForm, "settings"}, {manifest.SlotAlertRules, "rules"}, {manifest.SlotDashboardPanel, "overview"}, {manifest.SlotHostSection, "gpus"}} {
 		if _, ok := m.SlotDecl(s.slot, s.id); !ok {
 			t.Errorf("slot %s/%s missing", s.slot, s.id)
 		}
 	}
 	raw1 := func(s string) json.RawMessage { return json.RawMessage(s) }
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"interval": raw1(`"15s"`), "temp_warn": raw1(`85`)}); len(errs) != 0 {
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"interval": raw1(`"15s"`), "temp_warn": raw1(`85`)}); len(errs) != 0 {
 		t.Fatalf("sample config invalid: %v", errs)
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"interval": raw1(`"1s"`)}); len(errs) == 0 {
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"interval": raw1(`"1s"`)}); len(errs) == 0 {
 		t.Fatal("interval below 5s should be rejected by the schema")
 	}
 }
@@ -154,15 +155,15 @@ func TestAgainstFakeHost(t *testing.T) {
 	}
 
 	for _, slot := range []string{"overview", "gpus"} {
-		res, err := h.Render(slot, plugin.SlotContext{})
+		res, err := h.Render(slot, protocol.SlotContext{})
 		if err != nil || len(res.Widgets) < 2 {
 			t.Fatalf("render %s: %v %+v", slot, err, res)
 		}
 	}
-	res, _ := h.Render("gpus", plugin.SlotContext{})
-	var tbl *plugin.TableWidget
+	res, _ := h.Render("gpus", protocol.SlotContext{})
+	var tbl *protocol.TableWidget
 	for _, w := range res.Widgets {
-		if w.Kind == plugin.WidgetTable {
+		if w.Kind == protocol.WidgetTable {
 			tbl = w.Table
 		}
 	}
@@ -210,8 +211,8 @@ func TestNoGPUIsOK(t *testing.T) {
 		t.Errorf("published %v with no GPU", h.Published())
 	}
 	for _, slot := range []string{"overview", "gpus"} {
-		res, err := h.Render(slot, plugin.SlotContext{})
-		if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != plugin.WidgetText {
+		res, err := h.Render(slot, protocol.SlotContext{})
+		if err != nil || len(res.Widgets) != 1 || res.Widgets[0].Kind != protocol.WidgetText {
 			t.Fatalf("%s render = %+v %v", slot, res, err)
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 type packEntry struct {
@@ -38,7 +39,7 @@ func pack(buildDir, goos, goarch, out string, signed bool) (string, int64, error
 	if err != nil {
 		return "", 0, err
 	}
-	m, err := plugin.DecodeManifest(mb)
+	m, err := manifest.Decode(mb)
 	if err != nil {
 		return "", 0, err
 	}
@@ -56,7 +57,7 @@ func pack(buildDir, goos, goarch, out string, signed bool) (string, int64, error
 	if !ok {
 		return "", 0, fmt.Errorf("regtool: manifest has no binary for %s/%s", goos, goarch)
 	}
-	binRel := plugin.BinaryPath(goos, goarch, m.ID)
+	binRel := manifest.BinaryPath(goos, goarch, m.ID)
 	bin, err := os.ReadFile(filepath.Join(buildDir, filepath.FromSlash(binRel)))
 	if err != nil {
 		return "", 0, err

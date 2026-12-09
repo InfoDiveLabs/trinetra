@@ -13,6 +13,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 type pluginPushedFrame struct {
@@ -44,7 +45,7 @@ func newPusherFixture(t *testing.T, trust plugin.Trust) *pusherFixture {
 	}
 	fx.lc.installed["xp"] = plugin.Status{Installed: plugin.Installed{
 		ID: "xp", Version: "1.0.0", Trust: trust, State: plugin.StateEnabled, PackageSHA256: shaOf(fx.data),
-		Manifest: plugin.Manifest{ID: "xp", Permissions: []plugin.Permission{"metrics.read", "metrics.write"}},
+		Manifest: manifest.Manifest{ID: "xp", Permissions: []manifest.Permission{"metrics.read", "metrics.write"}},
 	}}
 	fx.audit = filepath.Join(t.TempDir(), "audit.jsonl")
 	nodes := func() []fleet.Node {
@@ -129,7 +130,7 @@ func TestPushResolvesNodesAndTag(t *testing.T) {
 
 func TestPushUnverifiedNeedsRiskAckAndAllPermissions(t *testing.T) {
 	fx := newPusherFixture(t, plugin.TrustUnverified)
-	all := []plugin.Permission{"metrics.read", "metrics.write"}
+	all := []manifest.Permission{"metrics.read", "metrics.write"}
 	cases := []plugin.PushRequest{
 		{ID: "xp", Nodes: []string{"web-1"}, Accepted: all},
 		{ID: "xp", Nodes: []string{"web-1"}, AcknowledgedRisk: true, Accepted: all[:1]},
@@ -143,7 +144,7 @@ func TestPushUnverifiedNeedsRiskAckAndAllPermissions(t *testing.T) {
 	if len(fx.frames) != 0 {
 		t.Fatal("frames sent for refused pushes")
 	}
-	if _, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, AcknowledgedRisk: true, Accepted: []plugin.Permission{"metrics.write", "metrics.read"}}); err != nil {
+	if _, err := fx.p.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"web-1"}, AcknowledgedRisk: true, Accepted: []manifest.Permission{"metrics.write", "metrics.read"}}); err != nil {
 		t.Fatal(err)
 	}
 }

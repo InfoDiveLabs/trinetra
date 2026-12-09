@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 var (
@@ -14,18 +14,18 @@ var (
 	hour = int64(3600)
 )
 
-func rec(key, sev, kind string, at int64) core.AlertRecord {
-	return core.AlertRecord{Key: key, Severity: sev, Kind: kind, Time: at}
+func rec(key, sev, kind string, at int64) protocol.AlertRecord {
+	return protocol.AlertRecord{Key: key, Severity: sev, Kind: kind, Time: at}
 }
 
-func input(h ...core.AlertRecord) Input {
+func input(h ...protocol.AlertRecord) Input {
 	return Input{Start: t0, End: t1, Loc: time.UTC, Label: "weekly", Hist: h}
 }
 
 func TestPairIncidents(t *testing.T) {
 	s := t0.Unix()
 	e := t1.Unix()
-	inc := PairIncidents([]core.AlertRecord{
+	inc := PairIncidents([]protocol.AlertRecord{
 		rec("a", "critical", "fire", s+10*hour),
 		rec("a", "critical", "recover", s+12*hour),
 		rec("b", "warning", "recover", s+3*hour),
@@ -58,7 +58,7 @@ func TestPairIncidents(t *testing.T) {
 
 func TestPairIncidentsOrderIndependent(t *testing.T) {
 	s := t0.Unix()
-	newestFirst := []core.AlertRecord{
+	newestFirst := []protocol.AlertRecord{
 		rec("a", "critical", "recover", s+12*hour),
 		rec("a", "critical", "fire", s+10*hour),
 	}
@@ -70,7 +70,7 @@ func TestPairIncidentsOrderIndependent(t *testing.T) {
 
 func TestReportContent(t *testing.T) {
 	s := t0.Unix()
-	h := []core.AlertRecord{
+	h := []protocol.AlertRecord{
 		rec("cpu", "warning", "fire", s+1*hour),
 		rec("cpu", "warning", "recover", s+2*hour),
 		rec("cpu", "warning", "fire", s+3*hour),
@@ -102,7 +102,7 @@ func TestReportContent(t *testing.T) {
 
 func TestAvailabilityLocal(t *testing.T) {
 	s := t0.Unix()
-	h := []core.AlertRecord{
+	h := []protocol.AlertRecord{
 		rec("disk:/", "critical", "fire", s+24*hour),
 		rec("disk:/", "critical", "recover", s+48*hour),
 		rec("net", "critical", "fire", s+36*hour),
@@ -149,7 +149,7 @@ func TestAvailabilityPerNode(t *testing.T) {
 		rec("disk:/", "critical", "fire", s+10*hour),
 		rec("disk:/", "critical", "recover", s+11*hour),
 	)
-	in.Nodes = []core.NodeSummary{{ID: "n1", Name: "master", Self: true}, {ID: "n2", Name: "db-1"}, {ID: "n3", Name: "web-1"}}
+	in.Nodes = []protocol.NodeSummary{{ID: "n1", Name: "master", Self: true}, {ID: "n2", Name: "db-1"}, {ID: "n3", Name: "web-1"}}
 	out := Build(in)
 	for _, want := range []string{"master: 99.40%", "db-1: 50.00%", "web-1: 100.00%"} {
 		if !strings.Contains(out, want) {
@@ -168,7 +168,7 @@ func TestEmptyHistory(t *testing.T) {
 }
 
 func TestTopFiveNoisiest(t *testing.T) {
-	var h []core.AlertRecord
+	var h []protocol.AlertRecord
 	s := t0.Unix()
 	for k := 0; k < 8; k++ {
 		for n := 0; n <= k; n++ {
@@ -182,14 +182,14 @@ func TestTopFiveNoisiest(t *testing.T) {
 }
 
 func TestCapAt4KiBTrimsLowerSectionsFirst(t *testing.T) {
-	var h []core.AlertRecord
+	var h []protocol.AlertRecord
 	s := t0.Unix()
 	for i := 0; i < 400; i++ {
 		h = append(h, rec("docker:container-with-a-long-name-"+strings.Repeat("x", 20)+string(rune('a'+i%26))+string(rune('a'+i/26)), "warning", "fire", s+int64(i)*60))
 	}
 	in := input(h...)
 	for i := 0; i < 80; i++ {
-		in.Nodes = append(in.Nodes, core.NodeSummary{ID: "n" + string(rune('a'+i%26)) + string(rune('a'+i/26)), Name: "node-number-" + string(rune('a'+i%26)) + string(rune('a'+i/26))})
+		in.Nodes = append(in.Nodes, protocol.NodeSummary{ID: "n" + string(rune('a'+i%26)) + string(rune('a'+i/26)), Name: "node-number-" + string(rune('a'+i%26)) + string(rune('a'+i/26))})
 	}
 	for i := 0; i < 40; i++ {
 		in.Disks = append(in.Disks, DiskChange{Mount: "/mnt/disk-" + string(rune('a'+i%26)) + string(rune('a'+i/26)), From: 1, To: 2})

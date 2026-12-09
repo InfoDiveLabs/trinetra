@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 type panelStore struct{ path string }
@@ -79,7 +80,7 @@ func panelKey(o plugin.SlotOffer) string { return o.PluginID + "/" + o.SlotID }
 
 // chosenPanels returns the user's chosen dashboard panels that are still offered, in stored order.
 func chosenPanels(r *http.Request, d Deps) []pluginSlotRef {
-	offers := slotOffers(r, d, plugin.SlotDashboardPanel)
+	offers := slotOffers(r, d, manifest.SlotDashboardPanel)
 	if len(offers) == 0 {
 		return nil
 	}
@@ -103,7 +104,7 @@ func panelsPageHandler(d Deps) http.HandlerFunc {
 		for _, k := range newPanelStore(d.StateDir).Get(auditUser(r)) {
 			chosen[k] = true
 		}
-		for _, o := range slotOffers(r, d, plugin.SlotDashboardPanel) {
+		for _, o := range slotOffers(r, d, manifest.SlotDashboardPanel) {
 			data.Choices = append(data.Choices, panelChoice{Key: panelKey(o), Plugin: o.PluginName, Title: o.Title, Checked: chosen[panelKey(o)]})
 		}
 		if err := renderIntegrationsPageStatus(w, "plugin_panels.html", data, http.StatusOK); err != nil {
@@ -119,7 +120,7 @@ func panelsSaveHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		valid := map[string]bool{}
-		for _, o := range slotOffers(r, d, plugin.SlotDashboardPanel) {
+		for _, o := range slotOffers(r, d, manifest.SlotDashboardPanel) {
 			valid[panelKey(o)] = true
 		}
 		var picked []string

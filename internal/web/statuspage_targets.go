@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // targetOption is one checkbox in a target picker.
@@ -85,7 +86,7 @@ func statusTargetInventory(r *http.Request, d Deps, picked map[string]bool) []ta
 	srcs := []inventorySource{{name: "This server", api: d.API}}
 	if isMaster, nodes := resolveMasterAndNodes(r, d); isMaster && d.NodeAPI != nil {
 		for _, n := range nodes {
-			if n.ID == core.SelfNodeID {
+			if n.ID == protocol.SelfNodeID {
 				if n.Name != "" {
 					srcs[0].name = n.Name + " (this server)"
 				}

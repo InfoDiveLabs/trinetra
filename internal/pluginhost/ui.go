@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // UI renders plugin slots and runs plugin actions after checking the manifest's declarations.
@@ -35,30 +37,30 @@ func (u *UI) enabled(id string) (plugin.Installed, error) {
 		inv = u.inventory()
 	}
 	if inv == nil {
-		return plugin.Installed{}, plugin.ErrUnavailable
+		return plugin.Installed{}, protocol.ErrUnavailable
 	}
 	p, ok := inv.Get(id)
 	if !ok || p.State != plugin.StateEnabled {
-		return plugin.Installed{}, fmt.Errorf("%w: %s is not enabled", plugin.ErrPermissionDenied, id)
+		return plugin.Installed{}, fmt.Errorf("%w: %s is not enabled", protocol.ErrPermissionDenied, id)
 	}
 	return p, nil
 }
 
-func roleOK(have, need plugin.Role) bool {
+func roleOK(have, need manifest.Role) bool {
 	if need == "" {
-		need = plugin.RoleViewer
+		need = manifest.RoleViewer
 	}
-	return plugin.RoleRank(have) >= plugin.RoleRank(need)
+	return manifest.RoleRank(have) >= manifest.RoleRank(need)
 }
 
 // Slots lists the enabled plugins' declarations for slot.
-func (u *UI) Slots(slot plugin.Slot) ([]plugin.SlotOffer, error) {
+func (u *UI) Slots(slot manifest.Slot) ([]plugin.SlotOffer, error) {
 	var inv plugin.Inventory
 	if u.inventory != nil {
 		inv = u.inventory()
 	}
 	if inv == nil {
-		return nil, plugin.ErrUnavailable
+		return nil, protocol.ErrUnavailable
 	}
 	var out []plugin.SlotOffer
 	for _, p := range inv.Enabled() {
@@ -68,7 +70,7 @@ func (u *UI) Slots(slot plugin.Slot) ([]plugin.SlotOffer, error) {
 			}
 			min := d.MinRole
 			if min == "" {
-				min = plugin.RoleViewer
+				min = manifest.RoleViewer
 			}
 			out = append(out, plugin.SlotOffer{PluginID: p.ID, PluginName: p.Manifest.Name, Slot: d.Slot, SlotID: d.ID, Title: d.Title, MinRole: min})
 		}
@@ -83,32 +85,32 @@ func (u *UI) Slots(slot plugin.Slot) ([]plugin.SlotOffer, error) {
 }
 
 // RenderSlot asks the plugin to render a slot it declared, for a user whose role suffices.
-func (u *UI) RenderSlot(r plugin.UIRequest) (plugin.RenderResult, error) {
+func (u *UI) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {
 	if r.Request.Slot.HostRendered() {
-		return plugin.RenderResult{}, fmt.Errorf("slot %s is rendered by the host, not by the plugin", r.Request.Slot)
+		return protocol.RenderResult{}, fmt.Errorf("slot %s is rendered by the host, not by the plugin", r.Request.Slot)
 	}
 	p, err := u.enabled(r.PluginID)
 	if err != nil {
-		return plugin.RenderResult{}, err
+		return protocol.RenderResult{}, err
 	}
 	for _, d := range p.Manifest.Contributes.Slots {
 		if d.Slot == r.Request.Slot && d.ID == r.Request.SlotID {
 			if !roleOK(r.Request.User.Role, d.MinRole) {
-				return plugin.RenderResult{}, fmt.Errorf("%w: slot %s needs role %s", plugin.ErrPermissionDenied, d.ID, d.MinRole)
+				return protocol.RenderResult{}, fmt.Errorf("%w: slot %s needs role %s", protocol.ErrPermissionDenied, d.ID, d.MinRole)
 			}
 			return u.caller.RenderSlot(context.Background(), r.PluginID, r.Request)
 		}
 	}
-	return plugin.RenderResult{}, fmt.Errorf("%w: %s does not declare slot %s/%s", plugin.ErrPermissionDenied, r.PluginID, r.Request.Slot, r.Request.SlotID)
+	return protocol.RenderResult{}, fmt.Errorf("%w: %s does not declare slot %s/%s", protocol.ErrPermissionDenied, r.PluginID, r.Request.Slot, r.Request.SlotID)
 }
 
 // InvokeAction runs a declared action after role, permission and confirmation checks.
-func (u *UI) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResult, error) {
+func (u *UI) InvokeAction(r plugin.UIActionRequest) (protocol.ActionResult, error) {
 	p, err := u.enabled(r.PluginID)
 	if err != nil {
-		return plugin.ActionResult{}, err
+		return protocol.ActionResult{}, err
 	}
-	var decl *plugin.ActionDecl
+	var decl *manifest.ActionDecl
 	for i := range p.Manifest.Contributes.Actions {
 		if p.Manifest.Contributes.Actions[i].ID == r.Request.Action {
 			decl = &p.Manifest.Contributes.Actions[i]
@@ -116,29 +118,29 @@ func (u *UI) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResult, error)
 	}
 	r.Request.Ticket = ""
 	if decl == nil {
-		return plugin.ActionResult{}, fmt.Errorf("%w: %s does not declare action %s", plugin.ErrPermissionDenied, r.PluginID, r.Request.Action)
+		return protocol.ActionResult{}, fmt.Errorf("%w: %s does not declare action %s", protocol.ErrPermissionDenied, r.PluginID, r.Request.Action)
 	}
 	if !roleOK(r.Request.User.Role, decl.MinRole) {
-		return plugin.ActionResult{}, fmt.Errorf("%w: action %s needs role %s", plugin.ErrPermissionDenied, decl.ID, decl.MinRole)
+		return protocol.ActionResult{}, fmt.Errorf("%w: action %s needs role %s", protocol.ErrPermissionDenied, decl.ID, decl.MinRole)
 	}
 	if decl.Permission != "" {
-		var granted []plugin.Permission
+		var granted []manifest.Permission
 		if u.reg != nil {
 			granted, _, _ = u.reg.Granted(r.PluginID)
 		}
-		if len(plugin.Missing(granted, []plugin.Permission{decl.Permission})) > 0 {
-			return plugin.ActionResult{}, fmt.Errorf("%w: action %s needs permission %s", plugin.ErrPermissionDenied, decl.ID, decl.Permission)
+		if len(manifest.Missing(granted, []manifest.Permission{decl.Permission})) > 0 {
+			return protocol.ActionResult{}, fmt.Errorf("%w: action %s needs permission %s", protocol.ErrPermissionDenied, decl.ID, decl.Permission)
 		}
 	}
 	if decl.Mutating && !r.Request.Confirmed {
-		return plugin.ActionResult{}, errors.New("confirmation required")
+		return protocol.ActionResult{}, errors.New("confirmation required")
 	}
-	if info := plugin.InfoOf(decl.Permission); info.Ticketed() {
+	if info := manifest.InfoOf(decl.Permission); info.Ticketed() {
 		if err := u.mint(&r, decl, info); err != nil {
 			if r.Via == "fleet" && u.actions != nil {
 				u.auditRefusedMint(r, decl, err)
 			}
-			return plugin.ActionResult{}, err
+			return protocol.ActionResult{}, err
 		}
 	}
 	return u.caller.InvokeAction(context.Background(), r.PluginID, r.Request)
@@ -173,7 +175,7 @@ func printable(s string) bool {
 }
 
 // auditRefusedMint records a relayed click this node refused, under the same cap as the other refusals.
-func (u *UI) auditRefusedMint(r plugin.UIActionRequest, decl *plugin.ActionDecl, err error) {
+func (u *UI) auditRefusedMint(r plugin.UIActionRequest, decl *manifest.ActionDecl, err error) {
 	name := r.Request.User.Name
 	if !validUserName(name) {
 		name = "unknown"
@@ -181,9 +183,9 @@ func (u *UI) auditRefusedMint(r plugin.UIActionRequest, decl *plugin.ActionDecl,
 	u.actions.refused(Call{Plugin: r.PluginID, Perm: decl.Permission, Verb: decl.Verb, Target: r.Target}, name, "fleet", err, u.actions.d.Now())
 }
 
-func (u *UI) mint(r *plugin.UIActionRequest, decl *plugin.ActionDecl, info plugin.PermInfo) error {
+func (u *UI) mint(r *plugin.UIActionRequest, decl *manifest.ActionDecl, info manifest.PermInfo) error {
 	req := &r.Request
-	if req.User.Role != plugin.RoleAdmin || req.User.Name == "" {
+	if req.User.Role != manifest.RoleAdmin || req.User.Name == "" {
 		return denied("action %s needs an admin", decl.ID)
 	}
 	if !validUserName(req.User.Name) {
@@ -206,18 +208,18 @@ func (u *UI) mint(r *plugin.UIActionRequest, decl *plugin.ActionDecl, info plugi
 		return denied("action %s cannot be authorised", decl.ID)
 	}
 	if r.Permission != decl.Permission || r.Verb != decl.Verb || r.Target != target {
-		return plugin.ErrActionMismatch
+		return protocol.ErrActionMismatch
 	}
 	sc, ok, now := u.actions.Grant(r.PluginID)
 	granted, has := sc.Perms[decl.Permission]
 	if !ok || !has || len(info.Verbs) > 0 && (!slices.Contains(info.Verbs, decl.Verb) || !granted.AllowsVerb(decl.Verb)) ||
-		info.Targets != "" && target != "host" && !plugin.TargetMatch(granted.Targets, target, true) {
+		info.Targets != "" && target != "host" && !manifest.TargetMatch(granted.Targets, target, true) {
 		return denied("action %s is outside what %s was granted", decl.ID, r.PluginID)
 	}
-	if info.Tier == plugin.TierCritical {
+	if info.Tier == manifest.TierCritical {
 		age := now.Sub(time.Unix(r.Reauth, 0))
 		if r.Reauth <= 0 || age > plugin.ReauthWindow || age < -5*time.Second {
-			return plugin.ErrReauthRequired
+			return protocol.ErrReauthRequired
 		}
 		name := ""
 		if u.node != nil {
@@ -244,4 +246,4 @@ type typedHostError string
 func (e typedHostError) Error() string {
 	return fmt.Sprintf("type the host name %q to confirm", string(e))
 }
-func (e typedHostError) Is(t error) bool { return t == plugin.ErrTypedHost }
+func (e typedHostError) Is(t error) bool { return t == protocol.ErrTypedHost }

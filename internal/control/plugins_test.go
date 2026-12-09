@@ -12,6 +12,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeManager struct {
@@ -64,9 +66,9 @@ func (m *fakeManager) Config(id string) (plugin.RedactedConfig, error) {
 	m.rec("Config", id)
 	return plugin.RedactedConfig{Revision: 4}, nil
 }
-func (m *fakeManager) File(id, name string) (plugin.FileDecl, []byte, error) {
+func (m *fakeManager) File(id, name string) (manifest.FileDecl, []byte, error) {
 	m.rec("File", [2]string{id, name})
-	return plugin.FileDecl{Name: name, ContentType: "text/plain"}, []byte("data"), nil
+	return manifest.FileDecl{Name: name, ContentType: "text/plain"}, []byte("data"), nil
 }
 func (m *fakeManager) PackageFile(id string) (plugin.PackageInfo, error) {
 	m.rec("PackageFile", id)
@@ -81,17 +83,17 @@ func (m *fakeManager) Catalog(refresh bool) (plugin.Catalog, error) {
 	m.rec("Catalog", refresh)
 	return plugin.Catalog{Serial: 1}, nil
 }
-func (m *fakeManager) Slots(node string, s plugin.Slot) ([]plugin.SlotOffer, error) {
+func (m *fakeManager) Slots(node string, s manifest.Slot) ([]plugin.SlotOffer, error) {
 	m.rec("Slots", [2]string{node, string(s)})
 	return []plugin.SlotOffer{{PluginID: "p"}}, nil
 }
-func (m *fakeManager) RenderSlot(r plugin.UIRequest) (plugin.RenderResult, error) {
+func (m *fakeManager) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {
 	m.rec("RenderSlot", r)
-	return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetText}}}, nil
+	return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetText}}}, nil
 }
-func (m *fakeManager) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResult, error) {
+func (m *fakeManager) InvokeAction(r plugin.UIActionRequest) (protocol.ActionResult, error) {
 	m.rec("InvokeAction", r)
-	return plugin.ActionResult{OK: true}, nil
+	return protocol.ActionResult{OK: true}, nil
 }
 func (m *fakeManager) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	m.rec("Push", r)
@@ -153,15 +155,15 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 	p := c.Plugins()
 
 	inst := plugin.InstallRequest{Ref: "demo@1.0.0", Actor: "a", Via: "cli", ExpectSHA256: "ff", RequireVerified: true,
-		Consent: &plugin.ConsentRecord{Actor: "a", Permissions: []plugin.Permission{plugin.PermMetricsRead}}}
-	en := plugin.EnableRequest{ID: "demo", Actor: "a", Via: "web", Accepted: []plugin.Permission{plugin.PermNetOutbound}, AcknowledgedRisk: true, Pending: true}
+		Consent: &plugin.ConsentRecord{Actor: "a", Permissions: []manifest.Permission{manifest.PermMetricsRead}}}
+	en := plugin.EnableRequest{ID: "demo", Actor: "a", Via: "web", Accepted: []manifest.Permission{manifest.PermNetOutbound}, AcknowledgedRisk: true, Pending: true}
 	up := plugin.UpdateRequest{ID: "demo", Actor: "a", Via: "cli"}
 	sc := plugin.SetConfigRequest{ID: "demo", Values: map[string]string{"k": "v"}, Unset: []string{"z"}, Actor: "a", Via: "web"}
 	dev := plugin.DevRequest{Dir: "/tmp/x", Actor: "a"}
-	ui := plugin.UIRequest{PluginID: "demo", Node: "n1", Request: plugin.SlotRequest{Slot: plugin.SlotNavPage, SlotID: "main",
-		Context: plugin.SlotContext{Container: "c"}, User: plugin.UserContext{Name: "u", Role: plugin.RoleAdmin}}}
-	act := plugin.UIActionRequest{PluginID: "demo", Request: plugin.ActionRequest{Action: "go", Params: map[string]string{"a": "b"}, Confirmed: true}}
-	st := plugin.SetTargetsRequest{ID: "demo", Targets: map[plugin.Permission][]string{"docker.control": {"web-*"}}, Actor: "a", Via: "cli"}
+	ui := plugin.UIRequest{PluginID: "demo", Node: "n1", Request: protocol.SlotRequest{Slot: manifest.SlotNavPage, SlotID: "main",
+		Context: protocol.SlotContext{Container: "c"}, User: protocol.UserContext{Name: "u", Role: manifest.RoleAdmin}}}
+	act := plugin.UIActionRequest{PluginID: "demo", Request: protocol.ActionRequest{Action: "go", Params: map[string]string{"a": "b"}, Confirmed: true}}
+	st := plugin.SetTargetsRequest{ID: "demo", Targets: map[manifest.Permission][]string{"docker.control": {"web-*"}}, Actor: "a", Via: "cli"}
 	bind := plugin.BindRequest{Consumer: "slo", Capability: "checks@1", Provider: "uptime", Actor: "a", Via: "cli"}
 	push := plugin.PushRequest{ID: "demo", Nodes: []string{"a", "b"}, Tag: "t", Actor: "a", Via: "cli", Remove: true, AcknowledgedRisk: true}
 
@@ -190,7 +192,7 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 		{"PackageFile", func() error { _, e := p.PackageFile("demo"); return e }, "demo"},
 		{"DevAttach", func() error { _, e := p.DevAttach(dev); return e }, dev},
 		{"DevDetach", func() error { return p.DevDetach("demo") }, "demo"},
-		{"Slots", func() error { _, e := p.Slots("n1", plugin.SlotNavPage); return e }, [2]string{"n1", "nav.page"}},
+		{"Slots", func() error { _, e := p.Slots("n1", manifest.SlotNavPage); return e }, [2]string{"n1", "nav.page"}},
 		{"RenderSlot", func() error { _, e := p.RenderSlot(ui); return e }, ui},
 		{"InvokeAction", func() error { _, e := p.InvokeAction(act); return e }, act},
 		{"Catalog", func() error { _, e := p.Catalog(true); return e }, true},
@@ -233,10 +235,10 @@ func TestPluginsUnavailableWithoutProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if _, err := c.Plugins().List(); !errors.Is(err, plugin.ErrUnavailable) {
+	if _, err := c.Plugins().List(); !errors.Is(err, protocol.ErrUnavailable) {
 		t.Fatalf("List: %v", err)
 	}
-	if _, err := c.Plugins().RenderSlot(plugin.UIRequest{}); !errors.Is(err, plugin.ErrUnavailable) {
+	if _, err := c.Plugins().RenderSlot(plugin.UIRequest{}); !errors.Is(err, protocol.ErrUnavailable) {
 		t.Fatalf("RenderSlot: %v", err)
 	}
 }

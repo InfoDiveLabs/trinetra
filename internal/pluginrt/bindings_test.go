@@ -12,6 +12,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func contractSrc(minor int) string {
@@ -22,11 +24,11 @@ func contractSrc(minor int) string {
 type capSpec struct {
 	provides string
 	minor    int
-	requires []plugin.Requirement
+	requires []manifest.Requirement
 	signed   bool
 	version  string
 	src      string
-	perms    []plugin.Permission
+	perms    []manifest.Permission
 }
 
 // addCap stages a package; signed ones are served by the registry, others are written to a file whose path is returned.
@@ -38,7 +40,7 @@ func (e *env) addCap(id string, s capSpec) string {
 	if s.src == "" {
 		s.src = contractSrc(s.minor)
 	}
-	m := testManifest(id, func(m *plugin.Manifest) {
+	m := testManifest(id, func(m *manifest.Manifest) {
 		m.Version = s.version
 		m.HostAPI = "^1.2"
 		m.Requires = s.requires
@@ -102,8 +104,8 @@ func (e *env) bind(consumer, provider string) error {
 	return e.m.Bind(plugin.BindRequest{Consumer: consumer, Capability: "checks@1", Provider: provider, Actor: "root", Via: "cli"})
 }
 
-func reqChecks(floor string) []plugin.Requirement {
-	return []plugin.Requirement{{Capability: "checks@1" + floor}}
+func reqChecks(floor string) []manifest.Requirement {
+	return []manifest.Requirement{{Capability: "checks@1" + floor}}
 }
 
 func verifiedProvider(string) capSpec { return capSpec{provides: "checks@1", signed: true} }
@@ -143,10 +145,10 @@ func TestNoAutoBindWithTwoProviders(t *testing.T) {
 	if got := e.req("slo"); got.State != plugin.ReqChoose || got.Provider != "" {
 		t.Fatalf("%+v", got)
 	}
-	if err := e.enable("slo"); !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "slo needs checks@1: checks@1 is not available: choose a provider") {
+	if err := e.enable("slo"); !errors.Is(err, protocol.ErrUnavailable) || !strings.Contains(err.Error(), "slo needs checks@1: checks@1 is not available: choose a provider") {
 		t.Fatal(err)
 	}
-	if _, err := e.m.Resolve("slo", "checks@1"); !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "checks@1 is not available: choose a provider") {
+	if _, err := e.m.Resolve("slo", "checks@1"); !errors.Is(err, protocol.ErrUnavailable) || !strings.Contains(err.Error(), "checks@1 is not available: choose a provider") {
 		t.Fatal(err)
 	}
 	if err := e.bind("slo", "up2"); err != nil {
@@ -231,7 +233,7 @@ func TestTooOldAfterProviderDowngrade(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	_, err := e.m.Resolve("slo", "checks@1")
-	if !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "provider implements checks@1.0, method needs 1.2") {
+	if !errors.Is(err, protocol.ErrUnavailable) || !strings.Contains(err.Error(), "provider implements checks@1.0, method needs 1.2") {
 		t.Fatal(err)
 	}
 }
@@ -270,7 +272,7 @@ func TestBindingKeptWhileProviderDisabled(t *testing.T) {
 	if got.State != plugin.ReqProviderDisabled || got.Provider != "up" {
 		t.Fatalf("%+v", got)
 	}
-	if _, err := e.m.Resolve("slo", "checks@1"); !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "provider up is disabled") {
+	if _, err := e.m.Resolve("slo", "checks@1"); !errors.Is(err, protocol.ErrUnavailable) || !strings.Contains(err.Error(), "provider up is disabled") {
 		t.Fatal(err)
 	}
 	e.mustEnable("up")
@@ -280,7 +282,7 @@ func TestBindingKeptWhileProviderDisabled(t *testing.T) {
 	e.sup.mu.Lock()
 	delete(e.sup.running, "up")
 	e.sup.mu.Unlock()
-	if _, err := e.m.Resolve("slo", "checks@1"); !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "provider up is not running") {
+	if _, err := e.m.Resolve("slo", "checks@1"); !errors.Is(err, protocol.ErrUnavailable) || !strings.Contains(err.Error(), "provider up is not running") {
 		t.Fatal(err)
 	}
 }
@@ -344,7 +346,7 @@ func TestEnableBlockedByUnboundMandatory(t *testing.T) {
 	e := newEnv(t)
 	e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
 	err := e.enable("slo")
-	if !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "slo needs checks@1: checks@1 is not available: no provider installed") {
+	if !errors.Is(err, protocol.ErrUnavailable) || !strings.Contains(err.Error(), "slo needs checks@1: checks@1 is not available: no provider installed") {
 		t.Fatal(err)
 	}
 	if rec, _ := e.store.Load("slo"); rec.State == plugin.StateEnabled || e.sup.running["slo"] {
@@ -357,7 +359,7 @@ func TestEnableBlockedByUnboundMandatory(t *testing.T) {
 
 func TestOptionalUnboundEnables(t *testing.T) {
 	e := newEnv(t)
-	e.installCap("slo", capSpec{requires: []plugin.Requirement{{Capability: "checks@1", Optional: true}}, signed: true})
+	e.installCap("slo", capSpec{requires: []manifest.Requirement{{Capability: "checks@1", Optional: true}}, signed: true})
 	e.mustEnable("slo")
 	got := e.req("slo")
 	if got.State != plugin.ReqUnbound || !got.Optional {
@@ -379,13 +381,13 @@ func TestResolveRejectsContractNotMatchingManifestPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := e.m.Resolve("slo", "checks@1")
-	if !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "pinned") {
+	if !errors.Is(err, protocol.ErrUnavailable) || !strings.Contains(err.Error(), "pinned") {
 		t.Fatal(err)
 	}
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.m.Resolve("slo", "checks@1"); !errors.Is(err, plugin.ErrUnavailable) {
+	if _, err := e.m.Resolve("slo", "checks@1"); !errors.Is(err, protocol.ErrUnavailable) {
 		t.Fatal(err)
 	}
 }
@@ -395,7 +397,7 @@ func TestResolveRequiresDeclaredRequirement(t *testing.T) {
 	e.installCap("up", verifiedProvider("up"))
 	e.mustEnable("up")
 	e.installCap("plain", capSpec{signed: true})
-	if _, err := e.m.Resolve("plain", "checks@1"); !errors.Is(err, plugin.ErrPermissionDenied) {
+	if _, err := e.m.Resolve("plain", "checks@1"); !errors.Is(err, protocol.ErrPermissionDenied) {
 		t.Fatal(err)
 	}
 	if _, err := e.m.Resolve("ghost", "checks@1"); err == nil {
@@ -563,7 +565,7 @@ func TestFailedPendingEnableKeepsBindings(t *testing.T) {
 	if err := e.m.Bind(plugin.BindRequest{Consumer: "slo2", Capability: "checks@1", Provider: "up1", Actor: "root", Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
-	perms := []plugin.Permission{plugin.PermMetricsRead, plugin.PermNetOutbound}
+	perms := []manifest.Permission{manifest.PermMetricsRead, manifest.PermNetOutbound}
 	e.installCap("up1", capSpec{signed: true, version: "1.1.0", perms: perms})
 	rec, _ := e.store.Load("up1")
 	if rec.Pending == nil {
@@ -593,7 +595,7 @@ func TestAutoBindingDroppedOnTrustDowngrade(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	e.installCap("up", capSpec{provides: "checks@1", version: "1.1.0"})
-	if err := e.m.Enable(plugin.EnableRequest{ID: "up", Actor: "root", Via: "cli", Accepted: []plugin.Permission{plugin.PermMetricsRead}, AcknowledgedRisk: true, Pending: true}); err != nil {
+	if err := e.m.Enable(plugin.EnableRequest{ID: "up", Actor: "root", Via: "cli", Accepted: []manifest.Permission{manifest.PermMetricsRead}, AcknowledgedRisk: true, Pending: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.req("slo"); got.State != plugin.ReqChoose || got.Provider != "" {
@@ -610,7 +612,7 @@ func TestManualBindingSurvivesTrustDowngrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.installCap("up", capSpec{provides: "checks@1", version: "1.1.0"})
-	if err := e.m.Enable(plugin.EnableRequest{ID: "up", Actor: "root", Via: "cli", Accepted: []plugin.Permission{plugin.PermMetricsRead}, AcknowledgedRisk: true, Pending: true}); err != nil {
+	if err := e.m.Enable(plugin.EnableRequest{ID: "up", Actor: "root", Via: "cli", Accepted: []manifest.Permission{manifest.PermMetricsRead}, AcknowledgedRisk: true, Pending: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.req("slo"); got.Provider != "up" || !got.Unverified {
@@ -674,7 +676,7 @@ func TestEnableGateRefusesBadBinding(t *testing.T) {
 	e.mustEnable("up")
 	e.installCap("slo", capSpec{requires: reqChecks(".2"), signed: true})
 	e.installCap("up", capSpec{provides: "checks@1", signed: true, minor: 0, version: "1.1.0"})
-	if err := e.enable("slo"); !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "method needs 1.2") {
+	if err := e.enable("slo"); !errors.Is(err, protocol.ErrUnavailable) || !strings.Contains(err.Error(), "method needs 1.2") {
 		t.Fatal(err)
 	}
 	e2 := newEnv(t)
@@ -686,7 +688,7 @@ func TestEnableGateRefusesBadBinding(t *testing.T) {
 	if err := os.WriteFile(p, []byte(strings.Replace(contractSrc(0), "check.<name>.up", "check.<name>.evil", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := e2.enable("slo"); !errors.Is(err, plugin.ErrUnavailable) || !strings.Contains(err.Error(), "pinned") {
+	if err := e2.enable("slo"); !errors.Is(err, protocol.ErrUnavailable) || !strings.Contains(err.Error(), "pinned") {
 		t.Fatal(err)
 	}
 }
@@ -757,15 +759,15 @@ func TestExplicitBindingPinnedToBoundProvider(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		minor int
-		perms []plugin.Permission
+		perms []manifest.Permission
 	}{
-		{"wider reads", 0, []plugin.Permission{plugin.PermMetricsRead, plugin.PermDockerRead}},
-		{"new contract", 1, []plugin.Permission{plugin.PermMetricsRead}},
+		{"wider reads", 0, []manifest.Permission{manifest.PermMetricsRead, manifest.PermDockerRead}},
+		{"new contract", 1, []manifest.Permission{manifest.PermMetricsRead}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			e.installCap("slo", capSpec{requires: reqChecks(""), signed: true})
-			e.installCap("comm", capSpec{provides: "checks@1", perms: []plugin.Permission{plugin.PermMetricsRead}})
+			e.installCap("comm", capSpec{provides: "checks@1", perms: []manifest.Permission{manifest.PermMetricsRead}})
 			e.mustEnable("comm")
 			if err := e.bind("slo", "comm"); err != nil {
 				t.Fatal(err)

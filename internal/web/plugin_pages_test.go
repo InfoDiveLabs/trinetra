@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func statusNamed(id string) plugin.Status {
@@ -21,7 +23,7 @@ func statusNamed(id string) plugin.Status {
 	return st
 }
 
-func offer(id string, slot plugin.Slot, slotID string, role plugin.Role) plugin.SlotOffer {
+func offer(id string, slot manifest.Slot, slotID string, role manifest.Role) plugin.SlotOffer {
 	return plugin.SlotOffer{PluginID: id, PluginName: "Plugin " + id, Slot: slot, SlotID: slotID, Title: "Title " + slotID, MinRole: role}
 }
 
@@ -34,21 +36,21 @@ func fragment(t *testing.T, e *pluginEnv, role Role, target string) (int, string
 func TestBrokenSlotDoesNotBreakPage(t *testing.T) {
 	m := newFakeManager(statusNamed("perr"), statusNamed("ptime"), statusNamed("pbad"), statusNamed("pgood"))
 	m.offers = []plugin.SlotOffer{
-		offer("perr", plugin.SlotDashboardPanel, "p", plugin.RoleViewer),
-		offer("ptime", plugin.SlotDashboardPanel, "p", plugin.RoleViewer),
-		offer("pbad", plugin.SlotDashboardPanel, "p", plugin.RoleViewer),
-		offer("pgood", plugin.SlotDashboardPanel, "p", plugin.RoleViewer),
-		offer("pgood", plugin.SlotNavPage, "x", plugin.RoleViewer),
+		offer("perr", manifest.SlotDashboardPanel, "p", manifest.RoleViewer),
+		offer("ptime", manifest.SlotDashboardPanel, "p", manifest.RoleViewer),
+		offer("pbad", manifest.SlotDashboardPanel, "p", manifest.RoleViewer),
+		offer("pgood", manifest.SlotDashboardPanel, "p", manifest.RoleViewer),
+		offer("pgood", manifest.SlotNavPage, "x", manifest.RoleViewer),
 	}
 	m.delay["ptime/p"] = 3 * time.Second
-	m.renderFn = func(r plugin.UIRequest) (plugin.RenderResult, error) {
+	m.renderFn = func(r plugin.UIRequest) (protocol.RenderResult, error) {
 		switch r.PluginID {
 		case "perr":
-			return plugin.RenderResult{}, errors.New("kaboom")
+			return protocol.RenderResult{}, errors.New("kaboom")
 		case "pbad":
-			return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetStat}}}, nil
+			return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetStat}}}, nil
 		}
-		return plugin.RenderResult{Widgets: []plugin.Widget{statW("GOODVALUE")}}, nil
+		return protocol.RenderResult{Widgets: []protocol.Widget{statW("GOODVALUE")}}, nil
 	}
 	e := newPluginEnv(t, m)
 	cookie := seedSignedInRequest(t, e.users, e.sessions, RoleViewer, http.MethodGet, "/").Cookies()[0]
@@ -112,8 +114,8 @@ func csrfFor(t *testing.T, e *pluginEnv, c *http.Cookie) string {
 func TestNavPageRoleFiltered(t *testing.T) {
 	m := newFakeManager(demoStatus())
 	m.offers = []plugin.SlotOffer{
-		offer("demo", plugin.SlotNavPage, "main", plugin.RoleViewer),
-		offer("demo", plugin.SlotNavPage, "secret", plugin.RoleAdmin),
+		offer("demo", manifest.SlotNavPage, "main", manifest.RoleViewer),
+		offer("demo", manifest.SlotNavPage, "secret", manifest.RoleAdmin),
 	}
 	e := newPluginEnv(t, m)
 	_, body := fragment(t, e, RoleViewer, "/monitoring")
@@ -138,8 +140,8 @@ func TestNavPageRoleFiltered(t *testing.T) {
 func TestDashboardPanelPickerPerUser(t *testing.T) {
 	m := newFakeManager(statusNamed("a"), statusNamed("b"))
 	m.offers = []plugin.SlotOffer{
-		offer("a", plugin.SlotDashboardPanel, "one", plugin.RoleViewer),
-		offer("b", plugin.SlotDashboardPanel, "two", plugin.RoleViewer),
+		offer("a", manifest.SlotDashboardPanel, "one", manifest.RoleViewer),
+		offer("b", manifest.SlotDashboardPanel, "two", manifest.RoleViewer),
 	}
 	e := newPluginEnv(t, m)
 	body := e.get(RoleViewer, "/dashboard/panels").Body.String()
@@ -182,15 +184,15 @@ func TestActionRequiresConfirmForMutating(t *testing.T) {
 	}
 	base["confirmed"] = []string{"1"}
 	base["param.svc"] = []string{"nginx"}
-	m.actionFn = func(plugin.UIActionRequest) (plugin.ActionResult, error) {
-		return plugin.ActionResult{OK: true, Message: "restarted <b>x</b>", Widgets: []plugin.Widget{statW("RESULTVAL")}}, nil
+	m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+		return protocol.ActionResult{OK: true, Message: "restarted <b>x</b>", Widgets: []protocol.Widget{statW("RESULTVAL")}}, nil
 	}
 	rr = e.post(RoleAdmin, "/plugins/action", base)
 	if rr.Code != http.StatusOK || len(m.actions) != 1 {
 		t.Fatalf("confirmed: %d actions=%d", rr.Code, len(m.actions))
 	}
 	got := m.actions[0].Request
-	if !got.Confirmed || got.Action != "restart" || got.Params["svc"] != "nginx" || got.User.Role != plugin.RoleAdmin {
+	if !got.Confirmed || got.Action != "restart" || got.Params["svc"] != "nginx" || got.User.Role != manifest.RoleAdmin {
 		t.Errorf("request: %+v", got)
 	}
 	body := rr.Body.String()
@@ -223,8 +225,8 @@ func TestActionAudited(t *testing.T) {
 
 func TestActionErrorShowsGenericMessage(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.actionFn = func(plugin.UIActionRequest) (plugin.ActionResult, error) {
-		return plugin.ActionResult{}, errors.New("LEAKY-INTERNAL")
+	m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+		return protocol.ActionResult{}, errors.New("LEAKY-INTERNAL")
 	}
 	e := newPluginEnv(t, m)
 	rr := e.post(RoleViewer, "/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"ping"}})
@@ -313,7 +315,7 @@ func TestContainerActionsMountInDrawerHeader(t *testing.T) {
 
 func TestSlotEndpointListsPlaceholdersForContainerSlots(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.offers = []plugin.SlotOffer{offer("demo", plugin.SlotContainerSection, "cs", plugin.RoleViewer)}
+	m.offers = []plugin.SlotOffer{offer("demo", manifest.SlotContainerSection, "cs", manifest.RoleViewer)}
 	e := newPluginEnv(t, m)
 	code, body := fragment(t, e, RoleViewer, "/plugins/slot?slot=container.section&container="+url.QueryEscape("my app&x"))
 	if code != http.StatusOK || !strings.Contains(body, "plugin=demo") || !strings.Contains(body, "container=my+app%26x") {
@@ -322,11 +324,11 @@ func TestSlotEndpointListsPlaceholdersForContainerSlots(t *testing.T) {
 	if len(m.renders) != 0 {
 		t.Error("placeholder listing called a plugin")
 	}
-	m.renderFn = func(r plugin.UIRequest) (plugin.RenderResult, error) {
+	m.renderFn = func(r plugin.UIRequest) (protocol.RenderResult, error) {
 		if r.Request.Context.Container != "my app&x" {
 			t.Errorf("container ctx %q", r.Request.Context.Container)
 		}
-		return plugin.RenderResult{Widgets: []plugin.Widget{statW("1")}}, nil
+		return protocol.RenderResult{Widgets: []protocol.Widget{statW("1")}}, nil
 	}
 	fragment(t, e, RoleViewer, "/plugins/slot?slot=container.section&plugin=demo&slot_id=cs&container="+url.QueryEscape("my app&x"))
 	if code, _ := fragment(t, e, RoleViewer, "/plugins/slot?slot=settings.form&plugin=demo&slot_id=x"); code != http.StatusBadRequest {
@@ -336,7 +338,7 @@ func TestSlotEndpointListsPlaceholdersForContainerSlots(t *testing.T) {
 
 func TestHostPageHasSectionPlaceholders(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	m.offers = []plugin.SlotOffer{offer("demo", plugin.SlotHostSection, "hs", plugin.RoleViewer)}
+	m.offers = []plugin.SlotOffer{offer("demo", manifest.SlotHostSection, "hs", manifest.RoleViewer)}
 	e := newPluginEnv(t, m)
 	_, body := fragment(t, e, RoleViewer, "/host")
 	if !strings.Contains(body, "slot=host.section") || len(m.renders) != 0 {
@@ -367,9 +369,9 @@ func TestActionBackPathStaysOnThisSite(t *testing.T) {
 
 func TestContainerSectionPlaceholderNamesThePlugin(t *testing.T) {
 	m := newFakeManager(demoStatus())
-	o := offer("demo", plugin.SlotContainerSection, "cs", plugin.RoleViewer)
+	o := offer("demo", manifest.SlotContainerSection, "cs", manifest.RoleViewer)
 	o.Title = "Resource <watch>"
-	a := offer("demo", plugin.SlotContainerAction, "ca", plugin.RoleViewer)
+	a := offer("demo", manifest.SlotContainerAction, "ca", manifest.RoleViewer)
 	a.Title = "ActionTitle"
 	m.offers = []plugin.SlotOffer{o, a}
 	e := newPluginEnv(t, m)
@@ -385,7 +387,7 @@ func TestContainerSectionPlaceholderNamesThePlugin(t *testing.T) {
 
 func TestDashboardPanelKeepsItsTitleAfterLoading(t *testing.T) {
 	m := newFakeManager(statusNamed("a"))
-	o := offer("a", plugin.SlotDashboardPanel, "one", plugin.RoleViewer)
+	o := offer("a", manifest.SlotDashboardPanel, "one", manifest.RoleViewer)
 	o.Title = "Uptime overview"
 	m.offers = []plugin.SlotOffer{o}
 	e := newPluginEnv(t, m)

@@ -1,9 +1,11 @@
-package plugin
+package protocol
 
 import (
 	"reflect"
 	"sort"
 	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func keys(m map[string]bool) []string {
@@ -21,15 +23,15 @@ func TestAllowedMethods(t *testing.T) {
 	if got := keys(AllowedMethods(nil)); !reflect.DeepEqual(got, base) {
 		t.Fatalf("nil: %v", got)
 	}
-	got := AllowedMethods([]Permission{PermMetricsRead})
+	got := AllowedMethods([]manifest.Permission{manifest.PermMetricsRead})
 	if !got[MethodSnapshot] || !got[MethodSeries] || got[MethodContainers] || len(got) != len(base)+2 {
 		t.Fatalf("metrics.read: %v", keys(got))
 	}
-	got = AllowedMethods([]Permission{PermDockerRead})
+	got = AllowedMethods([]manifest.Permission{manifest.PermDockerRead})
 	if !got[MethodContainers] || got[MethodContainerLogs] {
 		t.Fatalf("docker.read: %v", keys(got))
 	}
-	got = AllowedMethods([]Permission{PermDockerRead, PermLogsRead})
+	got = AllowedMethods([]manifest.Permission{manifest.PermDockerRead, manifest.PermLogsRead})
 	if !got[MethodContainerLogs] {
 		t.Fatal("docker.read+logs.read should allow ContainerLogs")
 	}
@@ -50,8 +52,8 @@ func TestEveryHostMethodHasPermissionEntry(t *testing.T) {
 }
 
 func TestHostRenderedSlots(t *testing.T) {
-	for _, s := range V1Slots {
-		want := s == SlotSettingsForm || s == SlotAlertRules
+	for _, s := range manifest.V1Slots {
+		want := s == manifest.SlotSettingsForm || s == manifest.SlotAlertRules
 		if s.HostRendered() != want {
 			t.Fatalf("%s HostRendered=%v", s, s.HostRendered())
 		}
@@ -59,7 +61,7 @@ func TestHostRenderedSlots(t *testing.T) {
 }
 
 func TestFieldErrorsMessageSorted(t *testing.T) {
-	e := FieldErrors{"b": "bad", "a": "worse"}
+	e := manifest.FieldErrors{"b": "bad", "a": "worse"}
 	if e.Error() != "invalid config: a: worse; b: bad" {
 		t.Fatal(e.Error())
 	}

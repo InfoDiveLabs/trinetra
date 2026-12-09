@@ -14,6 +14,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const checksContract = `{"capability":"checks@1","minor":0,"title":"Checks","series":[{"pattern":"check.<name>.up"}],
@@ -132,14 +134,14 @@ func TestCatalogBadSigRejected(t *testing.T) {
 	if _, _, ok := r.Contract("checks@1", 0); ok {
 		t.Fatal("badly signed catalog accepted")
 	}
-	if !strings.Contains(r.CatalogError(), plugin.ErrBadSignature.Error()) {
+	if !strings.Contains(r.CatalogError(), protocol.ErrBadSignature.Error()) {
 		t.Fatalf("error = %q", r.CatalogError())
 	}
 }
 
 func TestCatalogSigNotValidAsIndex(t *testing.T) {
 	b, sig := capSigned(t, sampleCatalog(t, 2, 3), testPriv(7))
-	if _, _, err := VerifyIndex(keys(), b, sig, testNow, State{}); !errors.Is(err, plugin.ErrBadSignature) {
+	if _, _, err := VerifyIndex(keys(), b, sig, testNow, State{}); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -150,7 +152,7 @@ func TestIndexSigNotValidAsCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	sig := signWith(testPriv(7), plugin.IndexSigPrefix, b)
-	if _, _, err := VerifyCapCatalog(keys(), b, sig, testNow, CapState{}, 0); !errors.Is(err, plugin.ErrBadSignature) {
+	if _, _, err := VerifyCapCatalog(keys(), b, sig, testNow, CapState{}, 0); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -379,8 +381,8 @@ func TestLatestSkipsIncompatibleHostAPI(t *testing.T) {
 	ix := sampleIndex(3)
 	pk := ix.Plugins[0].Versions[0].Packages
 	ix.Plugins[0].Versions = []IndexVersion{
-		{Version: "0.2.0", HostAPI: "^1.1", Permissions: []plugin.Permission{}, Published: "2026-11-01", Packages: pk},
-		{Version: "9.0.0", HostAPI: "^1.9", Permissions: []plugin.Permission{}, Published: "2026-11-02", Packages: pk},
+		{Version: "0.2.0", HostAPI: "^1.1", Permissions: []manifest.Permission{}, Published: "2026-11-01", Packages: pk},
+		{Version: "9.0.0", HostAPI: "^1.9", Permissions: []manifest.Permission{}, Published: "2026-11-02", Packages: pk},
 	}
 	f.set(t, ix, 7)
 	now := testNow

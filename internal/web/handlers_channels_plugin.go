@@ -7,6 +7,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // pluginChannelKind is one channel kind offered by an enabled plugin that holds alerts.deliver.
@@ -15,7 +16,7 @@ type pluginChannelKind struct {
 	Label  string
 	Plugin string
 	Kind   string
-	Fields []plugin.ChannelField
+	Fields []manifest.ChannelField
 }
 
 type pluginFieldView struct {
@@ -39,7 +40,7 @@ func pluginChannelKinds(d Deps) []pluginChannelKind {
 	}
 	var out []pluginChannelKind
 	for _, st := range list {
-		if st.State != plugin.StateEnabled || len(plugin.Missing(st.Granted, []plugin.Permission{plugin.PermAlertsDeliver})) > 0 {
+		if st.State != plugin.StateEnabled || len(manifest.Missing(st.Granted, []manifest.Permission{manifest.PermAlertsDeliver})) > 0 {
 			continue
 		}
 		name := st.Manifest.Name

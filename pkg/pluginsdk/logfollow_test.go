@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type collector struct {
@@ -66,7 +67,7 @@ func startFollow(t *testing.T, p *pluginsdk.Plugin, path string, opts pluginsdk.
 
 func logPlugin(t *testing.T) (*pluginsdktest.FakeHost, *pluginsdk.Plugin) {
 	t.Helper()
-	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermLogsFiles}, nil)
+	h := pluginsdktest.New(t, "probe", []manifest.Permission{manifest.PermLogsFiles}, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	return h, p
@@ -83,7 +84,7 @@ func TestSDKLogFilesAndRead(t *testing.T) {
 	if err != nil || len(files.Files) != 1 || files.Files[0].Path != logPath || files.Files[0].Size != 12 || files.Files[0].ID == "" {
 		t.Fatalf("%+v %v", files, err)
 	}
-	got, err := p.ReadLogFile(plugin.ReadLogFileRequest{Path: logPath, Offset: -6})
+	got, err := p.ReadLogFile(protocol.ReadLogFileRequest{Path: logPath, Offset: -6})
 	if err != nil || string(got.Data) != "world\n" || got.Offset != 6 || !got.EOF || got.ID != files.Files[0].ID {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -176,7 +177,7 @@ func TestFollowLogFileWaitsForMissingFile(t *testing.T) {
 
 func TestFollowLogFileReadsLargeFilesInChunks(t *testing.T) {
 	h, p := logPlugin(t)
-	big := strings.Repeat("x", plugin.MaxLogRead*2+17)
+	big := strings.Repeat("x", protocol.MaxLogRead*2+17)
 	h.SetLogFile(logPath, big)
 	c := &collector{}
 	stop := startFollow(t, p, logPath, fast, c)
@@ -215,7 +216,7 @@ func TestFollowLogFilePermissionErrorEnds(t *testing.T) {
 
 func TestFollowLogFileSurvivesRateLimiting(t *testing.T) {
 	h, p := logPlugin(t)
-	big := strings.Repeat("y", plugin.MaxLogRead*3)
+	big := strings.Repeat("y", protocol.MaxLogRead*3)
 	h.SetLogFile(logPath, big)
 	h.ThrottleLogFile(4)
 	c := &collector{}

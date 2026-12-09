@@ -4,13 +4,14 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestRegisterMintsScopedGrant(t *testing.T) {
 	tk := control.NewTokens()
 	r := NewRegistrar(tk)
-	tok, err := r.Register("alpha", []plugin.Permission{plugin.PermMetricsPublish}, false)
+	tok, err := r.Register("alpha", []manifest.Permission{manifest.PermMetricsPublish}, false)
 	if err != nil || len(tok) != 64 {
 		t.Fatalf("tok=%q err=%v", tok, err)
 	}
@@ -18,7 +19,7 @@ func TestRegisterMintsScopedGrant(t *testing.T) {
 	if !ok || g.PluginID != "alpha" || g.Name != "plugin:alpha" || g.Full {
 		t.Fatalf("grant %+v ok=%v", g, ok)
 	}
-	if !g.Allows(plugin.MethodPublishSeries) || g.Allows(plugin.MethodSnapshot) || !g.Allows(plugin.MethodHello) {
+	if !g.Allows(protocol.MethodPublishSeries) || g.Allows(protocol.MethodSnapshot) || !g.Allows(protocol.MethodHello) {
 		t.Fatalf("methods %v", g.Methods)
 	}
 	perms, dev, ok := r.Granted("alpha")

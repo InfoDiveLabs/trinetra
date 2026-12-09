@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func newStore(t *testing.T) (*Store, string, string) {
@@ -53,7 +55,7 @@ func mode(t *testing.T, p string) os.FileMode {
 func TestStoreFileModes(t *testing.T) {
 	s, state, lib := newStore(t)
 	_ = s.Save(plugin.Installed{ID: "demo"})
-	_ = s.WriteConfig("demo", plugin.ConfigResponse{})
+	_ = s.WriteConfig("demo", protocol.ConfigResponse{})
 	if _, err := s.WriteToken("demo", "tok"); err != nil {
 		t.Fatal(err)
 	}
@@ -76,17 +78,17 @@ func TestStoreFileModes(t *testing.T) {
 
 func TestStoreLoadMissingIsNotFound(t *testing.T) {
 	s, _, _ := newStore(t)
-	if _, err := s.Load("nope"); !errors.Is(err, plugin.ErrNotFound) {
+	if _, err := s.Load("nope"); !errors.Is(err, protocol.ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := s.Load("../etc"); !errors.Is(err, plugin.ErrNotFound) {
+	if _, err := s.Load("../etc"); !errors.Is(err, protocol.ErrNotFound) {
 		t.Fatalf("traversal id: %v", err)
 	}
 }
 
 func TestStoreConfigRevisionIncrements(t *testing.T) {
 	s, _, _ := newStore(t)
-	cfg := plugin.ConfigResponse{Values: map[string]json.RawMessage{"a": json.RawMessage(`1`)}}
+	cfg := protocol.ConfigResponse{Values: map[string]json.RawMessage{"a": json.RawMessage(`1`)}}
 	for want := int64(1); want <= 3; want++ {
 		if err := s.WriteConfig("demo", cfg); err != nil {
 			t.Fatal(err)
@@ -103,7 +105,7 @@ func TestStoreConfigRevisionIncrements(t *testing.T) {
 
 func installTestPackage(t *testing.T, s *Store, version string) (string, Package) {
 	t.Helper()
-	m := testManifest("demo", func(m *plugin.Manifest) { m.Version = version })
+	m := testManifest("demo", func(m *manifest.Manifest) { m.Version = version })
 	dir, _, err := s.Staging()
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,8 @@
 package capability
 
-import "github.com/InfoDiveLabs/trinetra/internal/plugin"
+import (
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+)
 
 // Bound is a consumer's resolved provider for one capability.
 type Bound struct {
@@ -8,7 +10,7 @@ type Bound struct {
 	Contract        Contract
 	Official        bool
 	Explicit        bool
-	ProviderGranted []plugin.Permission
+	ProviderGranted []manifest.Permission
 }
 
 // Resolver finds the provider bound to a consumer's requirement.

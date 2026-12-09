@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const checksContract = `{"capability":"checks@1","minor":0,"title":"Checks","requires_permissions":["metrics.read"],
@@ -56,10 +56,10 @@ func catWith(t *testing.T, s string) fakeCat {
 	return fakeCat{contracts: map[string]capability.Contract{c.Capability: c}, defID: "uptime", verified: true}
 }
 
-func capTree(t *testing.T, manifest, contract, body string) string {
+func capTree(t *testing.T, mf, contract, body string) string {
 	t.Helper()
 	dir := t.TempDir()
-	write(t, dir, "plugin.json", manifest)
+	write(t, dir, "plugin.json", mf)
 	write(t, dir, "main.go", mainHead+body)
 	if contract != "" {
 		if err := os.Mkdir(filepath.Join(dir, "contracts"), 0o755); err != nil {
@@ -153,8 +153,8 @@ func TestCapSelf(t *testing.T) {
 	m := goodManifest()
 	m.HostAPI = "^1.2"
 	m.Provides = []string{"checks@1"}
-	m.Permissions = []plugin.Permission{plugin.PermMetricsRead}
-	m.Requires = []plugin.Requirement{{Capability: "checks@1"}}
+	m.Permissions = []manifest.Permission{manifest.PermMetricsRead}
+	m.Requires = []manifest.Requirement{{Capability: "checks@1"}}
 	c := mustContract(t, checksContract)
 	for _, mode := range []Mode{ModeHost, ModeAuthor, ModeRegistry} {
 		eq(t, Caps(m, map[string]capability.Contract{"checks@1": c}, catWith(t, checksContract), mode), "cap-self")
@@ -164,7 +164,7 @@ func TestCapSelf(t *testing.T) {
 func TestCapAPI(t *testing.T) {
 	m := goodManifest()
 	m.HostAPI = "^1.0"
-	m.Requires = []plugin.Requirement{{Capability: "checks@1"}}
+	m.Requires = []manifest.Requirement{{Capability: "checks@1"}}
 	for _, mode := range []Mode{ModeHost, ModeAuthor, ModeRegistry} {
 		fs := Caps(m, nil, nil, mode)
 		if len(fs) == 0 || fs[0].Rule != "cap-api" {
@@ -190,8 +190,8 @@ func TestPermUnusedExemptForImpliedPermission(t *testing.T) {
 func TestCapDefaultVerified(t *testing.T) {
 	m := goodManifest()
 	m.HostAPI = "^1.2"
-	m.Permissions = []plugin.Permission{plugin.PermMetricsRead}
-	m.Requires = []plugin.Requirement{{Capability: "checks@1"}}
+	m.Permissions = []manifest.Permission{manifest.PermMetricsRead}
+	m.Requires = []manifest.Requirement{{Capability: "checks@1"}}
 	c := mustContract(t, checksContract)
 	cat := fakeCat{contracts: map[string]capability.Contract{"checks@1": c}, defID: "uptime", verified: true}
 	eq(t, Caps(m, nil, cat, ModeRegistry))
@@ -212,9 +212,9 @@ func TestUnrelatedCallMethodIgnored(t *testing.T) {
 }
 
 func TestHostModeRunsOnlyHardCapRules(t *testing.T) {
-	manifest := strings.Replace(providerJSON, `"host_api":"^1.2"`, `"host_api":"^1.0","requires":[{"capability":"extra@1"}]`, 1)
+	mf := strings.Replace(providerJSON, `"host_api":"^1.2"`, `"host_api":"^1.0","requires":[{"capability":"extra@1"}]`, 1)
 	body := "func f(r string) { p.Call(ctx, r, \"x\", nil, nil); p.Serve(\"checks@1\", \"ghost\", h) }\n"
-	dir := capTree(t, manifest, "", body)
+	dir := capTree(t, mf, "", body)
 	eq(t, lintTree(t, dir, ModeHost, fakeCat{}), "cap-contract-missing", "cap-api", "method-api")
 	got := rules(lintTree(t, dir, ModeAuthor, fakeCat{}))
 	for _, want := range []string{"cap-dynamic", "cap-unknown"} {
@@ -238,8 +238,8 @@ func TestCapRegistryNeedsCatalogedContract(t *testing.T) {
 	eq(t, Caps(m, own, nil, ModeAuthor))
 	cons := goodManifest()
 	cons.HostAPI = "^1.2"
-	cons.Permissions = []plugin.Permission{plugin.PermMetricsRead}
-	cons.Requires = []plugin.Requirement{{Capability: "checks@1"}}
+	cons.Permissions = []manifest.Permission{manifest.PermMetricsRead}
+	cons.Requires = []manifest.Requirement{{Capability: "checks@1"}}
 	eq(t, Caps(cons, nil, nil, ModeRegistry), "cap-catalog")
 	eq(t, Caps(cons, nil, catWith(t, checksContract), ModeRegistry))
 }

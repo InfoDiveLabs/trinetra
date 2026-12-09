@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type helloRegistry struct {
@@ -18,10 +20,10 @@ type helloRegistry struct {
 	refusal error
 }
 
-func (h *helloRegistry) Register(string, []plugin.Permission, bool) (string, error) { return "", nil }
-func (h *helloRegistry) Unregister(string)                                          {}
-func (h *helloRegistry) NotifyConfig(string, plugin.ConfigResponse)                 {}
-func (h *helloRegistry) ValidateConfig(string, map[string]json.RawMessage) (plugin.FieldErrors, error) {
+func (h *helloRegistry) Register(string, []manifest.Permission, bool) (string, error) { return "", nil }
+func (h *helloRegistry) Unregister(string)                                            {}
+func (h *helloRegistry) NotifyConfig(string, protocol.ConfigResponse)                 {}
+func (h *helloRegistry) ValidateConfig(string, map[string]json.RawMessage) (manifest.FieldErrors, error) {
 	return nil, nil
 }
 func (h *helloRegistry) Health(string) plugin.Health { return plugin.Health{} }
@@ -84,7 +86,7 @@ func TestSupervisorResetsHelloBeforeEverySpawn(t *testing.T) {
 func TestCrashLoopReasonNamesOldSDK(t *testing.T) {
 	fastSupervisor(t)
 	rec, bin := pluginTestRecord(t, "binary")
-	reg := &helloRegistry{refusal: fmt.Errorf("sent no identity: %w: %w", plugin.ErrOldSDK, plugin.ErrIncompatible)}
+	reg := &helloRegistry{refusal: fmt.Errorf("sent no identity: %w: %w", protocol.ErrOldSDK, protocol.ErrIncompatible)}
 	stubPluginStartProc(t, func(plugin.Installed, string, string) (supervisedProc, error) {
 		p := newFakeProc()
 		p.exit(errors.New("exit status 1"))

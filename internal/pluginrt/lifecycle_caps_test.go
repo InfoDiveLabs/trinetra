@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func TestEnableWithoutRequiresIgnoresUnreadableBindings(t *testing.T) {
@@ -165,12 +166,12 @@ func TestDisabledProviderUpdateRemovingProvidesIsPending(t *testing.T) {
 }
 
 func TestConsentLines(t *testing.T) {
-	m := plugin.Manifest{ID: "slo", Permissions: []plugin.Permission{plugin.PermMetricsRead},
-		Requires: []plugin.Requirement{{Capability: "checks@1"}, {Capability: "inv@1", Optional: true}}, Provides: []string{"slo-out@1"}}
+	m := manifest.Manifest{ID: "slo", Permissions: []manifest.Permission{manifest.PermMetricsRead},
+		Requires: []manifest.Requirement{{Capability: "checks@1"}, {Capability: "inv@1", Optional: true}}, Provides: []string{"slo-out@1"}}
 	bound := map[string]capability.Bound{
 		"checks@1": {Provider: "up", Contract: capability.Contract{Title: "Service checks", Description: "reads check results",
 			Services: []capability.ServiceDecl{{Method: "list"}}}},
-		"inv@1":     {Provider: "inv", Contract: capability.Contract{Title: "Inventory", RequiresPermissions: []plugin.Permission{plugin.PermDockerRead, plugin.PermMetricsRead}}},
+		"inv@1":     {Provider: "inv", Contract: capability.Contract{Title: "Inventory", RequiresPermissions: []manifest.Permission{manifest.PermDockerRead, manifest.PermMetricsRead}}},
 		"slo-out@1": {Provider: "slo", Contract: capability.Contract{Title: "SLO status"}},
 	}
 	got := ConsentLines(m, bound, func(id string) string { return map[string]string{"up": "Uptime", "inv": "Inventory plugin"}[id] })

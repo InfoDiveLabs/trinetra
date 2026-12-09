@@ -21,6 +21,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // IndexOptions configures BuildIndex.
@@ -39,7 +40,7 @@ type IndexOptions struct {
 type pkgInfo struct {
 	manifestBytes []byte
 	sigs          plugin.ManifestSigs
-	manifest      plugin.Manifest
+	manifest      manifest.Manifest
 	goos          string
 	goarch        string
 	file          string
@@ -86,7 +87,7 @@ func readPackage(file string) (pkgInfo, error) {
 		}
 		switch {
 		case h.Name == "plugin.json":
-			if mb, err = io.ReadAll(io.LimitReader(tr, plugin.MaxManifestBytes+1)); err != nil {
+			if mb, err = io.ReadAll(io.LimitReader(tr, manifest.MaxManifestBytes+1)); err != nil {
 				return pkgInfo{}, err
 			}
 		case h.Name == plugin.ManifestCISigName:
@@ -104,7 +105,7 @@ func readPackage(file string) (pkgInfo, error) {
 			}
 		}
 	}
-	m, err := plugin.DecodeManifest(mb)
+	m, err := manifest.Decode(mb)
 	if err != nil {
 		return pkgInfo{}, fmt.Errorf("regtool: %s: %w", file, err)
 	}
@@ -215,7 +216,7 @@ func mergePackage(ix *registry.Index, p pkgInfo, o IndexOptions) error {
 	iv := &ip.Versions[vi]
 	iv.HostAPI, iv.MinTrinetra, iv.Permissions = m.HostAPI, m.MinTrinetra, m.Permissions
 	if iv.Permissions == nil {
-		iv.Permissions = []plugin.Permission{}
+		iv.Permissions = []manifest.Permission{}
 	}
 	for i := range iv.Packages {
 		if iv.Packages[i].OS == pkg.OS && iv.Packages[i].Arch == pkg.Arch {

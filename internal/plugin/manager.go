@@ -7,6 +7,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type InstallRequest struct {
@@ -21,37 +24,37 @@ type InstallRequest struct {
 }
 
 type InstallResult struct {
-	ID             string       `json:"id"`
-	Version        string       `json:"version"`
-	Trust          Trust        `json:"trust"`
-	Permissions    []Permission `json:"permissions"`
-	NewPermissions []Permission `json:"new_permissions,omitempty"`
-	Enabled        bool         `json:"enabled"`
-	Updated        bool         `json:"updated"`
-	Pending        bool         `json:"pending,omitempty"` // an update is staged awaiting consent
+	ID             string                `json:"id"`
+	Version        string                `json:"version"`
+	Trust          Trust                 `json:"trust"`
+	Permissions    []manifest.Permission `json:"permissions"`
+	NewPermissions []manifest.Permission `json:"new_permissions,omitempty"`
+	Enabled        bool                  `json:"enabled"`
+	Updated        bool                  `json:"updated"`
+	Pending        bool                  `json:"pending,omitempty"` // an update is staged awaiting consent
 }
 
 type EnableRequest struct {
-	ID               string       `json:"id"`
-	Actor            string       `json:"actor"`
-	Via              string       `json:"via"`
-	Accepted         []Permission `json:"accepted"`
-	AcknowledgedRisk bool         `json:"acknowledged_risk"`
-	Pending          bool         `json:"pending,omitempty"` // consent applies to the staged update
+	ID               string                `json:"id"`
+	Actor            string                `json:"actor"`
+	Via              string                `json:"via"`
+	Accepted         []manifest.Permission `json:"accepted"`
+	AcknowledgedRisk bool                  `json:"acknowledged_risk"`
+	Pending          bool                  `json:"pending,omitempty"` // consent applies to the staged update
 	// ConsentDigest is plugin.ConsentDigest of the manifest the user was shown; it is required when that manifest has scope details.
 	ConsentDigest string `json:"consent_digest,omitempty"`
 	// Targets are the admin-picked targets per permission.
-	Targets map[Permission][]string `json:"targets,omitempty"`
+	Targets map[manifest.Permission][]string `json:"targets,omitempty"`
 	// TypedID is the plugin id the admin typed to confirm an unverified plugin with a high or critical permission.
 	TypedID string `json:"typed_id,omitempty"`
 }
 
 // SetTargetsRequest replaces the admin-picked targets of granted permissions.
 type SetTargetsRequest struct {
-	ID      string                  `json:"id"`
-	Targets map[Permission][]string `json:"targets"`
-	Actor   string                  `json:"actor"`
-	Via     string                  `json:"via"`
+	ID      string                           `json:"id"`
+	Targets map[manifest.Permission][]string `json:"targets"`
+	Actor   string                           `json:"actor"`
+	Via     string                           `json:"via"`
 }
 
 type UpdateRequest struct {
@@ -61,13 +64,13 @@ type UpdateRequest struct {
 }
 
 type UpdateResult struct {
-	ID           string       `json:"id"`
-	From         string       `json:"from"`
-	To           string       `json:"to"`
-	NeedsConsent []Permission `json:"needs_consent,omitempty"`
-	Pending      bool         `json:"pending,omitempty"`      // an update is staged awaiting consent
-	NeedsEnable  bool         `json:"needs_enable,omitempty"` // updated, but the plugin was not enabled, so it is not running
-	Error        string       `json:"error,omitempty"`
+	ID           string                `json:"id"`
+	From         string                `json:"from"`
+	To           string                `json:"to"`
+	NeedsConsent []manifest.Permission `json:"needs_consent,omitempty"`
+	Pending      bool                  `json:"pending,omitempty"`      // an update is staged awaiting consent
+	NeedsEnable  bool                  `json:"needs_enable,omitempty"` // updated, but the plugin was not enabled, so it is not running
+	Error        string                `json:"error,omitempty"`
 }
 
 type SetConfigRequest struct {
@@ -89,16 +92,16 @@ type BindRequest struct {
 
 // PlanStep is one package an install brings: a provider the plugin needs, or the plugin itself.
 type PlanStep struct {
-	ID          string       `json:"id"`
-	Name        string       `json:"name"`
-	Version     string       `json:"version"`
-	Trust       Trust        `json:"trust"`
-	Permissions []Permission `json:"permissions"`
-	Provides    []string     `json:"provides,omitempty"`
-	For         string       `json:"for,omitempty"` // the plugin this step was added for
-	Installed   bool         `json:"installed,omitempty"`
-	SHA256      string       `json:"sha256"`            // the package the plan was made from; installs pin it
-	Details     []string     `json:"details,omitempty"` // scope details the consent screen shows
+	ID          string                `json:"id"`
+	Name        string                `json:"name"`
+	Version     string                `json:"version"`
+	Trust       Trust                 `json:"trust"`
+	Permissions []manifest.Permission `json:"permissions"`
+	Provides    []string              `json:"provides,omitempty"`
+	For         string                `json:"for,omitempty"` // the plugin this step was added for
+	Installed   bool                  `json:"installed,omitempty"`
+	SHA256      string                `json:"sha256"`            // the package the plan was made from; installs pin it
+	Details     []string              `json:"details,omitempty"` // scope details the consent screen shows
 	// ConsentDigest is the digest of the permissions and scope the step asks for.
 	ConsentDigest string `json:"consent_digest,omitempty"`
 }
@@ -140,10 +143,10 @@ type PackageInfo struct {
 }
 
 type DevRequest struct {
-	Dir      string                  `json:"dir"`
-	Actor    string                  `json:"actor"`
-	Accepted []Permission            `json:"accepted,omitempty"`
-	Targets  map[Permission][]string `json:"targets,omitempty"`
+	Dir      string                           `json:"dir"`
+	Actor    string                           `json:"actor"`
+	Accepted []manifest.Permission            `json:"accepted,omitempty"`
+	Targets  map[manifest.Permission][]string `json:"targets,omitempty"`
 }
 
 type DevSession struct {
@@ -154,47 +157,47 @@ type DevSession struct {
 }
 
 type UIRequest struct {
-	PluginID string      `json:"plugin_id"`
-	Node     string      `json:"node,omitempty"`
-	Request  SlotRequest `json:"request"`
+	PluginID string               `json:"plugin_id"`
+	Node     string               `json:"node,omitempty"`
+	Request  protocol.SlotRequest `json:"request"`
 }
 
 type UIActionRequest struct {
-	PluginID  string        `json:"plugin_id"`
-	Node      string        `json:"node,omitempty"`
-	Request   ActionRequest `json:"request"`
-	Reauth    int64         `json:"reauth,omitempty"`
-	TypedHost string        `json:"typed_host,omitempty"`
+	PluginID  string                 `json:"plugin_id"`
+	Node      string                 `json:"node,omitempty"`
+	Request   protocol.ActionRequest `json:"request"`
+	Reauth    int64                  `json:"reauth,omitempty"`
+	TypedHost string                 `json:"typed_host,omitempty"`
 	// Permission, Verb and Target record what the web showed the admin; a ticketed action is refused when the node's own reading differs.
-	Permission Permission `json:"permission,omitempty"`
-	Verb       string     `json:"verb,omitempty"`
-	Target     string     `json:"target,omitempty"`
-	Via        string     `json:"-"`
+	Permission manifest.Permission `json:"permission,omitempty"`
+	Verb       string              `json:"verb,omitempty"`
+	Target     string              `json:"target,omitempty"`
+	Via        string              `json:"-"`
 }
 
 // ReauthWindow is how long a passkey assertion stays fresh for a critical action.
 const ReauthWindow = 120 * time.Second
 
 type SlotOffer struct {
-	PluginID   string `json:"plugin_id"`
-	PluginName string `json:"plugin_name"`
-	Slot       Slot   `json:"slot"`
-	SlotID     string `json:"slot_id"`
-	Title      string `json:"title"`
-	MinRole    Role   `json:"min_role"`
+	PluginID   string        `json:"plugin_id"`
+	PluginName string        `json:"plugin_name"`
+	Slot       manifest.Slot `json:"slot"`
+	SlotID     string        `json:"slot_id"`
+	Title      string        `json:"title"`
+	MinRole    manifest.Role `json:"min_role"`
 }
 
 type CatalogEntry struct {
-	ID              string       `json:"id"`
-	Name            string       `json:"name"`
-	Publisher       string       `json:"publisher"`
-	Description     string       `json:"description"`
-	Homepage        string       `json:"homepage,omitempty"`
-	Latest          string       `json:"latest"`
-	Permissions     []Permission `json:"permissions"`
-	Installed       string       `json:"installed,omitempty"`
-	UpdateAvailable bool         `json:"update_available,omitempty"`
-	Revoked         string       `json:"revoked,omitempty"`
+	ID              string                `json:"id"`
+	Name            string                `json:"name"`
+	Publisher       string                `json:"publisher"`
+	Description     string                `json:"description"`
+	Homepage        string                `json:"homepage,omitempty"`
+	Latest          string                `json:"latest"`
+	Permissions     []manifest.Permission `json:"permissions"`
+	Installed       string                `json:"installed,omitempty"`
+	UpdateAvailable bool                  `json:"update_available,omitempty"`
+	Revoked         string                `json:"revoked,omitempty"`
 }
 
 type Catalog struct {
@@ -221,16 +224,16 @@ type Revocation struct {
 }
 
 type PushRequest struct {
-	ID               string                  `json:"id"`
-	Nodes            []string                `json:"nodes,omitempty"`
-	Tag              string                  `json:"tag,omitempty"`
-	Actor            string                  `json:"actor"`
-	Via              string                  `json:"via"`
-	Remove           bool                    `json:"remove,omitempty"`
-	AcknowledgedRisk bool                    `json:"acknowledged_risk,omitempty"`
-	Accepted         []Permission            `json:"accepted,omitempty"`
-	Targets          map[Permission][]string `json:"targets,omitempty"`
-	TypedID          string                  `json:"typed_id,omitempty"`
+	ID               string                           `json:"id"`
+	Nodes            []string                         `json:"nodes,omitempty"`
+	Tag              string                           `json:"tag,omitempty"`
+	Actor            string                           `json:"actor"`
+	Via              string                           `json:"via"`
+	Remove           bool                             `json:"remove,omitempty"`
+	AcknowledgedRisk bool                             `json:"acknowledged_risk,omitempty"`
+	Accepted         []manifest.Permission            `json:"accepted,omitempty"`
+	Targets          map[manifest.Permission][]string `json:"targets,omitempty"`
+	TypedID          string                           `json:"typed_id,omitempty"`
 	// Preview returns the providers the push would also install, and sends nothing; DepsDigest is the digest the preview returned, sent back to confirm exactly those providers.
 	Preview    bool   `json:"preview,omitempty"`
 	DepsDigest string `json:"deps_digest,omitempty"`
@@ -266,7 +269,7 @@ type Lifecycle interface {
 	Update(UpdateRequest) ([]UpdateResult, error)
 	SetConfig(SetConfigRequest) error
 	Config(id string) (RedactedConfig, error)
-	File(id, name string) (FileDecl, []byte, error)
+	File(id, name string) (manifest.FileDecl, []byte, error)
 	PackageFile(id string) (PackageInfo, error)
 	DevAttach(DevRequest) (DevSession, error)
 	DevDetach(id string) error
@@ -279,9 +282,9 @@ type Lifecycle interface {
 
 // UI renders slots and runs actions on this node (hostapi track).
 type UI interface {
-	Slots(slot Slot) ([]SlotOffer, error)
-	RenderSlot(UIRequest) (RenderResult, error)
-	InvokeAction(UIActionRequest) (ActionResult, error)
+	Slots(slot manifest.Slot) ([]SlotOffer, error)
+	RenderSlot(UIRequest) (protocol.RenderResult, error)
+	InvokeAction(UIActionRequest) (protocol.ActionResult, error)
 }
 
 // CatalogSource reads the signed registry index (registry track).
@@ -293,18 +296,18 @@ type CatalogSource interface {
 type FleetOps interface {
 	Push(PushRequest) (PushResult, error)
 	NodeStates(id string) ([]NodeState, error)
-	RelaySlots(node string, slot Slot) ([]SlotOffer, error)
-	RelayRender(UIRequest) (RenderResult, error)
-	RelayAction(UIActionRequest) (ActionResult, error)
+	RelaySlots(node string, slot manifest.Slot) ([]SlotOffer, error)
+	RelayRender(UIRequest) (protocol.RenderResult, error)
+	RelayAction(UIActionRequest) (protocol.ActionResult, error)
 }
 
 // Manager is the Plugins.* management surface.
 type Manager interface {
 	Lifecycle
 	CatalogSource
-	Slots(node string, slot Slot) ([]SlotOffer, error)
-	RenderSlot(UIRequest) (RenderResult, error)
-	InvokeAction(UIActionRequest) (ActionResult, error)
+	Slots(node string, slot manifest.Slot) ([]SlotOffer, error)
+	RenderSlot(UIRequest) (protocol.RenderResult, error)
+	InvokeAction(UIActionRequest) (protocol.ActionResult, error)
 	Push(PushRequest) (PushResult, error)
 	NodeStates(id string) ([]NodeState, error)
 }
@@ -328,16 +331,16 @@ type Registry interface {
 type Inventory interface {
 	Get(id string) (Installed, bool)
 	Enabled() []Installed
-	ConfigValues(id string) (ConfigResponse, error)
+	ConfigValues(id string) (protocol.ConfigResponse, error)
 	Endpoint(id string) (socket, token string, ok bool)
 }
 
 // HostRegistry lets the runtime admit plugins to the host API (hostapi track).
 type HostRegistry interface {
-	Register(id string, granted []Permission, dev bool) (token string, err error)
+	Register(id string, granted []manifest.Permission, dev bool) (token string, err error)
 	Unregister(id string)
-	NotifyConfig(id string, cfg ConfigResponse)
-	ValidateConfig(id string, values map[string]json.RawMessage) (FieldErrors, error)
+	NotifyConfig(id string, cfg protocol.ConfigResponse)
+	ValidateConfig(id string, values map[string]json.RawMessage) (manifest.FieldErrors, error)
 	Health(id string) Health
 	ResolveAll(id, reason string)
 	HostSocket() string

@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestPluginKillMidIncidentCoreAlertsStillDeliver(t *testing.T) {
@@ -27,7 +28,7 @@ func TestPluginKillMidIncidentCoreAlertsStillDeliver(t *testing.T) {
 	d := &pluginDeps{
 		stateDir:     stateDir,
 		hostDir:      filepath.Join(root, "run"),
-		inventory:    newHostTestInventory(sdkInstalled(t, "probe", plugin.PermAlertsRaise)),
+		inventory:    newHostTestInventory(sdkInstalled(t, "probe", manifest.PermAlertsRaise)),
 		deliverAlert: func(a Alert) { q.Enqueue(a, false) },
 		submitSeries: func(int64, MetricSet) bool { return true },
 		now:          time.Now,
@@ -42,7 +43,7 @@ func TestPluginKillMidIncidentCoreAlertsStillDeliver(t *testing.T) {
 		}
 	}()
 	svc := d.hostReg.(*pluginhost.Service)
-	tok, err := svc.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false)
+	tok, err := svc.Register("probe", []manifest.Permission{manifest.PermAlertsRaise}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +52,8 @@ func TestPluginKillMidIncidentCoreAlertsStillDeliver(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := map[string]string{
-		plugin.EnvPluginID: "probe", plugin.EnvHostSocket: svc.HostSocket(),
-		plugin.EnvPluginSocket: filepath.Join(root, "p.sock"), plugin.EnvTokenFile: tokFile,
+		protocol.EnvPluginID: "probe", protocol.EnvHostSocket: svc.HostSocket(),
+		protocol.EnvPluginSocket: filepath.Join(root, "p.sock"), protocol.EnvTokenFile: tokFile,
 	}
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	p.SetEnv(func(k string) string { return env[k] })

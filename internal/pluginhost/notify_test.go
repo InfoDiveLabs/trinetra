@@ -9,6 +9,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type notifyRig struct {
@@ -29,7 +31,7 @@ func newNotifyRig(t *testing.T) *notifyRig {
 	return r
 }
 
-func (r *notifyRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
+func (r *notifyRig) enable(t *testing.T, id string, perms ...manifest.Permission) {
 	t.Helper()
 	r.inv.add(enabledPlugin(id, perms...))
 	if _, err := r.reg.Register(id, perms, false); err != nil {
@@ -46,8 +48,8 @@ func (r *notifyRig) advance(d time.Duration) {
 
 func TestNotifyDeliversReportAlert(t *testing.T) {
 	r := newNotifyRig(t)
-	r.enable(t, "digest", plugin.PermNotifySend)
-	if err := r.h.NotifyChannels("digest", plugin.NotifyRequest{Title: "Weekly digest", Body: "all quiet", Severity: "info"}); err != nil {
+	r.enable(t, "digest", manifest.PermNotifySend)
+	if err := r.h.NotifyChannels("digest", protocol.NotifyRequest{Title: "Weekly digest", Body: "all quiet", Severity: "info"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.out) != 1 {
@@ -62,24 +64,24 @@ func TestNotifyDeliversReportAlert(t *testing.T) {
 
 func TestNotifyNeedsPermission(t *testing.T) {
 	r := newNotifyRig(t)
-	r.enable(t, "probe", plugin.PermAlertsRaise)
-	err := r.h.NotifyChannels("probe", plugin.NotifyRequest{Title: "t", Severity: "info"})
-	if !errors.Is(err, plugin.ErrPermissionDenied) || len(r.out) != 0 {
+	r.enable(t, "probe", manifest.PermAlertsRaise)
+	err := r.h.NotifyChannels("probe", protocol.NotifyRequest{Title: "t", Severity: "info"})
+	if !errors.Is(err, protocol.ErrPermissionDenied) || len(r.out) != 0 {
 		t.Fatalf("err=%v out=%v", err, r.out)
 	}
-	if plugin.AllowedMethods([]plugin.Permission{plugin.PermAlertsRaise})[plugin.MethodNotify] {
+	if protocol.AllowedMethods([]manifest.Permission{manifest.PermAlertsRaise})[protocol.MethodNotify] {
 		t.Fatal("Plugin.Notify allowed without notify.send")
 	}
-	if !plugin.AllowedMethods([]plugin.Permission{plugin.PermNotifySend})[plugin.MethodNotify] {
+	if !protocol.AllowedMethods([]manifest.Permission{manifest.PermNotifySend})[protocol.MethodNotify] {
 		t.Fatal("Plugin.Notify refused with notify.send")
 	}
 }
 
 func TestNotifyRateLimited(t *testing.T) {
 	r := newNotifyRig(t)
-	r.enable(t, "digest", plugin.PermNotifySend)
-	r.enable(t, "other", plugin.PermNotifySend)
-	req := plugin.NotifyRequest{Title: "t", Severity: "info"}
+	r.enable(t, "digest", manifest.PermNotifySend)
+	r.enable(t, "other", manifest.PermNotifySend)
+	req := protocol.NotifyRequest{Title: "t", Severity: "info"}
 	for i := 0; i < 6; i++ {
 		if err := r.h.NotifyChannels("digest", req); err != nil {
 			t.Fatalf("send %d: %v", i, err)
@@ -104,8 +106,8 @@ func TestNotifyRateLimited(t *testing.T) {
 
 func TestNotifyRejectsBadInput(t *testing.T) {
 	r := newNotifyRig(t)
-	r.enable(t, "digest", plugin.PermNotifySend)
-	bad := []plugin.NotifyRequest{
+	r.enable(t, "digest", manifest.PermNotifySend)
+	bad := []protocol.NotifyRequest{
 		{Title: "", Severity: "info"},
 		{Title: strings.Repeat("x", 201), Severity: "info"},
 		{Title: "t", Body: strings.Repeat("x", 16<<10+1), Severity: "info"},
@@ -121,7 +123,7 @@ func TestNotifyRejectsBadInput(t *testing.T) {
 		t.Fatalf("delivered %d", len(r.out))
 	}
 	for i := 0; i < 6; i++ {
-		if err := r.h.NotifyChannels("digest", plugin.NotifyRequest{Title: "t", Severity: "info"}); err != nil {
+		if err := r.h.NotifyChannels("digest", protocol.NotifyRequest{Title: "t", Severity: "info"}); err != nil {
 			t.Fatalf("rejected input must not use the quota: %v", err)
 		}
 	}
@@ -130,8 +132,8 @@ func TestNotifyRejectsBadInput(t *testing.T) {
 func TestNotifyUnavailableWithoutDelivery(t *testing.T) {
 	r := newNotifyRig(t)
 	r.h.d.Reports = nil
-	r.enable(t, "digest", plugin.PermNotifySend)
-	if err := r.h.NotifyChannels("digest", plugin.NotifyRequest{Title: "t", Severity: "info"}); !errors.Is(err, plugin.ErrUnavailable) {
+	r.enable(t, "digest", manifest.PermNotifySend)
+	if err := r.h.NotifyChannels("digest", protocol.NotifyRequest{Title: "t", Severity: "info"}); !errors.Is(err, protocol.ErrUnavailable) {
 		t.Fatalf("%v", err)
 	}
 }

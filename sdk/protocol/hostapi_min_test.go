@@ -1,9 +1,11 @@
-package plugin
+package protocol
 
 import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func TestMethodAllowedFor(t *testing.T) {
@@ -23,13 +25,13 @@ func TestMethodAllowedFor(t *testing.T) {
 }
 
 func TestHostAPIFloor(t *testing.T) {
-	if maj, min, err := HostAPIFloor("^1.1"); err != nil || maj != 1 || min != 1 {
+	if maj, min, err := manifest.HostAPIFloor("^1.1"); err != nil || maj != 1 || min != 1 {
 		t.Fatal(maj, min, err)
 	}
 }
 
 func TestManifestMinAPIErrors(t *testing.T) {
-	m := Manifest{HostAPI: "^1.0", Contributes: Contributes{Channels: []ChannelDecl{{Kind: "teams", Title: "T"}}}}
+	m := manifest.Manifest{HostAPI: "^1.0", Contributes: manifest.Contributes{Channels: []manifest.ChannelDecl{{Kind: "teams", Title: "T"}}}}
 	if len(ManifestMinAPIErrors(m)) != 1 {
 		t.Fatal("want one error")
 	}
@@ -37,7 +39,7 @@ func TestManifestMinAPIErrors(t *testing.T) {
 	if errs := ManifestMinAPIErrors(m); len(errs) != 0 {
 		t.Fatal(errs)
 	}
-	if errs := ManifestMinAPIErrors(Manifest{HostAPI: "^1.0"}); len(errs) != 0 {
+	if errs := ManifestMinAPIErrors(manifest.Manifest{HostAPI: "^1.0"}); len(errs) != 0 {
 		t.Fatal(errs)
 	}
 }

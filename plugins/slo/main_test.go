@@ -8,14 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var perms = []plugin.Permission{plugin.PermMetricsRead, plugin.PermAlertsRaise, plugin.PermMetricsPublish}
+var perms = []manifest.Permission{manifest.PermMetricsRead, manifest.PermAlertsRaise, manifest.PermMetricsPublish}
 
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("plugin.json")
@@ -28,14 +29,14 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
 	if m.ID != "slo" {
 		t.Fatalf("id = %q", m.ID)
 	}
-	want := map[plugin.Permission]bool{plugin.PermMetricsRead: true, plugin.PermAlertsRaise: true, plugin.PermMetricsPublish: true}
+	want := map[manifest.Permission]bool{manifest.PermMetricsRead: true, manifest.PermAlertsRaise: true, manifest.PermMetricsPublish: true}
 	if len(m.Permissions) != len(want) {
 		t.Fatalf("permissions = %v", m.Permissions)
 	}
@@ -45,14 +46,14 @@ func TestManifestValid(t *testing.T) {
 		}
 	}
 	for _, s := range []struct {
-		slot plugin.Slot
+		slot manifest.Slot
 		id   string
-	}{{plugin.SlotSettingsForm, "settings"}, {plugin.SlotNavPage, "objectives"}} {
+	}{{manifest.SlotSettingsForm, "settings"}, {manifest.SlotNavPage, "objectives"}} {
 		if _, ok := m.SlotDecl(s.slot, s.id); !ok {
 			t.Errorf("slot %s/%s missing", s.slot, s.id)
 		}
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{
 		"objectives": json.RawMessage(`["web series=a good=\"== 1\" target=99.9 window=30d"]`),
 	}); len(errs) != 0 {
 		t.Fatalf("sample config invalid: %v", errs)
@@ -157,16 +158,16 @@ func TestAgainstFakeHost(t *testing.T) {
 		return s.State == "degraded" && strings.Contains(s.Message, "line 4")
 	})
 
-	res, err := h.Render("objectives", plugin.SlotContext{})
+	res, err := h.Render("objectives", protocol.SlotContext{})
 	if err != nil || len(res.Widgets) < 2 {
 		t.Fatalf("render: %v %+v", err, res)
 	}
 	tbl := res.Widgets[1]
-	if tbl.Kind != plugin.WidgetTable || len(tbl.Table.Rows) != 3 {
+	if tbl.Kind != protocol.WidgetTable || len(tbl.Table.Rows) != 3 {
 		t.Fatalf("table = %+v", tbl)
 	}
 	last := res.Widgets[len(res.Widgets)-1]
-	if last.Kind != plugin.WidgetTimeseries || last.Timeseries.Series[0].Metric != "plugin.slo.web.budget_remaining_pct" {
+	if last.Kind != protocol.WidgetTimeseries || last.Timeseries.Series[0].Metric != "plugin.slo.web.budget_remaining_pct" {
 		t.Fatalf("chart = %+v", last)
 	}
 
@@ -177,8 +178,8 @@ func TestAgainstFakeHost(t *testing.T) {
 
 	h.SetConfig(map[string]any{"objectives": []string{}})
 	waitFor(t, "empty page after objectives removed", func() bool {
-		res, err := h.Render("objectives", plugin.SlotContext{})
-		return err == nil && len(res.Widgets) == 1 && res.Widgets[0].Kind == plugin.WidgetText
+		res, err := h.Render("objectives", protocol.SlotContext{})
+		return err == nil && len(res.Widgets) == 1 && res.Widgets[0].Kind == protocol.WidgetText
 	})
 }
 
@@ -218,7 +219,7 @@ func TestErrorStateIsShortAndMessageListed(t *testing.T) {
 	}
 	found := false
 	for _, w := range ws {
-		if w.Kind == plugin.WidgetText && strings.Contains(w.Text.Text, msg) {
+		if w.Kind == protocol.WidgetText && strings.Contains(w.Text.Text, msg) {
 			found = true
 		}
 	}

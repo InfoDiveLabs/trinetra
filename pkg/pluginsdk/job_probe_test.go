@@ -5,19 +5,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestJobStatusRoundTrip(t *testing.T) {
 	h := pluginsdktest.New(t, "jb", nil, nil)
-	h.SetJob(plugin.JobStatus{ID: "j1", State: plugin.JobOK, Output: "done", Started: 5, Ended: 9})
+	h.SetJob(protocol.JobStatus{ID: "j1", State: protocol.JobOK, Output: "done", Started: 5, Ended: 9})
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("jb")})
 	h.Start(p)
 	var got pluginsdk.JobStatus
 	got, err := p.JobStatus("j1")
-	if err != nil || got.State != plugin.JobOK || got.Output != "done" || got.Ended != 9 {
+	if err != nil || got.State != protocol.JobOK || got.Output != "done" || got.Ended != 9 {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if _, err := p.JobStatus("nope"); !errors.Is(err, pluginsdk.ErrUnknownJob) || !strings.Contains(err.Error(), "unknown job") {
@@ -25,20 +26,20 @@ func TestJobStatusRoundTrip(t *testing.T) {
 	}
 }
 
-func withProbePerm(t *testing.T, name string, perm plugin.Permission) {
+func withProbePerm(t *testing.T, name string, perm manifest.Permission) {
 	t.Helper()
-	plugin.ProbePerm[name] = perm
-	t.Cleanup(func() { delete(plugin.ProbePerm, name) })
+	protocol.ProbePerm[name] = perm
+	t.Cleanup(func() { delete(protocol.ProbePerm, name) })
 }
 
 func TestProbeRoundTrip(t *testing.T) {
-	withProbePerm(t, "uptime-raw", plugin.PermHostInfo)
-	h := pluginsdktest.New(t, "pr", []plugin.Permission{plugin.PermHostInfo}, nil)
+	withProbePerm(t, "uptime-raw", manifest.PermHostInfo)
+	h := pluginsdktest.New(t, "pr", []manifest.Permission{manifest.PermHostInfo}, nil)
 	h.SetProbe("uptime-raw", "", []byte("up 3 days"), 0, nil)
 	h.SetProbe("unit-show", "a.service", []byte("x"), 2, nil)
-	h.SetProbe("boom", "", nil, 0, plugin.ErrNeedsRoot)
-	withProbePerm(t, "unit-show", plugin.PermHostInfo)
-	withProbePerm(t, "boom", plugin.PermHostInfo)
+	h.SetProbe("boom", "", nil, 0, protocol.ErrNeedsRoot)
+	withProbePerm(t, "unit-show", manifest.PermHostInfo)
+	withProbePerm(t, "boom", manifest.PermHostInfo)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("pr")})
 	h.Start(p)
 	var got pluginsdk.ProbeResponse
@@ -64,8 +65,8 @@ func TestProbeRoundTrip(t *testing.T) {
 }
 
 func TestProbeNeedsItsPermission(t *testing.T) {
-	withProbePerm(t, "ps-list", plugin.PermProcRead)
-	h := pluginsdktest.New(t, "pr", []plugin.Permission{plugin.PermHostInfo}, nil)
+	withProbePerm(t, "ps-list", manifest.PermProcRead)
+	h := pluginsdktest.New(t, "pr", []manifest.Permission{manifest.PermHostInfo}, nil)
 	h.SetProbe("ps-list", "", []byte("x"), 0, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("pr")})
 	h.Start(p)
@@ -76,8 +77,8 @@ func TestProbeNeedsItsPermission(t *testing.T) {
 }
 
 func TestProbeInstanceRules(t *testing.T) {
-	withProbePerm(t, "unit-show", plugin.PermHostInfo)
-	h := pluginsdktest.New(t, "pr", []plugin.Permission{plugin.PermHostInfo}, nil)
+	withProbePerm(t, "unit-show", manifest.PermHostInfo)
+	h := pluginsdktest.New(t, "pr", []manifest.Permission{manifest.PermHostInfo}, nil)
 	h.SetProbe("unit-show", "", []byte("all"), 0, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("pr")})
 	h.Start(p)

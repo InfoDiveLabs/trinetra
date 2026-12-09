@@ -11,12 +11,14 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestScopeFromHello(t *testing.T) {
-	h := pluginsdktest.New(t, "sc", []plugin.Permission{plugin.PermDockerControl}, nil)
-	want := plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{
-		plugin.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web"}},
+	h := pluginsdktest.New(t, "sc", []manifest.Permission{manifest.PermDockerControl}, nil)
+	want := manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
+		manifest.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web"}},
 	}}
 	h.SetScope(want)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("sc")})
@@ -25,27 +27,27 @@ func TestScopeFromHello(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
-	var ps pluginsdk.PermScope = got.Perms[plugin.PermDockerControl]
+	var ps pluginsdk.PermScope = got.Perms[manifest.PermDockerControl]
 	if !ps.AllowsVerb("restart") {
 		t.Fatal("verb lost")
 	}
 }
 
-func ticketHost(t *testing.T, granted []plugin.Permission, scope plugin.Scope) (*pluginsdktest.FakeHost, *pluginsdk.Plugin) {
+func ticketHost(t *testing.T, granted []manifest.Permission, scope manifest.Scope) (*pluginsdktest.FakeHost, *pluginsdk.Plugin) {
 	t.Helper()
 	h := pluginsdktest.New(t, "tk", granted, nil)
 	h.SetScope(scope)
-	h.SetManifest(plugin.Manifest{Contributes: plugin.Contributes{Actions: []plugin.ActionDecl{
-		{ID: "restart", Label: "Restart", MinRole: plugin.RoleAdmin, Permission: plugin.PermDockerControl, Mutating: true, Verb: "restart"},
-		{ID: "stop", Label: "Stop", MinRole: plugin.RoleAdmin, Permission: plugin.PermDockerControl, Mutating: true, Verb: "stop"},
-		{ID: "reboot", Label: "Reboot", MinRole: plugin.RoleAdmin, Permission: plugin.PermHostPower, Mutating: true, Verb: "reboot"},
-		{ID: "look", Label: "Look", MinRole: plugin.RoleViewer},
-		{ID: "peek", Label: "Peek", MinRole: plugin.RoleResponder, Permission: plugin.PermDockerRead},
+	h.SetManifest(manifest.Manifest{Contributes: manifest.Contributes{Actions: []manifest.ActionDecl{
+		{ID: "restart", Label: "Restart", MinRole: manifest.RoleAdmin, Permission: manifest.PermDockerControl, Mutating: true, Verb: "restart"},
+		{ID: "stop", Label: "Stop", MinRole: manifest.RoleAdmin, Permission: manifest.PermDockerControl, Mutating: true, Verb: "stop"},
+		{ID: "reboot", Label: "Reboot", MinRole: manifest.RoleAdmin, Permission: manifest.PermHostPower, Mutating: true, Verb: "reboot"},
+		{ID: "look", Label: "Look", MinRole: manifest.RoleViewer},
+		{ID: "peek", Label: "Peek", MinRole: manifest.RoleResponder, Permission: manifest.PermDockerRead},
 	}}})
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("tk")})
 	for _, id := range []string{"restart", "stop", "reboot", "look", "peek"} {
-		p.HandleAction(id, func(_ context.Context, req plugin.ActionRequest) (plugin.ActionResult, error) {
-			return plugin.ActionResult{OK: true, Message: req.Ticket}, nil
+		p.HandleAction(id, func(_ context.Context, req protocol.ActionRequest) (protocol.ActionResult, error) {
+			return protocol.ActionResult{OK: true, Message: req.Ticket}, nil
 		})
 	}
 	h.Start(p)
@@ -53,24 +55,24 @@ func ticketHost(t *testing.T, granted []plugin.Permission, scope plugin.Scope) (
 }
 
 func brokerCall(p *pluginsdk.Plugin, ticket, verb, target string) error {
-	return pluginsdk.HostCall(p, plugin.MethodNotify, map[string]string{"title": "t", "body": "b", "severity": "info",
+	return pluginsdk.HostCall(p, protocol.MethodNotify, map[string]string{"title": "t", "body": "b", "severity": "info",
 		"ticket": ticket, "permission": "docker.control", "verb": verb, "target": target}, nil)
 }
 
-var grantAll = plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{
-	plugin.PermDockerControl: {Verbs: []string{"restart", "stop"}, Targets: []string{"web", "db"}},
-	plugin.PermHostPower:     {Verbs: []string{"reboot"}},
+var grantAll = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
+	manifest.PermDockerControl: {Verbs: []string{"restart", "stop"}, Targets: []string{"web", "db"}},
+	manifest.PermHostPower:     {Verbs: []string{"reboot"}},
 }}
 
-var dockerCtl = []plugin.Permission{plugin.PermDockerControl, plugin.PermHostPower, plugin.PermNotifySend}
+var dockerCtl = []manifest.Permission{manifest.PermDockerControl, manifest.PermHostPower, manifest.PermNotifySend}
 
-func restartReq(action, target string) plugin.ActionRequest {
-	return plugin.ActionRequest{Action: action, Confirmed: true, Context: plugin.SlotContext{Container: target}}
+func restartReq(action, target string) protocol.ActionRequest {
+	return protocol.ActionRequest{Action: action, Confirmed: true, Context: protocol.SlotContext{Container: target}}
 }
 
 func TestFakeHostTicketFlow(t *testing.T) {
 	h, p := ticketHost(t, dockerCtl, grantAll)
-	res, err := h.Invoke(plugin.ActionRequest{Action: "look"})
+	res, err := h.Invoke(protocol.ActionRequest{Action: "look"})
 	if err != nil || res.Message != "" {
 		t.Fatalf("%v %q", err, res.Message)
 	}
@@ -115,7 +117,7 @@ func TestFakeTicketsCoexistAndExpire(t *testing.T) {
 	if err := brokerCall(p, a.Message, "restart", "web"); err != nil {
 		t.Fatal(err)
 	}
-	now = now.Add(plugin.TicketTTL + time.Second)
+	now = now.Add(protocol.TicketTTL + time.Second)
 	if err := brokerCall(p, b.Message, "restart", "db"); !errors.Is(err, pluginsdk.ErrTicket) {
 		t.Fatalf("expired ticket accepted: %v", err)
 	}
@@ -123,15 +125,15 @@ func TestFakeTicketsCoexistAndExpire(t *testing.T) {
 
 func TestFakeInvokeAppliesUIGates(t *testing.T) {
 	h, _ := ticketHost(t, dockerCtl, grantAll)
-	viewer := plugin.UserContext{Name: "v", Role: plugin.RoleViewer}
-	if _, err := h.Invoke(plugin.ActionRequest{Action: "restart", Confirmed: true, User: viewer}); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "action restart needs role admin") {
+	viewer := protocol.UserContext{Name: "v", Role: manifest.RoleViewer}
+	if _, err := h.Invoke(protocol.ActionRequest{Action: "restart", Confirmed: true, User: viewer}); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "action restart needs role admin") {
 		t.Fatalf("%v", err)
 	}
-	if _, err := h.Invoke(plugin.ActionRequest{Action: "restart", Context: plugin.SlotContext{Container: "web"}}); err == nil || err.Error() != "confirmation required" {
+	if _, err := h.Invoke(protocol.ActionRequest{Action: "restart", Context: protocol.SlotContext{Container: "web"}}); err == nil || err.Error() != "confirmation required" {
 		t.Fatalf("%v", err)
 	}
-	resp := plugin.UserContext{Name: "r", Role: plugin.RoleResponder}
-	if _, err := h.Invoke(plugin.ActionRequest{Action: "peek", User: resp}); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "action peek needs permission docker.read") {
+	resp := protocol.UserContext{Name: "r", Role: manifest.RoleResponder}
+	if _, err := h.Invoke(protocol.ActionRequest{Action: "peek", User: resp}); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "action peek needs permission docker.read") {
 		t.Fatalf("%v", err)
 	}
 	r := restartReq("restart", "web")
@@ -143,12 +145,12 @@ func TestFakeInvokeAppliesUIGates(t *testing.T) {
 }
 
 func TestFakeTicketlessNeedsUnattendedGrant(t *testing.T) {
-	_, p := ticketHost(t, dockerCtl, plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Verbs: []string{"restart"}}}})
+	_, p := ticketHost(t, dockerCtl, manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}}}})
 	err := brokerCall(p, "", "restart", "web")
 	if !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "needs an admin's click; this plugin was not granted unattended use") {
 		t.Fatalf("%v", err)
 	}
-	_, p = ticketHost(t, dockerCtl, plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Verbs: []string{"restart"}, Unattended: true}}})
+	_, p = ticketHost(t, dockerCtl, manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}, Unattended: true}}})
 	if err := brokerCall(p, "", "restart", "web"); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +159,7 @@ func TestFakeTicketlessNeedsUnattendedGrant(t *testing.T) {
 func TestFakeNonBrokerCallKeepsTicket(t *testing.T) {
 	h, p := ticketHost(t, dockerCtl, grantAll)
 	res, _ := h.Invoke(restartReq("restart", "web"))
-	if err := pluginsdk.HostCall(p, plugin.MethodNotify, map[string]string{"title": "t", "body": "b", "severity": "info", "ticket": res.Message}, nil); err != nil {
+	if err := pluginsdk.HostCall(p, protocol.MethodNotify, map[string]string{"title": "t", "body": "b", "severity": "info", "ticket": res.Message}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := brokerCall(p, res.Message, "restart", "web"); err != nil {
@@ -166,8 +168,8 @@ func TestFakeNonBrokerCallKeepsTicket(t *testing.T) {
 }
 
 func TestFakeInvokeChecksGrantOnMint(t *testing.T) {
-	h, _ := ticketHost(t, dockerCtl, plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{
-		plugin.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web"}}}})
+	h, _ := ticketHost(t, dockerCtl, manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
+		manifest.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web"}}}})
 	if _, err := h.Invoke(restartReq("stop", "web")); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "action stop is outside what tk was granted") {
 		t.Fatalf("verb: %v", err)
 	}
@@ -183,23 +185,23 @@ func TestFakeCriticalNeedsReauthAndTypedHost(t *testing.T) {
 	h, _ := ticketHost(t, dockerCtl, grantAll)
 	now := time.Unix(5000, 0)
 	h.SetClock(func() time.Time { return now })
-	req := plugin.ActionRequest{Action: "reboot", Confirmed: true}
-	ui := plugin.UIActionRequest{Request: req, Permission: plugin.PermHostPower, Verb: "reboot", Target: "host", Reauth: now.Unix(), TypedHost: "test-host"}
+	req := protocol.ActionRequest{Action: "reboot", Confirmed: true}
+	ui := plugin.UIActionRequest{Request: req, Permission: manifest.PermHostPower, Verb: "reboot", Target: "host", Reauth: now.Unix(), TypedHost: "test-host"}
 	stale := ui
 	stale.Reauth = now.Add(-plugin.ReauthWindow - time.Second).Unix()
-	if _, err := h.InvokeUI(stale); !errors.Is(err, plugin.ErrReauthRequired) {
+	if _, err := h.InvokeUI(stale); !errors.Is(err, protocol.ErrReauthRequired) {
 		t.Fatalf("%v", err)
 	}
-	if _, err := h.Invoke(req); !errors.Is(err, plugin.ErrReauthRequired) {
+	if _, err := h.Invoke(req); !errors.Is(err, protocol.ErrReauthRequired) {
 		t.Fatalf("%v", err)
 	}
 	wrong := ui
 	wrong.TypedHost = "other"
-	if _, err := h.InvokeUI(wrong); !errors.Is(err, plugin.ErrTypedHost) || !strings.Contains(err.Error(), `type the host name "test-host" to confirm`) {
+	if _, err := h.InvokeUI(wrong); !errors.Is(err, protocol.ErrTypedHost) || !strings.Contains(err.Error(), `type the host name "test-host" to confirm`) {
 		t.Fatalf("%v", err)
 	}
 	h.SetNodeName("box")
-	if _, err := h.InvokeUI(ui); !errors.Is(err, plugin.ErrTypedHost) {
+	if _, err := h.InvokeUI(ui); !errors.Is(err, protocol.ErrTypedHost) {
 		t.Fatalf("%v", err)
 	}
 	ui.TypedHost = "box"
@@ -210,17 +212,17 @@ func TestFakeCriticalNeedsReauthAndTypedHost(t *testing.T) {
 
 func TestFakeRelayedActionMustMatchWhatWasShown(t *testing.T) {
 	h, _ := ticketHost(t, dockerCtl, grantAll)
-	req := plugin.ActionRequest{Action: "restart", Confirmed: true, Context: plugin.SlotContext{Container: "web"}}
-	good := plugin.UIActionRequest{Request: req, Permission: plugin.PermDockerControl, Verb: "restart", Target: "web"}
+	req := protocol.ActionRequest{Action: "restart", Confirmed: true, Context: protocol.SlotContext{Container: "web"}}
+	good := plugin.UIActionRequest{Request: req, Permission: manifest.PermDockerControl, Verb: "restart", Target: "web"}
 	for name, mut := range map[string]func(*plugin.UIActionRequest){
 		"verb":       func(r *plugin.UIActionRequest) { r.Verb = "stop" },
-		"permission": func(r *plugin.UIActionRequest) { r.Permission = plugin.PermHostPower },
+		"permission": func(r *plugin.UIActionRequest) { r.Permission = manifest.PermHostPower },
 		"target":     func(r *plugin.UIActionRequest) { r.Target = "db" },
 		"empty":      func(r *plugin.UIActionRequest) { r.Permission, r.Verb, r.Target = "", "", "" },
 	} {
 		q := good
 		mut(&q)
-		if _, err := h.InvokeUI(q); !errors.Is(err, plugin.ErrActionMismatch) {
+		if _, err := h.InvokeUI(q); !errors.Is(err, protocol.ErrActionMismatch) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -232,9 +234,9 @@ func TestFakeRelayedActionMustMatchWhatWasShown(t *testing.T) {
 func TestFakeUserNameRule(t *testing.T) {
 	for name, ok := range map[string]bool{"सूरज": true, strings.Repeat("a", 64): true, strings.Repeat("a", 65): false, "a\nb": false, "a‮b": false} {
 		h, _ := ticketHost(t, dockerCtl, grantAll)
-		_, err := h.InvokeUI(plugin.UIActionRequest{Permission: plugin.PermDockerControl, Verb: "restart", Target: "web",
-			Request: plugin.ActionRequest{Action: "restart", Confirmed: true, Context: plugin.SlotContext{Container: "web"},
-				User: plugin.UserContext{Name: name, Role: plugin.RoleAdmin}}})
+		_, err := h.InvokeUI(plugin.UIActionRequest{Permission: manifest.PermDockerControl, Verb: "restart", Target: "web",
+			Request: protocol.ActionRequest{Action: "restart", Confirmed: true, Context: protocol.SlotContext{Container: "web"},
+				User: protocol.UserContext{Name: name, Role: manifest.RoleAdmin}}})
 		if (err == nil) != ok {
 			t.Errorf("%q: %v", name, err)
 		}

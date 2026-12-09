@@ -13,6 +13,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const bindingsFileName = "bindings.json"
@@ -28,9 +30,9 @@ type Binding struct {
 	// BoundUnofficial records that the provider was not official when an admin bound it; only then does the binding stand in for the provider's read permissions.
 	BoundUnofficial bool `json:"bound_unofficial,omitempty"`
 	// ContractHash and ProviderReads pin what the admin bound: the binding stays explicit only while they still hold.
-	ContractHash  string              `json:"contract_hash,omitempty"`
-	ProviderReads []plugin.Permission `json:"provider_reads,omitempty"`
-	At            int64               `json:"at"`
+	ContractHash  string                `json:"contract_hash,omitempty"`
+	ProviderReads []manifest.Permission `json:"provider_reads,omitempty"`
+	At            int64                 `json:"at"`
 }
 
 func (b Binding) equal(o Binding) bool {
@@ -38,8 +40,8 @@ func (b Binding) equal(o Binding) bool {
 		b.BoundUnofficial == o.BoundUnofficial && b.ContractHash == o.ContractHash && b.At == o.At && slices.Equal(b.ProviderReads, o.ProviderReads)
 }
 
-func readPerms(granted []plugin.Permission) []plugin.Permission {
-	var out []plugin.Permission
+func readPerms(granted []manifest.Permission) []manifest.Permission {
+	var out []manifest.Permission
 	for _, p := range granted {
 		if slices.Contains(capability.ReadPermissions, p) {
 			out = append(out, p)
@@ -85,8 +87,8 @@ func (s *Store) LoadBindings() ([]Binding, error) {
 	}
 	var out []Binding
 	for _, bd := range f.Bindings {
-		if _, err := plugin.ParseCapKey(bd.Capability); err != nil ||
-			!plugin.IDPattern.MatchString(bd.Consumer) || !plugin.IDPattern.MatchString(bd.Provider) {
+		if _, err := manifest.ParseCapKey(bd.Capability); err != nil ||
+			!manifest.IDPattern.MatchString(bd.Consumer) || !manifest.IDPattern.MatchString(bd.Provider) {
 			continue
 		}
 		out = append(out, bd)
@@ -134,9 +136,9 @@ func findBinding(bs []Binding, consumer, key string) (Binding, bool) {
 func isVerified(t plugin.Trust) bool { return t == plugin.TrustVerified || t == plugin.TrustFirstParty }
 
 // requirementOf returns the minor floor and optionality of rec's requirement for key.
-func requirementOf(man plugin.Manifest, key string) (floor int, optional, ok bool) {
+func requirementOf(man manifest.Manifest, key string) (floor int, optional, ok bool) {
 	for _, q := range man.Requires {
-		if r, err := plugin.ParseCapRef(q.Capability); err == nil && r.Key() == key {
+		if r, err := manifest.ParseCapRef(q.Capability); err == nil && r.Key() == key {
 			return r.Minor, q.Optional, true
 		}
 	}
@@ -267,7 +269,7 @@ func (m *Manager) unboundState(r records, consumer, key string, floor int) (stat
 
 func tooOld(key string, have, floor int) string {
 	major := 0
-	if r, err := plugin.ParseCapKey(key); err == nil {
+	if r, err := manifest.ParseCapKey(key); err == nil {
 		major = r.Major
 	}
 	return fmt.Sprintf("provider implements %s.%d, method needs %d.%d", key, have, major, floor)
@@ -312,7 +314,7 @@ func (m *Manager) planBindings(r records, old []Binding) (next []Binding, notes 
 	seen := map[[2]string]bool{}
 	for _, c := range r.list {
 		for _, q := range c.Manifest.Requires {
-			ref, err := plugin.ParseCapRef(q.Capability)
+			ref, err := manifest.ParseCapRef(q.Capability)
 			if err != nil {
 				continue
 			}
@@ -388,7 +390,7 @@ func (m *Manager) resolveWith(actor, via string, override *plugin.Installed) {
 
 // Bind implements plugin.Lifecycle.
 func (m *Manager) Bind(req plugin.BindRequest) error {
-	ref, err := plugin.ParseCapKey(req.Capability)
+	ref, err := manifest.ParseCapKey(req.Capability)
 	if err != nil {
 		return err
 	}
@@ -403,7 +405,7 @@ func (m *Manager) Bind(req plugin.BindRequest) error {
 	}
 	cons, ok := m.installed(req.Consumer)
 	if !ok {
-		return fmt.Errorf("%w: %s", plugin.ErrNotFound, req.Consumer)
+		return fmt.Errorf("%w: %s", protocol.ErrNotFound, req.Consumer)
 	}
 	floor, _, ok := requirementOf(cons.Manifest, key)
 	if !ok {
@@ -411,17 +413,17 @@ func (m *Manager) Bind(req plugin.BindRequest) error {
 	}
 	prov, ok := m.installed(req.Provider)
 	if !ok {
-		return fmt.Errorf("%w: %s", plugin.ErrNotFound, req.Provider)
+		return fmt.Errorf("%w: %s", protocol.ErrNotFound, req.Provider)
 	}
 	if prov.State != plugin.StateEnabled {
-		return fmt.Errorf("%w: provider %s is disabled", plugin.ErrUnavailable, prov.ID)
+		return fmt.Errorf("%w: provider %s is disabled", protocol.ErrUnavailable, prov.ID)
 	}
 	c, err := m.contractFor(prov, key)
 	if err != nil {
 		return err
 	}
 	if c.Minor < floor {
-		return fmt.Errorf("%w: %s", plugin.ErrUnavailable, tooOld(key, c.Minor, floor))
+		return fmt.Errorf("%w: %s", protocol.ErrUnavailable, tooOld(key, c.Minor, floor))
 	}
 	old := m.bindingsSnapshot()
 	next := make([]Binding, 0, len(old)+1)
@@ -448,22 +450,22 @@ func (m *Manager) Bind(req plugin.BindRequest) error {
 
 // Resolve implements capability.Resolver.
 func (m *Manager) Resolve(consumer, ref string) (capability.Bound, error) {
-	r, err := plugin.ParseCapRef(ref)
+	r, err := manifest.ParseCapRef(ref)
 	if err != nil {
 		return capability.Bound{}, err
 	}
 	key := r.Key()
 	cons, ok := m.installed(consumer)
 	if !ok {
-		return capability.Bound{}, fmt.Errorf("%w: %s", plugin.ErrNotFound, consumer)
+		return capability.Bound{}, fmt.Errorf("%w: %s", protocol.ErrNotFound, consumer)
 	}
 	floor, _, ok := requirementOf(cons.Manifest, key)
 	if !ok {
-		return capability.Bound{}, fmt.Errorf("%w: %s does not require %s", plugin.ErrPermissionDenied, consumer, key)
+		return capability.Bound{}, fmt.Errorf("%w: %s does not require %s", protocol.ErrPermissionDenied, consumer, key)
 	}
 	floor = max(floor, r.Minor)
 	unavailable := func(format string, a ...any) (capability.Bound, error) {
-		return capability.Bound{}, fmt.Errorf("%w: %s", plugin.ErrUnavailable, fmt.Sprintf(format, a...))
+		return capability.Bound{}, fmt.Errorf("%w: %s", protocol.ErrUnavailable, fmt.Sprintf(format, a...))
 	}
 	b, bound := findBinding(m.bindingsSnapshot(), consumer, key)
 	prov, have := m.installed(b.Provider)
@@ -509,13 +511,13 @@ func (m *Manager) Resolve(consumer, ref string) (capability.Bound, error) {
 // checkRequires refuses to enable rec while a mandatory requirement is unbound or bound to an unusable contract; plan is the dry-run binding set.
 func (m *Manager) checkRequires(rec plugin.Installed, r records, plan []Binding) error {
 	for _, q := range rec.Manifest.Requires {
-		ref, err := plugin.ParseCapRef(q.Capability)
+		ref, err := manifest.ParseCapRef(q.Capability)
 		if err != nil || q.Optional {
 			continue
 		}
 		key := ref.Key()
 		refuse := func(reason string) error {
-			return fmt.Errorf("%w: %s needs %s: %s", plugin.ErrUnavailable, rec.ID, q.Capability, reason)
+			return fmt.Errorf("%w: %s needs %s: %s", protocol.ErrUnavailable, rec.ID, q.Capability, reason)
 		}
 		b, ok := findBinding(plan, rec.ID, key)
 		if !ok {
@@ -574,7 +576,7 @@ func (m *Manager) capStatus(rec plugin.Installed, st *plugin.Status, recs *recor
 		recs = &all
 	}
 	for _, q := range rec.Manifest.Requires {
-		ref, err := plugin.ParseCapRef(q.Capability)
+		ref, err := manifest.ParseCapRef(q.Capability)
 		if err != nil {
 			continue
 		}

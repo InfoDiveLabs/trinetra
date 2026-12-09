@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type pluginSlotRef struct {
@@ -27,7 +29,7 @@ func pluginNodeID(r *http.Request) string {
 }
 
 // slotOffers lists the slot offers of one kind the signed-in user's role may see; it never calls a plugin.
-func slotOffers(r *http.Request, d Deps, slot plugin.Slot) []plugin.SlotOffer {
+func slotOffers(r *http.Request, d Deps, slot manifest.Slot) []plugin.SlotOffer {
 	m := pluginManager(d)
 	if m == nil {
 		return nil
@@ -37,10 +39,10 @@ func slotOffers(r *http.Request, d Deps, slot plugin.Slot) []plugin.SlotOffer {
 		log.Printf("web: plugin slots %s: %v", slot, err)
 		return nil
 	}
-	rank := plugin.RoleRank(plugin.Role(currentRole(r)))
+	rank := manifest.RoleRank(manifest.Role(currentRole(r)))
 	var out []plugin.SlotOffer
 	for _, o := range offers {
-		if rank >= plugin.RoleRank(o.MinRole) && rank > 0 {
+		if rank >= manifest.RoleRank(o.MinRole) && rank > 0 {
 			out = append(out, o)
 		}
 	}
@@ -55,7 +57,7 @@ func slotRefFor(r *http.Request, o plugin.SlotOffer, container string) pluginSlo
 	return pluginSlotRef{Plugin: o.PluginName, SlotID: o.SlotID, Title: o.Title, Src: nodeHref(nodeFrom(r).Prefix, "/plugins/slot?"+q.Encode())}
 }
 
-func slotRefs(r *http.Request, d Deps, slot plugin.Slot) []pluginSlotRef {
+func slotRefs(r *http.Request, d Deps, slot manifest.Slot) []pluginSlotRef {
 	var out []pluginSlotRef
 	for _, o := range slotOffers(r, d, slot) {
 		out = append(out, slotRefFor(r, o, ""))
@@ -66,7 +68,7 @@ func slotRefs(r *http.Request, d Deps, slot plugin.Slot) []pluginSlotRef {
 func pluginNavFor(r *http.Request, d Deps) []NavItem {
 	var out []NavItem
 	prefix := nodeFrom(r).Prefix
-	for _, o := range slotOffers(r, d, plugin.SlotNavPage) {
+	for _, o := range slotOffers(r, d, manifest.SlotNavPage) {
 		out = append(out, NavItem{Href: nodeHref(prefix, "/p/"+url.PathEscape(o.PluginID)+"/"+url.PathEscape(o.SlotID)), Icon: "plug", Label: o.Title})
 	}
 	return out
@@ -80,7 +82,7 @@ type PluginPageData struct {
 func pluginPageHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		pid, sid := r.PathValue("plugin"), r.PathValue("page")
-		for _, o := range slotOffers(r, d, plugin.SlotNavPage) {
+		for _, o := range slotOffers(r, d, manifest.SlotNavPage) {
 			if o.PluginID != pid || o.SlotID != sid {
 				continue
 			}
@@ -97,9 +99,9 @@ func pluginPageHandler(d Deps) http.HandlerFunc {
 func pluginSlotHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		slot := plugin.Slot(q.Get("slot"))
+		slot := manifest.Slot(q.Get("slot"))
 		known := false
-		for _, s := range plugin.V1Slots {
+		for _, s := range manifest.V1Slots {
 			known = known || s == slot
 		}
 		if !known || slot.HostRendered() {
@@ -113,7 +115,7 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 		if pid == "" {
 			for _, o := range offers {
 				ref := slotRefFor(r, o, container)
-				if slot == plugin.SlotContainerSection && o.Title != "" {
+				if slot == manifest.SlotContainerSection && o.Title != "" {
 					fmt.Fprintf(w, `<div class="section-label plugin-section-label"><span class="eyebrow">%s</span></div>`, html.EscapeString(o.Title))
 				}
 				fmt.Fprintf(w, `<div class="plugin-slot-host" hx-get="%s" hx-trigger="load" hx-swap="innerHTML"><div class="note">Loading %s&hellip;</div></div>`,
@@ -125,8 +127,8 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 			if o.PluginID != pid || o.SlotID != sid {
 				continue
 			}
-			req := plugin.UIRequest{PluginID: pid, Node: pluginNodeID(r), Request: plugin.SlotRequest{
-				Slot: slot, SlotID: sid, Context: plugin.SlotContext{Node: pluginNodeID(r), Container: container},
+			req := plugin.UIRequest{PluginID: pid, Node: pluginNodeID(r), Request: protocol.SlotRequest{
+				Slot: slot, SlotID: sid, Context: protocol.SlotContext{Node: pluginNodeID(r), Container: container},
 			}}
 			_, _ = w.Write([]byte(renderSlot(r.Context(), d, r, req)))
 			return
@@ -178,10 +180,10 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			renderNotFound(w, r, d, "no such action")
 			return
 		}
-		role := plugin.Role(currentRole(r))
-		info := plugin.InfoOf(decl.Permission)
+		role := manifest.Role(currentRole(r))
+		info := manifest.InfoOf(decl.Permission)
 		ticketed := decl.Permission != "" && info.Ticketed()
-		if plugin.RoleRank(role) < plugin.RoleRank(decl.MinRole) || ticketed && role != plugin.RoleAdmin {
+		if manifest.RoleRank(role) < manifest.RoleRank(decl.MinRole) || ticketed && role != manifest.RoleAdmin {
 			renderDenied(w, r, d)
 			return
 		}
@@ -196,11 +198,11 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		params := map[string]string{}
-		if v := r.PostForm.Get("param.target"); v != "" && len(v) <= plugin.MaxWidgetString {
+		if v := r.PostForm.Get("param.target"); v != "" && len(v) <= protocol.MaxWidgetString {
 			params["target"] = v
 		}
 		for k, v := range r.PostForm {
-			if name, ok := strings.CutPrefix(k, "param."); ok && len(v) > 0 && len(params) < 64 && len(v[0]) <= plugin.MaxWidgetString {
+			if name, ok := strings.CutPrefix(k, "param."); ok && len(v) > 0 && len(params) < 64 && len(v[0]) <= protocol.MaxWidgetString {
 				params[name] = v[0]
 			}
 		}
@@ -208,18 +210,18 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 		data := PluginActionPageData{PageData: newPageData(r, d, decl.Label, st.Manifest.Name), Label: decl.Label, Back: actionBackPath(r)}
 		var reauth int64
 		var err2 error
-		if info.Tier == plugin.TierCritical && ticketed {
+		if info.Tier == manifest.TierCritical && ticketed {
 			if a := r.PostForm.Get("reauth_assertion"); a != "" {
 				if err2 = consumeReauth(d, r, sess, r.PostForm.Get("reauth_ceremony"), a, reauthBind(r.PostForm)); err2 == nil {
 					reauth = time.Now().Unix()
 				}
 			}
 		}
-		var res plugin.ActionResult
+		var res protocol.ActionResult
 		if err2 == nil {
-			user := plugin.UserContext{Name: auditUser(r), Role: role}
-			ur := plugin.UIActionRequest{PluginID: pid, Node: node, Reauth: reauth, TypedHost: r.PostForm.Get("typed_host"), Request: plugin.ActionRequest{
-				Action: aid, Context: plugin.SlotContext{Node: node, Container: container}, User: user, Params: params, Confirmed: confirmed,
+			user := protocol.UserContext{Name: auditUser(r), Role: role}
+			ur := plugin.UIActionRequest{PluginID: pid, Node: node, Reauth: reauth, TypedHost: r.PostForm.Get("typed_host"), Request: protocol.ActionRequest{
+				Action: aid, Context: protocol.SlotContext{Node: node, Container: container}, User: user, Params: params, Confirmed: confirmed,
 			}}
 			if ticketed {
 				ur.Permission, ur.Verb, ur.Target = decl.Permission, decl.Verb, actionTarget(info, container, params)
@@ -239,7 +241,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			if ticketed {
 				outcome := "sent"
 				switch {
-				case errors.Is(err, errReauth), errors.Is(err, plugin.ErrReauthRequired):
+				case errors.Is(err, errReauth), errors.Is(err, protocol.ErrReauthRequired):
 					outcome = "reauth-failed"
 				case err != nil:
 					outcome = "refused"
@@ -254,13 +256,13 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			if msg, shown := actionRefusal(err); shown {
 				data.Message = msg
 			}
-			if errors.Is(err, plugin.ErrReauthRequired) || errors.Is(err, plugin.ErrTypedHost) || errors.Is(err, errReauth) {
-				data.Widgets = renderWidgets(st, []plugin.Widget{{Kind: plugin.WidgetAction, Action: &plugin.ActionWidget{Action: aid, Params: params}}},
+			if errors.Is(err, protocol.ErrReauthRequired) || errors.Is(err, protocol.ErrTypedHost) || errors.Is(err, errReauth) {
+				data.Widgets = renderWidgets(st, []protocol.Widget{{Kind: protocol.WidgetAction, Action: &protocol.ActionWidget{Action: aid, Params: params}}},
 					widgetCtx{CSRF: sess.CSRF, Node: node, Container: container, Role: role, NodeName: nodeDisplayName(r, d, node), IDPrefix: "pa-" + pid + "-" + aid})
 			}
 		} else {
 			data.OK, data.Message = res.OK, res.Message
-			if len(res.Widgets) > 0 && validateRender(plugin.RenderResult{Widgets: res.Widgets}, st) == nil {
+			if len(res.Widgets) > 0 && validateRender(protocol.RenderResult{Widgets: res.Widgets}, st) == nil {
 				csrf := ""
 				if sess != nil {
 					csrf = sess.CSRF
@@ -276,7 +278,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 
 // actionRefusal returns the host's own reason for an action it refused, which the admin should see.
 func actionRefusal(err error) (string, bool) {
-	for _, e := range []error{plugin.ErrBusy, plugin.ErrTicket, plugin.ErrRateLimited, plugin.ErrReauthRequired, plugin.ErrTypedHost, plugin.ErrPermissionDenied, plugin.ErrNeedsRoot, plugin.ErrNotAvailable, errReauth} {
+	for _, e := range []error{protocol.ErrBusy, protocol.ErrTicket, protocol.ErrRateLimited, protocol.ErrReauthRequired, protocol.ErrTypedHost, protocol.ErrPermissionDenied, protocol.ErrNeedsRoot, protocol.ErrNotAvailable, errReauth} {
 		if errors.Is(err, e) {
 			return flashReason(err), true
 		}
@@ -288,7 +290,7 @@ func pluginFileHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		m := pluginManager(d)
 		name := r.PathValue("name")
-		if m == nil || !plugin.FileNamePattern.MatchString(name) {
+		if m == nil || !manifest.FileNamePattern.MatchString(name) {
 			http.NotFound(w, r)
 			return
 		}

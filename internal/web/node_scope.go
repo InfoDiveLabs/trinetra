@@ -8,6 +8,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // nodeScopeCtxKey is the unexported context key withNodeRouter stores the resolved
@@ -30,7 +31,7 @@ type nodeScope struct {
 	Prefix string
 	// Summary is the fleet roster's full projection of this node
 	// (NodeSummary) -- zero-valued for the implicit self scope.
-	Summary core.NodeSummary
+	Summary protocol.NodeSummary
 }
 
 // nodeFrom returns the current request's node scope: whatever withNodeRouter attached to
@@ -39,7 +40,7 @@ func nodeFrom(r *http.Request) nodeScope {
 	if ns, ok := r.Context().Value(nodeScopeCtxKey{}).(nodeScope); ok {
 		return ns
 	}
-	return nodeScope{ID: core.SelfNodeID, Self: true}
+	return nodeScope{ID: protocol.SelfNodeID, Self: true}
 }
 
 // apiFor returns the core.API a page handler should read/write through for this request:
@@ -64,12 +65,12 @@ func fleetRole(r *http.Request, d Deps) string {
 
 // resolveMasterAndNodes determines, in as few Fleet() round trips as practical, whether
 // this daemon is a fleet master and (when it is) its node roster.
-func resolveMasterAndNodes(r *http.Request, d Deps) (isMaster bool, nodes []core.NodeSummary) {
+func resolveMasterAndNodes(r *http.Request, d Deps) (isMaster bool, nodes []protocol.NodeSummary) {
 	memo := fleetMemoFrom(r)
 	if ns, err := memo.fleetNodes(d); err == nil {
 		nodes = ns
 		for _, n := range ns {
-			if n.ID != core.SelfNodeID {
+			if n.ID != protocol.SelfNodeID {
 				return true, nodes
 			}
 		}
@@ -83,13 +84,13 @@ func resolveMasterAndNodes(r *http.Request, d Deps) (isMaster bool, nodes []core
 
 // findNode returns the entry in nodes (already fetched by resolveMasterAndNodes -- never
 // re-fetched here) whose ID exactly matches id.
-func findNode(nodes []core.NodeSummary, id string) (core.NodeSummary, bool) {
+func findNode(nodes []protocol.NodeSummary, id string) (protocol.NodeSummary, bool) {
 	for _, n := range nodes {
 		if n.ID == id {
 			return n, true
 		}
 	}
-	return core.NodeSummary{}, false
+	return protocol.NodeSummary{}, false
 }
 
 // nodeScopedAlertAckPath reports whether p.
@@ -200,7 +201,7 @@ func withNodeRouter(d Deps, mux *http.ServeMux) http.Handler {
 			return
 		}
 
-		if id == core.SelfNodeID {
+		if id == protocol.SelfNodeID {
 			target := subPath
 			if r.URL.RawQuery != "" {
 				target += "?" + r.URL.RawQuery

@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var perms = []plugin.Permission{plugin.PermMetricsRead, plugin.PermAlertsRead, plugin.PermNotifySend, plugin.PermFleetRead}
+var perms = []manifest.Permission{manifest.PermMetricsRead, manifest.PermAlertsRead, manifest.PermNotifySend, manifest.PermFleetRead}
 
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("plugin.json")
@@ -30,14 +30,14 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
 	if m.ID != "digest" || m.HostAPI != "^1.1" {
 		t.Fatalf("id %q host_api %q", m.ID, m.HostAPI)
 	}
-	want := map[plugin.Permission]bool{}
+	want := map[manifest.Permission]bool{}
 	for _, p := range perms {
 		want[p] = true
 	}
@@ -50,18 +50,18 @@ func TestManifestValid(t *testing.T) {
 		}
 	}
 	for _, s := range []struct {
-		slot plugin.Slot
+		slot manifest.Slot
 		id   string
-	}{{plugin.SlotSettingsForm, "settings"}, {plugin.SlotNavPage, "report"}} {
+	}{{manifest.SlotSettingsForm, "settings"}, {manifest.SlotNavPage, "report"}} {
 		if _, ok := m.SlotDecl(s.slot, s.id); !ok {
 			t.Errorf("slot %s/%s missing", s.slot, s.id)
 		}
 	}
 	act, ok := m.ActionDecl("send-now")
-	if !ok || !act.Mutating || act.MinRole != plugin.RoleAdmin || act.Permission != plugin.PermNotifySend {
+	if !ok || !act.Mutating || act.MinRole != manifest.RoleAdmin || act.Permission != manifest.PermNotifySend {
 		t.Errorf("send-now = %+v", act)
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{
 		"schedule": json.RawMessage(`"daily"`), "at": json.RawMessage(`"07:30"`),
 		"weekday": json.RawMessage(`"Fri"`), "timezone": json.RawMessage(`"Europe/Berlin"`),
 	}); len(errs) != 0 {
@@ -145,15 +145,15 @@ func TestEndToEndSendsOnceAndSurvivesRestart(t *testing.T) {
 	dir := stateDir(t, tue.AddDate(0, 0, -7))
 	e := newEnv(t, dir, tue.Add(5*time.Minute), weeklyTue)
 	s := tue.Add(-7 * 24 * time.Hour).Unix()
-	e.h.SetAlertHistory([]core.AlertRecord{
+	e.h.SetAlertHistory([]protocol.AlertRecord{
 		{Key: "cpu", Severity: "warning", Kind: "fire", Time: s + 10*3600},
 		{Key: "cpu", Severity: "warning", Kind: "recover", Time: s + 11*3600},
 		{Key: "docker:db", Severity: "critical", Kind: "fire", Time: s + 20*3600},
 		{Key: "docker:db", Severity: "critical", Kind: "recover", Time: s + 26*3600},
 	})
-	e.h.SetFleetNodes([]core.NodeSummary{{ID: "n1", Name: "box", Self: true}})
-	e.h.SetSnapshot(core.DashboardView{Disks: []core.DiskView{{Mount: "/"}}})
-	e.h.SetSeries("disk:/", []core.SeriesPoint{{TS: s, Avg: 50}, {TS: s + 3600, Avg: 52}, {TS: s + 7200, Avg: 55}})
+	e.h.SetFleetNodes([]protocol.NodeSummary{{ID: "n1", Name: "box", Self: true}})
+	e.h.SetSnapshot(protocol.DashboardView{Disks: []protocol.DiskView{{Mount: "/"}}})
+	e.h.SetSeries("disk:/", []protocol.SeriesPoint{{TS: s, Avg: 50}, {TS: s + 3600, Avg: 52}, {TS: s + 7200, Avg: 55}})
 
 	e.a.tick()
 	got := e.h.Notified()
@@ -192,8 +192,8 @@ func TestYoungHostAvailabilityStartsAtFirstData(t *testing.T) {
 	now := tue.Add(5 * time.Minute)
 	e := newEnv(t, dir, now, weeklyTue)
 	first := now.Add(-4 * time.Hour).Unix()
-	e.h.SetSeries("cpu", []core.SeriesPoint{{TS: first, Avg: 5}, {TS: first + 60, Avg: 6}})
-	e.h.SetAlertHistory([]core.AlertRecord{
+	e.h.SetSeries("cpu", []protocol.SeriesPoint{{TS: first, Avg: 5}, {TS: first + 60, Avg: 6}})
+	e.h.SetAlertHistory([]protocol.AlertRecord{
 		{Key: "disk:/", Severity: "critical", Kind: "fire", Time: first + 3600},
 		{Key: "disk:/", Severity: "critical", Kind: "recover", Time: first + 7200},
 	})
@@ -214,7 +214,7 @@ func TestOldHostAvailabilityIsNotClamped(t *testing.T) {
 	now := tue.Add(5 * time.Minute)
 	e := newEnv(t, dir, now, weeklyTue)
 	first := now.Add(-7 * 24 * time.Hour).Unix()
-	e.h.SetSeries("cpu", []core.SeriesPoint{{TS: first, Avg: 5}, {TS: first + 60, Avg: 6}})
+	e.h.SetSeries("cpu", []protocol.SeriesPoint{{TS: first, Avg: 5}, {TS: first + 60, Avg: 6}})
 	e.a.tick()
 	got := e.h.Notified()
 	if len(got) != 1 || strings.Contains(got[0].Body, "since") {
@@ -261,7 +261,7 @@ func TestFreshInstallWaitsForTheNextRun(t *testing.T) {
 func TestSendNowRespectsRateLimitAndShowsTheError(t *testing.T) {
 	e := newEnv(t, stateDir(t, tue), tue.Add(time.Hour), weeklyTue)
 	e.a.notify = func(string, string, string) error { return errors.New("notify rate limit: 6 per hour") }
-	res, err := e.h.Invoke(plugin.ActionRequest{Action: "send-now"})
+	res, err := e.h.Invoke(protocol.ActionRequest{Action: "send-now"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestSendNowRespectsRateLimitAndShowsTheError(t *testing.T) {
 
 func TestSendNowDeliversAndLeavesTheScheduleAlone(t *testing.T) {
 	e := newEnv(t, stateDir(t, tue.AddDate(0, 0, -7)), tue.Add(-24*time.Hour), weeklyTue)
-	res, err := e.h.Invoke(plugin.ActionRequest{Action: "send-now"})
+	res, err := e.h.Invoke(protocol.ActionRequest{Action: "send-now"})
 	if err != nil || !res.OK {
 		t.Fatalf("%+v %v", res, err)
 	}

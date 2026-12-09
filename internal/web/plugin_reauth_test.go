@@ -10,6 +10,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type reauthRig struct {
@@ -25,7 +27,7 @@ type reauthRig struct {
 
 func newReauthRig(t *testing.T) *reauthRig {
 	t.Helper()
-	e, m := actionSlotEnv(t, plugin.PermHostPower, "reboot")
+	e, m := actionSlotEnv(t, manifest.PermHostPower, "reboot")
 	cfg := config.Default()
 	cfg.Name = "attic-pi"
 	cfg.Web.RPID, cfg.Web.Origin = testRPID, testOrigin
@@ -131,8 +133,8 @@ func TestCriticalAssertionBoundToAction(t *testing.T) {
 
 func TestCriticalWithoutAssertionSendsNoReauth(t *testing.T) {
 	r := newReauthRig(t)
-	r.m.actionFn = func(plugin.UIActionRequest) (plugin.ActionResult, error) {
-		return plugin.ActionResult{}, plugin.ErrReauthRequired
+	r.m.actionFn = func(plugin.UIActionRequest) (protocol.ActionResult, error) {
+		return protocol.ActionResult{}, protocol.ErrReauthRequired
 	}
 	rr := r.act(r.nonce(t), "", "")
 	mustContain(t, rr.Body.String(), "fresh passkey confirmation", "data-reauth")

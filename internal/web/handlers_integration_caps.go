@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type providerOption struct {
@@ -78,7 +80,7 @@ func buildCapsView(m plugin.Manager, st plugin.Status) capsView {
 		}
 	}
 	for _, q := range st.Requires {
-		ref, err := plugin.ParseCapRef(q.Capability)
+		ref, err := manifest.ParseCapRef(q.Capability)
 		if err != nil {
 			continue
 		}
@@ -125,9 +127,9 @@ func integrationBindHandler(d Deps) http.HandlerFunc {
 			http.Error(w, "invalid form", http.StatusBadRequest)
 			return
 		}
-		ref, err := plugin.ParseCapRef(r.PostForm.Get("capability"))
+		ref, err := manifest.ParseCapRef(r.PostForm.Get("capability"))
 		provider := r.PostForm.Get("provider")
-		if err != nil || !plugin.IDPattern.MatchString(provider) {
+		if err != nil || !manifest.IDPattern.MatchString(provider) {
 			http.Error(w, "choose a capability and a provider", http.StatusBadRequest)
 			return
 		}
@@ -138,7 +140,7 @@ func integrationBindHandler(d Deps) http.HandlerFunc {
 		}
 		action := "plugin.bind"
 		for _, q := range st.Requires {
-			if qr, err := plugin.ParseCapRef(q.Capability); err == nil && qr.Key() == ref.Key() && q.Provider != "" {
+			if qr, err := manifest.ParseCapRef(q.Capability); err == nil && qr.Key() == ref.Key() && q.Provider != "" {
 				action = "plugin.rebind"
 			}
 		}
@@ -181,7 +183,7 @@ func buildPlanCards(plan plugin.InstallPlan) []planCard {
 			c.TrustLabel, c.TrustClass = "Unverified", "warn"
 		}
 		for _, p := range s.Permissions {
-			c.Perms = append(c.Perms, permLine{Name: string(p), Desc: plugin.Describe(p)})
+			c.Perms = append(c.Perms, permLine{Name: string(p), Desc: manifest.Describe(p)})
 		}
 		for _, dl := range s.Details {
 			name, detail, ok := strings.Cut(dl, ": ")
@@ -363,7 +365,7 @@ func planErrFlash(err error) string {
 	switch {
 	case strings.Contains(err.Error(), "has no verified provider"):
 		return "install-no-provider"
-	case errors.Is(err, plugin.ErrUnverifiedDisallowed):
+	case errors.Is(err, protocol.ErrUnverifiedDisallowed):
 		return "install-unverified"
 	}
 	return "install-error"

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const hostCallTimeout = 15 * time.Second
@@ -39,13 +40,13 @@ func handshake(ctx context.Context, path, token string) (net.Conn, *bufio.Reader
 		return nil, nil, err
 	}
 	_ = conn.SetDeadline(time.Now().Add(hostCallTimeout))
-	if err := plugin.WriteFrame(conn, plugin.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion, Token: token}); err != nil {
+	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion, Token: token}); err != nil {
 		conn.Close()
 		return nil, nil, err
 	}
 	r := bufio.NewReader(conn)
 	var rep hostReply
-	if err := plugin.ReadFrame(r, &rep); err != nil {
+	if err := protocol.ReadFrame(r, &rep); err != nil {
 		conn.Close()
 		return nil, nil, err
 	}
@@ -88,13 +89,13 @@ func (h *hostConn) call(method string, params, result any) error {
 		h.next++
 		_ = h.conn.SetDeadline(time.Now().Add(hostCallTimeout))
 		var rep hostReply
-		err := plugin.WriteFrame(h.conn, plugin.Request{ID: h.next, Method: method, Params: raw})
+		err := protocol.WriteFrame(h.conn, protocol.Request{ID: h.next, Method: method, Params: raw})
 		if err == nil {
-			err = plugin.ReadFrame(h.r, &rep)
+			err = protocol.ReadFrame(h.r, &rep)
 		}
 		if err != nil {
 			h.close()
-			if reused && attempt == 0 && !errors.Is(err, plugin.ErrTooLarge) {
+			if reused && attempt == 0 && !errors.Is(err, protocol.ErrTooLarge) {
 				continue
 			}
 			return err
@@ -103,7 +104,7 @@ func (h *hostConn) call(method string, params, result any) error {
 			if rep.Error == "" {
 				return errors.New("host call failed")
 			}
-			return plugin.WireError(rep.Error)
+			return protocol.WireError(rep.Error)
 		}
 		if result != nil && len(rep.Result) > 0 {
 			return json.Unmarshal(rep.Result, result)
@@ -135,18 +136,18 @@ func (h *hostConn) oneShot(ctx context.Context, method string, params, result an
 		}
 	}()
 	_ = conn.SetDeadline(time.Now().Add(hostCallTimeout))
-	if err := plugin.WriteFrame(conn, plugin.Request{ID: 1, Method: method, Params: raw}); err != nil {
+	if err := protocol.WriteFrame(conn, protocol.Request{ID: 1, Method: method, Params: raw}); err != nil {
 		return ctxOr(hctx, err)
 	}
 	var rep hostReply
-	if err := plugin.ReadFrame(r, &rep); err != nil {
+	if err := protocol.ReadFrame(r, &rep); err != nil {
 		return ctxOr(hctx, err)
 	}
 	if !rep.OK {
 		if rep.Error == "" {
 			return errors.New("host call failed")
 		}
-		return plugin.WireError(rep.Error)
+		return protocol.WireError(rep.Error)
 	}
 	if result != nil && len(rep.Result) > 0 {
 		return json.Unmarshal(rep.Result, result)
@@ -167,7 +168,7 @@ func (h *hostConn) closeAll() {
 	h.mu.Unlock()
 }
 
-func watchConfig(ctx context.Context, path, token string, onCfg func(plugin.ConfigResponse)) error {
+func watchConfig(ctx context.Context, path, token string, onCfg func(protocol.ConfigResponse)) error {
 	conn, r, err := handshake(ctx, path, token)
 	if err != nil {
 		return err
@@ -182,11 +183,11 @@ func watchConfig(ctx context.Context, path, token string, onCfg func(plugin.Conf
 		case <-stop:
 		}
 	}()
-	if err := plugin.WriteFrame(conn, plugin.Request{ID: 1, Method: plugin.MethodWatchConfig}); err != nil {
+	if err := protocol.WriteFrame(conn, protocol.Request{ID: 1, Method: protocol.MethodWatchConfig}); err != nil {
 		return err
 	}
 	var ack hostReply
-	if err := plugin.ReadFrame(r, &ack); err != nil {
+	if err := protocol.ReadFrame(r, &ack); err != nil {
 		return err
 	}
 	if !ack.OK {
@@ -194,13 +195,13 @@ func watchConfig(ctx context.Context, path, token string, onCfg func(plugin.Conf
 	}
 	for {
 		var rep hostReply
-		if err := plugin.ReadFrame(r, &rep); err != nil {
+		if err := protocol.ReadFrame(r, &rep); err != nil {
 			return err
 		}
-		if rep.ID != plugin.StreamID || !rep.OK {
+		if rep.ID != protocol.StreamID || !rep.OK {
 			continue
 		}
-		var cfg plugin.ConfigResponse
+		var cfg protocol.ConfigResponse
 		if json.Unmarshal(rep.Result, &cfg) == nil {
 			onCfg(cfg)
 		}

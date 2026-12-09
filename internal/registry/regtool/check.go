@@ -14,10 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // Check is CheckBasic plus the registry lint rules (warnings included) and the embedded-manifest comparison.
@@ -54,7 +55,7 @@ func CheckBasic(pluginDir string) error {
 		return err
 	}
 	if len(m.Binaries) == 0 {
-		m.Binaries = []plugin.Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("0", 64), Size: 1}}
+		m.Binaries = []manifest.Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("0", 64), Size: 1}}
 	}
 	if len(m.Contracts) == 0 && len(m.Provides) > 0 {
 		m.Contracts = map[string]string{}
@@ -65,7 +66,7 @@ func CheckBasic(pluginDir string) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
-	if err := plugin.HostAPICompatible(m.HostAPI); err != nil {
+	if err := protocol.HostAPICompatible(m.HostAPI); err != nil {
 		return err
 	}
 	if _, err := update.ParseVersion(m.Version); err != nil {
@@ -113,7 +114,7 @@ func checkEmbedded(pluginDir string) error {
 	if err != nil {
 		return err
 	}
-	m, err := plugin.DecodeSourceManifest(raw)
+	m, err := manifest.DecodeSource(raw)
 	if err != nil {
 		return err
 	}
@@ -126,7 +127,7 @@ func checkEmbedded(pluginDir string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	bin := filepath.Join(tmp, plugin.BinaryName(m.ID))
+	bin := filepath.Join(tmp, manifest.BinaryName(m.ID))
 	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Dir = pluginDir
 	build.Env = append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")

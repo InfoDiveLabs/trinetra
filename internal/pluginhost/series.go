@@ -10,7 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const maxRejectedListed = 20
@@ -36,7 +37,7 @@ func NewSeriesGate(stateDir string, submit func(ts int64, ms map[string]float64)
 		now = time.Now
 	}
 	return &SeriesGate{
-		dir: filepath.Join(stateDir, "plugins"), cap: plugin.DefaultSeriesCap, submit: submit, now: now,
+		dir: filepath.Join(stateDir, "plugins"), cap: protocol.DefaultSeriesCap, submit: submit, now: now,
 		known: map[string]map[string]bool{}, rejected: map[string]int64{},
 	}
 }
@@ -87,7 +88,7 @@ func capList(names []string) []string {
 }
 
 // Publish namespaces, validates, enforces the per-plugin cap and submits without blocking.
-func (g *SeriesGate) Publish(id string, r plugin.PublishRequest) plugin.PublishResponse {
+func (g *SeriesGate) Publish(id string, r protocol.PublishRequest) protocol.PublishResponse {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.now()
@@ -95,16 +96,16 @@ func (g *SeriesGate) Publish(id string, r plugin.PublishRequest) plugin.PublishR
 	if ts == 0 {
 		ts = now.Unix()
 	}
-	if len(r.Metrics) > plugin.MaxPublishPerCall || ts < now.Add(-10*time.Minute).Unix() || ts > now.Add(time.Minute).Unix() {
+	if len(r.Metrics) > protocol.MaxPublishPerCall || ts < now.Add(-10*time.Minute).Unix() || ts > now.Add(time.Minute).Unix() {
 		g.rejected[id] += int64(len(r.Metrics))
-		return plugin.PublishResponse{Rejected: capList(sortedNames(r.Metrics))}
+		return protocol.PublishResponse{Rejected: capList(sortedNames(r.Metrics))}
 	}
 	known := g.load(id)
 	accepted := map[string]float64{}
 	var rejected, fresh []string
 	for _, name := range sortedNames(r.Metrics) {
 		v := r.Metrics[name]
-		if !plugin.MetricPattern.MatchString(name) || strings.HasPrefix(name, id+".") || math.IsNaN(v) || math.IsInf(v, 0) {
+		if !manifest.MetricPattern.MatchString(name) || strings.HasPrefix(name, id+".") || math.IsNaN(v) || math.IsInf(v, 0) {
 			rejected = append(rejected, name)
 			continue
 		}
@@ -118,7 +119,7 @@ func (g *SeriesGate) Publish(id string, r plugin.PublishRequest) plugin.PublishR
 		accepted["plugin."+id+"."+name] = v
 	}
 	g.rejected[id] += int64(len(rejected))
-	resp := plugin.PublishResponse{Rejected: capList(rejected)}
+	resp := protocol.PublishResponse{Rejected: capList(rejected)}
 	if len(accepted) == 0 {
 		return resp
 	}

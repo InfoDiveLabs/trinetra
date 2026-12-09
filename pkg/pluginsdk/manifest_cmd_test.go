@@ -7,14 +7,14 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func testManifest(t *testing.T) []byte {
 	t.Helper()
-	b, err := json.Marshal(plugin.Manifest{
+	b, err := json.Marshal(manifest.Manifest{
 		Schema: 1, ID: "demo", Name: "Demo", Version: "1.2.3", Publisher: "t", HostAPI: "^1.0",
-		Permissions: []plugin.Permission{}, Binaries: []plugin.Binary{},
+		Permissions: []manifest.Permission{}, Binaries: []manifest.Binary{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestRunPrintsManifest(t *testing.T) {
 	if err := p.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	m, err := plugin.DecodeSourceManifest(raw)
+	m, err := manifest.DecodeSource(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

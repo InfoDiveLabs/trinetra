@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var fleetPerms = append(append([]plugin.Permission(nil), perms...), plugin.PermMetricsRead, plugin.PermFleetRead)
+var fleetPerms = append(append([]manifest.Permission(nil), perms...), manifest.PermMetricsRead, manifest.PermFleetRead)
 
 type locEnv struct {
 	t   *testing.T
@@ -22,7 +22,7 @@ type locEnv struct {
 	now time.Time
 }
 
-func newLocEnv(t *testing.T, granted []plugin.Permission, nodes []string, checks ...string) *locEnv {
+func newLocEnv(t *testing.T, granted []manifest.Permission, nodes []string, checks ...string) *locEnv {
 	t.Helper()
 	h := pluginsdktest.New(t, "uptime", granted, map[string]any{"checks": checks, "default_interval": "1h"})
 	a := newApp(&Prober{})
@@ -32,9 +32,9 @@ func newLocEnv(t *testing.T, granted []plugin.Permission, nodes []string, checks
 	h.Start(a.p)
 	t.Cleanup(a.sched.Stop)
 	waitFor(t, "config applied", func() bool { cs, _ := a.store.Snapshot(); return len(cs) == len(checks) })
-	var ns []core.NodeSummary
+	var ns []protocol.NodeSummary
 	for i, n := range nodes {
-		ns = append(ns, core.NodeSummary{ID: n, Name: n, Self: i == 0, State: "online"})
+		ns = append(ns, protocol.NodeSummary{ID: n, Name: n, Self: i == 0, State: "online"})
 	}
 	h.SetFleetNodes(ns)
 	return e
@@ -42,7 +42,7 @@ func newLocEnv(t *testing.T, granted []plugin.Permission, nodes []string, checks
 
 func (e *locEnv) point(node, check string, v float64, age time.Duration) {
 	e.t.Helper()
-	pts := []core.SeriesPoint{{TS: e.now.Add(-age).Unix(), Min: v, Avg: v, Max: v}}
+	pts := []protocol.SeriesPoint{{TS: e.now.Add(-age).Unix(), Min: v, Avg: v, Max: v}}
 	metric := "plugin.uptime.check." + check + ".up"
 	if node == "n0" {
 		e.h.SetSeries(metric, pts)
@@ -73,12 +73,12 @@ func (e *locEnv) resolved(key string) int {
 
 func (e *locEnv) table() ([]string, [][]string) {
 	e.t.Helper()
-	res, err := e.h.Render("checks", plugin.SlotContext{})
+	res, err := e.h.Render("checks", protocol.SlotContext{})
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	for _, w := range res.Widgets {
-		if w.Kind == plugin.WidgetTable && w.Title == "By location" {
+		if w.Kind == protocol.WidgetTable && w.Title == "By location" {
 			return w.Table.Columns, w.Table.Rows
 		}
 	}
@@ -222,7 +222,7 @@ func TestLocationsFleetLostResolvesAlert(t *testing.T) {
 	e.point("n1", "web", 0, time.Minute)
 	e.a.refreshLocations()
 	waitFor(t, "raised", func() bool { return e.raised(everywhere) == 1 })
-	e.h.SetFleetNodes([]core.NodeSummary{{ID: "n0", Name: "n0", Self: true}})
+	e.h.SetFleetNodes([]protocol.NodeSummary{{ID: "n0", Name: "n0", Self: true}})
 	e.a.refreshLocations()
 	waitFor(t, "resolved", func() bool { return e.resolved(everywhere) == 1 })
 	if cols, _ := e.table(); cols != nil {
@@ -281,11 +281,11 @@ func TestCellFor(t *testing.T) {
 	if got := cellFor(nil, nil, now, time.Minute); got != locUnknown {
 		t.Fatalf("cell on no points = %s", got)
 	}
-	old := []core.SeriesPoint{{TS: now.Add(-time.Hour).Unix(), Avg: 1}}
+	old := []protocol.SeriesPoint{{TS: now.Add(-time.Hour).Unix(), Avg: 1}}
 	if got := cellFor(old, nil, now, time.Minute); got != locUnknown {
 		t.Fatalf("cell on old points = %s", got)
 	}
-	mixed := []core.SeriesPoint{{TS: now.Add(-2 * time.Minute).Unix(), Avg: 1}, {TS: now.Add(-time.Minute).Unix(), Avg: 0}}
+	mixed := []protocol.SeriesPoint{{TS: now.Add(-2 * time.Minute).Unix(), Avg: 1}, {TS: now.Add(-time.Minute).Unix(), Avg: 0}}
 	if got := cellFor(mixed, nil, now, 10*time.Minute); got != locDown {
 		t.Fatalf("latest point must decide, got %s", got)
 	}

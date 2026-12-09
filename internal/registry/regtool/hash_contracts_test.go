@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const helloContract = `{"capability":"checks@1","minor":0,"title":"Checks","series":[{"pattern":"check.<name>.up"}],
@@ -39,7 +39,7 @@ func TestFillHashesPinsContracts(t *testing.T) {
 		t.Fatalf("%v", m.Contracts)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "plugin.json"))
-	if _, err := plugin.DecodeManifest(b); err != nil {
+	if _, err := manifest.Decode(b); err != nil {
 		t.Fatal(err)
 	}
 }

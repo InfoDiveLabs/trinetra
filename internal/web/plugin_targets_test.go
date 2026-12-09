@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 type targetsManager struct {
@@ -26,7 +27,7 @@ func enabledDockerStatus() plugin.Status {
 	st := dockerControlStatus(plugin.TrustVerified)
 	st.State = plugin.StateEnabled
 	st.Granted = st.Manifest.Permissions
-	st.GrantedScope = plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web-*"}}}}
+	st.GrantedScope = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web-*"}}}}
 	return st
 }
 
@@ -49,7 +50,7 @@ func TestTargetsFormAdminOnly(t *testing.T) {
 		t.Fatalf("admin: %d sets %d: %s", rr.Code, len(tm.sets), rr.Body.String())
 	}
 	got := tm.sets[0]
-	if got.ID != "demo" || got.Via != "web" || got.Actor == "" || len(got.Targets[plugin.PermDockerControl]) != 2 {
+	if got.ID != "demo" || got.Via != "web" || got.Actor == "" || len(got.Targets[manifest.PermDockerControl]) != 2 {
 		t.Errorf("set targets: %+v", got)
 	}
 	if a := readAuditActions(t, e.d.StateDir); !strings.Contains(a, "plugin.scope") || !strings.Contains(a, "docker.control") {
@@ -62,7 +63,7 @@ func TestTargetsFormClearsWithEmptyChoice(t *testing.T) {
 	if rr := e.post(RoleAdmin, "/integrations/demo/targets", nil); rr.Code != http.StatusSeeOther {
 		t.Fatalf("status %d", rr.Code)
 	}
-	if got, ok := tm.sets[0].Targets[plugin.PermDockerControl]; !ok || len(got) != 0 {
+	if got, ok := tm.sets[0].Targets[manifest.PermDockerControl]; !ok || len(got) != 0 {
 		t.Errorf("targets = %v", tm.sets[0].Targets)
 	}
 }
@@ -94,7 +95,7 @@ func TestPushPostsTargetsAndTypedID(t *testing.T) {
 	if rr := e.post(RoleAdmin, "/integrations/demo/push", f); rr.Code != http.StatusSeeOther || len(m.pushed) != 1 {
 		t.Fatalf("push: %d", rr.Code)
 	}
-	if p := m.pushed[0]; p.TypedID != "demo" || len(p.Targets[plugin.PermDockerControl]) != 1 {
+	if p := m.pushed[0]; p.TypedID != "demo" || len(p.Targets[manifest.PermDockerControl]) != 1 {
 		t.Errorf("push request: %+v", p)
 	}
 }
@@ -102,7 +103,7 @@ func TestPushPostsTargetsAndTypedID(t *testing.T) {
 func TestTargetsRoundTripFromAllToNames(t *testing.T) {
 	e, tm := targetsEnv(t)
 	st := tm.statuses["demo"]
-	st.GrantedScope.Perms[plugin.PermDockerControl] = plugin.PermScope{Verbs: []string{"restart"}, Targets: []string{"all"}}
+	st.GrantedScope.Perms[manifest.PermDockerControl] = manifest.PermScope{Verbs: []string{"restart"}, Targets: []string{"all"}}
 	tm.statuses["demo"] = st
 	page := e.get(RoleAdmin, "/integrations/demo").Body.String()
 	mustContain(t, page, `value=""`, "Only the names below")
@@ -112,7 +113,7 @@ func TestTargetsRoundTripFromAllToNames(t *testing.T) {
 	if rr := e.post(RoleAdmin, "/integrations/demo/targets", map[string][]string{"targets.docker.control": {"", "db"}}); rr.Code != http.StatusSeeOther {
 		t.Fatalf("status %d", rr.Code)
 	}
-	if got := tm.sets[0].Targets[plugin.PermDockerControl]; len(got) != 1 || got[0] != "db" {
+	if got := tm.sets[0].Targets[manifest.PermDockerControl]; len(got) != 1 || got[0] != "db" {
 		t.Errorf("targets = %v", got)
 	}
 }

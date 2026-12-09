@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 type configField struct {
@@ -62,7 +63,7 @@ func fmtBound(f *float64) string {
 }
 
 // buildConfigFields renders the schema properties of one section; overlay holds posted values that win over stored ones, and secrets are never populated.
-func buildConfigFields(rc plugin.RedactedConfig, section plugin.Slot, overlay map[string]string, errs plugin.FieldErrors) []configField {
+func buildConfigFields(rc plugin.RedactedConfig, section manifest.Slot, overlay map[string]string, errs manifest.FieldErrors) []configField {
 	if rc.Schema == nil {
 		return nil
 	}
@@ -89,7 +90,7 @@ func buildConfigFields(rc plugin.RedactedConfig, section plugin.Slot, overlay ma
 			val = v
 		}
 		switch {
-		case p.Format == plugin.FormatSecret:
+		case p.Format == manifest.FormatSecret:
 			f.Kind = "password"
 			f.Placeholder = "not set"
 			if isSet[key] {
@@ -115,12 +116,12 @@ func buildConfigFields(rc plugin.RedactedConfig, section plugin.Slot, overlay ma
 	return out
 }
 
-func sectionSlot(name string) (plugin.Slot, bool) {
+func sectionSlot(name string) (manifest.Slot, bool) {
 	switch name {
 	case "settings":
-		return plugin.SlotSettingsForm, true
+		return manifest.SlotSettingsForm, true
 	case "alerts":
-		return plugin.SlotAlertRules, true
+		return manifest.SlotAlertRules, true
 	}
 	return "", false
 }
@@ -136,7 +137,7 @@ func normalizeLines(s string) string {
 }
 
 // configRequestFromForm builds a SetConfigRequest from the keys of one section: blank secrets are omitted and an absent checkbox is false.
-func configRequestFromForm(id string, rc plugin.RedactedConfig, section plugin.Slot, form url.Values) (plugin.SetConfigRequest, map[string]string) {
+func configRequestFromForm(id string, rc plugin.RedactedConfig, section manifest.Slot, form url.Values) (plugin.SetConfigRequest, map[string]string) {
 	req := plugin.SetConfigRequest{ID: id, Values: map[string]string{}}
 	posted := map[string]string{}
 	if rc.Schema == nil {
@@ -153,7 +154,7 @@ func configRequestFromForm(id string, rc plugin.RedactedConfig, section plugin.S
 			v = vals[0]
 		}
 		switch {
-		case p.Format == plugin.FormatSecret:
+		case p.Format == manifest.FormatSecret:
 			if v != "" {
 				req.Values[key] = v
 			}
@@ -167,7 +168,7 @@ func configRequestFromForm(id string, rc plugin.RedactedConfig, section plugin.S
 		case p.Type == "array":
 			v = normalizeLines(v)
 			req.Values[key], posted[key] = v, v
-		case p.Type == "integer" || p.Type == "number" || p.Format == plugin.FormatDuration:
+		case p.Type == "integer" || p.Type == "number" || p.Format == manifest.FormatDuration:
 			v = strings.TrimSpace(v)
 			posted[key] = v
 			if v == "" {
@@ -207,7 +208,7 @@ func integrationConfigHandler(d Deps) http.HandlerFunc {
 		req, posted := configRequestFromForm(id, rc, section, r.PostForm)
 		req.Actor, req.Via = auditUser(r), "web"
 		if err := m.SetConfig(req); err != nil {
-			var fe plugin.FieldErrors
+			var fe manifest.FieldErrors
 			opts := integrationPageOpts{Overlay: posted, Section: section}
 			status := http.StatusBadRequest
 			if errors.As(err, &fe) {

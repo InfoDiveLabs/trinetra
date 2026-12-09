@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const nameToken = "<name>"
@@ -22,7 +22,7 @@ func splitPattern(pattern string) (prefix, suffix string, ok bool) {
 	}
 	prefix, suffix, _ = strings.Cut(pattern, nameToken)
 	return prefix, suffix, fixedPartPattern.MatchString(prefix) && fixedPartPattern.MatchString(suffix) &&
-		plugin.MetricPattern.MatchString(prefix+"n"+suffix)
+		manifest.MetricPattern.MatchString(prefix+"n"+suffix)
 }
 
 func checkPattern(pattern string) error {
@@ -39,7 +39,7 @@ func MatchSeries(pattern, key string) (name string, ok bool) {
 		return "", false
 	}
 	name = key[len(prefix) : len(key)-len(suffix)]
-	if !seriesNamePattern.MatchString(name) || !plugin.MetricPattern.MatchString(key) {
+	if !seriesNamePattern.MatchString(name) || !manifest.MetricPattern.MatchString(key) {
 		return "", false
 	}
 	return name, true
@@ -58,7 +58,7 @@ func (c Contract) Select(query string) (match func(key string) bool, err error) 
 		switch {
 		case mid == "*" || mid == nameToken:
 			wild = append(wild, s.Pattern)
-		case seriesNamePattern.MatchString(mid) && plugin.MetricPattern.MatchString(query):
+		case seriesNamePattern.MatchString(mid) && manifest.MetricPattern.MatchString(query):
 			literal = true
 		}
 	}

@@ -17,24 +17,26 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeHost struct {
 	mu         sync.Mutex
-	registered map[string][]plugin.Permission
+	registered map[string][]manifest.Permission
 	devFlag    map[string]bool
 	seq        int
-	notified   []plugin.ConfigResponse
+	notified   []protocol.ConfigResponse
 	resolved   []string
 	forgotten  []string
-	validate   func(id string, v map[string]json.RawMessage) (plugin.FieldErrors, error)
+	validate   func(id string, v map[string]json.RawMessage) (manifest.FieldErrors, error)
 }
 
 func newFakeHost() *fakeHost {
-	return &fakeHost{registered: map[string][]plugin.Permission{}, devFlag: map[string]bool{}}
+	return &fakeHost{registered: map[string][]manifest.Permission{}, devFlag: map[string]bool{}}
 }
 
-func (h *fakeHost) Register(id string, granted []plugin.Permission, dev bool) (string, error) {
+func (h *fakeHost) Register(id string, granted []manifest.Permission, dev bool) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.seq++
@@ -49,13 +51,13 @@ func (h *fakeHost) Unregister(id string) {
 	delete(h.registered, id)
 }
 
-func (h *fakeHost) NotifyConfig(id string, cfg plugin.ConfigResponse) {
+func (h *fakeHost) NotifyConfig(id string, cfg protocol.ConfigResponse) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.notified = append(h.notified, cfg)
 }
 
-func (h *fakeHost) ValidateConfig(id string, v map[string]json.RawMessage) (plugin.FieldErrors, error) {
+func (h *fakeHost) ValidateConfig(id string, v map[string]json.RawMessage) (manifest.FieldErrors, error) {
 	if h.validate != nil {
 		return h.validate(id, v)
 	}
@@ -139,9 +141,9 @@ type env struct {
 	now   time.Time
 }
 
-func fakeCoerce(s *plugin.ConfigSchema, kv map[string]string) (map[string]json.RawMessage, plugin.FieldErrors) {
+func fakeCoerce(s *manifest.ConfigSchema, kv map[string]string) (map[string]json.RawMessage, manifest.FieldErrors) {
 	out := map[string]json.RawMessage{}
-	errs := plugin.FieldErrors{}
+	errs := manifest.FieldErrors{}
 	for k, v := range kv {
 		if s.Properties[k] == nil {
 			errs[k] = "unknown setting"
@@ -156,8 +158,8 @@ func fakeCoerce(s *plugin.ConfigSchema, kv map[string]string) (map[string]json.R
 	return out, errs
 }
 
-func fakeValidate(s *plugin.ConfigSchema, v map[string]json.RawMessage) plugin.FieldErrors {
-	errs := plugin.FieldErrors{}
+func fakeValidate(s *manifest.ConfigSchema, v map[string]json.RawMessage) manifest.FieldErrors {
+	errs := manifest.FieldErrors{}
 	for _, r := range s.Required {
 		if len(v[r]) == 0 {
 			errs[r] = "required"
@@ -169,7 +171,7 @@ func fakeValidate(s *plugin.ConfigSchema, v map[string]json.RawMessage) plugin.F
 	return errs
 }
 
-func fakeDefaults(s *plugin.ConfigSchema, v map[string]json.RawMessage) map[string]json.RawMessage {
+func fakeDefaults(s *manifest.ConfigSchema, v map[string]json.RawMessage) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
 	if s != nil {
 		for k, p := range s.Properties {
@@ -184,11 +186,11 @@ func fakeDefaults(s *plugin.ConfigSchema, v map[string]json.RawMessage) map[stri
 	return out
 }
 
-func fakeRedact(s *plugin.ConfigSchema, v map[string]json.RawMessage) (map[string]json.RawMessage, []string) {
+func fakeRedact(s *manifest.ConfigSchema, v map[string]json.RawMessage) (map[string]json.RawMessage, []string) {
 	out := map[string]json.RawMessage{}
 	var set []string
 	for k, x := range v {
-		if p := s.Properties[k]; p != nil && p.Format == plugin.FormatSecret {
+		if p := s.Properties[k]; p != nil && p.Format == manifest.FormatSecret {
 			set = append(set, k)
 			continue
 		}
@@ -222,7 +224,7 @@ func newEnv(t *testing.T) *env {
 		url := "https://reg.example/" + id + "-" + version + ".tgz"
 		b, ok := e.pkgs[url]
 		if !ok {
-			return plugin.PackageRef{}, plugin.ErrNotFound
+			return plugin.PackageRef{}, protocol.ErrNotFound
 		}
 		sum := sha256.Sum256(b)
 		return plugin.PackageRef{ID: id, Version: version, URL: url, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(b))}, nil
@@ -230,19 +232,19 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-func (e *env) addRegistryPackage(id, version string, signed bool, perms ...plugin.Permission) string {
+func (e *env) addRegistryPackage(id, version string, signed bool, perms ...manifest.Permission) string {
 	e.t.Helper()
-	m := testManifest(id, func(m *plugin.Manifest) {
+	m := testManifest(id, func(m *manifest.Manifest) {
 		m.Version = version
 		if perms != nil {
 			m.Permissions = perms
 		}
-		m.ConfigSchema = &plugin.ConfigSchema{Type: "object", Properties: map[string]*plugin.SchemaProp{
+		m.ConfigSchema = &manifest.ConfigSchema{Type: "object", Properties: map[string]*manifest.SchemaProp{
 			"url":    {Type: "string", Title: "URL", Description: "Endpoint"},
-			"secret": {Type: "string", Title: "Secret", Description: "Token", Format: plugin.FormatSecret},
+			"secret": {Type: "string", Title: "Secret", Description: "Token", Format: manifest.FormatSecret},
 			"mode":   {Type: "string", Title: "Mode", Description: "Speed", Default: json.RawMessage(`"fast"`)},
 		}, Required: []string{"url"}}
-		m.Contributes.Files = []plugin.FileDecl{{Name: "doc.txt", Title: "Doc", ContentType: "text/plain"}}
+		m.Contributes.Files = []manifest.FileDecl{{Name: "doc.txt", Title: "Doc", ContentType: "text/plain"}}
 	})
 	files := packageFiles(e.t, m, signed)
 	files["files/doc.txt"] = []byte("hello doc")
@@ -254,9 +256,9 @@ func (e *env) addRegistryPackage(id, version string, signed bool, perms ...plugi
 	return url
 }
 
-func allPerms(m plugin.Manifest) []plugin.Permission { return m.Permissions }
+func allPerms(m manifest.Manifest) []manifest.Permission { return m.Permissions }
 
-func (e *env) installEnabled(id string, perms ...plugin.Permission) {
+func (e *env) installEnabled(id string, perms ...manifest.Permission) {
 	e.t.Helper()
 	e.addRegistryPackage(id, "1.0.0", true, perms...)
 	res, err := e.m.Install(plugin.InstallRequest{Ref: id, Actor: "root", Via: "cli"})
@@ -331,10 +333,10 @@ func TestInstallRegistryRefusedWhenUnsigned(t *testing.T) {
 	e := newEnv(t)
 	e.addRegistryPackage("demo", "1.0.0", false)
 	_, err := e.m.Install(plugin.InstallRequest{Ref: "demo@1.0.0"})
-	if !errors.Is(err, plugin.ErrBadSignature) {
+	if !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := e.store.Load("demo"); !errors.Is(err, plugin.ErrNotFound) {
+	if _, err := e.store.Load("demo"); !errors.Is(err, protocol.ErrNotFound) {
 		t.Fatal("record written")
 	}
 }
@@ -359,11 +361,11 @@ func TestInstallUnverifiedRefusedWhenDisallowed(t *testing.T) {
 	e := newEnv(t)
 	e.allow = false
 	path := writeTar(t, buildPackage(t, packageFiles(t, testManifest("demo"), false)))
-	if _, err := e.m.Install(plugin.InstallRequest{Ref: path}); !errors.Is(err, plugin.ErrUnverifiedDisallowed) {
+	if _, err := e.m.Install(plugin.InstallRequest{Ref: path}); !errors.Is(err, protocol.ErrUnverifiedDisallowed) {
 		t.Fatalf("err = %v", err)
 	}
 	e.allow = true
-	if _, err := e.m.Install(plugin.InstallRequest{Ref: path, RequireVerified: true}); !errors.Is(err, plugin.ErrBadSignature) {
+	if _, err := e.m.Install(plugin.InstallRequest{Ref: path, RequireVerified: true}); !errors.Is(err, protocol.ErrBadSignature) {
 		t.Fatalf("require_verified: %v", err)
 	}
 }
@@ -372,7 +374,7 @@ func TestInstallWithConsentEnablesImmediately(t *testing.T) {
 	e := newEnv(t)
 	e.addRegistryPackage("demo", "1.0.0", true)
 	res, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "a", Via: "fleet:master1",
-		Consent: &plugin.ConsentRecord{Actor: "admin", Via: "fleet:master1", Permissions: []plugin.Permission{plugin.PermMetricsRead}}})
+		Consent: &plugin.ConsentRecord{Actor: "admin", Via: "fleet:master1", Permissions: []manifest.Permission{manifest.PermMetricsRead}}})
 	if err != nil || !res.Enabled {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -416,7 +418,7 @@ func TestEnableWithoutConsentFails(t *testing.T) {
 	e := newEnv(t)
 	e.addRegistryPackage("demo", "1.0.0", true)
 	_, _ = e.m.Install(plugin.InstallRequest{Ref: "demo"})
-	if err := e.m.Enable(plugin.EnableRequest{ID: "demo"}); !errors.Is(err, plugin.ErrConsentRequired) {
+	if err := e.m.Enable(plugin.EnableRequest{ID: "demo"}); !errors.Is(err, protocol.ErrConsentRequired) {
 		t.Fatalf("err = %v", err)
 	}
 	if len(e.sup.starts) != 0 {
@@ -448,7 +450,7 @@ func TestRemoveDeletesFiles(t *testing.T) {
 	if err := e.m.Remove("demo", "root", "cli"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.Load("demo"); !errors.Is(err, plugin.ErrNotFound) {
+	if _, err := e.store.Load("demo"); !errors.Is(err, protocol.ErrNotFound) {
 		t.Fatal("record remains")
 	}
 	if _, err := os.Stat(e.store.VersionDir("demo", "1.0.0")); !os.IsNotExist(err) {
@@ -481,19 +483,19 @@ func TestUpdateSamePermissionsSwapsVersion(t *testing.T) {
 
 func TestUpdateDroppingAPermissionNarrowsTheGrant(t *testing.T) {
 	e := newEnv(t)
-	e.installEnabled("demo", plugin.PermMetricsRead, plugin.PermNetOutbound)
-	e.addRegistryPackage("demo", "1.1.0", true, plugin.PermMetricsRead)
+	e.installEnabled("demo", manifest.PermMetricsRead, manifest.PermNetOutbound)
+	e.addRegistryPackage("demo", "1.1.0", true, manifest.PermMetricsRead)
 	if _, err := e.m.Update(plugin.UpdateRequest{Actor: "root", Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
 	rec, _ := e.store.Load("demo")
-	if rec.Version != "1.1.0" || len(rec.Granted) != 1 || rec.Granted[0] != plugin.PermMetricsRead {
+	if rec.Version != "1.1.0" || len(rec.Granted) != 1 || rec.Granted[0] != manifest.PermMetricsRead {
 		t.Fatalf("granted = %v", rec.Granted)
 	}
 	e.host.mu.Lock()
 	reg := e.host.registered["demo"]
 	e.host.mu.Unlock()
-	if len(reg) != 1 || reg[0] != plugin.PermMetricsRead {
+	if len(reg) != 1 || reg[0] != manifest.PermMetricsRead {
 		t.Fatalf("token grant = %v", reg)
 	}
 }
@@ -501,9 +503,9 @@ func TestUpdateDroppingAPermissionNarrowsTheGrant(t *testing.T) {
 func TestUpdateNewPermissionsStaysPendingAndOldKeepsRunning(t *testing.T) {
 	e := newEnv(t)
 	e.installEnabled("demo")
-	e.addRegistryPackage("demo", "2.0.0", true, plugin.PermMetricsRead, plugin.PermNetOutbound)
+	e.addRegistryPackage("demo", "2.0.0", true, manifest.PermMetricsRead, manifest.PermNetOutbound)
 	res, err := e.m.Update(plugin.UpdateRequest{ID: "demo"})
-	if err != nil || len(res) != 1 || len(res[0].NeedsConsent) != 1 || res[0].NeedsConsent[0] != plugin.PermNetOutbound {
+	if err != nil || len(res) != 1 || len(res[0].NeedsConsent) != 1 || res[0].NeedsConsent[0] != manifest.PermNetOutbound {
 		t.Fatalf("%+v %v", res, err)
 	}
 	rec, _ := e.store.Load("demo")
@@ -518,15 +520,15 @@ func TestUpdateNewPermissionsStaysPendingAndOldKeepsRunning(t *testing.T) {
 func TestEnablePendingAppliesUpdate(t *testing.T) {
 	e := newEnv(t)
 	e.installEnabled("demo")
-	e.addRegistryPackage("demo", "2.0.0", true, plugin.PermMetricsRead, plugin.PermNetOutbound)
+	e.addRegistryPackage("demo", "2.0.0", true, manifest.PermMetricsRead, manifest.PermNetOutbound)
 	if _, err := e.m.Update(plugin.UpdateRequest{ID: "demo"}); err != nil {
 		t.Fatal(err)
 	}
-	req := plugin.EnableRequest{ID: "demo", Pending: true, Accepted: []plugin.Permission{plugin.PermMetricsRead}}
-	if err := e.m.Enable(req); !errors.Is(err, plugin.ErrConsentRequired) {
+	req := plugin.EnableRequest{ID: "demo", Pending: true, Accepted: []manifest.Permission{manifest.PermMetricsRead}}
+	if err := e.m.Enable(req); !errors.Is(err, protocol.ErrConsentRequired) {
 		t.Fatalf("err = %v", err)
 	}
-	req.Accepted = append(req.Accepted, plugin.PermNetOutbound)
+	req.Accepted = append(req.Accepted, manifest.PermNetOutbound)
 	if err := e.m.Enable(req); err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +570,7 @@ func TestSetConfigValidatesAndNotifies(t *testing.T) {
 	e := newEnv(t)
 	e.installEnabled("demo")
 	err := e.m.SetConfig(plugin.SetConfigRequest{ID: "demo", Values: map[string]string{"mode": "slow"}})
-	var fe plugin.FieldErrors
+	var fe manifest.FieldErrors
 	if !errors.As(err, &fe) || fe["url"] == "" {
 		t.Fatalf("err = %v", err)
 	}
@@ -589,19 +591,19 @@ func TestSetConfigValidatesAndNotifies(t *testing.T) {
 func TestSetConfigPluginRejection(t *testing.T) {
 	e := newEnv(t)
 	e.installEnabled("demo")
-	e.host.validate = func(string, map[string]json.RawMessage) (plugin.FieldErrors, error) {
-		return plugin.FieldErrors{"url": "unreachable"}, nil
+	e.host.validate = func(string, map[string]json.RawMessage) (manifest.FieldErrors, error) {
+		return manifest.FieldErrors{"url": "unreachable"}, nil
 	}
 	err := e.m.SetConfig(plugin.SetConfigRequest{ID: "demo", Values: map[string]string{"url": "http://a"}})
-	var fe plugin.FieldErrors
+	var fe manifest.FieldErrors
 	if !errors.As(err, &fe) || fe["url"] != "unreachable" {
 		t.Fatalf("err = %v", err)
 	}
 	if cfg, _ := e.store.ReadConfig("demo"); cfg.Revision != 0 {
 		t.Fatal("config written despite rejection")
 	}
-	e.host.validate = func(string, map[string]json.RawMessage) (plugin.FieldErrors, error) {
-		return nil, plugin.ErrNotRunning
+	e.host.validate = func(string, map[string]json.RawMessage) (manifest.FieldErrors, error) {
+		return nil, protocol.ErrNotRunning
 	}
 	if err := e.m.SetConfig(plugin.SetConfigRequest{ID: "demo", Values: map[string]string{"url": "http://a"}}); err != nil {
 		t.Fatalf("not-running should be ignored: %v", err)
@@ -681,7 +683,7 @@ func TestApplyRevocationsDisables(t *testing.T) {
 	if rec.State != plugin.StateRevoked || rec.Reason != "malware" || e.sup.running["demo"] || e.host.isRegistered("demo") {
 		t.Fatalf("rec = %+v", rec)
 	}
-	if err := e.m.Enable(plugin.EnableRequest{ID: "demo", Accepted: rec.Manifest.Permissions}); !errors.Is(err, plugin.ErrRevoked) {
+	if err := e.m.Enable(plugin.EnableRequest{ID: "demo", Accepted: rec.Manifest.Permissions}); !errors.Is(err, protocol.ErrRevoked) {
 		t.Fatalf("enable revoked: %v", err)
 	}
 	st, _ := e.m.Get("demo")
@@ -702,7 +704,7 @@ func TestApplyRevocationsMatchesEquivalentVersions(t *testing.T) {
 func TestReinstallSameVersionNeedingConsentKeepsRunningFiles(t *testing.T) {
 	e := newEnv(t)
 	e.installEnabled("demo")
-	url := e.addRegistryPackage("demo", "1.0.0", false, plugin.PermMetricsRead, plugin.PermNetOutbound)
+	url := e.addRegistryPackage("demo", "1.0.0", false, manifest.PermMetricsRead, manifest.PermNetOutbound)
 	if _, err := e.m.Install(plugin.InstallRequest{Ref: url, Actor: "root", Via: "cli"}); err == nil {
 		t.Fatal("same-version reinstall needing consent was accepted")
 	}
@@ -710,15 +712,15 @@ func TestReinstallSameVersionNeedingConsentKeepsRunningFiles(t *testing.T) {
 	if rec.Pending != nil || rec.State != plugin.StateEnabled {
 		t.Fatalf("rec = %+v", rec)
 	}
-	b, err := e.store.ReadFile("demo", "1.0.0", "plugin.json", plugin.MaxManifestBytes)
+	b, err := e.store.ReadFile("demo", "1.0.0", "plugin.json", manifest.MaxManifestBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mf, err := plugin.DecodeManifest(b)
+	mf, err := manifest.Decode(b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(mf.Permissions) != 1 || mf.Permissions[0] != plugin.PermMetricsRead {
+	if len(mf.Permissions) != 1 || mf.Permissions[0] != manifest.PermMetricsRead {
 		t.Fatalf("running version's manifest was replaced: %v", mf.Permissions)
 	}
 }
@@ -757,7 +759,7 @@ func TestDevAttachRequiresAllowUnverified(t *testing.T) {
 	mb, _ := json.Marshal(testManifest("devplug"))
 	_ = os.WriteFile(filepath.Join(dir, "plugin.json"), mb, 0o644)
 	e.allow = false
-	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir}); !errors.Is(err, plugin.ErrUnverifiedDisallowed) {
+	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir}); !errors.Is(err, protocol.ErrUnverifiedDisallowed) {
 		t.Fatalf("err = %v", err)
 	}
 	e.allow = true
@@ -774,7 +776,7 @@ func TestDevAttachRequiresAllowUnverified(t *testing.T) {
 	if rec, ok := e.m.Inventory().Get("devplug"); !ok || rec.Trust != plugin.TrustDev {
 		t.Fatalf("inventory = %+v", rec)
 	}
-	if _, err := e.store.Load("devplug"); !errors.Is(err, plugin.ErrNotFound) {
+	if _, err := e.store.Load("devplug"); !errors.Is(err, protocol.ErrNotFound) {
 		t.Fatal("dev record persisted")
 	}
 	if err := e.m.DevDetach("devplug"); err != nil {
@@ -789,22 +791,22 @@ func TestDevAttachGrantsOnlyAcceptedPermissions(t *testing.T) {
 	e := newEnv(t)
 	e.allow = true
 	dir := t.TempDir()
-	mf := testManifest("devplug", func(m *plugin.Manifest) {
-		m.Permissions = []plugin.Permission{plugin.PermMetricsRead, plugin.PermNetOutbound}
+	mf := testManifest("devplug", func(m *manifest.Manifest) {
+		m.Permissions = []manifest.Permission{manifest.PermMetricsRead, manifest.PermNetOutbound}
 	})
 	mb, _ := json.Marshal(mf)
 	_ = os.WriteFile(filepath.Join(dir, "plugin.json"), mb, 0o644)
 
-	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir, Accepted: []plugin.Permission{plugin.PermAlertsRaise}}); err == nil {
+	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir, Accepted: []manifest.Permission{manifest.PermAlertsRaise}}); err == nil {
 		t.Fatal("accepted a permission the manifest does not declare")
 	}
-	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir, Accepted: []plugin.Permission{plugin.PermMetricsRead}}); err != nil {
+	if _, err := e.m.DevAttach(plugin.DevRequest{Dir: dir, Accepted: []manifest.Permission{manifest.PermMetricsRead}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.host.registered["devplug"]; len(got) != 1 || got[0] != plugin.PermMetricsRead {
+	if got := e.host.registered["devplug"]; len(got) != 1 || got[0] != manifest.PermMetricsRead {
 		t.Fatalf("registered = %v, want only metrics.read", got)
 	}
-	if rec, _ := e.m.Inventory().Get("devplug"); len(rec.Granted) != 1 || rec.Granted[0] != plugin.PermMetricsRead {
+	if rec, _ := e.m.Inventory().Get("devplug"); len(rec.Granted) != 1 || rec.Granted[0] != manifest.PermMetricsRead {
 		t.Fatalf("granted = %v", rec.Granted)
 	}
 	if err := e.m.DevDetach("devplug"); err != nil {
@@ -826,7 +828,7 @@ func TestFileServesDeclaredOnly(t *testing.T) {
 		t.Fatalf("%+v %q %v", decl, b, err)
 	}
 	for _, name := range []string{"../plugin.json", "plugin.json", "other"} {
-		if _, _, err := e.m.File("demo", name); !errors.Is(err, plugin.ErrNotFound) {
+		if _, _, err := e.m.File("demo", name); !errors.Is(err, protocol.ErrNotFound) {
 			t.Errorf("%q: %v", name, err)
 		}
 	}

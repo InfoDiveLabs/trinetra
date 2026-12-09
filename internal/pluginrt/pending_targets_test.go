@@ -4,14 +4,15 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func TestLocalPendingConsentKeepsTargets(t *testing.T) {
 	e := newEnv(t)
-	grantable(t, plugin.PermDockerControl)
+	grantable(t, manifest.PermDockerControl)
 	enableWithTargets(t, e, "web-1")
-	perms := []plugin.Permission{plugin.PermDockerControl, plugin.PermNetOutbound, plugin.PermAlertsRaise}
-	digest := e.addDockerPkg("2.0.0", perms, map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Verbs: []string{"restart", "kill"}}})
+	perms := []manifest.Permission{manifest.PermDockerControl, manifest.PermNetOutbound, manifest.PermAlertsRaise}
+	digest := e.addDockerPkg("2.0.0", perms, map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart", "kill"}}})
 	if _, err := e.m.Update(plugin.UpdateRequest{ID: "demo", Actor: "root", Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +24,7 @@ func TestLocalPendingConsentKeepsTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _ = e.store.Load("demo")
-	if len(rec.GrantedScope.Perms[plugin.PermDockerControl].Targets) == 0 {
+	if len(rec.GrantedScope.Perms[manifest.PermDockerControl].Targets) == 0 {
 		t.Fatal("admin targets dropped by local consent")
 	}
 }

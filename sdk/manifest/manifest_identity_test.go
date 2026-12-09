@@ -1,4 +1,4 @@
-package plugin
+package manifest
 
 import (
 	"bytes"
@@ -31,12 +31,12 @@ func TestIdentityJSONIgnoresBinaries(t *testing.T) {
 func TestDecodeSourceManifestRejectsBinaries(t *testing.T) {
 	m := validManifest()
 	b, _ := json.Marshal(m)
-	if _, err := DecodeSourceManifest(b); err == nil || !strings.Contains(err.Error(), "binaries must be empty") {
+	if _, err := DecodeSource(b); err == nil || !strings.Contains(err.Error(), "binaries must be empty") {
 		t.Fatalf("%v", err)
 	}
 	m.Binaries = []Binary{}
 	b, _ = json.Marshal(m)
-	if _, err := DecodeSourceManifest(b); err != nil {
+	if _, err := DecodeSource(b); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // fleetSkewWarnSec mirrors the CLI's clock-skew warning cutoff
@@ -83,7 +84,7 @@ type fleetHealth struct {
 
 // computeFleetHealth buckets nodes by NodeSummary.State: online, lagging+stale combined as
 // "Behind", down, revoked.
-func computeFleetHealth(nodes []core.NodeSummary) fleetHealth {
+func computeFleetHealth(nodes []protocol.NodeSummary) fleetHealth {
 	var h fleetHealth
 	for _, n := range nodes {
 		switch n.State {
@@ -103,7 +104,7 @@ func computeFleetHealth(nodes []core.NodeSummary) fleetHealth {
 // FleetRow is one row of the /fleet table: NodeSummary plus the display-only fields the
 // template needs and can't compute itself.
 type FleetRow struct {
-	core.NodeSummary
+	protocol.NodeSummary
 	// Href is this row's link target: "/" for self, "/n/<id>/" for a remote node, built via
 	// nodeHref exactly like every other node-aware link in this package.
 	Href string
@@ -121,7 +122,7 @@ type FleetRow struct {
 }
 
 // fleetSkewText mirrors internal/trinetra/fleet_cmd.go's fmtSkew verbatim.
-func fleetSkewText(n core.NodeSummary) string {
+func fleetSkewText(n protocol.NodeSummary) string {
 	switch {
 	case n.Self:
 		return "-"
@@ -133,7 +134,7 @@ func fleetSkewText(n core.NodeSummary) string {
 
 // fleetSkewWarnText renders the CLI's clock-skew warning sentence (see FleetRow.SkewWarn's
 // doc) for n, or "" when it doesn't apply.
-func fleetSkewWarnText(n core.NodeSummary) string {
+func fleetSkewWarnText(n protocol.NodeSummary) string {
 	if n.Self || (n.SkewSec <= fleetSkewWarnSec && n.SkewSec >= -fleetSkewWarnSec) {
 		return ""
 	}
@@ -142,7 +143,7 @@ func fleetSkewWarnText(n core.NodeSummary) string {
 
 // fleetDropsWarnText renders the CLI's replica-drops warning sentence (see
 // FleetRow.DropsWarn's doc) for n, or "" when it doesn't apply.
-func fleetDropsWarnText(n core.NodeSummary) string {
+func fleetDropsWarnText(n protocol.NodeSummary) string {
 	if n.Self || (n.DroppedOutOfOrder == 0 && n.DroppedCardinality == 0) {
 		return ""
 	}
@@ -151,7 +152,7 @@ func fleetDropsWarnText(n core.NodeSummary) string {
 }
 
 // newFleetRow builds one FleetRow from a roster entry.
-func newFleetRow(n core.NodeSummary) FleetRow {
+func newFleetRow(n protocol.NodeSummary) FleetRow {
 	prefix := ""
 	if !n.Self {
 		prefix = "/n/" + n.ID
@@ -211,7 +212,7 @@ func lessInt64(a, b int64, desc bool) bool {
 }
 
 // sortFleetNodes sorts nodes in place by sortKey/dir.
-func sortFleetNodes(nodes []core.NodeSummary, sortKey, dir string) {
+func sortFleetNodes(nodes []protocol.NodeSummary, sortKey, dir string) {
 	desc := dir == "desc"
 	sort.SliceStable(nodes, func(i, j int) bool {
 		a, b := nodes[i], nodes[j]
@@ -244,7 +245,7 @@ func sortFleetNodes(nodes []core.NodeSummary, sortKey, dir string) {
 
 // fetchFleetNodes returns the full, unfiltered node roster via r's request-scoped fleetMemo
 // (fleet_memo.go).
-func fetchFleetNodes(r *http.Request, d Deps) []core.NodeSummary {
+func fetchFleetNodes(r *http.Request, d Deps) []protocol.NodeSummary {
 	nodes, err := fleetMemoFrom(r).fleetNodes(d)
 	if err != nil {
 		return nil
@@ -375,7 +376,7 @@ func loadHeatBand(load float64) fleetHeatBand {
 }
 
 // fleetHeatValue resolves metric's band and display text for n.
-func fleetHeatValue(n core.NodeSummary, metric fleetMetric) (band fleetHeatBand, text string) {
+func fleetHeatValue(n protocol.NodeSummary, metric fleetMetric) (band fleetHeatBand, text string) {
 	switch n.State {
 	case "down":
 		return fleetHeatDown, "down"
@@ -397,7 +398,7 @@ func fleetHeatValue(n core.NodeSummary, metric fleetMetric) (band fleetHeatBand,
 // FleetHeatTile is one heatmap tile: the roster entry plus the band/text/
 // link the template can't compute itself.
 type FleetHeatTile struct {
-	core.NodeSummary
+	protocol.NodeSummary
 	Href string
 	Band fleetHeatBand
 	Text string
@@ -405,7 +406,7 @@ type FleetHeatTile struct {
 
 // buildFleetHeatTiles builds one FleetHeatTile per node in nodes (already filtered by the
 // page's current tag/state/q, see fleetFilterNodes).
-func buildFleetHeatTiles(nodes []core.NodeSummary, metric fleetMetric) []FleetHeatTile {
+func buildFleetHeatTiles(nodes []protocol.NodeSummary, metric fleetMetric) []FleetHeatTile {
 	tiles := make([]FleetHeatTile, 0, len(nodes))
 	for _, n := range nodes {
 		band, text := fleetHeatValue(n, metric)
@@ -433,8 +434,8 @@ type FleetTopRow struct {
 
 // topNByMetric ranks nodes (excluding down/revoked) by value, descending, ties broken by
 // name for a deterministic presentation order.
-func topNByMetric(nodes []core.NodeSummary, value func(core.NodeSummary) float64) []FleetTopRow {
-	elig := make([]core.NodeSummary, 0, len(nodes))
+func topNByMetric(nodes []protocol.NodeSummary, value func(protocol.NodeSummary) float64) []FleetTopRow {
+	elig := make([]protocol.NodeSummary, 0, len(nodes))
 	for _, n := range nodes {
 		if n.State == "down" || n.State == "revoked" {
 			continue
@@ -479,7 +480,7 @@ type FleetDownRow struct {
 }
 
 // fleetDownRows lists every down node in nodes, name-ascending.
-func fleetDownRows(nodes []core.NodeSummary) []FleetDownRow {
+func fleetDownRows(nodes []protocol.NodeSummary) []FleetDownRow {
 	rows := make([]FleetDownRow, 0)
 	for _, n := range nodes {
 		if n.State != "down" {
@@ -496,9 +497,9 @@ func fleetDownRows(nodes []core.NodeSummary) []FleetDownRow {
 }
 
 // fleetFilterNodes returns the subset of nodes passing fq's tag/state/q filters.
-func fleetFilterNodes(nodes []core.NodeSummary, fq fleetQuery, admin bool) []core.NodeSummary {
+func fleetFilterNodes(nodes []protocol.NodeSummary, fq fleetQuery, admin bool) []protocol.NodeSummary {
 	tagQuery := core.NodeFilter{Tag: fq.Tag, Query: fq.Query}
-	filtered := make([]core.NodeSummary, 0, len(nodes))
+	filtered := make([]protocol.NodeSummary, 0, len(nodes))
 	for _, n := range nodes {
 		if !fleetFilterMatch(n, tagQuery, admin) {
 			continue
@@ -512,7 +513,7 @@ func fleetFilterNodes(nodes []core.NodeSummary, fq fleetQuery, admin bool) []cor
 }
 
 // fleetFilterMatch reports whether n passes every one of f's criteria.
-func fleetFilterMatch(n core.NodeSummary, f core.NodeFilter, admin bool) bool {
+func fleetFilterMatch(n protocol.NodeSummary, f core.NodeFilter, admin bool) bool {
 	if admin {
 		return f.Match(n)
 	}
@@ -532,13 +533,13 @@ func fleetFilterMatch(n core.NodeSummary, f core.NodeFilter, admin bool) bool {
 }
 
 // buildFleetRows filters nodes by fq.
-func buildFleetRows(nodes []core.NodeSummary, fq fleetQuery, admin bool) []FleetRow {
+func buildFleetRows(nodes []protocol.NodeSummary, fq fleetQuery, admin bool) []FleetRow {
 	return sortAndBuildFleetRows(fleetFilterNodes(nodes, fq, admin), fq)
 }
 
 // sortAndBuildFleetRows sorts an ALREADY-filtered node slice (fq.Sort/fq.Dir, in place) and
 // projects it into FleetRows.
-func sortAndBuildFleetRows(filtered []core.NodeSummary, fq fleetQuery) []FleetRow {
+func sortAndBuildFleetRows(filtered []protocol.NodeSummary, fq fleetQuery) []FleetRow {
 	sortFleetNodes(filtered, fq.Sort, fq.Dir)
 	rows := make([]FleetRow, 0, len(filtered))
 	for _, n := range filtered {
@@ -592,9 +593,9 @@ func buildFleetPageData(r *http.Request, d Deps) FleetPageData {
 	// Every one of these reads filtered without depending on its order (each does its own
 	// sort/selection internally).
 	heatTiles := buildFleetHeatTiles(filtered, metric)
-	topCPU := topNByMetric(filtered, func(n core.NodeSummary) float64 { return n.CPU })
-	topMem := topNByMetric(filtered, func(n core.NodeSummary) float64 { return n.MemPct })
-	topDisk := topNByMetric(filtered, func(n core.NodeSummary) float64 { return n.WorstDiskPct })
+	topCPU := topNByMetric(filtered, func(n protocol.NodeSummary) float64 { return n.CPU })
+	topMem := topNByMetric(filtered, func(n protocol.NodeSummary) float64 { return n.MemPct })
+	topDisk := topNByMetric(filtered, func(n protocol.NodeSummary) float64 { return n.WorstDiskPct })
 	downNow := fleetDownRows(filtered)
 	rows := sortAndBuildFleetRows(filtered, fq)
 
@@ -697,7 +698,7 @@ func fleetNodesAPIHandler(d Deps) http.HandlerFunc {
 		filter := core.NodeFilter{Tag: q.Get("tag"), State: q.Get("state"), Query: q.Get("q")}
 		nodes := fetchFleetNodes(r, d)
 		admin := currentRole(r) == "admin"
-		out := make([]core.NodeSummary, 0, len(nodes))
+		out := make([]protocol.NodeSummary, 0, len(nodes))
 		for _, n := range nodes {
 			if !fleetFilterMatch(n, filter, admin) {
 				continue

@@ -21,9 +21,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const fakeToken = "fakehost-token"
@@ -32,7 +33,7 @@ const fakeToken = "fakehost-token"
 type FakeHost struct {
 	t       testing.TB
 	id      string
-	granted []plugin.Permission
+	granted []manifest.Permission
 	allowed map[string]bool
 	dir     string
 	hostSck string
@@ -41,40 +42,40 @@ type FakeHost struct {
 	ln      net.Listener
 
 	mu        sync.Mutex
-	cfg       plugin.ConfigResponse
-	published []plugin.PublishRequest
+	cfg       protocol.ConfigResponse
+	published []protocol.PublishRequest
 	seriesCap int
 	known     map[string]bool
-	alerts    []plugin.AlertRequest
-	resolved  []plugin.ResolveRequest
-	notified  []plugin.NotifyRequest
-	status    plugin.StatusReport
-	logs      []plugin.LogEntry
+	alerts    []protocol.AlertRequest
+	resolved  []protocol.ResolveRequest
+	notified  []protocol.NotifyRequest
+	status    protocol.StatusReport
+	logs      []protocol.LogEntry
 	hellos    int
 	helloErr  string
-	snapshot  core.DashboardView
-	fleet     []core.NodeSummary
-	conts     []core.ContainerView
+	snapshot  protocol.DashboardView
+	fleet     []protocol.NodeSummary
+	conts     []protocol.ContainerView
 	contLogs  map[string]string
-	series    map[string][]core.SeriesPoint
-	capSeries map[string]map[string][]core.SeriesPoint
+	series    map[string][]protocol.SeriesPoint
+	capSeries map[string]map[string][]protocol.SeriesPoint
 	capUnav   map[string]string
 	capTrunc  map[string]bool
 	capReply  map[string]capReply
 	capGate   <-chan struct{}
-	pingFn    func(plugin.PingRequest) (plugin.PingResponse, error)
+	pingFn    func(protocol.PingRequest) (protocol.PingResponse, error)
 	logFiles  map[string]*fakeLog
 	logSeq    int
 	logErr    string
 	logThrot  int
 	logTrunc  bool
-	active    []core.AlertRecord
-	nodeSer   map[string][]core.SeriesPoint
-	history   []core.AlertRecord
-	watchers  map[chan plugin.ConfigResponse]struct{}
-	scope     plugin.Scope
-	manifest  plugin.Manifest
-	jobs      map[string]plugin.JobStatus
+	active    []protocol.AlertRecord
+	nodeSer   map[string][]protocol.SeriesPoint
+	history   []protocol.AlertRecord
+	watchers  map[chan protocol.ConfigResponse]struct{}
+	scope     manifest.Scope
+	manifest  manifest.Manifest
+	jobs      map[string]protocol.JobStatus
 	probes    map[string]fakeProbe
 	live      map[string]fakeTicket
 	ticketSeq int
@@ -86,18 +87,18 @@ type FakeHost struct {
 }
 
 // New starts a fake host for plugin id holding the granted permissions and the initial config values.
-func New(t testing.TB, id string, granted []plugin.Permission, config map[string]any) *FakeHost {
+func New(t testing.TB, id string, granted []manifest.Permission, config map[string]any) *FakeHost {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "pf")
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := &FakeHost{
-		t: t, id: id, granted: granted, allowed: plugin.AllowedMethods(granted), dir: dir,
+		t: t, id: id, granted: granted, allowed: protocol.AllowedMethods(granted), dir: dir,
 		hostSck: filepath.Join(dir, "h.sock"), plugSck: filepath.Join(dir, "p.sock"), tokFile: filepath.Join(dir, "token"),
-		watchers: map[chan plugin.ConfigResponse]struct{}{},
+		watchers: map[chan protocol.ConfigResponse]struct{}{},
 	}
-	h.cfg = plugin.ConfigResponse{Revision: 1, Values: encode(t, config)}
+	h.cfg = protocol.ConfigResponse{Revision: 1, Values: encode(t, config)}
 	if err := os.WriteFile(h.tokFile, []byte(fakeToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -151,8 +152,8 @@ func (h *FakeHost) RefuseHello(msg string) {
 // Env is the TRINETRA_PLUGIN_* environment that points a plugin at this fake host.
 func (h *FakeHost) Env() map[string]string {
 	return map[string]string{
-		plugin.EnvPluginID: h.id, plugin.EnvHostSocket: h.hostSck, plugin.EnvPluginSocket: h.plugSck,
-		plugin.EnvTokenFile: h.tokFile, plugin.EnvDataDir: h.dir,
+		protocol.EnvPluginID: h.id, protocol.EnvHostSocket: h.hostSck, protocol.EnvPluginSocket: h.plugSck,
+		protocol.EnvTokenFile: h.tokFile, protocol.EnvDataDir: h.dir,
 	}
 }
 
@@ -160,8 +161,8 @@ func (h *FakeHost) Env() map[string]string {
 func (h *FakeHost) Start(p *pluginsdk.Plugin) {
 	h.t.Helper()
 	env := map[string]string{
-		plugin.EnvPluginID: h.id, plugin.EnvHostSocket: h.hostSck, plugin.EnvPluginSocket: h.plugSck,
-		plugin.EnvTokenFile: h.tokFile, plugin.EnvDataDir: h.dir,
+		protocol.EnvPluginID: h.id, protocol.EnvHostSocket: h.hostSck, protocol.EnvPluginSocket: h.plugSck,
+		protocol.EnvTokenFile: h.tokFile, protocol.EnvDataDir: h.dir,
 	}
 	p.SetEnv(func(k string) string { return env[k] })
 	ctx, cancel := context.WithCancel(context.Background())
@@ -195,14 +196,14 @@ func (h *FakeHost) SetSeriesCap(n int) {
 	h.mu.Unlock()
 }
 
-func (h *FakeHost) gate(p plugin.PublishRequest) plugin.PublishResponse {
+func (h *FakeHost) gate(p protocol.PublishRequest) protocol.PublishResponse {
 	if h.seriesCap <= 0 {
-		return plugin.PublishResponse{Accepted: len(p.Metrics)}
+		return protocol.PublishResponse{Accepted: len(p.Metrics)}
 	}
 	if h.known == nil {
 		h.known = map[string]bool{}
 	}
-	var resp plugin.PublishResponse
+	var resp protocol.PublishResponse
 	for name := range p.Metrics {
 		if !h.known[name] && len(h.known) >= h.seriesCap {
 			resp.Rejected = append(resp.Rejected, name)
@@ -218,7 +219,7 @@ func (h *FakeHost) gate(p plugin.PublishRequest) plugin.PublishResponse {
 // SetConfig replaces the config values and pushes the change to the plugin.
 func (h *FakeHost) SetConfig(values map[string]any) {
 	h.mu.Lock()
-	h.cfg = plugin.ConfigResponse{Revision: h.cfg.Revision + 1, Values: encode(h.t, values)}
+	h.cfg = protocol.ConfigResponse{Revision: h.cfg.Revision + 1, Values: encode(h.t, values)}
 	cfg := h.cfg
 	for ch := range h.watchers {
 		select {
@@ -235,21 +236,21 @@ func (h *FakeHost) SetConfig(values map[string]any) {
 }
 
 // SetSnapshot sets the view Plugin.Snapshot returns.
-func (h *FakeHost) SetSnapshot(v core.DashboardView) {
+func (h *FakeHost) SetSnapshot(v protocol.DashboardView) {
 	h.mu.Lock()
 	h.snapshot = v
 	h.mu.Unlock()
 }
 
 // SetFleetNodes sets the roster Plugin.FleetNodes returns.
-func (h *FakeHost) SetFleetNodes(n []core.NodeSummary) {
+func (h *FakeHost) SetFleetNodes(n []protocol.NodeSummary) {
 	h.mu.Lock()
 	h.fleet = n
 	h.mu.Unlock()
 }
 
 // SetContainers sets the list Plugin.Containers returns.
-func (h *FakeHost) SetContainers(c []core.ContainerView) {
+func (h *FakeHost) SetContainers(c []protocol.ContainerView) {
 	h.mu.Lock()
 	h.conts = c
 	h.mu.Unlock()
@@ -266,17 +267,17 @@ func (h *FakeHost) SetContainerLogs(name, logs string) {
 }
 
 // SetSeries sets the points Plugin.Series returns for metric.
-func (h *FakeHost) SetSeries(metric string, pts []core.SeriesPoint) {
+func (h *FakeHost) SetSeries(metric string, pts []protocol.SeriesPoint) {
 	h.mu.Lock()
 	if h.series == nil {
-		h.series = map[string][]core.SeriesPoint{}
+		h.series = map[string][]protocol.SeriesPoint{}
 	}
 	h.series[metric] = pts
 	h.mu.Unlock()
 }
 
 // SetPing sets the function that answers Plugin.Ping, which must not call the fake host; without one the fake host answers every echo with 1 ms.
-func (h *FakeHost) SetPing(fn func(plugin.PingRequest) (plugin.PingResponse, error)) {
+func (h *FakeHost) SetPing(fn func(protocol.PingRequest) (protocol.PingResponse, error)) {
 	h.mu.Lock()
 	h.pingFn = fn
 	h.mu.Unlock()
@@ -344,7 +345,7 @@ func (h *FakeHost) SetLogFilesTruncated(v bool) {
 func (h *FakeHost) throttled() error {
 	if h.logThrot > 0 {
 		h.logThrot--
-		return fmt.Errorf("%w: log reads rate limited", plugin.ErrRateLimited)
+		return fmt.Errorf("%w: log reads rate limited", protocol.ErrRateLimited)
 	}
 	return nil
 }
@@ -357,10 +358,10 @@ func (h *FakeHost) SetLogFileError(msg string) {
 }
 
 // SetCapSeries sets the series Plugin.CapSeries returns for capRef, keyed by contract name.
-func (h *FakeHost) SetCapSeries(capRef string, series map[string][]core.SeriesPoint) {
+func (h *FakeHost) SetCapSeries(capRef string, series map[string][]protocol.SeriesPoint) {
 	h.mu.Lock()
 	if h.capSeries == nil {
-		h.capSeries = map[string]map[string][]core.SeriesPoint{}
+		h.capSeries = map[string]map[string][]protocol.SeriesPoint{}
 	}
 	h.capSeries[capRef] = series
 	h.mu.Unlock()
@@ -404,8 +405,8 @@ func (h *FakeHost) CallServe(capRef, method, callerID string, req any) (json.Raw
 	if err != nil {
 		return nil, err
 	}
-	var out plugin.ServeResponse
-	if err := h.Call(plugin.CallServe, plugin.ServeRequest{Capability: capRef, Method: method, CallerID: callerID, Request: raw}, &out); err != nil {
+	var out protocol.ServeResponse
+	if err := h.Call(protocol.CallServe, protocol.ServeRequest{Capability: capRef, Method: method, CallerID: callerID, Request: raw}, &out); err != nil {
 		return nil, err
 	}
 	return out.Response, nil
@@ -431,111 +432,111 @@ func capMatch(pattern, key string) bool {
 }
 
 // SetNodeSeries sets the points Plugin.Series returns for metric on fleet node.
-func (h *FakeHost) SetNodeSeries(node, metric string, pts []core.SeriesPoint) {
+func (h *FakeHost) SetNodeSeries(node, metric string, pts []protocol.SeriesPoint) {
 	h.mu.Lock()
 	if h.nodeSer == nil {
-		h.nodeSer = map[string][]core.SeriesPoint{}
+		h.nodeSer = map[string][]protocol.SeriesPoint{}
 	}
 	h.nodeSer[node+"\x00"+metric] = pts
 	h.mu.Unlock()
 }
 
 // SetAlertHistory sets the records Plugin.AlertHistory filters by From, To and Limit.
-func (h *FakeHost) SetAlertHistory(recs []core.AlertRecord) {
+func (h *FakeHost) SetAlertHistory(recs []protocol.AlertRecord) {
 	h.mu.Lock()
 	h.history = recs
 	h.mu.Unlock()
 }
 
 // SetActiveAlerts sets the list Plugin.ActiveAlerts returns.
-func (h *FakeHost) SetActiveAlerts(a []core.AlertRecord) {
+func (h *FakeHost) SetActiveAlerts(a []protocol.AlertRecord) {
 	h.mu.Lock()
 	h.active = a
 	h.mu.Unlock()
 }
 
 // Published returns every PublishSeries request received.
-func (h *FakeHost) Published() []plugin.PublishRequest {
+func (h *FakeHost) Published() []protocol.PublishRequest {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]plugin.PublishRequest(nil), h.published...)
+	return append([]protocol.PublishRequest(nil), h.published...)
 }
 
 // Alerts returns the raised alerts in order.
-func (h *FakeHost) Alerts() []plugin.AlertRequest {
+func (h *FakeHost) Alerts() []protocol.AlertRequest {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]plugin.AlertRequest(nil), h.alerts...)
+	return append([]protocol.AlertRequest(nil), h.alerts...)
 }
 
 // Resolved returns the resolve requests in order.
-func (h *FakeHost) Resolved() []plugin.ResolveRequest {
+func (h *FakeHost) Resolved() []protocol.ResolveRequest {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]plugin.ResolveRequest(nil), h.resolved...)
+	return append([]protocol.ResolveRequest(nil), h.resolved...)
 }
 
 // Notified returns the Plugin.Notify requests received.
-func (h *FakeHost) Notified() []plugin.NotifyRequest {
+func (h *FakeHost) Notified() []protocol.NotifyRequest {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]plugin.NotifyRequest(nil), h.notified...)
+	return append([]protocol.NotifyRequest(nil), h.notified...)
 }
 
 // Status returns the last reported status.
-func (h *FakeHost) Status() plugin.StatusReport {
+func (h *FakeHost) Status() protocol.StatusReport {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.status
 }
 
 // Logs returns the log lines received.
-func (h *FakeHost) Logs() []plugin.LogEntry {
+func (h *FakeHost) Logs() []protocol.LogEntry {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]plugin.LogEntry(nil), h.logs...)
+	return append([]protocol.LogEntry(nil), h.logs...)
 }
 
 // Render calls the plugin's RenderSlot for slotID as an admin user.
-func (h *FakeHost) Render(slotID string, ctx plugin.SlotContext) (plugin.RenderResult, error) {
-	var out plugin.RenderResult
-	err := h.Call(plugin.CallRenderSlot, plugin.SlotRequest{SlotID: slotID, Context: ctx,
-		User: plugin.UserContext{Name: "tester", Role: plugin.RoleAdmin}}, &out)
+func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.RenderResult, error) {
+	var out protocol.RenderResult
+	err := h.Call(protocol.CallRenderSlot, protocol.SlotRequest{SlotID: slotID, Context: ctx,
+		User: protocol.UserContext{Name: "tester", Role: manifest.RoleAdmin}}, &out)
 	return out, err
 }
 
 // Invoke calls the plugin's InvokeAction.
-func (h *FakeHost) Invoke(req plugin.ActionRequest) (plugin.ActionResult, error) {
+func (h *FakeHost) Invoke(req protocol.ActionRequest) (protocol.ActionResult, error) {
 	return h.invoke(plugin.UIActionRequest{Request: req}, true)
 }
 
 // InvokeUI is Invoke with the passkey time and typed host name a critical action needs.
 // Callers must set Permission, Verb and Target on a ticketed action, as the web does; otherwise it is refused.
-func (h *FakeHost) InvokeUI(r plugin.UIActionRequest) (plugin.ActionResult, error) {
+func (h *FakeHost) InvokeUI(r plugin.UIActionRequest) (protocol.ActionResult, error) {
 	return h.invoke(r, false)
 }
 
-func (h *FakeHost) invoke(r plugin.UIActionRequest, fill bool) (plugin.ActionResult, error) {
+func (h *FakeHost) invoke(r plugin.UIActionRequest, fill bool) (protocol.ActionResult, error) {
 	req := r.Request
 	if req.User.Role == "" {
-		req.User = plugin.UserContext{Name: "tester", Role: plugin.RoleAdmin}
+		req.User = protocol.UserContext{Name: "tester", Role: manifest.RoleAdmin}
 	}
 	req.Ticket = ""
 	h.mu.Lock()
 	err := h.gateAction(&req, r, fill)
 	h.mu.Unlock()
 	if err != nil {
-		return plugin.ActionResult{}, err
+		return protocol.ActionResult{}, err
 	}
-	var out plugin.ActionResult
-	err = h.Call(plugin.CallInvokeAction, req, &out)
+	var out protocol.ActionResult
+	err = h.Call(protocol.CallInvokeAction, req, &out)
 	return out, err
 }
 
 // Deliver calls the plugin's alert delivery handler for channel kind.
-func (h *FakeHost) Deliver(kind string, settings map[string]string, a plugin.DeliverAlert) error {
-	var out plugin.DeliverResponse
-	return h.Call(plugin.CallDeliver, plugin.DeliverRequest{Kind: kind, Settings: settings, Alert: a}, &out)
+func (h *FakeHost) Deliver(kind string, settings map[string]string, a protocol.DeliverAlert) error {
+	var out protocol.DeliverResponse
+	return h.Call(protocol.CallDeliver, protocol.DeliverRequest{Kind: kind, Settings: settings, Alert: a}, &out)
 }
 
 type reply struct {
@@ -554,22 +555,22 @@ func (h *FakeHost) Call(method string, params, result any) error {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	r := bufio.NewReader(conn)
-	if err := plugin.WriteFrame(conn, plugin.Hello{Hello: plugin.PluginHelloMagic, Version: plugin.PluginProtocolVersion, Token: fakeToken}); err != nil {
+	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: protocol.PluginHelloMagic, Version: protocol.PluginProtocolVersion, Token: fakeToken}); err != nil {
 		return err
 	}
 	var hr reply
-	if err := plugin.ReadFrame(r, &hr); err != nil {
+	if err := protocol.ReadFrame(r, &hr); err != nil {
 		return err
 	}
-	if hr.Hello != plugin.PluginHelloMagic {
+	if hr.Hello != protocol.PluginHelloMagic {
 		return errString(hr.Error)
 	}
 	raw, _ := json.Marshal(params)
-	if err := plugin.WriteFrame(conn, plugin.Request{ID: 1, Method: method, Params: raw}); err != nil {
+	if err := protocol.WriteFrame(conn, protocol.Request{ID: 1, Method: method, Params: raw}); err != nil {
 		return err
 	}
 	var resp reply
-	if err := plugin.ReadFrame(r, &resp); err != nil {
+	if err := protocol.ReadFrame(r, &resp); err != nil {
 		return err
 	}
 	if !resp.OK {
@@ -595,44 +596,44 @@ func (h *FakeHost) accept() {
 func (h *FakeHost) serve(c net.Conn) {
 	defer c.Close()
 	r := bufio.NewReader(c)
-	var hello plugin.Hello
-	if plugin.ReadFrame(r, &hello) != nil {
+	var hello protocol.Hello
+	if protocol.ReadFrame(r, &hello) != nil {
 		return
 	}
 	if hello.Hello != plugin.ControlHelloMagic || subtle.ConstantTimeCompare([]byte(hello.Token), []byte(fakeToken)) != 1 {
-		_ = plugin.WriteFrame(c, plugin.Response{Error: "control: invalid token"})
+		_ = protocol.WriteFrame(c, protocol.Response{Error: "control: invalid token"})
 		return
 	}
-	_ = plugin.WriteFrame(c, plugin.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion})
+	_ = protocol.WriteFrame(c, protocol.Hello{Hello: plugin.ControlHelloMagic, Version: plugin.ControlProtocolVersion})
 	for {
-		var req plugin.Request
-		if plugin.ReadFrame(r, &req) != nil {
+		var req protocol.Request
+		if protocol.ReadFrame(r, &req) != nil {
 			return
 		}
 		if !h.allowed[req.Method] {
-			_ = plugin.WriteFrame(c, plugin.Response{ID: req.ID, Error: "control: method \"" + req.Method + "\" not permitted for this token"})
+			_ = protocol.WriteFrame(c, protocol.Response{ID: req.ID, Error: "control: method \"" + req.Method + "\" not permitted for this token"})
 			continue
 		}
-		if req.Method == plugin.MethodWatchConfig {
+		if req.Method == protocol.MethodWatchConfig {
 			h.stream(c, r, req.ID)
 			return
 		}
 		res, err := h.handleCall(req)
-		resp := plugin.Response{ID: req.ID}
+		resp := protocol.Response{ID: req.ID}
 		if err != nil {
 			resp.Error = err.Error()
 		} else {
 			resp.OK = true
 			resp.Result, _ = json.Marshal(res)
 		}
-		if plugin.WriteFrame(c, resp) != nil {
+		if protocol.WriteFrame(c, resp) != nil {
 			return
 		}
 	}
 }
 
 func (h *FakeHost) stream(c net.Conn, r *bufio.Reader, reqID int) {
-	ch := make(chan plugin.ConfigResponse, 1)
+	ch := make(chan protocol.ConfigResponse, 1)
 	h.mu.Lock()
 	h.watchers[ch] = struct{}{}
 	h.mu.Unlock()
@@ -641,7 +642,7 @@ func (h *FakeHost) stream(c net.Conn, r *bufio.Reader, reqID int) {
 		delete(h.watchers, ch)
 		h.mu.Unlock()
 	}()
-	if plugin.WriteFrame(c, plugin.Response{ID: reqID, OK: true}) != nil {
+	if protocol.WriteFrame(c, protocol.Response{ID: reqID, OK: true}) != nil {
 		return
 	}
 	gone := make(chan struct{})
@@ -659,25 +660,25 @@ func (h *FakeHost) stream(c net.Conn, r *bufio.Reader, reqID int) {
 			return
 		case cfg := <-ch:
 			b, _ := json.Marshal(cfg)
-			if plugin.WriteFrame(c, plugin.Response{ID: plugin.StreamID, OK: true, Result: b}) != nil {
+			if protocol.WriteFrame(c, protocol.Response{ID: protocol.StreamID, OK: true, Result: b}) != nil {
 				return
 			}
 		}
 	}
 }
 
-func decode(req plugin.Request, v any) error {
+func decode(req protocol.Request, v any) error {
 	if len(req.Params) == 0 {
 		return nil
 	}
 	return json.Unmarshal(req.Params, v)
 }
 
-func (h *FakeHost) handleCall(req plugin.Request) (any, error) {
-	if req.Method != plugin.MethodCallCapability {
+func (h *FakeHost) handleCall(req protocol.Request) (any, error) {
+	if req.Method != protocol.MethodCallCapability {
 		return h.handle(req)
 	}
-	var r plugin.CapCallRequest
+	var r protocol.CapCallRequest
 	if err := decode(req, &r); err != nil {
 		return nil, err
 	}
@@ -689,7 +690,7 @@ func (h *FakeHost) handleCall(req plugin.Request) (any, error) {
 		<-gate
 	}
 	if !ok {
-		return nil, fmt.Errorf("%w: %s %s is not available: no reply set", plugin.ErrUnavailable, r.Capability, r.Method)
+		return nil, fmt.Errorf("%w: %s %s is not available: no reply set", protocol.ErrUnavailable, r.Capability, r.Method)
 	}
 	if rep.err != nil {
 		return nil, rep.err
@@ -698,72 +699,72 @@ func (h *FakeHost) handleCall(req plugin.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return plugin.CapCallResponse{Response: b}, nil
+	return protocol.CapCallResponse{Response: b}, nil
 }
 
-func (h *FakeHost) handle(req plugin.Request) (any, error) {
+func (h *FakeHost) handle(req protocol.Request) (any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := h.spend(req); err != nil {
 		return nil, err
 	}
 	switch req.Method {
-	case plugin.MethodHello:
-		var hr plugin.HelloRequest
+	case protocol.MethodHello:
+		var hr protocol.HelloRequest
 		if err := decode(req, &hr); err != nil {
 			return nil, err
 		}
-		if err := plugin.HostAPICompatible("^" + strings.TrimPrefix(hr.HostAPI, "^")); err != nil {
+		if err := protocol.HostAPICompatible("^" + strings.TrimPrefix(hr.HostAPI, "^")); err != nil {
 			return nil, err
 		}
 		if h.helloErr != "" {
 			return nil, errors.New(h.helloErr)
 		}
 		h.hellos++
-		return plugin.HelloResponse{HostAPI: plugin.HostAPIString(), PluginID: h.id, Granted: h.granted, NodeID: "fake-node", TrinetraVersion: "fake", Scope: h.scope}, nil
-	case plugin.MethodGetConfig:
+		return protocol.HelloResponse{HostAPI: protocol.HostAPIString(), PluginID: h.id, Granted: h.granted, NodeID: "fake-node", TrinetraVersion: "fake", Scope: h.scope}, nil
+	case protocol.MethodGetConfig:
 		return h.cfg, nil
-	case plugin.MethodSnapshot:
+	case protocol.MethodSnapshot:
 		return h.snapshot, nil
-	case plugin.MethodFleetNodes:
+	case protocol.MethodFleetNodes:
 		return h.fleet, nil
-	case plugin.MethodContainers:
+	case protocol.MethodContainers:
 		return h.conts, nil
-	case plugin.MethodContainerLogs:
-		var r plugin.ContainerLogsRequest
+	case protocol.MethodContainerLogs:
+		var r protocol.ContainerLogsRequest
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
 		return h.contLogs[r.Name], nil
-	case plugin.MethodSeries:
-		var r plugin.SeriesRequest
+	case protocol.MethodSeries:
+		var r protocol.SeriesRequest
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
-		if r.Node != "" && r.Node != core.SelfNodeID {
-			if len(plugin.Missing(h.granted, []plugin.Permission{plugin.PermFleetRead})) > 0 {
-				return nil, fmt.Errorf("%w: series of node %s needs fleet.read", plugin.ErrPermissionDenied, r.Node)
+		if r.Node != "" && r.Node != protocol.SelfNodeID {
+			if len(manifest.Missing(h.granted, []manifest.Permission{manifest.PermFleetRead})) > 0 {
+				return nil, fmt.Errorf("%w: series of node %s needs fleet.read", protocol.ErrPermissionDenied, r.Node)
 			}
 			return h.nodeSer[r.Node+"\x00"+r.Metric], nil
 		}
 		return h.series[r.Metric], nil
-	case plugin.MethodCapSeries:
-		var r plugin.CapSeriesRequest
+	case protocol.MethodCapSeries:
+		var r protocol.CapSeriesRequest
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
 		if reason, ok := h.capUnav[r.Capability]; ok {
-			return nil, fmt.Errorf("%w: %s is not available: %s", plugin.ErrUnavailable, r.Capability, reason)
+			return nil, fmt.Errorf("%w: %s is not available: %s", protocol.ErrUnavailable, r.Capability, reason)
 		}
-		out := plugin.CapSeriesResponse{Series: map[string][]core.SeriesPoint{}, Truncated: h.capTrunc[r.Capability]}
+		out := protocol.CapSeriesResponse{Series: map[string][]protocol.SeriesPoint{}, Truncated: h.capTrunc[r.Capability]}
 		for k, pts := range h.capSeries[r.Capability] {
 			if capMatch(r.Pattern, k) {
 				out.Series[k] = pts
 			}
 		}
 		return out, nil
-	case plugin.MethodPing:
-		var r plugin.PingRequest
+	case protocol.MethodPing:
+		var r protocol.PingRequest
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
@@ -773,42 +774,42 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			return fn(r)
 		}
 		n := max(r.Count, 1)
-		out := plugin.PingResponse{Addr: r.Host, Sent: n, Received: n, RTTMicros: make([]int64, n)}
+		out := protocol.PingResponse{Addr: r.Host, Sent: n, Received: n, RTTMicros: make([]int64, n)}
 		for i := range out.RTTMicros {
 			out.RTTMicros[i] = 1000
 		}
 		return out, nil
-	case plugin.MethodJobStatus:
-		var r plugin.JobStatusRequest
+	case protocol.MethodJobStatus:
+		var r protocol.JobStatusRequest
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
 		st, ok := h.jobs[r.ID]
 		if !ok {
-			return nil, plugin.ErrUnknownJob
+			return nil, protocol.ErrUnknownJob
 		}
 		return st, nil
-	case plugin.MethodProbe:
-		var r plugin.ProbeRequest
+	case protocol.MethodProbe:
+		var r protocol.ProbeRequest
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
 		return h.probe(r)
-	case plugin.MethodLogFiles:
+	case protocol.MethodLogFiles:
 		if h.logErr != "" {
 			return nil, errors.New(h.logErr)
 		}
 		if err := h.throttled(); err != nil {
 			return nil, err
 		}
-		out := plugin.LogFilesResponse{Files: []plugin.LogFileInfo{}, Truncated: h.logTrunc}
+		out := protocol.LogFilesResponse{Files: []protocol.LogFileInfo{}, Truncated: h.logTrunc}
 		for path, f := range h.logFiles {
-			out.Files = append(out.Files, plugin.LogFileInfo{Path: path, Size: int64(len(f.data)), ModTime: 1, ID: f.id})
+			out.Files = append(out.Files, protocol.LogFileInfo{Path: path, Size: int64(len(f.data)), ModTime: 1, ID: f.id})
 		}
 		sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Path < out.Files[j].Path })
 		return out, nil
-	case plugin.MethodReadLogFile:
-		var r plugin.ReadLogFileRequest
+	case protocol.MethodReadLogFile:
+		var r protocol.ReadLogFileRequest
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
@@ -820,7 +821,7 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		}
 		f, ok := h.logFiles[r.Path]
 		if !ok {
-			return nil, fmt.Errorf("%w: %s", plugin.ErrNoLogFile, r.Path)
+			return nil, fmt.Errorf("%w: %s", protocol.ErrNoLogFile, r.Path)
 		}
 		size := int64(len(f.data))
 		off := r.Offset
@@ -829,66 +830,66 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		}
 		n := r.Max
 		if n <= 0 {
-			n = plugin.DefaultLogRead
+			n = protocol.DefaultLogRead
 		}
-		n = min(n, plugin.MaxLogRead)
+		n = min(n, protocol.MaxLogRead)
 		data := []byte{}
 		if off < size {
 			data = append(data, f.data[off:min(off+int64(n), size)]...)
 		}
-		return plugin.ReadLogFileResponse{Data: data, Offset: off, Size: size, ID: f.id, EOF: off+int64(len(data)) >= size}, nil
-	case plugin.MethodAlertHistory:
-		var r plugin.AlertHistoryRequest
+		return protocol.ReadLogFileResponse{Data: data, Offset: off, Size: size, ID: f.id, EOF: off+int64(len(data)) >= size}, nil
+	case protocol.MethodAlertHistory:
+		var r protocol.AlertHistoryRequest
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
 		limit := r.Limit
 		if limit <= 0 {
-			limit = plugin.DefaultAlertHistory
+			limit = protocol.DefaultAlertHistory
 		}
-		limit = min(limit, plugin.MaxAlertHistory)
-		var out []core.AlertRecord
+		limit = min(limit, protocol.MaxAlertHistory)
+		var out []protocol.AlertRecord
 		for _, a := range h.history {
 			if a.Time >= r.From && (r.To <= 0 || a.Time <= r.To) && len(out) < limit {
 				out = append(out, a)
 			}
 		}
 		return out, nil
-	case plugin.MethodActiveAlerts:
+	case protocol.MethodActiveAlerts:
 		return h.active, nil
-	case plugin.MethodReportStatus:
-		var s plugin.StatusReport
+	case protocol.MethodReportStatus:
+		var s protocol.StatusReport
 		if err := decode(req, &s); err != nil {
 			return nil, err
 		}
 		h.status = s
-	case plugin.MethodLog:
-		var e plugin.LogEntry
+	case protocol.MethodLog:
+		var e protocol.LogEntry
 		if err := decode(req, &e); err != nil {
 			return nil, err
 		}
 		h.logs = append(h.logs, e)
-	case plugin.MethodPublishSeries:
-		var p plugin.PublishRequest
+	case protocol.MethodPublishSeries:
+		var p protocol.PublishRequest
 		if err := decode(req, &p); err != nil {
 			return nil, err
 		}
 		h.published = append(h.published, p)
 		return h.gate(p), nil
-	case plugin.MethodRaiseAlert:
-		var a plugin.AlertRequest
+	case protocol.MethodRaiseAlert:
+		var a protocol.AlertRequest
 		if err := decode(req, &a); err != nil {
 			return nil, err
 		}
 		h.alerts = append(h.alerts, a)
-	case plugin.MethodNotify:
-		var n plugin.NotifyRequest
+	case protocol.MethodNotify:
+		var n protocol.NotifyRequest
 		if err := decode(req, &n); err != nil {
 			return nil, err
 		}
 		h.notified = append(h.notified, n)
-	case plugin.MethodResolveAlert:
-		var a plugin.ResolveRequest
+	case protocol.MethodResolveAlert:
+		var a protocol.ResolveRequest
 		if err := decode(req, &a); err != nil {
 			return nil, err
 		}
@@ -913,24 +914,24 @@ type fakeProbe struct {
 }
 
 // SetScope sets the scope Hello reports as granted.
-func (h *FakeHost) SetScope(s plugin.Scope) {
+func (h *FakeHost) SetScope(s manifest.Scope) {
 	h.mu.Lock()
 	h.scope = s
 	h.mu.Unlock()
 }
 
 // SetManifest gives the fake the manifest whose actions Invoke consults for ticketed permissions.
-func (h *FakeHost) SetManifest(m plugin.Manifest) {
+func (h *FakeHost) SetManifest(m manifest.Manifest) {
 	h.mu.Lock()
 	h.manifest = m
 	h.mu.Unlock()
 }
 
 // SetJob makes st available to JobStatus under st.ID.
-func (h *FakeHost) SetJob(st plugin.JobStatus) {
+func (h *FakeHost) SetJob(st protocol.JobStatus) {
 	h.mu.Lock()
 	if h.jobs == nil {
-		h.jobs = map[string]plugin.JobStatus{}
+		h.jobs = map[string]protocol.JobStatus{}
 	}
 	h.jobs[st.ID] = st
 	h.mu.Unlock()
@@ -968,37 +969,37 @@ func (h *FakeHost) SetClock(f func() time.Time) {
 }
 
 type fakeTicket struct {
-	perm         plugin.Permission
+	perm         manifest.Permission
 	verb, target string
 	at           time.Time
 }
 
-func (h *FakeHost) gateAction(req *plugin.ActionRequest, r plugin.UIActionRequest, fill bool) error {
+func (h *FakeHost) gateAction(req *protocol.ActionRequest, r plugin.UIActionRequest, fill bool) error {
 	decl, ok := h.manifest.ActionDecl(req.Action)
 	if !ok {
 		return nil
 	}
 	denied := func(f string, a ...any) error {
-		return fmt.Errorf("%w: "+f, append([]any{plugin.ErrPermissionDenied}, a...)...)
+		return fmt.Errorf("%w: "+f, append([]any{protocol.ErrPermissionDenied}, a...)...)
 	}
 	need := decl.MinRole
 	if need == "" {
-		need = plugin.RoleViewer
+		need = manifest.RoleViewer
 	}
-	if plugin.RoleRank(req.User.Role) < plugin.RoleRank(need) {
+	if manifest.RoleRank(req.User.Role) < manifest.RoleRank(need) {
 		return denied("action %s needs role %s", decl.ID, decl.MinRole)
 	}
-	if decl.Permission != "" && len(plugin.Missing(h.granted, []plugin.Permission{decl.Permission})) > 0 {
+	if decl.Permission != "" && len(manifest.Missing(h.granted, []manifest.Permission{decl.Permission})) > 0 {
 		return denied("action %s needs permission %s", decl.ID, decl.Permission)
 	}
 	if decl.Mutating && !req.Confirmed {
 		return errors.New("confirmation required")
 	}
-	info := plugin.InfoOf(decl.Permission)
+	info := manifest.InfoOf(decl.Permission)
 	if !info.Ticketed() {
 		return nil
 	}
-	if req.User.Role != plugin.RoleAdmin || req.User.Name == "" {
+	if req.User.Role != manifest.RoleAdmin || req.User.Name == "" {
 		return denied("action %s needs an admin", decl.ID)
 	}
 	if n := req.User.Name; len(n) > 64 || !utf8.ValidString(n) || strings.IndexFunc(n, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
@@ -1021,18 +1022,18 @@ func (h *FakeHost) gateAction(req *plugin.ActionRequest, r plugin.UIActionReques
 		r.Permission, r.Verb, r.Target = decl.Permission, decl.Verb, target
 	}
 	if r.Permission != decl.Permission || r.Verb != decl.Verb || r.Target != target {
-		return plugin.ErrActionMismatch
+		return protocol.ErrActionMismatch
 	}
 	now := h.clock()
 	granted, has := h.scope.Perms[decl.Permission]
 	if !has || len(info.Verbs) > 0 && (!slices.Contains(info.Verbs, decl.Verb) || !granted.AllowsVerb(decl.Verb)) ||
-		info.Targets != "" && target != "host" && !plugin.TargetMatch(granted.Targets, target, true) {
+		info.Targets != "" && target != "host" && !manifest.TargetMatch(granted.Targets, target, true) {
 		return denied("action %s is outside what %s was granted", decl.ID, h.id)
 	}
-	if info.Tier == plugin.TierCritical {
+	if info.Tier == manifest.TierCritical {
 		age := now.Sub(time.Unix(r.Reauth, 0))
 		if r.Reauth <= 0 || age > plugin.ReauthWindow || age < -5*time.Second {
-			return plugin.ErrReauthRequired
+			return protocol.ErrReauthRequired
 		}
 		name := h.nodeName
 		if name == "" {
@@ -1043,7 +1044,7 @@ func (h *FakeHost) gateAction(req *plugin.ActionRequest, r plugin.UIActionReques
 		}
 	}
 	for k, t := range h.live {
-		if now.Sub(t.at) > plugin.TicketTTL {
+		if now.Sub(t.at) > protocol.TicketTTL {
 			delete(h.live, k)
 		}
 	}
@@ -1060,12 +1061,12 @@ func (h *FakeHost) gateAction(req *plugin.ActionRequest, r plugin.UIActionReques
 }
 
 // spend records a call's ticket; a call carrying a permission also has to hold an admin's click or an unattended grant, as in the real broker.
-func (h *FakeHost) spend(req plugin.Request) error {
+func (h *FakeHost) spend(req protocol.Request) error {
 	var t struct {
-		Ticket     string            `json:"ticket"`
-		Permission plugin.Permission `json:"permission"`
-		Verb       string            `json:"verb"`
-		Target     string            `json:"target"`
+		Ticket     string              `json:"ticket"`
+		Permission manifest.Permission `json:"permission"`
+		Verb       string              `json:"verb"`
+		Target     string              `json:"target"`
 	}
 	if len(req.Params) == 0 || json.Unmarshal(req.Params, &t) != nil {
 		return nil
@@ -1077,34 +1078,34 @@ func (h *FakeHost) spend(req plugin.Request) error {
 		return nil
 	}
 	if t.Ticket == "" {
-		info := plugin.InfoOf(t.Permission)
-		if info.Ticketed() && (info.Mode != plugin.ModeInteractiveOrUnattended || !h.scope.Perms[t.Permission].Unattended) {
-			return fmt.Errorf("%w: %s needs an admin's click; this plugin was not granted unattended use", plugin.ErrPermissionDenied, t.Permission)
+		info := manifest.InfoOf(t.Permission)
+		if info.Ticketed() && (info.Mode != manifest.ModeInteractiveOrUnattended || !h.scope.Perms[t.Permission].Unattended) {
+			return fmt.Errorf("%w: %s needs an admin's click; this plugin was not granted unattended use", protocol.ErrPermissionDenied, t.Permission)
 		}
 		return nil
 	}
 	lt, found := h.live[t.Ticket]
 	delete(h.live, t.Ticket)
-	if !found || h.clock().Sub(lt.at) > plugin.TicketTTL || lt.perm != t.Permission || lt.verb != t.Verb || lt.target != t.Target {
-		return fmt.Errorf("%w: expired, spent or issued for another action", plugin.ErrTicket)
+	if !found || h.clock().Sub(lt.at) > protocol.TicketTTL || lt.perm != t.Permission || lt.verb != t.Verb || lt.target != t.Target {
+		return fmt.Errorf("%w: expired, spent or issued for another action", protocol.ErrTicket)
 	}
 	return nil
 }
 
-func (h *FakeHost) probe(r plugin.ProbeRequest) (plugin.ProbeResponse, error) {
-	perm, mapped := plugin.ProbePerm[r.Name]
+func (h *FakeHost) probe(r protocol.ProbeRequest) (protocol.ProbeResponse, error) {
+	perm, mapped := protocol.ProbePerm[r.Name]
 	if !probeNameRE.MatchString(r.Name) {
-		return plugin.ProbeResponse{}, fmt.Errorf("%w: invalid probe name", plugin.ErrPermissionDenied)
+		return protocol.ProbeResponse{}, fmt.Errorf("%w: invalid probe name", protocol.ErrPermissionDenied)
 	}
 	listed := false
 	for k := range h.probes {
 		listed = listed || strings.HasPrefix(k, r.Name+"\x00")
 	}
 	if !listed || !mapped {
-		return plugin.ProbeResponse{}, fmt.Errorf("%w: unknown probe %q", plugin.ErrPermissionDenied, r.Name)
+		return protocol.ProbeResponse{}, fmt.Errorf("%w: unknown probe %q", protocol.ErrPermissionDenied, r.Name)
 	}
-	if len(plugin.Missing(h.granted, []plugin.Permission{perm})) > 0 {
-		return plugin.ProbeResponse{}, fmt.Errorf("%w: probe %s needs %s", plugin.ErrPermissionDenied, r.Name, perm)
+	if len(manifest.Missing(h.granted, []manifest.Permission{perm})) > 0 {
+		return protocol.ProbeResponse{}, fmt.Errorf("%w: probe %s needs %s", protocol.ErrPermissionDenied, r.Name, perm)
 	}
 	p, ok := h.probes[r.Name+"\x00"+r.Instance]
 	if r.Instance != "" && !probeInstanceRE.MatchString(r.Instance) {
@@ -1113,14 +1114,14 @@ func (h *FakeHost) probe(r plugin.ProbeRequest) (plugin.ProbeResponse, error) {
 		p, ok = h.probes[r.Name+"\x00"]
 	}
 	if !ok {
-		return plugin.ProbeResponse{}, fmt.Errorf("%w: %s", plugin.ErrProbeInstance, r.Name)
+		return protocol.ProbeResponse{}, fmt.Errorf("%w: %s", protocol.ErrProbeInstance, r.Name)
 	}
 	if p.err != nil {
-		return plugin.ProbeResponse{}, p.err
+		return protocol.ProbeResponse{}, p.err
 	}
-	out := plugin.ProbeResponse{Output: p.out, ExitCode: p.exit, At: time.Now().Unix()}
-	if len(out.Output) > plugin.DefaultProbeOutput {
-		out.Output, out.Truncated = out.Output[:plugin.DefaultProbeOutput], true
+	out := protocol.ProbeResponse{Output: p.out, ExitCode: p.exit, At: time.Now().Unix()}
+	if len(out.Output) > protocol.DefaultProbeOutput {
+		out.Output, out.Truncated = out.Output[:protocol.DefaultProbeOutput], true
 	}
 	return out, nil
 }
@@ -1130,7 +1131,7 @@ type typedHostError string
 func (e typedHostError) Error() string {
 	return fmt.Sprintf("type the host name %q to confirm", string(e))
 }
-func (e typedHostError) Is(t error) bool { return t == plugin.ErrTypedHost }
+func (e typedHostError) Is(t error) bool { return t == protocol.ErrTypedHost }
 
 // SetNodeName sets the host name a critical action's typed confirmation must match (default "test-host").
 func (h *FakeHost) SetNodeName(n string) {

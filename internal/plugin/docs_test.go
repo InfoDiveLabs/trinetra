@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func readDocs(t *testing.T) string {
@@ -27,16 +30,16 @@ func readDocs(t *testing.T) string {
 func TestDocsCoverEveryPermissionSlotAndWidget(t *testing.T) {
 	docs := readDocs(t)
 	var terms []string
-	for _, p := range Permissions {
-		terms = append(terms, string(p), Describe(p))
+	for _, p := range manifest.Permissions {
+		terms = append(terms, string(p), manifest.Describe(p))
 	}
-	for p := range RefusedPermissions {
+	for p := range manifest.RefusedPermissions {
 		terms = append(terms, string(p))
 	}
-	for _, s := range V1Slots {
+	for _, s := range manifest.V1Slots {
 		terms = append(terms, string(s))
 	}
-	for _, k := range []WidgetKind{WidgetTimeseries, WidgetStat, WidgetTable, WidgetKV, WidgetLog, WidgetForm, WidgetAction, WidgetText, WidgetStatus} {
+	for _, k := range []protocol.WidgetKind{protocol.WidgetTimeseries, protocol.WidgetStat, protocol.WidgetTable, protocol.WidgetKV, protocol.WidgetLog, protocol.WidgetForm, protocol.WidgetAction, protocol.WidgetText, protocol.WidgetStatus} {
 		terms = append(terms, string(k))
 	}
 	for _, term := range terms {
@@ -64,8 +67,8 @@ func TestPermissionsDocListsEveryGrantable(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(string(data), "\n")
-	for _, p := range Permissions {
-		tier := InfoOf(p).Tier.String()
+	for _, p := range manifest.Permissions {
+		tier := manifest.InfoOf(p).Tier.String()
 		found := false
 		for _, l := range lines {
 			if strings.HasPrefix(l, "| `"+string(p)+"` | "+tier+" |") {

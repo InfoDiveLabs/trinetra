@@ -19,6 +19,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const fleetUsage = `usage:
@@ -445,7 +446,7 @@ func fleetNodes(args []string) int {
 
 // fmtSkew renders a node's clock skew (server_time - sent_at): negative
 // means the node's clock is ahead of the master's.
-func fmtSkew(n core.NodeSummary) string {
+func fmtSkew(n protocol.NodeSummary) string {
 	switch {
 	case n.Self:
 		return "-"
@@ -458,7 +459,7 @@ func fmtSkew(n core.NodeSummary) string {
 // skewWarnCLI mirrors the master's 30 s skew warning line.
 const skewWarnCLI = 30
 
-func printNodes(w io.Writer, ns []core.NodeSummary) {
+func printNodes(w io.Writer, ns []protocol.NodeSummary) {
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tSTATE\tSKEW\tCPU\tMEM\tDISK\tVERSION\tLAST SEEN\tTAGS\tDEPENDS ON\tID")
 	for _, n := range ns {
@@ -473,7 +474,7 @@ func printNodes(w io.Writer, ns []core.NodeSummary) {
 
 // printNodeWarnings lists (on a master's fleet status) every node whose replica has refused
 // points, with the counts, and warns about every node whose clock is off by more than 30 s.
-func printNodeWarnings(w io.Writer, ns []core.NodeSummary) {
+func printNodeWarnings(w io.Writer, ns []protocol.NodeSummary) {
 	for _, n := range ns {
 		if n.Self {
 			continue

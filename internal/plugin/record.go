@@ -2,9 +2,9 @@ package plugin
 
 import (
 	"encoding/json"
-	"fmt"
-	"sort"
-	"strings"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type Trust string
@@ -34,24 +34,24 @@ const (
 )
 
 type ConsentRecord struct {
-	Time        int64        `json:"time"`
-	Actor       string       `json:"actor"`
-	Via         string       `json:"via"` // cli | web | fleet:<masterNodeID>
-	Version     string       `json:"version"`
-	Permissions []Permission `json:"permissions"`
-	Unverified  bool         `json:"unverified,omitempty"`
-	Nodes       []string     `json:"nodes,omitempty"`
-	Scope       Scope        `json:"scope,omitzero"`
+	Time        int64                 `json:"time"`
+	Actor       string                `json:"actor"`
+	Via         string                `json:"via"` // cli | web | fleet:<masterNodeID>
+	Version     string                `json:"version"`
+	Permissions []manifest.Permission `json:"permissions"`
+	Unverified  bool                  `json:"unverified,omitempty"`
+	Nodes       []string              `json:"nodes,omitempty"`
+	Scope       manifest.Scope        `json:"scope,omitzero"`
 	// Digest carries the consent digest from a fleet master with the offer; it is not stored.
 	Digest string `json:"digest,omitempty"`
 }
 
 type PendingUpdate struct {
-	Version        string       `json:"version"`
-	Manifest       Manifest     `json:"manifest"`
-	PackageSHA256  string       `json:"package_sha256"`
-	Trust          Trust        `json:"trust"`
-	NewPermissions []Permission `json:"new_permissions"`
+	Version        string                `json:"version"`
+	Manifest       manifest.Manifest     `json:"manifest"`
+	PackageSHA256  string                `json:"package_sha256"`
+	Trust          Trust                 `json:"trust"`
+	NewPermissions []manifest.Permission `json:"new_permissions"`
 	// NewRequires and NewProvides are capabilities the update adds; RemovedProvides it drops, with the bound consumers in Affected.
 	NewRequires     []string `json:"new_requires,omitempty"`
 	NewProvides     []string `json:"new_provides,omitempty"`
@@ -62,34 +62,34 @@ type PendingUpdate struct {
 }
 
 type Installed struct {
-	ID            string          `json:"id"`
-	Version       string          `json:"version"`
-	Trust         Trust           `json:"trust"`
-	Manifest      Manifest        `json:"manifest"`
-	State         State           `json:"state"`
-	Reason        string          `json:"reason,omitempty"`
-	Granted       []Permission    `json:"granted,omitempty"`
-	GrantedScope  Scope           `json:"granted_scope,omitzero"`
-	Consents      []ConsentRecord `json:"consents,omitempty"`
-	Source        string          `json:"source"` // registry | file:<path> | url:<url> | fleet:<masterNodeID> | dev:<dir>
-	PackageSHA256 string          `json:"package_sha256"`
-	InstalledAt   int64           `json:"installed_at"`
-	UpdatedAt     int64           `json:"updated_at"`
-	Pending       *PendingUpdate  `json:"pending,omitempty"`
-	SandboxUID    int             `json:"sandbox_uid,omitempty"`
+	ID            string                `json:"id"`
+	Version       string                `json:"version"`
+	Trust         Trust                 `json:"trust"`
+	Manifest      manifest.Manifest     `json:"manifest"`
+	State         State                 `json:"state"`
+	Reason        string                `json:"reason,omitempty"`
+	Granted       []manifest.Permission `json:"granted,omitempty"`
+	GrantedScope  manifest.Scope        `json:"granted_scope,omitzero"`
+	Consents      []ConsentRecord       `json:"consents,omitempty"`
+	Source        string                `json:"source"` // registry | file:<path> | url:<url> | fleet:<masterNodeID> | dev:<dir>
+	PackageSHA256 string                `json:"package_sha256"`
+	InstalledAt   int64                 `json:"installed_at"`
+	UpdatedAt     int64                 `json:"updated_at"`
+	Pending       *PendingUpdate        `json:"pending,omitempty"`
+	SandboxUID    int                   `json:"sandbox_uid,omitempty"`
 }
 
 type Health struct {
-	Status         StatusReport `json:"status"`
-	ReportedAt     int64        `json:"reported_at,omitempty"`
-	Connected      bool         `json:"connected"`
-	SeriesCount    int          `json:"series_count"`
-	SeriesRejected int64        `json:"series_rejected"`
-	LogsDropped    int64        `json:"logs_dropped"`
-	EventsDropped  int64        `json:"events_dropped"`
-	ServeErrors    int64        `json:"serve_errors"`
-	ServeRejected  int64        `json:"serve_rejected"`
-	RecentLogs     []LogEntry   `json:"recent_logs,omitempty"`
+	Status         protocol.StatusReport `json:"status"`
+	ReportedAt     int64                 `json:"reported_at,omitempty"`
+	Connected      bool                  `json:"connected"`
+	SeriesCount    int                   `json:"series_count"`
+	SeriesRejected int64                 `json:"series_rejected"`
+	LogsDropped    int64                 `json:"logs_dropped"`
+	EventsDropped  int64                 `json:"events_dropped"`
+	ServeErrors    int64                 `json:"serve_errors"`
+	ServeRejected  int64                 `json:"serve_rejected"`
+	RecentLogs     []protocol.LogEntry   `json:"recent_logs,omitempty"`
 }
 
 // Requirement states in RequirementStatus.State.
@@ -145,24 +145,8 @@ type AuditEntry struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
-// FieldErrors maps config keys to validation messages.
-type FieldErrors map[string]string
-
-func (e FieldErrors) Error() string {
-	keys := make([]string, 0, len(e))
-	for k := range e {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, len(keys))
-	for i, k := range keys {
-		parts[i] = fmt.Sprintf("%s: %s", k, e[k])
-	}
-	return "invalid config: " + strings.Join(parts, "; ")
-}
-
 type RedactedConfig struct {
-	Schema     *ConfigSchema              `json:"schema,omitempty"`
+	Schema     *manifest.ConfigSchema     `json:"schema,omitempty"`
 	Values     map[string]json.RawMessage `json:"values"`
 	SecretsSet []string                   `json:"secrets_set,omitempty"`
 	Revision   int64                      `json:"revision"`

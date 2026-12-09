@@ -15,6 +15,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // fleetTokenTTLMin/Max/Default bound the TTL for POST /fleet/tokens: a Go duration string,
@@ -167,7 +168,7 @@ func newTokenRow(t core.TokenView) TokenRow {
 // FleetAdminNodeRow is one row of both the node-management table and the link-health table
 // on /fleet/admin -- both tables range over the SAME []FleetAdminNodeRow.
 type FleetAdminNodeRow struct {
-	core.NodeSummary
+	protocol.NodeSummary
 	// RenameValue/TagsValue are the rename/tags forms' sticky input values: the node's own
 	// current Name/Tags by default, overridden to the rejected raw input.
 	RenameValue string
@@ -186,7 +187,7 @@ type FleetAdminNodeRow struct {
 	CanRemove bool
 }
 
-func newFleetAdminNodeRow(n core.NodeSummary) FleetAdminNodeRow {
+func newFleetAdminNodeRow(n protocol.NodeSummary) FleetAdminNodeRow {
 	outbox := ""
 	if n.OutboxBytes > 0 {
 		outbox = humanBytes(uint64(n.OutboxBytes))
@@ -284,7 +285,7 @@ func pluginNodeRows(d Deps) []pluginNodeRow {
 
 // fleetAdminNodesAndTokens reads the CURRENT roster and token list straight from d.Fleet()
 // -- deliberately NOT through fleetMemoFrom(r)'s once-per-request cache.
-func fleetAdminNodesAndTokens(d Deps) ([]core.NodeSummary, []core.TokenView) {
+func fleetAdminNodesAndTokens(d Deps) ([]protocol.NodeSummary, []core.TokenView) {
 	fleet, err := fleetAPIFor(d)
 	if err != nil {
 		return nil, nil
@@ -505,7 +506,7 @@ func fleetNodeRenameHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		id := r.PathValue("id")
-		if id == core.SelfNodeID {
+		if id == protocol.SelfNodeID {
 			renderFleetAdminError(w, r, d, "cannot manage this host from the fleet admin page", http.StatusBadRequest)
 			return
 		}
@@ -555,7 +556,7 @@ func fleetNodeTagsHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		id := r.PathValue("id")
-		if id == core.SelfNodeID {
+		if id == protocol.SelfNodeID {
 			renderFleetAdminError(w, r, d, "cannot manage this host from the fleet admin page", http.StatusBadRequest)
 			return
 		}
@@ -605,7 +606,7 @@ func fleetNodeRevokeHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		id := r.PathValue("id")
-		if id == core.SelfNodeID {
+		if id == protocol.SelfNodeID {
 			renderFleetAdminError(w, r, d, "cannot revoke this host", http.StatusBadRequest)
 			return
 		}
@@ -634,7 +635,7 @@ func fleetNodeRemoveHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		id := r.PathValue("id")
-		if id == core.SelfNodeID {
+		if id == protocol.SelfNodeID {
 			renderFleetAdminError(w, r, d, "cannot remove this host", http.StatusBadRequest)
 			return
 		}

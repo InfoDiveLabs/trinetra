@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var perms = []plugin.Permission{plugin.PermMetricsRead, plugin.PermMetricsPublish, plugin.PermAlertsRaise}
+var perms = []manifest.Permission{manifest.PermMetricsRead, manifest.PermMetricsPublish, manifest.PermAlertsRaise}
 
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("plugin.json")
@@ -28,14 +28,14 @@ func TestManifestValid(t *testing.T) {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
 	if m.ID != "forecast" {
 		t.Fatalf("id = %q", m.ID)
 	}
-	want := map[plugin.Permission]bool{}
+	want := map[manifest.Permission]bool{}
 	for _, p := range perms {
 		want[p] = true
 	}
@@ -48,27 +48,27 @@ func TestManifestValid(t *testing.T) {
 		}
 	}
 	for _, s := range []struct {
-		slot plugin.Slot
+		slot manifest.Slot
 		id   string
-	}{{plugin.SlotSettingsForm, "settings"}, {plugin.SlotNavPage, "capacity"}, {plugin.SlotDashboardPanel, "overview"}} {
+	}{{manifest.SlotSettingsForm, "settings"}, {manifest.SlotNavPage, "capacity"}, {manifest.SlotDashboardPanel, "overview"}} {
 		if _, ok := m.SlotDecl(s.slot, s.id); !ok {
 			t.Errorf("slot %s/%s missing", s.slot, s.id)
 		}
 	}
 	ok := map[string]json.RawMessage{"warn_days": json.RawMessage(`14`), "zfs_pools": json.RawMessage(`["tank"]`)}
-	if errs := plugin.ValidateValues(m.ConfigSchema, ok); len(errs) != 0 {
+	if errs := manifest.ValidateValues(m.ConfigSchema, ok); len(errs) != 0 {
 		t.Fatalf("sample config invalid: %v", errs)
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"warn_days": json.RawMessage(`0`)}); len(errs) == 0 {
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"warn_days": json.RawMessage(`0`)}); len(errs) == 0 {
 		t.Fatal("warn_days 0 should be rejected by the schema")
 	}
 }
 
-func grow(now time.Time, start, perDay float64) []core.SeriesPoint {
-	var pts []core.SeriesPoint
+func grow(now time.Time, start, perDay float64) []protocol.SeriesPoint {
+	var pts []protocol.SeriesPoint
 	for h := -167; h <= 0; h++ {
 		v := start + float64(h)/24*perDay
-		pts = append(pts, core.SeriesPoint{TS: now.Add(time.Duration(h) * time.Hour).Unix(), Avg: v, Min: v, Max: v})
+		pts = append(pts, protocol.SeriesPoint{TS: now.Add(time.Duration(h) * time.Hour).Unix(), Avg: v, Min: v, Max: v})
 	}
 	return pts
 }
@@ -103,7 +103,7 @@ func published(h *pluginsdktest.FakeHost, name string) (float64, bool) {
 func TestAgainstFakeHost(t *testing.T) {
 	now := time.Now().UTC()
 	h := pluginsdktest.New(t, "forecast", perms, map[string]any{"warn_days": 14, "zfs_pools": []string{"tank", "ghost"}})
-	h.SetSnapshot(core.DashboardView{Disks: []core.DiskView{{Mount: "/", UsagePct: 60}, {Mount: "/data", UsagePct: 80}, {Mount: "/var/log", UsagePct: 30}, {Mount: "/old", UsagePct: 50}}})
+	h.SetSnapshot(protocol.DashboardView{Disks: []protocol.DiskView{{Mount: "/", UsagePct: 60}, {Mount: "/data", UsagePct: 80}, {Mount: "/var/log", UsagePct: 30}, {Mount: "/old", UsagePct: 50}}})
 	h.SetSeries("disk:/", grow(now, 60, 1))
 	h.SetSeries("disk:/data", grow(now, 80, 8))
 	h.SetSeries("disk:/var/log", grow(now, 30, 0))
@@ -129,7 +129,7 @@ func TestAgainstFakeHost(t *testing.T) {
 	}
 	for _, p := range h.Published() {
 		for name := range p.Metrics {
-			if !plugin.MetricPattern.MatchString(name) {
+			if !manifest.MetricPattern.MatchString(name) {
 				t.Errorf("invalid metric name %q", name)
 			}
 		}
@@ -169,14 +169,14 @@ func TestAgainstFakeHost(t *testing.T) {
 		t.Fatalf("resolved = %+v", h.Resolved())
 	}
 
-	h.SetSnapshot(core.DashboardView{Disks: []core.DiskView{{Mount: "/data", UsagePct: 80}}})
+	h.SetSnapshot(protocol.DashboardView{Disks: []protocol.DiskView{{Mount: "/data", UsagePct: 80}}})
 	a.evaluate()
 	if !resolved(h, "disk.root.filling") {
 		t.Fatalf("a removed mount keeps its alert: %+v", h.Resolved())
 	}
 
-	res, err := h.Render("capacity", plugin.SlotContext{})
-	if err != nil || len(res.Widgets) == 0 || res.Widgets[len(res.Widgets)-1].Kind != plugin.WidgetTable {
+	res, err := h.Render("capacity", protocol.SlotContext{})
+	if err != nil || len(res.Widgets) == 0 || res.Widgets[len(res.Widgets)-1].Kind != protocol.WidgetTable {
 		t.Fatalf("render: %v %+v", err, res)
 	}
 	tbl := res.Widgets[len(res.Widgets)-1].Table
@@ -185,7 +185,7 @@ func TestAgainstFakeHost(t *testing.T) {
 			t.Fatalf("row %v has %d cells for %d columns", row, len(row), len(tbl.Columns))
 		}
 	}
-	if _, err := h.Render("overview", plugin.SlotContext{}); err != nil {
+	if _, err := h.Render("overview", protocol.SlotContext{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -193,7 +193,7 @@ func TestAgainstFakeHost(t *testing.T) {
 func TestWarnDaysSetting(t *testing.T) {
 	now := time.Now().UTC()
 	h := pluginsdktest.New(t, "forecast", perms, map[string]any{"warn_days": 5})
-	h.SetSnapshot(core.DashboardView{Disks: []core.DiskView{{Mount: "/", UsagePct: 60}}})
+	h.SetSnapshot(protocol.DashboardView{Disks: []protocol.DiskView{{Mount: "/", UsagePct: 60}}})
 	h.SetSeries("disk:/", grow(now, 60, 3))
 	a := newApp()
 	a.now = func() time.Time { return now }
@@ -216,7 +216,7 @@ func TestWarnDaysSetting(t *testing.T) {
 func TestInsufficientAndStaleHistoryRaisesNothing(t *testing.T) {
 	now := time.Now().UTC()
 	h := pluginsdktest.New(t, "forecast", perms, nil)
-	h.SetSnapshot(core.DashboardView{Disks: []core.DiskView{{Mount: "/", UsagePct: 99}}})
+	h.SetSnapshot(protocol.DashboardView{Disks: []protocol.DiskView{{Mount: "/", UsagePct: 99}}})
 	h.SetSeries("disk:/", grow(now, 99, 5)[150:])
 	a := newApp()
 	a.now = func() time.Time { return now }
@@ -230,13 +230,13 @@ func TestInsufficientAndStaleHistoryRaisesNothing(t *testing.T) {
 func TestSeriesCap(t *testing.T) {
 	now := time.Now().UTC()
 	h := pluginsdktest.New(t, "forecast", perms, nil)
-	var disks []core.DiskView
+	var disks []protocol.DiskView
 	for i := 0; i < 300; i++ {
 		m := "/m" + strconv.Itoa(i)
-		disks = append(disks, core.DiskView{Mount: m, UsagePct: 50})
+		disks = append(disks, protocol.DiskView{Mount: m, UsagePct: 50})
 		h.SetSeries("disk:"+m, grow(now, 50, 1))
 	}
-	h.SetSnapshot(core.DashboardView{Disks: disks})
+	h.SetSnapshot(protocol.DashboardView{Disks: disks})
 	h.SetSeriesCap(200)
 	a := newApp()
 	a.now = func() time.Time { return now }

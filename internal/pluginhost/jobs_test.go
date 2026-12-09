@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type jobEnv struct {
@@ -35,9 +35,9 @@ func newJobEnv() *jobEnv {
 
 func (e *jobEnv) advance(d time.Duration) { e.mu.Lock(); e.now = e.now.Add(d); e.mu.Unlock() }
 
-func waitState(t *testing.T, j *Jobs, p, id, want string) plugin.JobStatus {
+func waitState(t *testing.T, j *Jobs, p, id, want string) protocol.JobStatus {
 	t.Helper()
-	var st plugin.JobStatus
+	var st protocol.JobStatus
 	for i := 0; i < 400; i++ {
 		var err error
 		if st, err = j.Status(p, id); err != nil {
@@ -76,11 +76,11 @@ func TestJobRunsAndReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := e.j.Status("p", id); st.State != plugin.JobRunning {
+	if st, _ := e.j.Status("p", id); st.State != protocol.JobRunning {
 		t.Fatalf("state %q", st.State)
 	}
 	close(release)
-	st := waitState(t, e.j, "p", id, plugin.JobOK)
+	st := waitState(t, e.j, "p", id, protocol.JobOK)
 	if string(st.Result) != `{"n":3}` || st.Output != "hi" || st.Ended == 0 || st.Started == 0 {
 		t.Fatalf("%+v", st)
 	}
@@ -101,7 +101,7 @@ func TestJobTailOption(t *testing.T) {
 			io.WriteString(out, strings.Repeat("a", 200<<10))
 			return nil, nil
 		})
-		if st := waitState(t, e.j, "p", id, plugin.JobOK); len(st.Output) != 64<<10 {
+		if st := waitState(t, e.j, "p", id, protocol.JobOK); len(st.Output) != 64<<10 {
 			t.Fatalf("tail %d kept %d", tail, len(st.Output))
 		}
 	}
@@ -121,13 +121,13 @@ func TestDetachedJobSurvivesStopAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.j.StopAll()
-	waitState(t, e.j, "p", id, plugin.JobTimeout)
+	waitState(t, e.j, "p", id, protocol.JobTimeout)
 	close(release)
 	if <-cancelled {
 		t.Fatal("detached job was cancelled")
 	}
 	time.Sleep(20 * time.Millisecond)
-	if st, _ := e.j.Status("p", id); st.State != plugin.JobTimeout || st.Ended == 0 {
+	if st, _ := e.j.Status("p", id); st.State != protocol.JobTimeout || st.Ended == 0 {
 		t.Fatalf("%+v", st)
 	}
 }
@@ -141,7 +141,7 @@ func TestJobFailureKeepsExitCode(t *testing.T) {
 	id, _ := e.j.Start("p", KindHost, "h", JobOpts{Done: func(err error) { errs <- err }}, func(ctx context.Context, out io.Writer) (any, error) {
 		return nil, exec.CommandContext(ctx, "sh", "-c", "exit 7").Run()
 	})
-	st := waitState(t, e.j, "p", id, plugin.JobFailed)
+	st := waitState(t, e.j, "p", id, protocol.JobFailed)
 	if st.ExitCode != 7 {
 		t.Fatalf("exit %d", st.ExitCode)
 	}
@@ -153,7 +153,7 @@ func TestJobFailureKeepsExitCode(t *testing.T) {
 func TestJobTimeout(t *testing.T) {
 	e := newJobEnv()
 	id, _ := e.j.Start("p", KindHost, "h", JobOpts{Timeout: 20 * time.Millisecond}, block(make(chan struct{})))
-	waitState(t, e.j, "p", id, plugin.JobTimeout)
+	waitState(t, e.j, "p", id, protocol.JobTimeout)
 }
 
 func TestJobOutputTail(t *testing.T) {
@@ -164,8 +164,8 @@ func TestJobOutputTail(t *testing.T) {
 		}
 		return nil, nil
 	})
-	st := waitState(t, e.j, "p", id, plugin.JobOK)
-	if len(st.Output) > plugin.JobOutputTail || len(st.Output) < plugin.JobOutputTail-4 || !utf8.ValidString(st.Output) {
+	st := waitState(t, e.j, "p", id, protocol.JobOK)
+	if len(st.Output) > protocol.JobOutputTail || len(st.Output) < protocol.JobOutputTail-4 || !utf8.ValidString(st.Output) {
 		t.Fatalf("len %d valid %v", len(st.Output), utf8.ValidString(st.Output))
 	}
 }
@@ -177,7 +177,7 @@ func TestOneJobPerTarget(t *testing.T) {
 	if _, err := e.j.Start("p", KindUnit, "a", JobOpts{}, block(rel)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.j.Start("p", KindUnit, "a", JobOpts{}, block(rel)); !errors.Is(err, plugin.ErrBusy) {
+	if _, err := e.j.Start("p", KindUnit, "a", JobOpts{}, block(rel)); !errors.Is(err, protocol.ErrBusy) {
 		t.Fatalf("got %v", err)
 	}
 	if _, err := e.j.Start("p", KindContainer, "a", JobOpts{}, block(rel)); err != nil {
@@ -189,12 +189,12 @@ func TestFourJobsPerPlugin(t *testing.T) {
 	e := newJobEnv()
 	rel := make(chan struct{})
 	defer close(rel)
-	for i := 0; i < plugin.MaxJobsPerPlugin; i++ {
+	for i := 0; i < protocol.MaxJobsPerPlugin; i++ {
 		if _, err := e.j.Start("p", KindHost, string(rune('a'+i)), JobOpts{}, block(rel)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.j.Start("p", KindHost, "z", JobOpts{}, block(rel)); !errors.Is(err, plugin.ErrBusy) {
+	if _, err := e.j.Start("p", KindHost, "z", JobOpts{}, block(rel)); !errors.Is(err, protocol.ErrBusy) {
 		t.Fatalf("got %v", err)
 	}
 	if _, err := e.j.Start("q", KindHost, "z", JobOpts{}, block(rel)); err != nil {
@@ -217,18 +217,18 @@ func TestFinishedJobsArePruned(t *testing.T) {
 	e := newJobEnv()
 	quick := func(context.Context, io.Writer) (any, error) { return nil, nil }
 	old, _ := e.j.Start("p", KindHost, "old", JobOpts{}, quick)
-	waitState(t, e.j, "p", old, plugin.JobOK)
-	e.advance(plugin.JobKeep + time.Second)
+	waitState(t, e.j, "p", old, protocol.JobOK)
+	e.advance(protocol.JobKeep + time.Second)
 	if _, err := e.j.Status("p", old); !errors.Is(err, ErrUnknownJob) {
 		t.Fatalf("after an hour: %v", err)
 	}
 	var ids []string
-	for i := 0; i < plugin.MaxKeptJobs+5; i++ {
+	for i := 0; i < protocol.MaxKeptJobs+5; i++ {
 		id, err := e.j.Start("p", KindHost, "t", JobOpts{}, quick)
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitState(t, e.j, "p", id, plugin.JobOK)
+		waitState(t, e.j, "p", id, protocol.JobOK)
 		e.advance(time.Second)
 		ids = append(ids, id)
 	}
@@ -241,7 +241,7 @@ func TestFinishedJobsArePruned(t *testing.T) {
 	e.j.mu.Lock()
 	n := len(e.j.jobs)
 	e.j.mu.Unlock()
-	if n > plugin.MaxKeptJobs {
+	if n > protocol.MaxKeptJobs {
 		t.Fatalf("%d kept", n)
 	}
 }
@@ -258,7 +258,7 @@ func TestStopAllCancels(t *testing.T) {
 	}
 	e.j.StopAll()
 	for _, id := range ids {
-		if st, _ := e.j.Status("p", id); st.State == plugin.JobRunning {
+		if st, _ := e.j.Status("p", id); st.State == protocol.JobRunning {
 			t.Fatal("still running")
 		}
 	}
@@ -273,7 +273,7 @@ func TestStopAllCancels(t *testing.T) {
 func TestJobDoneEvent(t *testing.T) {
 	e := newJobEnv()
 	id, _ := e.j.Start("p", KindHost, "h", JobOpts{}, func(context.Context, io.Writer) (any, error) { return nil, nil })
-	waitState(t, e.j, "p", id, plugin.JobOK)
+	waitState(t, e.j, "p", id, protocol.JobOK)
 	for i := 0; i < 100; i++ {
 		e.mu.Lock()
 		n := len(e.events)
@@ -285,7 +285,7 @@ func TestJobDoneEvent(t *testing.T) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if len(e.events) != 1 || e.events[0] != "p "+plugin.EventJobDone {
+	if len(e.events) != 1 || e.events[0] != "p "+protocol.EventJobDone {
 		t.Fatalf("%v", e.events)
 	}
 }
@@ -296,7 +296,7 @@ func TestJobPanicFails(t *testing.T) {
 	id, _ := e.j.Start("p", KindHost, "h", JobOpts{Done: func(err error) { calls <- err }}, func(context.Context, io.Writer) (any, error) {
 		panic("boom")
 	})
-	waitState(t, e.j, "p", id, plugin.JobFailed)
+	waitState(t, e.j, "p", id, protocol.JobFailed)
 	if err := <-calls; err == nil {
 		t.Fatal("Done got nil")
 	}
@@ -318,7 +318,7 @@ func TestForgetCancelsAndDrops(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	fin, _ := e.j.Start("p", KindHost, "b", JobOpts{}, func(context.Context, io.Writer) (any, error) { return nil, nil })
-	waitState(t, e.j, "p", fin, plugin.JobOK)
+	waitState(t, e.j, "p", fin, protocol.JobOK)
 	e.j.Forget("p")
 	select {
 	case <-cancelled:
@@ -343,7 +343,7 @@ func TestDetachedTimeoutPassesError(t *testing.T) {
 	got := make(chan error, 1)
 	id, _ := e.j.Start("p", KindHost, "h", JobOpts{Detached: true, Timeout: 20 * time.Millisecond, Done: func(err error) { got <- err }},
 		func(context.Context, io.Writer) (any, error) { <-rel; return nil, nil })
-	waitState(t, e.j, "p", id, plugin.JobTimeout)
+	waitState(t, e.j, "p", id, protocol.JobTimeout)
 	close(rel)
 	if err := <-got; err == nil {
 		t.Fatal("Done(nil) after timeout")

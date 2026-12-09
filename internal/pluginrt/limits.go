@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/hostlog"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // HostPolicy is the admin's bounds on what a plugin may be granted.
@@ -19,8 +19,8 @@ type HostPolicy struct {
 
 // DefaultHostPolicy applies when the admin configured nothing.
 var DefaultHostPolicy = HostPolicy{
-	Ceiling:  Limits{MemoryMax: plugin.DefaultCeiling.Memory, CPUQuota: plugin.DefaultCeiling.CPU, TasksMax: plugin.DefaultCeiling.Tasks},
-	LogRoots: []string{plugin.DefaultLogRoot},
+	Ceiling:  Limits{MemoryMax: manifest.DefaultCeiling.Memory, CPUQuota: manifest.DefaultCeiling.CPU, TasksMax: manifest.DefaultCeiling.Tasks},
+	LogRoots: []string{manifest.DefaultLogRoot},
 }
 
 // ErrHostPolicy matches errors that say this host's policy refuses a plugin's scope.
@@ -38,7 +38,7 @@ func (e *PolicyError) Is(target error) bool { return target == ErrHostPolicy }
 const PolicyReasonPrefix = "not started by host policy: "
 
 // CheckHostPolicy refuses a scope that exceeds the ceilings of p; a ceiling left empty is the default.
-func CheckHostPolicy(s plugin.Scope, p HostPolicy) error {
+func CheckHostPolicy(s manifest.Scope, p HostPolicy) error {
 	roots := p.LogRoots
 	if len(roots) == 0 {
 		roots = DefaultHostPolicy.LogRoots
@@ -73,8 +73,8 @@ func CheckHostPolicy(s plugin.Scope, p HostPolicy) error {
 	if err != nil {
 		return &PolicyError{Msg: fmt.Sprintf("plugin resources are invalid: %v", err)}
 	}
-	cm, err1 := plugin.ParseMemoryMiB(c.MemoryMax)
-	cc, err2 := plugin.ParseCPUPercent(c.CPUQuota)
+	cm, err1 := manifest.ParseMemoryMiB(c.MemoryMax)
+	cc, err2 := manifest.ParseCPUPercent(c.CPUQuota)
 	if err1 != nil || err2 != nil {
 		return &PolicyError{Msg: "this host's plugin limit ceilings are invalid"}
 	}
@@ -90,9 +90,9 @@ func CheckHostPolicy(s plugin.Scope, p HostPolicy) error {
 }
 
 // EffectiveLimits is DefaultLimits overlaid with the granted resources when resources.raise is granted.
-func EffectiveLimits(granted []plugin.Permission, s plugin.Scope) Limits {
+func EffectiveLimits(granted []manifest.Permission, s manifest.Scope) Limits {
 	lim := DefaultLimits
-	if s.Resources == nil || !containsPermission(granted, plugin.PermResourcesRaise) {
+	if s.Resources == nil || !containsPermission(granted, manifest.PermResourcesRaise) {
 		return lim
 	}
 	if s.Resources.Memory != "" {
@@ -107,7 +107,7 @@ func EffectiveLimits(granted []plugin.Permission, s plugin.Scope) Limits {
 	return lim
 }
 
-func containsPermission(list []plugin.Permission, p plugin.Permission) bool {
+func containsPermission(list []manifest.Permission, p manifest.Permission) bool {
 	for _, q := range list {
 		if q == p {
 			return true
@@ -117,7 +117,7 @@ func containsPermission(list []plugin.Permission, p plugin.Permission) bool {
 }
 
 // grantedScope is the scope of mf that perms cover.
-func grantedScope(perms []plugin.Permission, mf plugin.Manifest) plugin.Scope {
+func grantedScope(perms []manifest.Permission, mf manifest.Manifest) manifest.Scope {
 	m := mf
 	m.Permissions = nil
 	for _, p := range mf.Permissions {

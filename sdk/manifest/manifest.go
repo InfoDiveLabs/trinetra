@@ -1,4 +1,4 @@
-package plugin
+package manifest
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/internal/semver"
 )
 
 const (
@@ -151,8 +151,8 @@ type FileDecl struct {
 	ContentType string `json:"content_type"`
 }
 
-// DecodeManifest strictly decodes plugin.json (unknown fields and trailing bytes rejected) and validates it.
-func DecodeManifest(b []byte) (Manifest, error) {
+// Decode strictly decodes plugin.json (unknown fields and trailing bytes rejected) and validates it.
+func Decode(b []byte) (Manifest, error) {
 	m, err := decodeStrict(b)
 	if err != nil {
 		return Manifest{}, err
@@ -163,8 +163,8 @@ func DecodeManifest(b []byte) (Manifest, error) {
 	return m, nil
 }
 
-// DecodeSourceManifest is DecodeManifest for a plugin.json in source form: binaries must be empty, they are filled after the build.
-func DecodeSourceManifest(b []byte) (Manifest, error) {
+// DecodeSource is Decode for a plugin.json in source form: binaries must be empty, they are filled after the build.
+func DecodeSource(b []byte) (Manifest, error) {
 	m, err := decodeStrict(b)
 	if err != nil {
 		return Manifest{}, err
@@ -221,7 +221,7 @@ func (m Manifest) Validate() error {
 	if !runesIn(m.Name, 1, 64) {
 		return errors.New("manifest: name must be 1-64 characters")
 	}
-	if _, err := update.ParseVersion(m.Version); err != nil {
+	if _, err := semver.Parse(m.Version); err != nil {
 		return fmt.Errorf("manifest: version: %w", err)
 	}
 	if !runesIn(m.Publisher, 1, 64) {
@@ -237,7 +237,7 @@ func (m Manifest) Validate() error {
 		return fmt.Errorf("manifest: %w", err)
 	}
 	if m.MinTrinetra != "" {
-		if _, err := update.ParseVersion(m.MinTrinetra); err != nil {
+		if _, err := semver.Parse(m.MinTrinetra); err != nil {
 			return fmt.Errorf("manifest: min_trinetra: %w", err)
 		}
 	}

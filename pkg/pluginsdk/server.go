@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
@@ -19,7 +19,7 @@ const (
 	serverIdleTimeout  = 2 * time.Minute
 )
 
-var serveTimeout = plugin.CapCallTimeout - 500*time.Millisecond
+var serveTimeout = protocol.CapCallTimeout - 500*time.Millisecond
 
 type connSet struct {
 	mu sync.Mutex
@@ -77,25 +77,25 @@ func (p *Plugin) serve(ctx context.Context, ln net.Listener, token string) {
 func (p *Plugin) serveConn(ctx context.Context, c net.Conn, token string) {
 	r := bufio.NewReader(c)
 	_ = c.SetReadDeadline(time.Now().Add(serverHelloTimeout))
-	var h plugin.Hello
-	if err := plugin.ReadFrame(r, &h); err != nil {
+	var h protocol.Hello
+	if err := protocol.ReadFrame(r, &h); err != nil {
 		return
 	}
-	if h.Hello != plugin.PluginHelloMagic || h.Version != plugin.PluginProtocolVersion ||
+	if h.Hello != protocol.PluginHelloMagic || h.Version != protocol.PluginProtocolVersion ||
 		token == "" || subtle.ConstantTimeCompare([]byte(h.Token), []byte(token)) != 1 {
-		_ = plugin.WriteFrame(c, plugin.Response{Error: "plugin: invalid hello or token"})
+		_ = protocol.WriteFrame(c, protocol.Response{Error: "plugin: invalid hello or token"})
 		return
 	}
-	if err := plugin.WriteFrame(c, plugin.Hello{Hello: plugin.PluginHelloMagic, Version: plugin.PluginProtocolVersion}); err != nil {
+	if err := protocol.WriteFrame(c, protocol.Hello{Hello: protocol.PluginHelloMagic, Version: protocol.PluginProtocolVersion}); err != nil {
 		return
 	}
 	for {
 		_ = c.SetReadDeadline(time.Now().Add(serverIdleTimeout))
-		var req plugin.Request
-		if err := plugin.ReadFrame(r, &req); err != nil {
+		var req protocol.Request
+		if err := protocol.ReadFrame(r, &req); err != nil {
 			return
 		}
-		resp := plugin.Response{ID: req.ID}
+		resp := protocol.Response{ID: req.ID}
 		result, err := p.dispatch(ctx, req)
 		if err != nil {
 			resp.Error = err.Error()
@@ -105,9 +105,9 @@ func (p *Plugin) serveConn(ctx context.Context, c net.Conn, token string) {
 			resp.OK, resp.Result = true, b
 		}
 		_ = c.SetWriteDeadline(time.Now().Add(serverIdleTimeout))
-		if err := plugin.WriteFrame(c, resp); err != nil {
-			if errors.Is(err, plugin.ErrTooLarge) {
-				_ = plugin.WriteFrame(c, plugin.Response{ID: req.ID, Error: plugin.ErrTooLarge.Error()})
+		if err := protocol.WriteFrame(c, resp); err != nil {
+			if errors.Is(err, protocol.ErrTooLarge) {
+				_ = protocol.WriteFrame(c, protocol.Response{ID: req.ID, Error: protocol.ErrTooLarge.Error()})
 				continue
 			}
 			return
@@ -115,15 +115,15 @@ func (p *Plugin) serveConn(ctx context.Context, c net.Conn, token string) {
 	}
 }
 
-func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err error) {
+func (p *Plugin) dispatch(ctx context.Context, req protocol.Request) (res any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			res, err = nil, fmt.Errorf("plugin handler panic: %v", r)
 		}
 	}()
 	switch req.Method {
-	case plugin.CallRenderSlot:
-		var sr plugin.SlotRequest
+	case protocol.CallRenderSlot:
+		var sr protocol.SlotRequest
 		if err := json.Unmarshal(req.Params, &sr); err != nil {
 			return nil, err
 		}
@@ -133,15 +133,15 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 		if f == nil {
 			return nil, fmt.Errorf("no handler for slot %q", sr.SlotID)
 		}
-		cctx, cancel := context.WithTimeout(ctx, plugin.RenderSlotTimeout)
+		cctx, cancel := context.WithTimeout(ctx, protocol.RenderSlotTimeout)
 		defer cancel()
 		ws, err := f(cctx, sr)
 		if err != nil {
 			return nil, err
 		}
-		return plugin.RenderResult{Widgets: resolveLocal(ws, p.Hello().PluginID)}, nil
-	case plugin.CallInvokeAction:
-		var ar plugin.ActionRequest
+		return protocol.RenderResult{Widgets: resolveLocal(ws, p.Hello().PluginID)}, nil
+	case protocol.CallInvokeAction:
+		var ar protocol.ActionRequest
 		if err := json.Unmarshal(req.Params, &ar); err != nil {
 			return nil, err
 		}
@@ -151,7 +151,7 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 		if f == nil {
 			return nil, fmt.Errorf("no handler for action %q", ar.Action)
 		}
-		cctx, cancel := context.WithTimeout(ctx, plugin.InvokeActionTimeout)
+		cctx, cancel := context.WithTimeout(ctx, protocol.InvokeActionTimeout)
 		defer cancel()
 		out, err := f(cctx, ar)
 		if err != nil {
@@ -159,8 +159,8 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 		}
 		out.Widgets = resolveLocal(out.Widgets, p.Hello().PluginID)
 		return out, nil
-	case plugin.CallValidateConfig:
-		var vr plugin.ValidateConfigRequest
+	case protocol.CallValidateConfig:
+		var vr protocol.ValidateConfigRequest
 		if err := json.Unmarshal(req.Params, &vr); err != nil {
 			return nil, err
 		}
@@ -168,11 +168,11 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 		f := p.validate
 		p.mu.Unlock()
 		if f == nil {
-			return plugin.ValidateConfigResult{}, nil
+			return protocol.ValidateConfigResult{}, nil
 		}
-		return plugin.ValidateConfigResult{Errors: f(Config{Values: vr.Values})}, nil
-	case plugin.CallDeliver:
-		var dr plugin.DeliverRequest
+		return protocol.ValidateConfigResult{Errors: f(Config{Values: vr.Values})}, nil
+	case protocol.CallDeliver:
+		var dr protocol.DeliverRequest
 		if err := json.Unmarshal(req.Params, &dr); err != nil {
 			return nil, err
 		}
@@ -182,14 +182,14 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 		if f == nil {
 			return nil, fmt.Errorf("no handler for channel kind %q", dr.Kind)
 		}
-		cctx, cancel := context.WithTimeout(ctx, plugin.DeliverTimeout)
+		cctx, cancel := context.WithTimeout(ctx, protocol.DeliverTimeout)
 		defer cancel()
 		if err := f(cctx, dr.Settings, dr.Alert); err != nil {
 			return nil, err
 		}
-		return plugin.DeliverResponse{}, nil
-	case plugin.CallServe:
-		var sr plugin.ServeRequest
+		return protocol.DeliverResponse{}, nil
+	case protocol.CallServe:
+		var sr protocol.ServeRequest
 		if err := json.Unmarshal(req.Params, &sr); err != nil {
 			return nil, err
 		}
@@ -204,7 +204,7 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 		out, err := f(cctx, sr.CallerID, sr.Request)
 		if err != nil {
 			if cctx.Err() == context.DeadlineExceeded {
-				return nil, fmt.Errorf("%w: the handler ran past %v", plugin.ErrDeadline, serveTimeout)
+				return nil, fmt.Errorf("%w: the handler ran past %v", protocol.ErrDeadline, serveTimeout)
 			}
 			return nil, err
 		}
@@ -212,9 +212,9 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 		if err != nil {
 			return nil, err
 		}
-		return plugin.ServeResponse{Response: b}, nil
-	case plugin.CallOnEvent:
-		var n plugin.EventNotice
+		return protocol.ServeResponse{Response: b}, nil
+	case protocol.CallOnEvent:
+		var n protocol.EventNotice
 		if err := json.Unmarshal(req.Params, &n); err != nil {
 			return nil, err
 		}

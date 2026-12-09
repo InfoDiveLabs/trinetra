@@ -7,11 +7,13 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-func (e *env) addScopedPackage(id, version string, mut func(*plugin.Manifest)) {
+func (e *env) addScopedPackage(id, version string, mut func(*manifest.Manifest)) {
 	e.t.Helper()
-	m := testManifest(id, func(m *plugin.Manifest) {
+	m := testManifest(id, func(m *manifest.Manifest) {
 		m.Version = version
 		m.HostAPI = "^1.2"
 		mut(m)
@@ -23,14 +25,14 @@ func (e *env) addScopedPackage(id, version string, mut func(*plugin.Manifest)) {
 	}
 }
 
-func logsManifest(patterns ...string) func(*plugin.Manifest) {
-	return func(m *plugin.Manifest) {
-		m.Permissions = []plugin.Permission{plugin.PermMetricsRead, plugin.PermLogsFiles}
+func logsManifest(patterns ...string) func(*manifest.Manifest) {
+	return func(m *manifest.Manifest) {
+		m.Permissions = []manifest.Permission{manifest.PermMetricsRead, manifest.PermLogsFiles}
 		m.LogFiles = patterns
 	}
 }
 
-func (e *env) installScoped(id string, mut func(*plugin.Manifest)) {
+func (e *env) installScoped(id string, mut func(*manifest.Manifest)) {
 	e.t.Helper()
 	e.addScopedPackage(id, "1.0.0", mut)
 	res, err := e.m.Install(plugin.InstallRequest{Ref: id, Actor: "root", Via: "cli"})
@@ -50,7 +52,7 @@ func TestPlanUpdateIncludesWidenedScope(t *testing.T) {
 	e.addScopedPackage("demo", "1.0.1", logsManifest("/var/log/nginx/*.log", "/var/log/mysql/*.log"))
 	rec, _ := e.store.Load("demo")
 	next := testManifest("demo", logsManifest("/var/log/nginx/*.log", "/var/log/mysql/*.log"))
-	if got := PlanUpdate(rec, next); !reflect.DeepEqual(got, []plugin.Permission{plugin.PermLogsFiles}) {
+	if got := PlanUpdate(rec, next); !reflect.DeepEqual(got, []manifest.Permission{manifest.PermLogsFiles}) {
 		t.Fatalf("PlanUpdate = %v", got)
 	}
 	if !needsConsent(rec, next, rec.Trust) {
@@ -60,7 +62,7 @@ func TestPlanUpdateIncludesWidenedScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _ = e.store.Load("demo")
-	if rec.Version != "1.0.0" || rec.Pending == nil || !reflect.DeepEqual(rec.Pending.NewPermissions, []plugin.Permission{plugin.PermLogsFiles}) {
+	if rec.Version != "1.0.0" || rec.Pending == nil || !reflect.DeepEqual(rec.Pending.NewPermissions, []manifest.Permission{manifest.PermLogsFiles}) {
 		t.Fatalf("rec = %+v", rec)
 	}
 	if !reflect.DeepEqual(rec.GrantedScope.LogFiles, []string{"/var/log/nginx/*.log"}) {
@@ -79,7 +81,7 @@ func TestUpdateWithSameScopeNeedsNoConsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _ := e.store.Load("demo")
-	if rec.Version != "1.0.1" || rec.Pending != nil || !reflect.DeepEqual(rec.GrantedScope, plugin.Scope{LogFiles: []string{"/var/log/nginx/*.log"}}) {
+	if rec.Version != "1.0.1" || rec.Pending != nil || !reflect.DeepEqual(rec.GrantedScope, manifest.Scope{LogFiles: []string{"/var/log/nginx/*.log"}}) {
 		t.Fatalf("rec = %+v", rec)
 	}
 }
@@ -98,9 +100,9 @@ func TestUpdateNarrowingScopeNarrowsGrant(t *testing.T) {
 }
 
 func TestEnableRecordsScope(t *testing.T) {
-	want := plugin.Scope{LogFiles: []string{"/var/log/nginx/*.log"}, Resources: &plugin.Resources{Memory: "512M"}}
-	mut := func(m *plugin.Manifest) {
-		m.Permissions = []plugin.Permission{plugin.PermLogsFiles, plugin.PermResourcesRaise}
+	want := manifest.Scope{LogFiles: []string{"/var/log/nginx/*.log"}, Resources: &manifest.Resources{Memory: "512M"}}
+	mut := func(m *manifest.Manifest) {
+		m.Permissions = []manifest.Permission{manifest.PermLogsFiles, manifest.PermResourcesRaise}
 		m.LogFiles = want.LogFiles
 		m.Resources = want.Resources
 	}
@@ -114,7 +116,7 @@ func TestEnableRecordsScope(t *testing.T) {
 	pend := plugin.Installed{ID: "demo", Version: "1.0.0", Trust: plugin.TrustVerified,
 		Manifest: testManifest("demo"),
 		Pending:  &plugin.PendingUpdate{Version: "2.0.0", Trust: plugin.TrustVerified, Manifest: testManifest("demo", mut)}}
-	c, err := CheckEnable(pend, plugin.EnableRequest{Pending: true, Accepted: []plugin.Permission{plugin.PermLogsFiles, plugin.PermResourcesRaise},
+	c, err := CheckEnable(pend, plugin.EnableRequest{Pending: true, Accepted: []manifest.Permission{manifest.PermLogsFiles, manifest.PermResourcesRaise},
 		ConsentDigest: plugin.ConsentDigest(pend.Pending.Manifest, pend.Pending.Manifest.Permissions, pend.Pending.PackageSHA256)}, testPolicy, 1)
 	if err != nil || !reflect.DeepEqual(c.Scope, want) {
 		t.Fatalf("pending consent = %+v %v", c, err)
@@ -130,7 +132,7 @@ func TestEnablePendingRecordsPendingScope(t *testing.T) {
 	}
 	rec0, _ := e.store.Load("demo")
 	dig := plugin.ConsentDigest(rec0.Pending.Manifest, rec0.Pending.Manifest.Permissions, rec0.Pending.PackageSHA256)
-	if err := e.m.Enable(plugin.EnableRequest{ID: "demo", Pending: true, Accepted: []plugin.Permission{plugin.PermMetricsRead, plugin.PermLogsFiles}, ConsentDigest: dig}); err != nil {
+	if err := e.m.Enable(plugin.EnableRequest{ID: "demo", Pending: true, Accepted: []manifest.Permission{manifest.PermMetricsRead, manifest.PermLogsFiles}, ConsentDigest: dig}); err != nil {
 		t.Fatal(err)
 	}
 	rec, _ := e.store.Load("demo")
@@ -142,7 +144,7 @@ func TestEnablePendingRecordsPendingScope(t *testing.T) {
 func TestUpdateDroppingPermissionDropsScope(t *testing.T) {
 	e := newEnv(t)
 	e.installScoped("demo", logsManifest("/var/log/nginx/*.log"))
-	e.addScopedPackage("demo", "1.0.1", func(m *plugin.Manifest) {})
+	e.addScopedPackage("demo", "1.0.1", func(m *manifest.Manifest) {})
 	if _, err := e.m.Update(plugin.UpdateRequest{ID: "demo"}); err != nil {
 		t.Fatal(err)
 	}
@@ -159,26 +161,26 @@ func TestDisableClearsScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _ := e.store.Load("demo")
-	if !reflect.DeepEqual(rec.GrantedScope, plugin.Scope{}) {
+	if !reflect.DeepEqual(rec.GrantedScope, manifest.Scope{}) {
 		t.Fatalf("scope = %+v", rec.GrantedScope)
 	}
 }
 
 func TestResourcesWidenedNeedsConsent(t *testing.T) {
-	res := func(r plugin.Resources) func(*plugin.Manifest) {
-		return func(m *plugin.Manifest) {
-			m.Permissions = []plugin.Permission{plugin.PermResourcesRaise}
+	res := func(r manifest.Resources) func(*manifest.Manifest) {
+		return func(m *manifest.Manifest) {
+			m.Permissions = []manifest.Permission{manifest.PermResourcesRaise}
 			m.Resources = &r
 		}
 	}
 	e := newEnv(t)
-	e.installScoped("demo", res(plugin.Resources{Memory: "512M"}))
-	e.addScopedPackage("demo", "1.0.1", res(plugin.Resources{Memory: "1G"}))
+	e.installScoped("demo", res(manifest.Resources{Memory: "512M"}))
+	e.addScopedPackage("demo", "1.0.1", res(manifest.Resources{Memory: "1G"}))
 	if _, err := e.m.Update(plugin.UpdateRequest{ID: "demo"}); err != nil {
 		t.Fatal(err)
 	}
 	rec, _ := e.store.Load("demo")
-	if rec.Pending == nil || !reflect.DeepEqual(rec.Pending.NewPermissions, []plugin.Permission{plugin.PermResourcesRaise}) ||
+	if rec.Pending == nil || !reflect.DeepEqual(rec.Pending.NewPermissions, []manifest.Permission{manifest.PermResourcesRaise}) ||
 		rec.GrantedScope.Resources.Memory != "512M" {
 		t.Fatalf("rec = %+v", rec)
 	}
@@ -186,17 +188,17 @@ func TestResourcesWidenedNeedsConsent(t *testing.T) {
 
 func TestInstallRefusedAboveCeiling(t *testing.T) {
 	rows := []struct {
-		res  plugin.Resources
+		res  manifest.Resources
 		want string
 	}{
-		{plugin.Resources{Memory: "2G"}, "plugin wants memory 2G; this host allows at most 1G (plugins.max_memory)"},
-		{plugin.Resources{CPU: "400%"}, "plugin wants cpu 400%; this host allows at most 200% (plugins.max_cpu)"},
-		{plugin.Resources{Tasks: 1024}, "plugin wants tasks 1024; this host allows at most 512 (plugins.max_tasks)"},
+		{manifest.Resources{Memory: "2G"}, "plugin wants memory 2G; this host allows at most 1G (plugins.max_memory)"},
+		{manifest.Resources{CPU: "400%"}, "plugin wants cpu 400%; this host allows at most 200% (plugins.max_cpu)"},
+		{manifest.Resources{Tasks: 1024}, "plugin wants tasks 1024; this host allows at most 512 (plugins.max_tasks)"},
 	}
 	for _, r := range rows {
 		e := newEnv(t)
-		e.addScopedPackage("demo", "1.0.0", func(m *plugin.Manifest) {
-			m.Permissions = []plugin.Permission{plugin.PermResourcesRaise}
+		e.addScopedPackage("demo", "1.0.0", func(m *manifest.Manifest) {
+			m.Permissions = []manifest.Permission{manifest.PermResourcesRaise}
 			rr := r.res
 			m.Resources = &rr
 		})
@@ -215,9 +217,9 @@ func TestInstallUsesConfiguredCeiling(t *testing.T) {
 	e.m.d.HostPolicy = func() HostPolicy {
 		return HostPolicy{Ceiling: Limits{MemoryMax: "4G", CPUQuota: "200%", TasksMax: 512}}
 	}
-	e.addScopedPackage("demo", "1.0.0", func(m *plugin.Manifest) {
-		m.Permissions = []plugin.Permission{plugin.PermResourcesRaise}
-		m.Resources = &plugin.Resources{Memory: "2G"}
+	e.addScopedPackage("demo", "1.0.0", func(m *manifest.Manifest) {
+		m.Permissions = []manifest.Permission{manifest.PermResourcesRaise}
+		m.Resources = &manifest.Resources{Memory: "2G"}
 	})
 	if _, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"}); err != nil {
 		t.Fatal(err)
@@ -226,9 +228,9 @@ func TestInstallUsesConfiguredCeiling(t *testing.T) {
 
 func TestStartRefusedWhenCeilingLowered(t *testing.T) {
 	e := newEnv(t)
-	e.installScoped("demo", func(m *plugin.Manifest) {
-		m.Permissions = []plugin.Permission{plugin.PermResourcesRaise}
-		m.Resources = &plugin.Resources{Memory: "1G"}
+	e.installScoped("demo", func(m *manifest.Manifest) {
+		m.Permissions = []manifest.Permission{manifest.PermResourcesRaise}
+		m.Resources = &manifest.Resources{Memory: "1G"}
 	})
 	startsBefore := len(e.sup.starts)
 	e.m.d.HostPolicy = func() HostPolicy {
@@ -256,13 +258,13 @@ func TestEnableBindsConsentToScopeShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _ := e.store.Load("demo")
-	accepted := []plugin.Permission{plugin.PermMetricsRead, plugin.PermLogsFiles}
+	accepted := []manifest.Permission{manifest.PermMetricsRead, manifest.PermLogsFiles}
 	req := plugin.EnableRequest{ID: "demo", Pending: true, Accepted: accepted}
-	if err := e.m.Enable(req); !errors.Is(err, plugin.ErrConsentRequired) || !strings.Contains(err.Error(), "review") {
+	if err := e.m.Enable(req); !errors.Is(err, protocol.ErrConsentRequired) || !strings.Contains(err.Error(), "review") {
 		t.Fatalf("by name only: %v", err)
 	}
 	req.ConsentDigest = plugin.ConsentDigest(rec.Manifest, rec.Manifest.Permissions, rec.PackageSHA256)
-	if err := e.m.Enable(req); !errors.Is(err, plugin.ErrConsentRequired) {
+	if err := e.m.Enable(req); !errors.Is(err, protocol.ErrConsentRequired) {
 		t.Fatalf("digest of the running manifest: %v", err)
 	}
 	// the same version cannot be staged again with other content after the digest was shown
@@ -282,7 +284,7 @@ func TestEnableBindsConsentToScopeShown(t *testing.T) {
 }
 
 func TestEnableWithoutScopeNeedsNoDigest(t *testing.T) {
-	rec := recWith(plugin.TrustVerified, plugin.PermMetricsRead)
+	rec := recWith(plugin.TrustVerified, manifest.PermMetricsRead)
 	if _, err := CheckEnable(rec, plugin.EnableRequest{Accepted: rec.Manifest.Permissions}, testPolicy, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -290,9 +292,9 @@ func TestEnableWithoutScopeNeedsNoDigest(t *testing.T) {
 
 func TestStartEnabledRetriesAfterCeilingRaised(t *testing.T) {
 	e := newEnv(t)
-	e.installScoped("demo", func(m *plugin.Manifest) {
-		m.Permissions = []plugin.Permission{plugin.PermResourcesRaise}
-		m.Resources = &plugin.Resources{Memory: "1G"}
+	e.installScoped("demo", func(m *manifest.Manifest) {
+		m.Permissions = []manifest.Permission{manifest.PermResourcesRaise}
+		m.Resources = &manifest.Resources{Memory: "1G"}
 	})
 	e.m.d.HostPolicy = func() HostPolicy {
 		return HostPolicy{Ceiling: Limits{MemoryMax: "512M", CPUQuota: "200%", TasksMax: 512}}

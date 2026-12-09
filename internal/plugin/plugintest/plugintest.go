@@ -15,6 +15,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // ID is the test plugin's id.
@@ -52,7 +53,7 @@ const Manifest = `{
 type Package struct {
 	Path     string
 	Keys     update.KeySet // fresh CI and maintainer keys that signed the manifest
-	Manifest plugin.Manifest
+	Manifest manifest.Manifest
 }
 
 // Build compiles the test plugin for the host platform, signs its manifest with fresh CI and maintainer keys and packages it under dir.
@@ -81,17 +82,17 @@ func BuildFrom(t testing.TB, dir, srcDir string) Package {
 	return buildPackage(t, dir, srcDir, head.ID, mb, filepath.Join(srcDir, "files"))
 }
 
-func buildPackage(t testing.TB, dir, src, id string, manifest []byte, filesDir string) Package {
+func buildPackage(t testing.TB, dir, src, id string, mf []byte, filesDir string) Package {
 	t.Helper()
 	build := filepath.Join(dir, "build")
-	bin := filepath.Join(build, filepath.FromSlash(plugin.BinaryPath(runtime.GOOS, runtime.GOARCH, id)))
+	bin := filepath.Join(build, filepath.FromSlash(manifest.BinaryPath(runtime.GOOS, runtime.GOARCH, id)))
 	cmd := exec.Command("go", "build", "-o", bin, ".")
 	cmd.Dir = src
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("plugintest: go build: %v\n%s", err, out)
 	}
-	if err := os.WriteFile(filepath.Join(build, "plugin.json"), manifest, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(build, "plugin.json"), mf, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if filesDir != "" {

@@ -1,111 +1,111 @@
 package pluginsdk
 
 import (
-	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // Wire types re-exported so plugins built outside this module never import internal packages.
 type (
-	SlotRequest         = plugin.SlotRequest
-	SlotContext         = plugin.SlotContext
-	UserContext         = plugin.UserContext
-	RenderResult        = plugin.RenderResult
-	ActionRequest       = plugin.ActionRequest
-	ActionResult        = plugin.ActionResult
-	FieldErrors         = plugin.FieldErrors
-	EventNotice         = plugin.EventNotice
-	DeliverAlert        = plugin.DeliverAlert
-	PingRequest         = plugin.PingRequest
-	PingResponse        = plugin.PingResponse
-	LogFileInfo         = plugin.LogFileInfo
-	LogFilesResponse    = plugin.LogFilesResponse
-	ReadLogFileRequest  = plugin.ReadLogFileRequest
-	ReadLogFileResponse = plugin.ReadLogFileResponse
-	HelloResponse       = plugin.HelloResponse
-	PublishResponse     = plugin.PublishResponse
-	Permission          = plugin.Permission
-	Role                = plugin.Role
-	Widget              = plugin.Widget
-	WidgetKind          = plugin.WidgetKind
-	SeriesRef           = plugin.SeriesRef
-	KVItem              = plugin.KV
-	StatusItem          = plugin.StatusItem
-	FormField           = plugin.FormField
-	TimeseriesWidget    = plugin.TimeseriesWidget
-	StatWidget          = plugin.StatWidget
-	TableWidget         = plugin.TableWidget
-	KVWidget            = plugin.KVWidget
-	LogWidget           = plugin.LogWidget
-	FormWidget          = plugin.FormWidget
-	ActionWidget        = plugin.ActionWidget
-	TextWidget          = plugin.TextWidget
-	StatusWidget        = plugin.StatusWidget
-	DashboardView       = core.DashboardView
-	ProcessCounts       = core.ProcessCounts
-	ContainerView       = core.ContainerView
-	DiskView            = core.DiskView
-	NetIfaceView        = core.NetIfaceView
-	NodeSummary         = core.NodeSummary
-	SeriesPoint         = core.SeriesPoint
-	AlertRecord         = core.AlertRecord
-	PermScope           = plugin.PermScope
-	JobStatus           = plugin.JobStatus
-	ProbeResponse       = plugin.ProbeResponse
+	SlotRequest         = protocol.SlotRequest
+	SlotContext         = protocol.SlotContext
+	UserContext         = protocol.UserContext
+	RenderResult        = protocol.RenderResult
+	ActionRequest       = protocol.ActionRequest
+	ActionResult        = protocol.ActionResult
+	FieldErrors         = manifest.FieldErrors
+	EventNotice         = protocol.EventNotice
+	DeliverAlert        = protocol.DeliverAlert
+	PingRequest         = protocol.PingRequest
+	PingResponse        = protocol.PingResponse
+	LogFileInfo         = protocol.LogFileInfo
+	LogFilesResponse    = protocol.LogFilesResponse
+	ReadLogFileRequest  = protocol.ReadLogFileRequest
+	ReadLogFileResponse = protocol.ReadLogFileResponse
+	HelloResponse       = protocol.HelloResponse
+	PublishResponse     = protocol.PublishResponse
+	Permission          = manifest.Permission
+	Role                = manifest.Role
+	Widget              = protocol.Widget
+	WidgetKind          = protocol.WidgetKind
+	SeriesRef           = protocol.SeriesRef
+	KVItem              = protocol.KV
+	StatusItem          = protocol.StatusItem
+	FormField           = protocol.FormField
+	TimeseriesWidget    = protocol.TimeseriesWidget
+	StatWidget          = protocol.StatWidget
+	TableWidget         = protocol.TableWidget
+	KVWidget            = protocol.KVWidget
+	LogWidget           = protocol.LogWidget
+	FormWidget          = protocol.FormWidget
+	ActionWidget        = protocol.ActionWidget
+	TextWidget          = protocol.TextWidget
+	StatusWidget        = protocol.StatusWidget
+	DashboardView       = protocol.DashboardView
+	ProcessCounts       = protocol.ProcessCounts
+	ContainerView       = protocol.ContainerView
+	DiskView            = protocol.DiskView
+	NetIfaceView        = protocol.NetIfaceView
+	NodeSummary         = protocol.NodeSummary
+	SeriesPoint         = protocol.SeriesPoint
+	AlertRecord         = protocol.AlertRecord
+	PermScope           = manifest.PermScope
+	JobStatus           = protocol.JobStatus
+	ProbeResponse       = protocol.ProbeResponse
 )
 
 // Errors the host's calls return; match them with errors.Is.
 var (
-	ErrUnavailable      = plugin.ErrUnavailable
-	ErrPermissionDenied = plugin.ErrPermissionDenied
-	ErrProvider         = plugin.ErrProvider
-	ErrRateLimited      = plugin.ErrRateLimited
-	ErrTooLarge         = plugin.ErrTooLarge
-	ErrDeadline         = plugin.ErrDeadline
-	ErrBusy             = plugin.ErrBusy
-	ErrNoLogFile        = plugin.ErrNoLogFile
-	ErrTicket           = plugin.ErrTicket
-	ErrUnknownJob       = plugin.ErrUnknownJob
-	ErrProbeInstance    = plugin.ErrProbeInstance
-	ErrNeedsRoot        = plugin.ErrNeedsRoot
-	ErrNotAvailable     = plugin.ErrNotAvailable
+	ErrUnavailable      = protocol.ErrUnavailable
+	ErrPermissionDenied = protocol.ErrPermissionDenied
+	ErrProvider         = protocol.ErrProvider
+	ErrRateLimited      = protocol.ErrRateLimited
+	ErrTooLarge         = protocol.ErrTooLarge
+	ErrDeadline         = protocol.ErrDeadline
+	ErrBusy             = protocol.ErrBusy
+	ErrNoLogFile        = protocol.ErrNoLogFile
+	ErrTicket           = protocol.ErrTicket
+	ErrUnknownJob       = protocol.ErrUnknownJob
+	ErrProbeInstance    = protocol.ErrProbeInstance
+	ErrNeedsRoot        = protocol.ErrNeedsRoot
+	ErrNotAvailable     = protocol.ErrNotAvailable
 )
 
 const (
-	PermMetricsRead    = plugin.PermMetricsRead
-	PermMetricsPublish = plugin.PermMetricsPublish
-	PermAlertsRead     = plugin.PermAlertsRead
-	PermAlertsRaise    = plugin.PermAlertsRaise
-	PermDockerRead     = plugin.PermDockerRead
-	PermLogsRead       = plugin.PermLogsRead
-	PermFleetRead      = plugin.PermFleetRead
-	PermNetOutbound    = plugin.PermNetOutbound
-	PermNetListen      = plugin.PermNetListen
-	PermHWGPU          = plugin.PermHWGPU
-	PermAlertsDeliver  = plugin.PermAlertsDeliver
-	PermNotifySend     = plugin.PermNotifySend
-	PermLogsFiles      = plugin.PermLogsFiles
-	PermNetICMP        = plugin.PermNetICMP
-	PermResourcesRaise = plugin.PermResourcesRaise
+	PermMetricsRead    = manifest.PermMetricsRead
+	PermMetricsPublish = manifest.PermMetricsPublish
+	PermAlertsRead     = manifest.PermAlertsRead
+	PermAlertsRaise    = manifest.PermAlertsRaise
+	PermDockerRead     = manifest.PermDockerRead
+	PermLogsRead       = manifest.PermLogsRead
+	PermFleetRead      = manifest.PermFleetRead
+	PermNetOutbound    = manifest.PermNetOutbound
+	PermNetListen      = manifest.PermNetListen
+	PermHWGPU          = manifest.PermHWGPU
+	PermAlertsDeliver  = manifest.PermAlertsDeliver
+	PermNotifySend     = manifest.PermNotifySend
+	PermLogsFiles      = manifest.PermLogsFiles
+	PermNetICMP        = manifest.PermNetICMP
+	PermResourcesRaise = manifest.PermResourcesRaise
 
-	RoleViewer    = plugin.RoleViewer
-	RoleResponder = plugin.RoleResponder
-	RoleAdmin     = plugin.RoleAdmin
+	RoleViewer    = manifest.RoleViewer
+	RoleResponder = manifest.RoleResponder
+	RoleAdmin     = manifest.RoleAdmin
 
-	WidgetTimeseries = plugin.WidgetTimeseries
-	WidgetStat       = plugin.WidgetStat
-	WidgetTable      = plugin.WidgetTable
-	WidgetKV         = plugin.WidgetKV
-	WidgetLog        = plugin.WidgetLog
-	WidgetForm       = plugin.WidgetForm
-	WidgetAction     = plugin.WidgetAction
-	WidgetText       = plugin.WidgetText
-	WidgetStatus     = plugin.WidgetStatus
+	WidgetTimeseries = protocol.WidgetTimeseries
+	WidgetStat       = protocol.WidgetStat
+	WidgetTable      = protocol.WidgetTable
+	WidgetKV         = protocol.WidgetKV
+	WidgetLog        = protocol.WidgetLog
+	WidgetForm       = protocol.WidgetForm
+	WidgetAction     = protocol.WidgetAction
+	WidgetText       = protocol.WidgetText
+	WidgetStatus     = protocol.WidgetStatus
 
-	MaxWidgetsPerSlot = plugin.MaxWidgetsPerSlot
-	MaxTableRows      = plugin.MaxTableRows
-	MaxTableColumns   = plugin.MaxTableColumns
-	MaxLogLines       = plugin.MaxLogLines
-	MaxWidgetString   = plugin.MaxWidgetString
-	MaxSeriesPerChart = plugin.MaxSeriesPerChart
+	MaxWidgetsPerSlot = protocol.MaxWidgetsPerSlot
+	MaxTableRows      = protocol.MaxTableRows
+	MaxTableColumns   = protocol.MaxTableColumns
+	MaxLogLines       = protocol.MaxLogLines
+	MaxWidgetString   = protocol.MaxWidgetString
+	MaxSeriesPerChart = protocol.MaxSeriesPerChart
 )

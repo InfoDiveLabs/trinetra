@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func waitFor(t *testing.T, what string, cond func() bool) {
@@ -31,7 +31,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func TestSDKHelloAndConfigAgainstFakeHost(t *testing.T) {
-	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsPublish}, map[string]any{"url": "http://x", "n": 3})
+	h := pluginsdktest.New(t, "probe", []manifest.Permission{manifest.PermMetricsPublish}, map[string]any{"url": "http://x", "n": 3})
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	hello := p.Hello()
@@ -70,24 +70,24 @@ func TestSDKConfigUpdateCallsOnConfig(t *testing.T) {
 func TestSDKServesRenderSlot(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
-	p.HandleSlot("main", func(ctx context.Context, req plugin.SlotRequest) ([]plugin.Widget, error) {
-		return []plugin.Widget{pluginsdk.Stat("Up", "99", "%"), pluginsdk.Text("T", req.Context.Node)}, nil
+	p.HandleSlot("main", func(ctx context.Context, req protocol.SlotRequest) ([]protocol.Widget, error) {
+		return []protocol.Widget{pluginsdk.Stat("Up", "99", "%"), pluginsdk.Text("T", req.Context.Node)}, nil
 	})
-	p.HandleSlot("boom", func(context.Context, plugin.SlotRequest) ([]plugin.Widget, error) {
+	p.HandleSlot("boom", func(context.Context, protocol.SlotRequest) ([]protocol.Widget, error) {
 		panic("kaboom")
 	})
 	h.Start(p)
-	out, err := h.Render("main", plugin.SlotContext{Node: "n1"})
+	out, err := h.Render("main", protocol.SlotContext{Node: "n1"})
 	if err != nil || len(out.Widgets) != 2 || out.Widgets[0].Stat.Value != "99" || out.Widgets[1].Text.Text != "n1" {
 		t.Fatalf("%+v %v", out, err)
 	}
-	if _, err := h.Render("missing", plugin.SlotContext{}); err == nil {
+	if _, err := h.Render("missing", protocol.SlotContext{}); err == nil {
 		t.Fatal("unknown slot rendered")
 	}
-	if _, err := h.Render("boom", plugin.SlotContext{}); err == nil || !strings.Contains(err.Error(), "panic") {
+	if _, err := h.Render("boom", protocol.SlotContext{}); err == nil || !strings.Contains(err.Error(), "panic") {
 		t.Fatalf("panic not contained: %v", err)
 	}
-	if _, err := h.Render("main", plugin.SlotContext{}); err != nil {
+	if _, err := h.Render("main", protocol.SlotContext{}); err != nil {
 		t.Fatalf("plugin dead after panic: %v", err)
 	}
 }
@@ -95,31 +95,31 @@ func TestSDKServesRenderSlot(t *testing.T) {
 func TestSDKServesInvokeAction(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
-	p.HandleAction("echo", func(ctx context.Context, req plugin.ActionRequest) (plugin.ActionResult, error) {
-		return plugin.ActionResult{OK: true, Message: req.Params["m"] + "/" + string(req.User.Role)}, nil
+	p.HandleAction("echo", func(ctx context.Context, req protocol.ActionRequest) (protocol.ActionResult, error) {
+		return protocol.ActionResult{OK: true, Message: req.Params["m"] + "/" + string(req.User.Role)}, nil
 	})
-	p.HandleAction("fail", func(context.Context, plugin.ActionRequest) (plugin.ActionResult, error) {
-		return plugin.ActionResult{}, errors.New("nope")
+	p.HandleAction("fail", func(context.Context, protocol.ActionRequest) (protocol.ActionResult, error) {
+		return protocol.ActionResult{}, errors.New("nope")
 	})
-	p.HandleValidateConfig(func(c pluginsdk.Config) plugin.FieldErrors {
+	p.HandleValidateConfig(func(c pluginsdk.Config) manifest.FieldErrors {
 		if c.String("url") == "" {
-			return plugin.FieldErrors{"url": "required"}
+			return manifest.FieldErrors{"url": "required"}
 		}
 		return nil
 	})
 	h.Start(p)
-	res, err := h.Invoke(plugin.ActionRequest{Action: "echo", Params: map[string]string{"m": "hi"}})
+	res, err := h.Invoke(protocol.ActionRequest{Action: "echo", Params: map[string]string{"m": "hi"}})
 	if err != nil || !res.OK || res.Message != "hi/admin" {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if _, err := h.Invoke(plugin.ActionRequest{Action: "fail"}); err == nil || err.Error() != "nope" {
+	if _, err := h.Invoke(protocol.ActionRequest{Action: "fail"}); err == nil || err.Error() != "nope" {
 		t.Fatalf("%v", err)
 	}
-	if _, err := h.Invoke(plugin.ActionRequest{Action: "ghost"}); err == nil {
+	if _, err := h.Invoke(protocol.ActionRequest{Action: "ghost"}); err == nil {
 		t.Fatal("unknown action ran")
 	}
-	var vr plugin.ValidateConfigResult
-	if err := h.Call(plugin.CallValidateConfig, plugin.ValidateConfigRequest{Values: map[string]json.RawMessage{}}, &vr); err != nil || vr.Errors["url"] != "required" {
+	var vr protocol.ValidateConfigResult
+	if err := h.Call(protocol.CallValidateConfig, protocol.ValidateConfigRequest{Values: map[string]json.RawMessage{}}, &vr); err != nil || vr.Errors["url"] != "required" {
 		t.Fatalf("%+v %v", vr, err)
 	}
 }
@@ -127,7 +127,7 @@ func TestSDKServesInvokeAction(t *testing.T) {
 func TestSDKRejectsWrongCoreToken(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
-	p.HandleSlot("main", func(context.Context, plugin.SlotRequest) ([]plugin.Widget, error) { return nil, nil })
+	p.HandleSlot("main", func(context.Context, protocol.SlotRequest) ([]protocol.Widget, error) { return nil, nil })
 	h.Start(p)
 	for _, tok := range []string{"wrong", ""} {
 		conn, err := net.Dial("unix", h.PluginSocket())
@@ -135,12 +135,12 @@ func TestSDKRejectsWrongCoreToken(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-		_ = plugin.WriteFrame(conn, plugin.Hello{Hello: plugin.PluginHelloMagic, Version: plugin.PluginProtocolVersion, Token: tok})
+		_ = protocol.WriteFrame(conn, protocol.Hello{Hello: protocol.PluginHelloMagic, Version: protocol.PluginProtocolVersion, Token: tok})
 		var resp struct {
 			Hello string `json:"hello"`
 			Error string `json:"error"`
 		}
-		if err := plugin.ReadFrame(bufio.NewReader(conn), &resp); err != nil {
+		if err := protocol.ReadFrame(bufio.NewReader(conn), &resp); err != nil {
 			t.Fatal(err)
 		}
 		if resp.Hello != "" || resp.Error == "" {
@@ -148,13 +148,13 @@ func TestSDKRejectsWrongCoreToken(t *testing.T) {
 		}
 		conn.Close()
 	}
-	if _, err := h.Render("main", plugin.SlotContext{}); err != nil {
+	if _, err := h.Render("main", protocol.SlotContext{}); err != nil {
 		t.Fatalf("legit call after bad tokens: %v", err)
 	}
 }
 
 func TestSDKPublishAndAlert(t *testing.T) {
-	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsPublish, plugin.PermAlertsRaise}, nil)
+	h := pluginsdktest.New(t, "probe", []manifest.Permission{manifest.PermMetricsPublish, manifest.PermAlertsRaise}, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	resp, err := p.Publish(0, map[string]float64{"a": 1, "b": 2})
@@ -204,14 +204,14 @@ func TestSDKPublishDeniedWithoutGrant(t *testing.T) {
 func TestSDKSeriesBuilderPrefixesNamespace(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
-	p.HandleSlot("chart", func(context.Context, plugin.SlotRequest) ([]plugin.Widget, error) {
-		return []plugin.Widget{pluginsdk.Timeseries("Latency", "ms", pluginsdk.Series("latency_ms", "p50"), plugin.SeriesRef{Metric: "cpu"})}, nil
+	p.HandleSlot("chart", func(context.Context, protocol.SlotRequest) ([]protocol.Widget, error) {
+		return []protocol.Widget{pluginsdk.Timeseries("Latency", "ms", pluginsdk.Series("latency_ms", "p50"), protocol.SeriesRef{Metric: "cpu"})}, nil
 	})
-	p.HandleAction("show", func(context.Context, plugin.ActionRequest) (plugin.ActionResult, error) {
-		return plugin.ActionResult{OK: true, Widgets: []plugin.Widget{pluginsdk.Timeseries("x", "", pluginsdk.Series("m", ""))}}, nil
+	p.HandleAction("show", func(context.Context, protocol.ActionRequest) (protocol.ActionResult, error) {
+		return protocol.ActionResult{OK: true, Widgets: []protocol.Widget{pluginsdk.Timeseries("x", "", pluginsdk.Series("m", ""))}}, nil
 	})
 	h.Start(p)
-	out, err := h.Render("chart", plugin.SlotContext{})
+	out, err := h.Render("chart", protocol.SlotContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,32 +219,32 @@ func TestSDKSeriesBuilderPrefixesNamespace(t *testing.T) {
 	if refs[0].Metric != "plugin.probe.latency_ms" || refs[0].Label != "p50" || refs[1].Metric != "cpu" {
 		t.Fatalf("%+v", refs)
 	}
-	res, err := h.Invoke(plugin.ActionRequest{Action: "show"})
+	res, err := h.Invoke(protocol.ActionRequest{Action: "show"})
 	if err != nil || res.Widgets[0].Timeseries.Series[0].Metric != "plugin.probe.m" {
 		t.Fatalf("%+v %v", res, err)
 	}
 }
 
 func TestWidgetBuilders(t *testing.T) {
-	if w := pluginsdk.StatTone(pluginsdk.Stat("a", "1", ""), "crit"); w.Stat.Tone != "crit" || w.Kind != plugin.WidgetStat {
+	if w := pluginsdk.StatTone(pluginsdk.Stat("a", "1", ""), "crit"); w.Stat.Tone != "crit" || w.Kind != protocol.WidgetStat {
 		t.Fatalf("%+v", w)
 	}
-	if w := pluginsdk.Table("t", []string{"a"}, [][]string{{"1"}}); w.Kind != plugin.WidgetTable || w.Table.Rows[0][0] != "1" {
+	if w := pluginsdk.Table("t", []string{"a"}, [][]string{{"1"}}); w.Kind != protocol.WidgetTable || w.Table.Rows[0][0] != "1" {
 		t.Fatal("table")
 	}
-	if w := pluginsdk.KV("k", plugin.KV{Key: "a", Value: "b"}); w.KV.Items[0].Value != "b" {
+	if w := pluginsdk.KV("k", protocol.KV{Key: "a", Value: "b"}); w.KV.Items[0].Value != "b" {
 		t.Fatal("kv")
 	}
 	if w := pluginsdk.Log("l", []string{"x"}); w.Log.Lines[0] != "x" {
 		t.Fatal("log")
 	}
-	if w := pluginsdk.Status("s", plugin.StatusItem{Name: "a", State: "up"}); w.Status.Items[0].State != "up" {
+	if w := pluginsdk.Status("s", protocol.StatusItem{Name: "a", State: "up"}); w.Status.Items[0].State != "up" {
 		t.Fatal("status")
 	}
 	if w := pluginsdk.Action("restart", map[string]string{"c": "x"}); w.Action.Action != "restart" {
 		t.Fatal("action")
 	}
-	if w := pluginsdk.Form("f", "save", "Save", plugin.FormField{Name: "a", Label: "A", Type: "string"}); w.Form.Action != "save" || w.Form.Submit != "Save" {
+	if w := pluginsdk.Form("f", "save", "Save", protocol.FormField{Name: "a", Label: "A", Type: "string"}); w.Form.Action != "save" || w.Form.Submit != "Save" {
 		t.Fatal("form")
 	}
 }
@@ -284,6 +284,7 @@ func TestSDKIsStdlibOnly(t *testing.T) {
 	allowed := map[string]bool{
 		mod + "internal/plugin": true, mod + "internal/core": true, mod + "internal/config": true, mod + "internal/update": true,
 		mod + "pkg/pluginsdk": true, mod + "pkg/pluginsdk/pluginsdktest": true,
+		mod + "sdk/manifest": true, mod + "sdk/protocol": true, mod + "sdk/internal/semver": true,
 	}
 	for _, line := range strings.Fields(string(out)) {
 		first := strings.SplitN(line, "/", 2)[0]
@@ -297,11 +298,11 @@ func TestSDKIsStdlibOnly(t *testing.T) {
 }
 
 func TestSDKReadCalls(t *testing.T) {
-	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermDockerRead, plugin.PermLogsRead, plugin.PermMetricsRead, plugin.PermAlertsRead}, nil)
-	h.SetContainers([]core.ContainerView{{Name: "web", State: "running", CPUPct: 3, MemMiB: 40}})
+	h := pluginsdktest.New(t, "probe", []manifest.Permission{manifest.PermDockerRead, manifest.PermLogsRead, manifest.PermMetricsRead, manifest.PermAlertsRead}, nil)
+	h.SetContainers([]protocol.ContainerView{{Name: "web", State: "running", CPUPct: 3, MemMiB: 40}})
 	h.SetContainerLogs("web", "line1\nline2")
-	h.SetSeries("cpu", []core.SeriesPoint{{TS: 10, Avg: 1.5}})
-	h.SetActiveAlerts([]core.AlertRecord{{Key: "cpu"}})
+	h.SetSeries("cpu", []protocol.SeriesPoint{{TS: 10, Avg: 1.5}})
+	h.SetActiveAlerts([]protocol.AlertRecord{{Key: "cpu"}})
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	cs, err := p.Containers()
@@ -323,7 +324,7 @@ func TestSDKReadCalls(t *testing.T) {
 }
 
 func TestSDKReadCallsDeniedWithoutGrant(t *testing.T) {
-	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermDockerRead}, nil)
+	h := pluginsdktest.New(t, "probe", []manifest.Permission{manifest.PermDockerRead}, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	if _, err := p.ContainerLogs("web", 10); err == nil || !strings.Contains(err.Error(), "not permitted") {
@@ -335,9 +336,9 @@ func TestSDKReadCallsDeniedWithoutGrant(t *testing.T) {
 }
 
 func TestSDKNodeSeries(t *testing.T) {
-	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsRead, plugin.PermFleetRead}, nil)
-	h.SetSeries("cpu", []core.SeriesPoint{{TS: 1, Avg: 1}})
-	h.SetNodeSeries("n2", "cpu", []core.SeriesPoint{{TS: 2, Avg: 7}})
+	h := pluginsdktest.New(t, "probe", []manifest.Permission{manifest.PermMetricsRead, manifest.PermFleetRead}, nil)
+	h.SetSeries("cpu", []protocol.SeriesPoint{{TS: 1, Avg: 1}})
+	h.SetNodeSeries("n2", "cpu", []protocol.SeriesPoint{{TS: 2, Avg: 7}})
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	pts, err := p.NodeSeries("n2", "cpu", 0, 100, 0)
@@ -350,8 +351,8 @@ func TestSDKNodeSeries(t *testing.T) {
 }
 
 func TestSDKAlertHistory(t *testing.T) {
-	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermAlertsRead}, nil)
-	h.SetAlertHistory([]core.AlertRecord{{Key: "old", Time: 5}, {Key: "a", Time: 50}, {Key: "b", Time: 60}})
+	h := pluginsdktest.New(t, "probe", []manifest.Permission{manifest.PermAlertsRead}, nil)
+	h.SetAlertHistory([]protocol.AlertRecord{{Key: "old", Time: 5}, {Key: "a", Time: 50}, {Key: "b", Time: 60}})
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	got, err := p.AlertHistory(10, 55, 0)
@@ -361,7 +362,7 @@ func TestSDKAlertHistory(t *testing.T) {
 }
 
 func TestSDKAlertHistoryNeedsAlertsRead(t *testing.T) {
-	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsRead}, nil)
+	h := pluginsdktest.New(t, "probe", []manifest.Permission{manifest.PermMetricsRead}, nil)
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	if _, err := p.AlertHistory(0, 0, 10); err == nil || !strings.Contains(err.Error(), "not permitted") {
@@ -370,8 +371,8 @@ func TestSDKAlertHistoryNeedsAlertsRead(t *testing.T) {
 }
 
 func TestSDKNodeSeriesNeedsFleetRead(t *testing.T) {
-	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsRead}, nil)
-	h.SetNodeSeries("n2", "cpu", []core.SeriesPoint{{TS: 2}})
+	h := pluginsdktest.New(t, "probe", []manifest.Permission{manifest.PermMetricsRead}, nil)
+	h.SetNodeSeries("n2", "cpu", []protocol.SeriesPoint{{TS: 2}})
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	if _, err := p.NodeSeries("n2", "cpu", 0, 100, 0); err == nil || !strings.Contains(err.Error(), "fleet.read") {
@@ -381,7 +382,7 @@ func TestSDKNodeSeriesNeedsFleetRead(t *testing.T) {
 
 func TestSDKHelloRefusedAsIncompatibleFailsFast(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, nil)
-	h.RefuseHello("plugin_version \"1.0.0\" does not match installed \"2.0.0\": " + plugin.ErrIncompatible.Error())
+	h.RefuseHello("plugin_version \"1.0.0\" does not match installed \"2.0.0\": " + protocol.ErrIncompatible.Error())
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	env := h.Env()
 	p.SetEnv(func(k string) string { return env[k] })

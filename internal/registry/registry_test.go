@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeServer struct {
@@ -167,22 +168,22 @@ func TestResolveRefusedWhenStale(t *testing.T) {
 	f.set(t, sampleIndex(3), 7)
 	now := testNow
 	r := f.registry(t, &now, nil)
-	if _, err := r.Resolve("uptime", "", "linux", "amd64"); !errors.Is(err, plugin.ErrCatalogStale) {
+	if _, err := r.Resolve("uptime", "", "linux", "amd64"); !errors.Is(err, protocol.ErrCatalogStale) {
 		t.Fatalf("no index: %v", err)
 	}
 	_ = r.Refresh(context.Background())
 	now = testNow.Add(25 * 24 * time.Hour)
-	if _, err := r.Resolve("uptime", "", "linux", "amd64"); !errors.Is(err, plugin.ErrCatalogStale) {
+	if _, err := r.Resolve("uptime", "", "linux", "amd64"); !errors.Is(err, protocol.ErrCatalogStale) {
 		t.Fatalf("expired: %v", err)
 	}
 }
 
 func TestResolveNoKeys(t *testing.T) {
 	r := New(Options{Dir: t.TempDir()})
-	if _, err := r.Resolve("uptime", "", "linux", "amd64"); !errors.Is(err, plugin.ErrNoRegistryKeys) {
+	if _, err := r.Resolve("uptime", "", "linux", "amd64"); !errors.Is(err, protocol.ErrNoRegistryKeys) {
 		t.Fatalf("err = %v", err)
 	}
-	if err := r.Refresh(context.Background()); !errors.Is(err, plugin.ErrNoRegistryKeys) {
+	if err := r.Refresh(context.Background()); !errors.Is(err, protocol.ErrNoRegistryKeys) {
 		t.Fatalf("refresh err = %v", err)
 	}
 }
@@ -201,10 +202,10 @@ func TestResolvePicksPlatformPackage(t *testing.T) {
 	if err != nil || ref.Version != "1.0.0" {
 		t.Fatalf("pinned: %+v %v", ref, err)
 	}
-	if _, err := r.Resolve("uptime", "1.0.0", "linux", "arm64"); !errors.Is(err, plugin.ErrNotFound) {
+	if _, err := r.Resolve("uptime", "1.0.0", "linux", "arm64"); !errors.Is(err, protocol.ErrNotFound) {
 		t.Fatalf("missing platform: %v", err)
 	}
-	if _, err := r.Resolve("nope", "", "linux", "amd64"); !errors.Is(err, plugin.ErrNotFound) {
+	if _, err := r.Resolve("nope", "", "linux", "amd64"); !errors.Is(err, protocol.ErrNotFound) {
 		t.Fatalf("unknown id: %v", err)
 	}
 	if v, ok := r.Latest("uptime"); !ok || v != "1.1.0" {
@@ -220,7 +221,7 @@ func TestResolveRevokedVersion(t *testing.T) {
 	now := testNow
 	r := f.registry(t, &now, map[string]string{"uptime": "1.1.0"})
 	_ = r.Refresh(context.Background())
-	if _, err := r.Resolve("uptime", "1.1.0", "linux", "amd64"); !errors.Is(err, plugin.ErrRevoked) {
+	if _, err := r.Resolve("uptime", "1.1.0", "linux", "amd64"); !errors.Is(err, protocol.ErrRevoked) {
 		t.Fatalf("err = %v", err)
 	}
 	ref, err := r.Resolve("uptime", "", "linux", "amd64")
@@ -281,7 +282,7 @@ func TestCatalogRefreshFlagFetches(t *testing.T) {
 func TestNoKeysCatalogExplains(t *testing.T) {
 	r := New(Options{Dir: t.TempDir()})
 	c, err := r.Catalog(false)
-	if err != nil || !c.Stale || c.Error != plugin.ErrNoRegistryKeys.Error() || len(c.Entries) != 0 {
+	if err != nil || !c.Stale || c.Error != protocol.ErrNoRegistryKeys.Error() || len(c.Entries) != 0 {
 		t.Fatalf("catalog = %+v err=%v", c, err)
 	}
 }

@@ -9,28 +9,29 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
-func channelsPluginStatus(id, name string, state plugin.State, kinds ...plugin.ChannelDecl) plugin.Status {
+func channelsPluginStatus(id, name string, state plugin.State, kinds ...manifest.ChannelDecl) plugin.Status {
 	var st plugin.Status
 	st.ID, st.State, st.Running = id, state, state == plugin.StateEnabled
-	st.Granted = []plugin.Permission{plugin.PermAlertsDeliver}
-	st.Manifest = plugin.Manifest{ID: id, Name: name, Contributes: plugin.Contributes{Channels: kinds}}
+	st.Granted = []manifest.Permission{manifest.PermAlertsDeliver}
+	st.Manifest = manifest.Manifest{ID: id, Name: name, Contributes: manifest.Contributes{Channels: kinds}}
 	return st
 }
 
-var teamsKind = plugin.ChannelDecl{Kind: "teams", Title: "Microsoft Teams", Fields: []plugin.ChannelField{
+var teamsKind = manifest.ChannelDecl{Kind: "teams", Title: "Microsoft Teams", Fields: []manifest.ChannelField{
 	{Key: "url", Title: "Webhook URL", Secret: true, Required: true, Description: "Incoming webhook address"},
 	{Key: "room", Title: "Room name"},
 }}
 
 func TestChannelsFormListsPluginKinds(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	ungranted := channelsPluginStatus("nogrant", "No grant", plugin.StateEnabled, plugin.ChannelDecl{Kind: "silent", Title: "Silent"})
+	ungranted := channelsPluginStatus("nogrant", "No grant", plugin.StateEnabled, manifest.ChannelDecl{Kind: "silent", Title: "Silent"})
 	ungranted.Granted = nil
 	m := newFakeManager(
 		channelsPluginStatus("channels", "Channels", plugin.StateEnabled, teamsKind),
-		channelsPluginStatus("off", "Off plugin", plugin.StateInstalled, plugin.ChannelDecl{Kind: "ghost", Title: "Ghost"}),
+		channelsPluginStatus("off", "Off plugin", plugin.StateInstalled, manifest.ChannelDecl{Kind: "ghost", Title: "Ghost"}),
 		ungranted,
 	)
 	d.Plugins = func() plugin.Manager { return m }

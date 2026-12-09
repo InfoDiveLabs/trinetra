@@ -9,7 +9,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // walkHook is called for every directory walk; tests count them.
@@ -122,7 +122,7 @@ func readNames(pfd int) (names []string, more bool, err error) {
 
 // List returns up to max files matching p's patterns that Open would accept, sorted by path, and whether more exist.
 // Each pattern directory is walked once; its candidates are opened relative to that descriptor.
-func List(p Policy, max int) ([]plugin.LogFileInfo, bool, error) {
+func List(p Policy, max int) ([]protocol.LogFileInfo, bool, error) {
 	dirfds := map[string]int{}
 	defer func() {
 		for _, fd := range dirfds {
@@ -161,7 +161,7 @@ func List(p Policy, max int) ([]plugin.LogFileInfo, bool, error) {
 		paths = append(paths, c)
 	}
 	sort.Strings(paths)
-	var out []plugin.LogFileInfo
+	var out []protocol.LogFileInfo
 	for _, path := range paths {
 		f, fi, err := openFinal(dirfds[cands[path]], filepath.Base(path), path)
 		if err != nil {
@@ -171,7 +171,7 @@ func List(p Policy, max int) ([]plugin.LogFileInfo, bool, error) {
 		if len(out) == max {
 			return out, true, nil
 		}
-		out = append(out, plugin.LogFileInfo{Path: path, Size: fi.Size(), ModTime: fi.ModTime().Unix(), ID: FileID(fi)})
+		out = append(out, protocol.LogFileInfo{Path: path, Size: fi.Size(), ModTime: fi.ModTime().Unix(), ID: FileID(fi)})
 	}
 	if len(out) == 0 && firstErr != nil {
 		return nil, false, firstErr

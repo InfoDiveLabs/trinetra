@@ -20,8 +20,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // probeTimeout bounds the namespace dry run.
@@ -232,7 +232,7 @@ var kernelHasCgroupFD = func() bool {
 
 func cpuMax(quota string) (string, error) {
 	const period = 100000
-	pct, err := plugin.ParseCPUPercent(quota)
+	pct, err := manifest.ParseCPUPercent(quota)
 	if err != nil {
 		return "", err
 	}
@@ -248,7 +248,7 @@ func applyCgroup(s Spec) (*cgroupHandle, error) {
 	if err != nil {
 		return nil, err
 	}
-	mem, err := plugin.ParseMemoryMiB(s.Limits.MemoryMax)
+	mem, err := manifest.ParseMemoryMiB(s.Limits.MemoryMax)
 	if err != nil || s.Limits.TasksMax <= 0 {
 		return nil, fmt.Errorf("invalid limits %+v", s.Limits)
 	}

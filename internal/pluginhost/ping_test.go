@@ -12,6 +12,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type pingRig struct {
@@ -71,7 +73,7 @@ func newPingRig(t *testing.T) *pingRig {
 	return r
 }
 
-func (r *pingRig) enable(t *testing.T, id, hostAPI string, perms ...plugin.Permission) {
+func (r *pingRig) enable(t *testing.T, id, hostAPI string, perms ...manifest.Permission) {
 	t.Helper()
 	p := enabledPlugin(id, perms...)
 	p.Manifest.HostAPI = hostAPI
@@ -92,29 +94,29 @@ func (r *pingRig) echoCalls() int {
 
 func TestPingNeedsPermission(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermMetricsRead)
-	_, err := r.h.Ping("probe", plugin.PingRequest{Host: "127.0.0.1"})
-	if !errors.Is(err, plugin.ErrPermissionDenied) || r.echoCalls() != 0 {
+	r.enable(t, "probe", "^1.2", manifest.PermMetricsRead)
+	_, err := r.h.Ping("probe", protocol.PingRequest{Host: "127.0.0.1"})
+	if !errors.Is(err, protocol.ErrPermissionDenied) || r.echoCalls() != 0 {
 		t.Fatalf("err=%v calls=%d", err, r.echoCalls())
 	}
-	if plugin.AllowedMethods([]plugin.Permission{plugin.PermMetricsRead})[plugin.MethodPing] || !plugin.AllowedMethods([]plugin.Permission{plugin.PermNetICMP})[plugin.MethodPing] {
+	if protocol.AllowedMethods([]manifest.Permission{manifest.PermMetricsRead})[protocol.MethodPing] || !protocol.AllowedMethods([]manifest.Permission{manifest.PermNetICMP})[protocol.MethodPing] {
 		t.Fatal("MethodPermissions[Ping] wrong")
 	}
 }
 
 func TestPingNeedsHostAPI12(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "old", "^1.1", plugin.PermNetICMP)
-	_, err := r.h.Ping("old", plugin.PingRequest{Host: "127.0.0.1"})
-	if !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), "Plugin.Ping needs host_api ^1.2") || r.echoCalls() != 0 {
+	r.enable(t, "old", "^1.1", manifest.PermNetICMP)
+	_, err := r.h.Ping("old", protocol.PingRequest{Host: "127.0.0.1"})
+	if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "Plugin.Ping needs host_api ^1.2") || r.echoCalls() != 0 {
 		t.Fatalf("err=%v calls=%d", err, r.echoCalls())
 	}
 }
 
 func TestPingSuccessAndDefaults(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
-	resp, err := r.h.Ping("probe", plugin.PingRequest{Host: "127.0.0.1", Count: 3})
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
+	resp, err := r.h.Ping("probe", protocol.PingRequest{Host: "127.0.0.1", Count: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,31 +124,31 @@ func TestPingSuccessAndDefaults(t *testing.T) {
 		t.Fatalf("%+v", resp)
 	}
 	c := r.calls[0]
-	if c.count != 3 || c.timeout != time.Second || c.interval != plugin.PingInterval {
+	if c.count != 3 || c.timeout != time.Second || c.interval != protocol.PingInterval {
 		t.Fatalf("%+v", c)
 	}
 }
 
 func TestPingBounds(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
-	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "127.0.0.1", Count: 0}); err != nil || r.calls[0].count != 1 {
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
+	if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "127.0.0.1", Count: 0}); err != nil || r.calls[0].count != 1 {
 		t.Fatalf("count 0: err=%v calls=%+v", err, r.calls)
 	}
 	n := r.echoCalls()
 	for _, c := range []struct {
 		name string
-		req  plugin.PingRequest
+		req  protocol.PingRequest
 		want string
 	}{
-		{"count 6", plugin.PingRequest{Host: "127.0.0.1", Count: 6}, "count must be 1 to 5"},
-		{"count -1", plugin.PingRequest{Host: "127.0.0.1", Count: -1}, "count must be 1 to 5"},
-		{"timeout 50ms", plugin.PingRequest{Host: "127.0.0.1", TimeoutMS: 50}, "timeout_ms must be 100 to 5000"},
-		{"timeout 6s", plugin.PingRequest{Host: "127.0.0.1", TimeoutMS: 6000}, "timeout_ms must be 100 to 5000"},
-		{"5 x 3s", plugin.PingRequest{Host: "127.0.0.1", Count: 5, TimeoutMS: 3000}, "count x timeout_ms must be at most 10000"},
-		{"network", plugin.PingRequest{Host: "127.0.0.1", Network: "tcp"}, "network must be"},
-		{"empty host", plugin.PingRequest{}, "host is required"},
-		{"long host", plugin.PingRequest{Host: strings.Repeat("a", 300)}, "host is too long"},
+		{"count 6", protocol.PingRequest{Host: "127.0.0.1", Count: 6}, "count must be 1 to 5"},
+		{"count -1", protocol.PingRequest{Host: "127.0.0.1", Count: -1}, "count must be 1 to 5"},
+		{"timeout 50ms", protocol.PingRequest{Host: "127.0.0.1", TimeoutMS: 50}, "timeout_ms must be 100 to 5000"},
+		{"timeout 6s", protocol.PingRequest{Host: "127.0.0.1", TimeoutMS: 6000}, "timeout_ms must be 100 to 5000"},
+		{"5 x 3s", protocol.PingRequest{Host: "127.0.0.1", Count: 5, TimeoutMS: 3000}, "count x timeout_ms must be at most 10000"},
+		{"network", protocol.PingRequest{Host: "127.0.0.1", Network: "tcp"}, "network must be"},
+		{"empty host", protocol.PingRequest{}, "host is required"},
+		{"long host", protocol.PingRequest{Host: strings.Repeat("a", 300)}, "host is too long"},
 	} {
 		if _, err := r.h.Ping("probe", c.req); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
@@ -159,14 +161,14 @@ func TestPingBounds(t *testing.T) {
 
 func TestPingRefusesBadTargets(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
 	r.dns = func(context.Context, string, string) ([]net.IP, error) { return []net.IP{net.ParseIP("0.0.0.0")}, nil }
 	for _, h := range []string{"224.0.0.1", "ff02::1", "0.0.0.0", "255.255.255.255", "unspecified.example"} {
-		if _, err := r.h.Ping("probe", plugin.PingRequest{Host: h}); err == nil {
+		if _, err := r.h.Ping("probe", protocol.PingRequest{Host: h}); err == nil {
 			t.Errorf("%s pinged", h)
 		}
 	}
-	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "::1", Network: "ip4"}); err == nil {
+	if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "::1", Network: "ip4"}); err == nil {
 		t.Error("ip6 literal accepted for network ip4")
 	}
 	if r.echoCalls() != 0 {
@@ -176,10 +178,10 @@ func TestPingRefusesBadTargets(t *testing.T) {
 
 func TestPingRateLimit(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
-	r.enable(t, "other", "^1.2", plugin.PermNetICMP)
-	for i := 0; i < plugin.PingEchoesPerMinute/plugin.MaxPingCount; i++ {
-		if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "127.0.0.1", Count: plugin.MaxPingCount}); err != nil {
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
+	r.enable(t, "other", "^1.2", manifest.PermNetICMP)
+	for i := 0; i < protocol.PingEchoesPerMinute/protocol.MaxPingCount; i++ {
+		if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "127.0.0.1", Count: protocol.MaxPingCount}); err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}
 		r.mu.Lock()
@@ -187,58 +189,58 @@ func TestPingRateLimit(t *testing.T) {
 		r.mu.Unlock()
 	}
 	n := r.echoCalls()
-	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "127.0.0.1"}); err == nil || !strings.Contains(err.Error(), "rate limited") {
+	if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "127.0.0.1"}); err == nil || !strings.Contains(err.Error(), "rate limited") {
 		t.Fatalf("err = %v", err)
 	}
 	if r.echoCalls() != n {
 		t.Fatal("echo called while rate limited")
 	}
-	if _, err := r.h.Ping("other", plugin.PingRequest{Host: "127.0.0.1"}); err != nil {
+	if _, err := r.h.Ping("other", protocol.PingRequest{Host: "127.0.0.1"}); err != nil {
 		t.Fatalf("second plugin: %v", err)
 	}
 	r.mu.Lock()
 	r.now = r.now.Add(61 * time.Second)
 	r.mu.Unlock()
-	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "127.0.0.1"}); err != nil {
+	if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "127.0.0.1"}); err != nil {
 		t.Fatalf("after the window: %v", err)
 	}
 }
 
 func TestPingInflightCap(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
-	r.enable(t, "other", "^1.2", plugin.PermNetICMP)
-	r.gate, r.enter = make(chan struct{}), make(chan struct{}, plugin.MaxPingInflight)
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
+	r.enable(t, "other", "^1.2", manifest.PermNetICMP)
+	r.gate, r.enter = make(chan struct{}), make(chan struct{}, protocol.MaxPingInflight)
 	var wg sync.WaitGroup
-	for i := 0; i < plugin.MaxPingInflight; i++ {
+	for i := 0; i < protocol.MaxPingInflight; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "127.0.0.1"}); err != nil {
+			if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "127.0.0.1"}); err != nil {
 				t.Error(err)
 			}
 		}()
 	}
-	for i := 0; i < plugin.MaxPingInflight; i++ {
+	for i := 0; i < protocol.MaxPingInflight; i++ {
 		<-r.enter
 	}
-	_, err := r.h.Ping("probe", plugin.PingRequest{Host: "127.0.0.1"})
+	_, err := r.h.Ping("probe", protocol.PingRequest{Host: "127.0.0.1"})
 	if err == nil || !strings.Contains(err.Error(), "too many pings in flight") {
 		t.Fatalf("ninth call: %v", err)
 	}
-	if r.echoCalls() != plugin.MaxPingInflight {
+	if r.echoCalls() != protocol.MaxPingInflight {
 		t.Fatalf("echo calls = %d", r.echoCalls())
 	}
 	close(r.gate)
 	wg.Wait()
-	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "127.0.0.1"}); err != nil {
+	if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "127.0.0.1"}); err != nil {
 		t.Fatalf("after release: %v", err)
 	}
 }
 
 func TestPingResolvesNameWithTimeout(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
 	exited := make(chan struct{})
 	r.dns = func(ctx context.Context, _, _ string) ([]net.IP, error) {
 		defer close(exited)
@@ -247,7 +249,7 @@ func TestPingResolvesNameWithTimeout(t *testing.T) {
 	}
 	before := runtime.NumGoroutine()
 	errc := make(chan error, 1)
-	go func() { _, err := r.h.Ping("probe", plugin.PingRequest{Host: "slow.example"}); errc <- err }()
+	go func() { _, err := r.h.Ping("probe", protocol.PingRequest{Host: "slow.example"}); errc <- err }()
 	select {
 	case err := <-errc:
 		t.Fatalf("returned before the timeout: %v", err)
@@ -269,84 +271,84 @@ func TestPingResolvesNameWithTimeout(t *testing.T) {
 
 func TestPingNetworkSelectsFamily(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
 	r.dns = func(_ context.Context, _, _ string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("192.0.2.1"), net.ParseIP("2001:db8::1")}, nil
 	}
 	for network, want := range map[string]string{"ip6": "2001:db8::1", "ip4": "192.0.2.1", "": "192.0.2.1"} {
-		resp, err := r.h.Ping("probe", plugin.PingRequest{Host: "dual.example", Network: network})
+		resp, err := r.h.Ping("probe", protocol.PingRequest{Host: "dual.example", Network: network})
 		if err != nil || resp.Addr != want {
 			t.Fatalf("network %q: %+v %v", network, resp, err)
 		}
 	}
 	r.dns = func(_ context.Context, _, _ string) ([]net.IP, error) { return []net.IP{net.ParseIP("192.0.2.1")}, nil }
-	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "v4only.example", Network: "ip6"}); err == nil {
+	if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "v4only.example", Network: "ip6"}); err == nil {
 		t.Fatal("no ip6 address, but pinged")
 	}
 }
 
 func TestPingLookupBudgetIsSeparate(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
-	r.enable(t, "other", "^1.2", plugin.PermNetICMP)
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
+	r.enable(t, "other", "^1.2", manifest.PermNetICMP)
 	r.dns = func(context.Context, string, string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("192.0.2.1")}, nil
 	}
-	for i := 0; i < plugin.PingLookupsPerMinute; i++ {
-		if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "a.example"}); err != nil {
+	for i := 0; i < protocol.PingLookupsPerMinute; i++ {
+		if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "a.example"}); err != nil {
 			t.Fatalf("lookup %d: %v", i, err)
 		}
 	}
 	n := r.echoCalls()
-	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "a.example"}); err == nil || !strings.Contains(err.Error(), "lookups") || !strings.Contains(err.Error(), "rate limited") {
+	if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "a.example"}); err == nil || !strings.Contains(err.Error(), "lookups") || !strings.Contains(err.Error(), "rate limited") {
 		t.Fatalf("61st lookup: %v", err)
 	}
 	if r.echoCalls() != n {
 		t.Fatal("echo called for a refused lookup")
 	}
-	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "192.0.2.1", Count: 5}); err != nil {
+	if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "192.0.2.1", Count: 5}); err != nil {
 		t.Fatalf("literal after the lookup budget is spent: %v", err)
 	}
-	if _, err := r.h.Ping("other", plugin.PingRequest{Host: "a.example"}); err != nil {
+	if _, err := r.h.Ping("other", protocol.PingRequest{Host: "a.example"}); err != nil {
 		t.Fatalf("second plugin: %v", err)
 	}
 	r.mu.Lock()
 	r.now = r.now.Add(61 * time.Second)
 	r.mu.Unlock()
-	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "a.example"}); err != nil {
+	if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "a.example"}); err != nil {
 		t.Fatalf("after the window: %v", err)
 	}
 }
 
 func TestPingLookupsDoNotSpendEchoBudgetOnLiterals(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
-	for i := 0; i < plugin.PingEchoesPerMinute/plugin.MaxPingCount; i++ {
-		if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "192.0.2.1", Count: plugin.MaxPingCount}); err != nil {
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
+	for i := 0; i < protocol.PingEchoesPerMinute/protocol.MaxPingCount; i++ {
+		if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "192.0.2.1", Count: protocol.MaxPingCount}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	r.dns = func(context.Context, string, string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("192.0.2.1")}, nil
 	}
-	if _, err := r.h.Ping("probe", plugin.PingRequest{Host: "a.example"}); err == nil || !strings.Contains(err.Error(), "rate limited") {
+	if _, err := r.h.Ping("probe", protocol.PingRequest{Host: "a.example"}); err == nil || !strings.Contains(err.Error(), "rate limited") {
 		t.Fatalf("echo budget not enforced for names: %v", err)
 	}
 }
 
 func TestPingHostCharset(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
 	r.dns = func(context.Context, string, string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("192.0.2.1")}, nil
 	}
 	for _, h := range []string{"a/b", "fe80::1%eth0", "a b", "a@b", "[::1]", "a*b", "a\\b", "a?b", "hé.example", "a,b", "a;b", "a=b"} {
-		if _, err := r.h.Ping("probe", plugin.PingRequest{Host: h}); err == nil || !strings.Contains(err.Error(), "host may contain only") {
+		if _, err := r.h.Ping("probe", protocol.PingRequest{Host: h}); err == nil || !strings.Contains(err.Error(), "host may contain only") {
 			t.Errorf("%q: err = %v", h, err)
 		}
 	}
 	for _, h := range []string{"a-b.example", "A_b.example.", "2001:db8::1", "10.0.0.1"} {
-		if _, err := r.h.Ping("probe", plugin.PingRequest{Host: h}); err != nil && strings.Contains(err.Error(), "host may contain only") {
+		if _, err := r.h.Ping("probe", protocol.PingRequest{Host: h}); err != nil && strings.Contains(err.Error(), "host may contain only") {
 			t.Errorf("%q refused: %v", h, err)
 		}
 	}
@@ -354,7 +356,7 @@ func TestPingHostCharset(t *testing.T) {
 
 func TestPingResolverErrorsAreMapped(t *testing.T) {
 	r := newPingRig(t)
-	r.enable(t, "probe", "^1.2", plugin.PermNetICMP)
+	r.enable(t, "probe", "^1.2", manifest.PermNetICMP)
 	for name, c := range map[string]struct {
 		err  error
 		want string
@@ -366,7 +368,7 @@ func TestPingResolverErrorsAreMapped(t *testing.T) {
 		"deadline":  {context.DeadlineExceeded, "timeout"},
 	} {
 		r.dns = func(context.Context, string, string) ([]net.IP, error) { return nil, c.err }
-		_, err := r.h.Ping("probe", plugin.PingRequest{Host: "x.example"})
+		_, err := r.h.Ping("probe", protocol.PingRequest{Host: "x.example"})
 		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "10.9.8.7") || strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "misbehaving") {
 			t.Errorf("%s: err = %v, want %q and no resolver text", name, err, c.want)
 		}

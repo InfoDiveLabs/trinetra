@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func openBook(t *testing.T, path string, out *[]AlertOut) *AlertBook {
@@ -20,8 +20,8 @@ func openBook(t *testing.T, path string, out *[]AlertOut) *AlertBook {
 	return b
 }
 
-func raiseReq(key, sev string) plugin.AlertRequest {
-	return plugin.AlertRequest{Key: key, Severity: sev, Title: "down", Body: "b"}
+func raiseReq(key, sev string) protocol.AlertRequest {
+	return protocol.AlertRequest{Key: key, Severity: sev, Title: "down", Body: "b"}
 }
 
 func TestRaiseDeliversFireOnceAndPersistsBeforeReturn(t *testing.T) {
@@ -60,7 +60,7 @@ func TestResolveDeliversRecover(t *testing.T) {
 	var out []AlertOut
 	b := openBook(t, filepath.Join(t.TempDir(), "a.json"), &out)
 	_ = b.Raise("probe", raiseReq("k", "warning"))
-	if err := b.Resolve("probe", plugin.ResolveRequest{Key: "k", Body: "ok now"}); err != nil {
+	if err := b.Resolve("probe", protocol.ResolveRequest{Key: "k", Body: "ok now"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(out) != 2 || out[1].Kind != "recover" || out[1].Body != "ok now" || out[1].Title != "down" {
@@ -74,11 +74,11 @@ func TestResolveDeliversRecover(t *testing.T) {
 func TestResolveUnknownIsNoop(t *testing.T) {
 	var out []AlertOut
 	b := openBook(t, filepath.Join(t.TempDir(), "a.json"), &out)
-	if err := b.Resolve("probe", plugin.ResolveRequest{Key: "nope"}); err != nil || len(out) != 0 {
+	if err := b.Resolve("probe", protocol.ResolveRequest{Key: "nope"}); err != nil || len(out) != 0 {
 		t.Fatalf("err=%v out=%v", err, out)
 	}
 	_ = b.Raise("probe", raiseReq("k", "info"))
-	_ = b.Resolve("other", plugin.ResolveRequest{Key: "k"})
+	_ = b.Resolve("other", protocol.ResolveRequest{Key: "k"})
 	if len(b.Active()) != 1 {
 		t.Fatal("other plugin resolved it")
 	}
@@ -127,7 +127,7 @@ func TestAlertBookReloadKeepsActive(t *testing.T) {
 func TestAlertCapPerPlugin(t *testing.T) {
 	var out []AlertOut
 	b := openBook(t, filepath.Join(t.TempDir(), "a.json"), &out)
-	for i := 0; i < plugin.MaxActiveAlertsPerPlugin; i++ {
+	for i := 0; i < protocol.MaxActiveAlertsPerPlugin; i++ {
 		if err := b.Raise("probe", raiseReq(fmt.Sprintf("k%d", i), "info")); err != nil {
 			t.Fatal(err)
 		}
@@ -146,7 +146,7 @@ func TestAlertCapPerPlugin(t *testing.T) {
 func TestAlertKeyValidation(t *testing.T) {
 	var out []AlertOut
 	b := openBook(t, filepath.Join(t.TempDir(), "a.json"), &out)
-	bad := []plugin.AlertRequest{
+	bad := []protocol.AlertRequest{
 		{Key: "", Severity: "info", Title: "t"},
 		{Key: "Upper", Severity: "info", Title: "t"},
 		{Key: "a/b", Severity: "info", Title: "t"},

@@ -8,14 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-var perms = []plugin.Permission{plugin.PermNetListen, plugin.PermMetricsPublish, plugin.PermAlertsRaise}
+var perms = []manifest.Permission{manifest.PermNetListen, manifest.PermMetricsPublish, manifest.PermAlertsRaise}
 
-func loadManifest(t *testing.T) plugin.Manifest {
+func loadManifest(t *testing.T) manifest.Manifest {
 	t.Helper()
 	raw, err := os.ReadFile("plugin.json")
 	if err != nil {
@@ -23,7 +24,7 @@ func loadManifest(t *testing.T) plugin.Manifest {
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
-	m, err := plugin.DecodeManifest([]byte(loose))
+	m, err := manifest.Decode([]byte(loose))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestManifestValid(t *testing.T) {
 	if m.ID != "heartbeat" || m.HostAPI != "^1.0" {
 		t.Fatalf("id %q host_api %q", m.ID, m.HostAPI)
 	}
-	want := map[plugin.Permission]bool{plugin.PermNetListen: true, plugin.PermMetricsPublish: true, plugin.PermAlertsRaise: true}
+	want := map[manifest.Permission]bool{manifest.PermNetListen: true, manifest.PermMetricsPublish: true, manifest.PermAlertsRaise: true}
 	if len(m.Permissions) != len(want) {
 		t.Fatalf("permissions %v", m.Permissions)
 	}
@@ -49,14 +50,14 @@ func TestManifestValid(t *testing.T) {
 		}
 	}
 	for _, s := range []struct {
-		slot plugin.Slot
+		slot manifest.Slot
 		id   string
-	}{{plugin.SlotSettingsForm, "settings"}, {plugin.SlotNavPage, "checks"}} {
+	}{{manifest.SlotSettingsForm, "settings"}, {manifest.SlotNavPage, "checks"}} {
 		if _, ok := m.SlotDecl(s.slot, s.id); !ok {
 			t.Errorf("slot %s/%s missing", s.slot, s.id)
 		}
 	}
-	if errs := plugin.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"listen": json.RawMessage(`"nope"`)}); errs["listen"] == "" {
+	if errs := manifest.ValidateValues(m.ConfigSchema, map[string]json.RawMessage{"listen": json.RawMessage(`"nope"`)}); errs["listen"] == "" {
 		t.Error("schema accepted a listen value without a port")
 	}
 }
@@ -122,7 +123,7 @@ func TestAgainstFakeHost(t *testing.T) {
 		t.Fatalf("alerts %+v", al)
 	}
 
-	res, err := h.Render("checks", plugin.SlotContext{})
+	res, err := h.Render("checks", protocol.SlotContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func TestNoListenerWithoutSecretOrPermission(t *testing.T) {
 		t.Fatalf("listening %q status %+v", a.srv.boundAddr(), h.Status())
 	}
 
-	h2 := pluginsdktest.New(t, "heartbeat", []plugin.Permission{plugin.PermMetricsPublish, plugin.PermAlertsRaise}, cfg(nil))
+	h2 := pluginsdktest.New(t, "heartbeat", []manifest.Permission{manifest.PermMetricsPublish, manifest.PermAlertsRaise}, cfg(nil))
 	a2 := newApp("", clk.now)
 	t.Cleanup(a2.srv.stop)
 	h2.Start(a2.p)
@@ -184,14 +185,14 @@ func TestValidateConfig(t *testing.T) {
 	a := newApp("", time.Now)
 	t.Cleanup(a.srv.stop)
 	h.Start(a.p)
-	validate := func(v map[string]any) plugin.FieldErrors {
+	validate := func(v map[string]any) manifest.FieldErrors {
 		raw := map[string]json.RawMessage{}
 		for k, x := range v {
 			b, _ := json.Marshal(x)
 			raw[k] = b
 		}
-		var res plugin.ValidateConfigResult
-		if err := h.Call(plugin.CallValidateConfig, plugin.ValidateConfigRequest{Values: raw}, &res); err != nil {
+		var res protocol.ValidateConfigResult
+		if err := h.Call(protocol.CallValidateConfig, protocol.ValidateConfigRequest{Values: raw}, &res); err != nil {
 			t.Fatal(err)
 		}
 		return res.Errors

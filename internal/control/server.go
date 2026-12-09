@@ -13,6 +13,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // helloMagic is the Hello value both ends must send, alongside a matching ProtocolVersion.
@@ -67,7 +68,7 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 		return
 	}
 	var clientHello hello
-	if err := plugin.ReadFrame(r, &clientHello); err != nil {
+	if err := protocol.ReadFrame(r, &clientHello); err != nil {
 		// Peer disconnected or missed helloTimeout; nothing to reply to.
 		return
 	}
@@ -100,7 +101,7 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 		var req request
 		var err error
 		if capped {
-			err = plugin.ReadFrame(r, &req)
+			err = protocol.ReadFrame(r, &req)
 		} else {
 			err = readFrame(r, &req)
 		}
@@ -126,20 +127,20 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 		if req.Method == "Subscribe" {
 			// Subscribe takes over the rest of the connection for streaming (or a single error
 			// response) and never returns to this loop.
-			if req.Node != "" && req.Node != core.SelfNodeID {
+			if req.Node != "" && req.Node != protocol.SelfNodeID {
 				_ = writeFrame(conn, response{ID: req.ID, Node: req.Node, OK: false, Error: "control: live event streams are not available for remote fleet nodes yet"})
 				return
 			}
 			streamSubscribe(api, conn, r, req.ID)
 			return
 		}
-		if req.Method == plugin.MethodWatchConfig {
+		if req.Method == protocol.MethodWatchConfig {
 			streamWatchConfig(host, grant.PluginID, conn, r, req.ID)
 			return
 		}
 
 		if req.Method == "FollowContainerLogs" {
-			if req.Node != "" && req.Node != core.SelfNodeID {
+			if req.Node != "" && req.Node != protocol.SelfNodeID {
 				_ = writeFrame(conn, response{ID: req.ID, Node: req.Node, OK: false, Error: "control: live log streams are not available for remote fleet nodes"})
 				return
 			}
@@ -156,7 +157,7 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 		}
 
 		ctx, last := context.Background(), false
-		if req.Method == plugin.MethodCallCapability {
+		if req.Method == protocol.MethodCallCapability {
 			var cancel context.CancelFunc
 			ctx, cancel = hangupContext(conn, r)
 			defer cancel()
@@ -192,13 +193,13 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 
 		write := writeFrame
 		if capped {
-			write = plugin.WriteFrame
+			write = protocol.WriteFrame
 		}
 		if err := write(conn, resp); err != nil {
-			if !errors.Is(err, plugin.ErrTooLarge) {
+			if !errors.Is(err, protocol.ErrTooLarge) {
 				return
 			}
-			resp = response{ID: req.ID, Node: req.Node, Error: fmt.Sprintf("%v: reply exceeds %d bytes", plugin.ErrTooLarge, plugin.MaxMessageBytes)}
+			resp = response{ID: req.ID, Node: req.Node, Error: fmt.Sprintf("%v: reply exceeds %d bytes", protocol.ErrTooLarge, protocol.MaxMessageBytes)}
 			if write(conn, resp) != nil {
 				return
 			}
@@ -522,7 +523,7 @@ func dispatch(api core.API, method string, params json.RawMessage) (json.RawMess
 // resolveNode maps a request's node field to the API serving it: "" or core.SelfNodeID is
 // api itself, anything else needs api to be a core.FleetProvider.
 func resolveNode(api core.API, node string) (core.API, error) {
-	if node == "" || node == core.SelfNodeID {
+	if node == "" || node == protocol.SelfNodeID {
 		return api, nil
 	}
 	fp, ok := api.(core.FleetProvider)

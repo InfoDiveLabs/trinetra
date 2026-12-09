@@ -9,6 +9,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
@@ -20,7 +22,7 @@ const (
 )
 
 type rpcPluginSlotsArgs struct {
-	Slot plugin.Slot `json:"slot"`
+	Slot manifest.Slot `json:"slot"`
 }
 
 type pluginUIHolder struct{ ui plugin.UI }
@@ -43,7 +45,7 @@ func rpcJSONResult(v any) rpcResultData {
 		return rpcResultData{OK: false, Error: err.Error()}
 	}
 	res := rpcResultData{OK: true, Output: string(b)}
-	if len(b) > plugin.MaxMessageBytes {
+	if len(b) > protocol.MaxMessageBytes {
 		return rpcTooLarge()
 	}
 	if enc, err := json.Marshal(res); err != nil || len(enc) > rpcPluginMaxBody {
@@ -65,7 +67,7 @@ func dispatchPluginRPC(req rpcFrameData) (rpcResultData, bool) {
 	}
 	h := localPluginUI.Load()
 	if h == nil {
-		return rpcResultData{OK: false, Error: plugin.ErrUnavailable.Error()}, true
+		return rpcResultData{OK: false, Error: protocol.ErrUnavailable.Error()}, true
 	}
 	switch req.Method {
 	case rpcPluginSlots:
@@ -142,7 +144,7 @@ func (r *pluginRelay) call(node, method string, args any, out any) error {
 }
 
 // RelaySlots asks node which slots of the given kind its plugins offer.
-func (r *pluginRelay) RelaySlots(node string, slot plugin.Slot) ([]plugin.SlotOffer, error) {
+func (r *pluginRelay) RelaySlots(node string, slot manifest.Slot) ([]plugin.SlotOffer, error) {
 	var out []plugin.SlotOffer
 	if err := r.call(node, rpcPluginSlots, rpcPluginSlotsArgs{Slot: slot}, &out); err != nil {
 		return nil, err
@@ -151,23 +153,23 @@ func (r *pluginRelay) RelaySlots(node string, slot plugin.Slot) ([]plugin.SlotOf
 }
 
 // RelayRender renders a slot on a child node.
-func (r *pluginRelay) RelayRender(req plugin.UIRequest) (plugin.RenderResult, error) {
+func (r *pluginRelay) RelayRender(req plugin.UIRequest) (protocol.RenderResult, error) {
 	node := req.Node
 	req.Node = ""
-	var out plugin.RenderResult
+	var out protocol.RenderResult
 	if err := r.call(node, rpcPluginRender, req, &out); err != nil {
-		return plugin.RenderResult{}, err
+		return protocol.RenderResult{}, err
 	}
 	return out, nil
 }
 
 // RelayAction runs a plugin action on a child node.
-func (r *pluginRelay) RelayAction(req plugin.UIActionRequest) (plugin.ActionResult, error) {
+func (r *pluginRelay) RelayAction(req plugin.UIActionRequest) (protocol.ActionResult, error) {
 	node := req.Node
 	req.Node = ""
-	var out plugin.ActionResult
+	var out protocol.ActionResult
 	if err := r.call(node, rpcPluginAction, req, &out); err != nil {
-		return plugin.ActionResult{}, err
+		return protocol.ActionResult{}, err
 	}
 	return out, nil
 }

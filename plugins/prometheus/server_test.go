@@ -10,20 +10,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type fakeSource struct {
-	view     core.DashboardView
-	nodes    []core.NodeSummary
+	view     protocol.DashboardView
+	nodes    []protocol.NodeSummary
 	err      error
 	mu       sync.Mutex
 	fleetHit int
 }
 
-func (f *fakeSource) Snapshot() (core.DashboardView, error) { return f.view, f.err }
+func (f *fakeSource) Snapshot() (protocol.DashboardView, error) { return f.view, f.err }
 
-func (f *fakeSource) FleetNodes() ([]core.NodeSummary, error) {
+func (f *fakeSource) FleetNodes() ([]protocol.NodeSummary, error) {
 	f.mu.Lock()
 	f.fleetHit++
 	f.mu.Unlock()
@@ -145,7 +145,7 @@ func TestSnapshotErrorIs503(t *testing.T) {
 }
 
 func TestFleetOnlyWhenEnabled(t *testing.T) {
-	src := &fakeSource{nodes: []core.NodeSummary{{ID: "n1", Name: "web", State: "online"}}}
+	src := &fakeSource{nodes: []protocol.NodeSummary{{ID: "n1", Name: "web", State: "online"}}}
 	e, _ := newTestExporter(t, src)
 	e.apply(settings{listen: "127.0.0.1:0"})
 	_, body := get(t, "http://"+e.addr()+"/metrics", "")

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type catalogFake struct {
@@ -39,7 +41,7 @@ func TestPluginCatalogTable(t *testing.T) {
 	out, errb := stubCatalogClient(t, catalogFake{gotReresh: &refreshed, cat: plugin.Catalog{
 		Fetched: time.Now().Unix(), Expires: exp,
 		Entries: []plugin.CatalogEntry{
-			{ID: "uptime", Latest: "1.1.0", Installed: "1.0.0", UpdateAvailable: true, Permissions: []plugin.Permission{"metrics.write", "alerts.raise"}, Description: "Checks endpoints"},
+			{ID: "uptime", Latest: "1.1.0", Installed: "1.0.0", UpdateAvailable: true, Permissions: []manifest.Permission{"metrics.write", "alerts.raise"}, Description: "Checks endpoints"},
 			{ID: "evil", Latest: "0.1.0", Description: "x", Revoked: "steals tokens"},
 		},
 	}})
@@ -78,7 +80,7 @@ func TestPluginCatalogStaleWarning(t *testing.T) {
 }
 
 func TestPluginCatalogNoKeys(t *testing.T) {
-	out, _ := stubCatalogClient(t, catalogFake{cat: plugin.Catalog{Stale: true, Error: plugin.ErrNoRegistryKeys.Error()}})
+	out, _ := stubCatalogClient(t, catalogFake{cat: plugin.Catalog{Stale: true, Error: protocol.ErrNoRegistryKeys.Error()}})
 	if code := cmdPluginCatalog(nil); code != 0 {
 		t.Fatalf("exit %d", code)
 	}

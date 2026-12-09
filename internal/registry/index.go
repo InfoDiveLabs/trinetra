@@ -12,6 +12,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 const (
@@ -43,12 +44,12 @@ type IndexPlugin struct {
 
 // IndexVersion is one published version of a plugin.
 type IndexVersion struct {
-	Version     string              `json:"version"`
-	HostAPI     string              `json:"host_api"`
-	MinTrinetra string              `json:"min_trinetra,omitempty"`
-	Permissions []plugin.Permission `json:"permissions"`
-	Published   string              `json:"published"`
-	Packages    []IndexPackage      `json:"packages"`
+	Version     string                `json:"version"`
+	HostAPI     string                `json:"host_api"`
+	MinTrinetra string                `json:"min_trinetra,omitempty"`
+	Permissions []manifest.Permission `json:"permissions"`
+	Published   string                `json:"published"`
+	Packages    []IndexPackage        `json:"packages"`
 }
 
 // IndexPackage is the downloadable package for one platform.
@@ -97,7 +98,7 @@ func (ix Index) validate() error {
 	}
 	ids := map[string]bool{}
 	for _, p := range ix.Plugins {
-		if !plugin.IDPattern.MatchString(p.ID) {
+		if !manifest.IDPattern.MatchString(p.ID) {
 			return fmt.Errorf("registry: index: bad plugin id %q", p.ID)
 		}
 		if ids[p.ID] {
@@ -109,7 +110,7 @@ func (ix Index) validate() error {
 		}
 	}
 	for _, r := range ix.Revoked {
-		if !plugin.IDPattern.MatchString(r.ID) {
+		if !manifest.IDPattern.MatchString(r.ID) {
 			return fmt.Errorf("registry: index: bad revoked id %q", r.ID)
 		}
 		for _, v := range r.Versions {
@@ -132,7 +133,7 @@ func (p IndexPlugin) validate() error {
 			return fmt.Errorf("registry: index: %s: duplicate version %s", p.ID, v.Version)
 		}
 		seen[pv.String()] = true
-		if _, _, err := plugin.ParseHostAPI(v.HostAPI); err != nil {
+		if _, _, err := manifest.ParseHostAPI(v.HostAPI); err != nil {
 			return fmt.Errorf("registry: index: %s %s: %w", p.ID, v.Version, err)
 		}
 		for _, pk := range v.Packages {

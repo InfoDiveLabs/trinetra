@@ -8,6 +8,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type revokeCapturingRegistry struct {
@@ -45,7 +46,7 @@ func TestWireFleetMasterSetsOps(t *testing.T) {
 		t.Fatal("revocation hook not registered")
 	}
 	mgr := plugin.Compose(d.lifecycle, nil, nil, d.fleetOps)
-	if _, err := mgr.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"ghost"}}); err == nil || err == plugin.ErrUnavailable {
+	if _, err := mgr.Push(plugin.PushRequest{ID: "xp", Nodes: []string{"ghost"}}); err == nil || err == protocol.ErrUnavailable {
 		t.Fatalf("Push on a master should reach the pusher, got %v", err)
 	}
 	for i := len(d.stops) - 1; i >= 0; i-- {
@@ -63,7 +64,7 @@ func TestWireFleetSoloLeavesNil(t *testing.T) {
 		t.Fatalf("solo wired fleet pieces: %+v", d.fleetOps)
 	}
 	mgr := plugin.Compose(nil, nil, nil, d.fleetOps)
-	if _, err := mgr.Push(plugin.PushRequest{}); err != plugin.ErrUnavailable {
+	if _, err := mgr.Push(plugin.PushRequest{}); err != protocol.ErrUnavailable {
 		t.Fatalf("solo Push = %v, want ErrUnavailable", err)
 	}
 	wireFleet(&pluginDeps{})

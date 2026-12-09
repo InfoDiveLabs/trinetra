@@ -8,6 +8,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func dockerControlStatus(trust plugin.Trust) plugin.Status {
@@ -16,8 +18,8 @@ func dockerControlStatus(trust plugin.Trust) plugin.Status {
 	st.State = plugin.StateInstalled
 	st.Running = false
 	st.Granted = nil
-	st.Manifest.Permissions = []plugin.Permission{plugin.PermMetricsPublish, plugin.PermDockerControl}
-	st.Manifest.PermScopes = map[plugin.Permission]plugin.PermScope{plugin.PermDockerControl: {Verbs: []string{"restart"}}}
+	st.Manifest.Permissions = []manifest.Permission{manifest.PermMetricsPublish, manifest.PermDockerControl}
+	st.Manifest.PermScopes = map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}}}
 	return st
 }
 
@@ -62,7 +64,7 @@ func TestEnablePostsTargets(t *testing.T) {
 	if rr.Code != http.StatusSeeOther || len(m.enabled) != 1 {
 		t.Fatalf("status %d enabled %d: %s", rr.Code, len(m.enabled), rr.Body.String())
 	}
-	got := m.enabled[0].Targets[plugin.PermDockerControl]
+	got := m.enabled[0].Targets[manifest.PermDockerControl]
 	if len(got) != 2 || got[0] != "db" || got[1] != "web-*" {
 		t.Errorf("targets = %v", m.enabled[0].Targets)
 	}
@@ -71,7 +73,7 @@ func TestEnablePostsTargets(t *testing.T) {
 func TestEnableSplitsTypedTargets(t *testing.T) {
 	e, m := tierEnv(t, plugin.TrustVerified)
 	e.post(RoleAdmin, "/integrations/demo/enable", map[string][]string{"targets.docker.control": {"db", " web-*, cache  db"}})
-	if got := m.enabled[0].Targets[plugin.PermDockerControl]; len(got) != 3 || got[2] != "cache" {
+	if got := m.enabled[0].Targets[manifest.PermDockerControl]; len(got) != 3 || got[2] != "cache" {
 		t.Errorf("targets = %v", got)
 	}
 }
@@ -116,7 +118,7 @@ func TestRiskCappedPageHasNoForm(t *testing.T) {
 }
 
 func TestEnableMapsCapErrorsTo403(t *testing.T) {
-	for _, err := range []error{plugin.ErrRiskCapped, plugin.ErrPushedControl} {
+	for _, err := range []error{protocol.ErrRiskCapped, protocol.ErrPushedControl} {
 		e, m := tierEnv(t, plugin.TrustVerified)
 		m.enableErr = err
 		rr := e.post(RoleAdmin, "/integrations/demo/enable", nil)

@@ -10,12 +10,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type pushView struct {
-	Nodes      []core.NodeSummary
+	Nodes      []protocol.NodeSummary
 	Tags       []string
 	Perms      []permLine
 	ShownPerms string
@@ -36,11 +37,11 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	}
 	pv := &pushView{Perms: permLines(st.Manifest, st.Manifest.Permissions), ShownPerms: shownPermsFor(st.Manifest)}
 	for _, l := range pv.Perms {
-		if l.Picker = buildPicker(plugin.Permission(l.Name), nil, nil); l.Picker != nil {
+		if l.Picker = buildPicker(manifest.Permission(l.Name), nil, nil); l.Picker != nil {
 			pv.Pickers = append(pv.Pickers, l)
 		}
 	}
-	pv.Gate = plugin.MaxTier(st.Manifest.Permissions) >= plugin.TierHigh
+	pv.Gate = manifest.MaxTier(st.Manifest.Permissions) >= manifest.TierHigh
 	tags := map[string]bool{}
 	for _, n := range nodes {
 		if n.Self {
@@ -58,7 +59,7 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	if isUnverifiedTrust(st.Trust) {
 		pv.Unverified = true
 		pv.TypedID = pv.Gate
-		pv.Warning = strings.Split(plugin.RiskWarningOn(st.Manifest.Name, st.Manifest.Version, st.Manifest.Publisher, "the nodes you select below"), "\n")
+		pv.Warning = strings.Split(manifest.RiskWarningOn(st.Manifest.Name, st.Manifest.Version, st.Manifest.Publisher, "the nodes you select below"), "\n")
 	}
 	if pv2, err := m.Push(plugin.PushRequest{ID: st.ID, Preview: true, Actor: auditUser(r), Via: "web"}); err == nil {
 		pv.Deps, pv.DepsDigest = pv2.Deps, pv2.DepsDigest
@@ -123,7 +124,7 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 				http.Error(w, "every permission and the risk acknowledgement are required", http.StatusBadRequest)
 				return
 			}
-			if plugin.MaxTier(st.Manifest.Permissions) >= plugin.TierHigh && r.PostForm.Get("typed_id") != id {
+			if manifest.MaxTier(st.Manifest.Permissions) >= manifest.TierHigh && r.PostForm.Get("typed_id") != id {
 				http.Error(w, "type the plugin id to confirm", http.StatusBadRequest)
 				return
 			}
@@ -147,7 +148,7 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 }
 
 // shownPermsFor is a token over the permission names and their detail lines, so a changed scope is stale too.
-func shownPermsFor(m plugin.Manifest) string {
+func shownPermsFor(m manifest.Manifest) string {
 	lines := permLines(m, m.Permissions)
 	sort.Slice(lines, func(i, j int) bool { return lines[i].Name < lines[j].Name })
 	h := sha256.New()

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestSDKCapSeriesRoundTrip(t *testing.T) {
@@ -45,7 +45,7 @@ func TestSDKErrorsAreSentinels(t *testing.T) {
 	h.Start(p)
 	h.SetCapUnavailable("checks@1", "no provider installed")
 	_, _, err := p.CapSeries("checks@1", "check.*.up", 0, 10, 0)
-	if !errors.Is(err, pluginsdk.ErrUnavailable) || !errors.Is(err, plugin.ErrUnavailable) ||
+	if !errors.Is(err, pluginsdk.ErrUnavailable) || !errors.Is(err, protocol.ErrUnavailable) ||
 		!strings.Contains(err.Error(), "checks@1 is not available: no provider installed") {
 		t.Fatalf("%v", err)
 	}
