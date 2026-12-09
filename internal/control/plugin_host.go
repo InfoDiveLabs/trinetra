@@ -134,6 +134,13 @@ func dispatchPluginHost(ctx context.Context, host plugin.Host, grant Grant, meth
 		}
 		v, err := host.ReadLogFile(id, p)
 		return marshalResult(v, err)
+	case plugin.MethodJobStatus:
+		var p plugin.JobStatusRequest
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		v, err := host.JobStatus(id, p)
+		return marshalResult(v, err)
 	case plugin.MethodFleetNodes:
 		v, err := host.FleetNodes(id)
 		return marshalResult(v, err)

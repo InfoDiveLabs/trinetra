@@ -32,6 +32,7 @@ const (
 	MethodPing           = "Plugin.Ping"
 	MethodLogFiles       = "Plugin.LogFiles"
 	MethodReadLogFile    = "Plugin.ReadLogFile"
+	MethodJobStatus      = "Plugin.JobStatus"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -53,6 +54,7 @@ var MethodPermissions = map[string][]Permission{
 	MethodPing:           {PermNetICMP},
 	MethodLogFiles:       {PermLogsFiles},
 	MethodReadLogFile:    {PermLogsFiles},
+	MethodJobStatus:      nil,
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -309,6 +311,39 @@ type ReadLogFileResponse struct {
 	EOF    bool   `json:"eof"`
 }
 
+// JobStatusRequest names the job to report.
+type JobStatusRequest struct {
+	ID string `json:"id"`
+}
+
+// Job states.
+const (
+	JobRunning = "running"
+	JobOK      = "ok"
+	JobFailed  = "failed"
+	JobTimeout = "timeout"
+)
+
+// JobStatus is the state of a job a plugin started; Output is the last JobOutputTail bytes.
+type JobStatus struct {
+	ID       string          `json:"id"`
+	State    string          `json:"state"`
+	ExitCode int             `json:"exit_code"`
+	Output   string          `json:"output"`
+	Result   json.RawMessage `json:"result,omitempty"`
+	Started  int64           `json:"started"`
+	Ended    int64           `json:"ended,omitempty"`
+}
+
+// Job limits and the event sent to the owner when a job ends.
+const (
+	EventJobDone     = "job.done"
+	MaxJobsPerPlugin = 4
+	JobOutputTail    = 16 << 10
+	JobKeep          = time.Hour
+	MaxKeptJobs      = 32
+)
+
 // Host serves Plugin.* for the authenticated plugin id; the control layer has already applied the method allowlist.
 type Host interface {
 	Hello(id string, req HelloRequest) (HelloResponse, error)
@@ -332,6 +367,7 @@ type Host interface {
 	Ping(id string, r PingRequest) (PingResponse, error)
 	LogFiles(id string) (LogFilesResponse, error)
 	ReadLogFile(id string, r ReadLogFileRequest) (ReadLogFileResponse, error)
+	JobStatus(id string, r JobStatusRequest) (JobStatus, error)
 }
 
 type ValidateConfigRequest struct {

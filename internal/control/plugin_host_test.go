@@ -212,3 +212,7 @@ func TestCallCapabilityEndsWhenTheConsumerHangsUp(t *testing.T) {
 		t.Fatal("the provider call outlived the consumer's connection")
 	}
 }
+
+func (h *fakeHost) JobStatus(id string, r plugin.JobStatusRequest) (plugin.JobStatus, error) {
+	return plugin.JobStatus{ID: r.ID, State: plugin.JobOK}, nil
+}

@@ -27,6 +27,7 @@ type HostDeps struct {
 	Logs        *LogSink
 	Reports     *Reports
 	Actions     *Actions
+	Jobs        *Jobs
 	Core        core.API
 	Caps        capability.Resolver
 	Fleet       func() core.FleetAPI
@@ -190,6 +191,20 @@ func (h *Host) Forget(id string) {
 	if h.d.Actions != nil {
 		h.d.Actions.Forget(id)
 	}
+	if h.d.Jobs != nil {
+		h.d.Jobs.Forget(id)
+	}
+}
+
+// JobStatus reports a job id started.
+func (h *Host) JobStatus(id string, r plugin.JobStatusRequest) (plugin.JobStatus, error) {
+	if err := h.need(id, plugin.MethodJobStatus); err != nil {
+		return plugin.JobStatus{}, err
+	}
+	if h.d.Jobs == nil {
+		return plugin.JobStatus{}, ErrUnknownJob
+	}
+	return h.d.Jobs.Status(id, r.ID)
 }
 
 // HelloRefusal returns the last refusal of id's hello, or nil after a successful one.
