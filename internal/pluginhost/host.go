@@ -46,6 +46,10 @@ type HostDeps struct {
 	LogRoots func() []string
 	LogOpen  func(p hostlog.Policy, path string) (*os.File, os.FileInfo, error)
 	LogList  func(p hostlog.Policy, max int) ([]plugin.LogFileInfo, bool, error)
+
+	ProbeRun     func(ctx context.Context, argv []string, max int) (out []byte, exit int, err error)
+	ProbeRead    func(ctx context.Context, path string, max int) ([]byte, error)
+	DockerPrefix func() []string
 }
 
 type watcher struct{ ch chan plugin.ConfigResponse }
@@ -60,6 +64,7 @@ type Host struct {
 	ping      pingLimiter
 	capCalls  capLimiter
 	logRead   logLimiter
+	probes    probeState
 }
 
 var _ plugin.Host = (*Host)(nil)
@@ -69,7 +74,7 @@ func NewHost(d HostDeps) *Host {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Host{d: d, watchers: map[string]map[*watcher]struct{}{}, connected: map[string]bool{}, refusals: map[string]error{}}
+	return &Host{d: d, watchers: map[string]map[*watcher]struct{}{}, connected: map[string]bool{}, refusals: map[string]error{}, probes: newProbeState()}
 }
 
 func (h *Host) inventory() plugin.Inventory {
@@ -194,6 +199,9 @@ func (h *Host) Forget(id string) {
 	if h.d.Jobs != nil {
 		h.d.Jobs.Forget(id)
 	}
+	h.probes.lim.mu.Lock()
+	delete(h.probes.lim.calls, id)
+	h.probes.lim.mu.Unlock()
 }
 
 // JobStatus reports a job id started.

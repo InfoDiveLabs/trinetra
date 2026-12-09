@@ -42,6 +42,10 @@ type ServiceDeps struct {
 	LogRoots    func() []string
 	ControlDeny func() []string
 	Audit       func(plugin.AuditEntry) error
+
+	ProbeRun     func(ctx context.Context, argv []string, max int) ([]byte, int, error)
+	ProbeRead    func(ctx context.Context, path string, max int) ([]byte, error)
+	DockerPrefix func() []string
 }
 
 // Service bundles the host pieces and implements plugin.HostRegistry.
@@ -112,6 +116,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		Serve: caller.Serve, Catalog: d.Catalog,
 		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
 		LogRoots: d.LogRoots,
+		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerPrefix: d.DockerPrefix,
 	})
 	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg, actions, d.NodeName), Caller: caller, Registrar: reg, Alerts: book,
 		Series: series, Logs: logs, Actions: actions, Jobs: jobs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}

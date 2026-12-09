@@ -842,7 +842,7 @@ func cmdDaemon(args []string) int {
 		func(f string, a ...any) { fmt.Fprintf(stderr, f+"\n", a...) })
 	pd := &pluginDeps{
 		stateDir: stateDir, libDir: pluginLibDir, hostDir: pluginHostDir, getCfg: getCfg,
-		self: controlAPI, fleet: fleetRT.provider,
+		self: controlAPI, fleet: fleetRT.provider, docker: da,
 		submitSeries: func(ts int64, ms MetricSet) bool {
 			if sw == nil {
 				return false
