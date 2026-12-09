@@ -115,9 +115,9 @@ func registryPlugins(root string) (dirs, bad []string, err error) {
 	}
 	for _, e := range ents {
 		name := e.Name()
-		plain := e.Type().IsDir()
 		switch {
-		case !plain:
+		case !e.Type().IsDir() && e.Type().IsRegular() && (name == ".DS_Store" || name == "README.md"):
+		case !e.Type().IsDir():
 			bad = append(bad, "plugins/"+name+" is not a plain directory")
 		case !strings.HasPrefix(name, "_"):
 			dirs = append(dirs, filepath.Join(root, "plugins", name))

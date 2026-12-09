@@ -197,7 +197,9 @@ func Changed(root, sha string) (ids []string, all bool, err error) {
 				id, _, ok := strings.Cut(strings.TrimPrefix(p, "plugins/"), "/")
 				switch {
 				case !ok:
-					all = true
+					if !allowedPluginsFile(root, id) {
+						all = true
+					}
 				case !strings.HasPrefix(id, "_"):
 					seen[id] = true
 				}
@@ -214,3 +216,12 @@ func Changed(root, sha string) (ids []string, all bool, err error) {
 }
 
 var maxArchiveBytes int64 = 256 << 20
+
+// allowedPluginsFile reports whether plugins/name is one of the two regular files allowed beside the plugin directories.
+func allowedPluginsFile(root, name string) bool {
+	if name != ".DS_Store" && name != "README.md" {
+		return false
+	}
+	st, err := os.Lstat(filepath.Join(root, "plugins", name))
+	return err == nil && st.Mode().IsRegular()
+}

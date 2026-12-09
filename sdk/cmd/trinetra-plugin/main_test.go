@@ -739,3 +739,32 @@ func TestPackageRefusesMismatchedBuild(t *testing.T) {
 		t.Fatalf("%d", code)
 	}
 }
+
+func TestAllowedPluginsFiles(t *testing.T) {
+	install(t, "")
+	root := registryWith(t, "v0.1.0\n", "alpha")
+	put(t, root, "plugins/.DS_Store", "x")
+	put(t, root, "plugins/README.md", "x")
+	git(t, root, "init", "-q")
+	git(t, root, "add", ".")
+	git(t, root, "commit", "-q", "-m", "base")
+	sha := git(t, root, "rev-parse", "HEAD")[:40]
+	put(t, root, "plugins/README.md", "changed")
+	if ids, all, err := plugincheck.Changed(root, sha); err != nil || all || len(ids) != 0 {
+		t.Fatalf("%v %v %v", ids, all, err)
+	}
+	chdir(t, root)
+	if code, out, _ := do("check", "--all"); code != 0 || strings.Contains(out, "plugins-entry") {
+		t.Fatalf("%d %q", code, out)
+	}
+	os.Remove(filepath.Join(root, "plugins", "README.md"))
+	if err := os.Symlink("alpha", filepath.Join(root, "plugins", "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, all, _ := plugincheck.Changed(root, sha); !all {
+		t.Fatal("symlink README.md accepted by Changed")
+	}
+	if code, out, _ := do("check", "--all"); code != 1 || !strings.Contains(out, "plugins/README.md") {
+		t.Fatalf("%d %q", code, out)
+	}
+}
