@@ -1,16 +1,21 @@
 package control_test
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
@@ -143,10 +148,6 @@ func TestFakeHostMatchesRealHost(t *testing.T) {
 				}
 				return p.Publish(0, ms)
 			}},
-		{name: "frame above the message limit", hostAPI: "^1.3", granted: []manifest.Permission{manifest.PermMetricsPublish}, sentinel: protocol.ErrTooLarge,
-			call: func(p *pluginsdk.Plugin) (any, error) {
-				return p.Publish(0, map[string]float64{strings.Repeat("x", protocol.MaxMessageBytes): 1})
-			}},
 		{name: "notify within the limit", hostAPI: "^1.3", granted: []manifest.Permission{manifest.PermNotifySend},
 			call: func(p *pluginsdk.Plugin) (any, error) { return nil, p.Notify("t", "b", "info") }},
 		{name: "notify body above the limit", hostAPI: "^1.3", granted: []manifest.Permission{manifest.PermNotifySend}, text: "notify body is larger than",
@@ -177,5 +178,42 @@ func TestFakeHostMatchesRealHost(t *testing.T) {
 				t.Errorf("result differs:\nfake %s\nreal %s", got["fake"].result, got["real"].result)
 			}
 		})
+	}
+}
+
+func oversizedFrameOutcome(t *testing.T, env map[string]string) string {
+	t.Helper()
+	c, err := net.Dial("unix", env[protocol.EnvHostSocket])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	tok, err := os.ReadFile(env[protocol.EnvTokenFile])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := protocol.WriteFrame(c, protocol.Hello{Hello: protocol.ControlHelloMagic, Version: protocol.ControlProtocolVersion, Token: strings.TrimSpace(string(tok))}); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(c)
+	var h protocol.Hello
+	if err := protocol.ReadFrame(r, &h); err != nil || h.Hello != protocol.ControlHelloMagic {
+		t.Fatalf("handshake: %v %+v", err, h)
+	}
+	_, _ = c.Write(append(bytes.Repeat([]byte("x"), protocol.MaxMessageBytes+1), '\n'))
+	var resp protocol.Response
+	err = protocol.ReadFrame(r, &resp)
+	if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
+		return fmt.Sprintf("not closed: %v %+v", err, resp)
+	}
+	return "closed without a reply"
+}
+
+func TestOversizedFrameRefusedLikeRealHost(t *testing.T) {
+	m := confManifest("conf", "^1.3", []manifest.Permission{manifest.PermMetricsPublish})
+	fake, real := oversizedFrameOutcome(t, fakeHostEnv(t, m)), oversizedFrameOutcome(t, realHostEnv(t, m))
+	if fake != real || fake != "closed without a reply" {
+		t.Fatalf("fake %q, real %q", fake, real)
 	}
 }
