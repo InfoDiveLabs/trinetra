@@ -245,6 +245,7 @@ func cosignInteractive(o cosignOpts, prod update.KeySet, sess *keySession, out i
 	for i, p := range picked {
 		chosen[i] = items[p]
 	}
+	o.sweeps = &sweepQueue{}
 	s := runItems(chosen, func(it pendingItem) error {
 		oi := o
 		oi.target, oi.repo = it.target, it.repo
@@ -261,8 +262,9 @@ func cosignInteractive(o cosignOpts, prod update.KeySet, sess *keySession, out i
 		}
 		return cosignOne(oi, tg, prod, sess, out)
 	}, out)
+	flushErr := o.sweeps.flush(out)
 	if len(s.failed) > 0 {
-		return fmt.Errorf("cosign: %d item(s) failed", len(s.failed))
+		return errors.Join(fmt.Errorf("cosign: %d item(s) failed", len(s.failed)), flushErr)
 	}
-	return nil
+	return flushErr
 }

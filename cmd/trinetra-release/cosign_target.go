@@ -36,6 +36,7 @@ type cosignOpts struct {
 	rebuild     bool
 	pending     bool
 	forceResign bool
+	sweeps      *sweepQueue
 }
 
 type cosignTarget struct {
@@ -240,6 +241,7 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 		return fmt.Errorf("cosign: the draft's plugin.json is %s %s, which does not match target %s", m.ID, m.Version, tg.tag)
 	}
 
+	fmt.Fprintf(out, "built from:  %s\n", buildInfoLine(o, tg, view, dl))
 	confirm := func(want string) error { return requireInteractiveConfirmation(want) }
 	if err := pluginCosign(build, prod, out, confirm, sess.load); err != nil {
 		return err
@@ -248,11 +250,40 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 	if err := ghRun("release", "upload", tg.tag, sig, "-R", o.repo, "--clobber"); err != nil {
 		return fmt.Errorf("cosign: upload: %w", err)
 	}
-	if err := ghRun("workflow", "run", "release.yml", "-R", o.repo, "-f", "tag="+tg.tag); err != nil {
-		return fmt.Errorf("cosign: signature uploaded, but starting release.yml failed (run it manually with tag=%s): %w", tg.tag, err)
-	}
-	fmt.Fprintf(out, "co-signed %s; release.yml is packaging and indexing it\nfollow it: https://github.com/%s/actions/workflows/release.yml\n", tg.tag, o.repo)
+	o.sweeps.add(o.repo, tg.tag, true)
+	fmt.Fprintf(out, "co-signed %s; release.yml starts once all signatures are uploaded\n", tg.tag)
 	return nil
+}
+
+type buildInfo struct {
+	Ref    string `json:"trinetra_ref"`
+	Commit string `json:"trinetra_commit"`
+	Go     string `json:"go"`
+}
+
+// buildInfoLine describes the CI-reported build environment; it is unsigned and shown sanitised.
+func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) string {
+	if !view.has("build-info.json") {
+		return "not recorded"
+	}
+	if err := ghRun("release", "download", tg.tag, "--repo", o.repo, "--pattern", "build-info.json", "--dir", dl); err != nil {
+		return "unavailable (download failed)"
+	}
+	f, err := os.Open(filepath.Join(dl, "build-info.json"))
+	if err != nil {
+		return "unavailable (not downloaded)"
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxBuildFileBytes+1))
+	if err != nil || len(b) > maxBuildFileBytes {
+		return "unavailable (unreadable or too large)"
+	}
+	var bi buildInfo
+	if err := json.Unmarshal(b, &bi); err != nil {
+		return "unavailable (not valid JSON)"
+	}
+	san := plugin.SanitizePrintable
+	return fmt.Sprintf("trinetra %s (%s), %s  [reported by CI, unsigned]", san(bi.Ref), san(bi.Commit), san(bi.Go))
 }
 
 // extractBuild unpacks plugin.json and its CI signature from the build tarball into dir;

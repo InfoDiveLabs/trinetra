@@ -65,7 +65,9 @@ func cmdCosign(args []string) error {
 	if o.target == "" {
 		return cosignInteractive(o, prod, sess, os.Stdout)
 	}
-	return cosignOne(o, tg, prod, sess, os.Stdout)
+	o.sweeps = &sweepQueue{}
+	err = cosignOne(o, tg, prod, sess, os.Stdout)
+	return errors.Join(err, o.sweeps.flush(os.Stdout))
 }
 
 // cosignOne runs the flow for one resolved target.
@@ -79,7 +81,11 @@ func cosignOne(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySessi
 		}
 		return cosignPlugin(o, tg, prod, sess, out)
 	}
-	return cosignRelease(o, tg.tag, prod, sess)
+	if err := cosignRelease(o, tg.tag, prod, sess); err != nil {
+		return err
+	}
+	queueRegistryAfterRelease(o)
+	return nil
 }
 
 // cosignRelease co-signs a Trinetra release draft and publishes it.
