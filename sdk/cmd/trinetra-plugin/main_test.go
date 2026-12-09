@@ -39,6 +39,8 @@ func main() {
 }
 `
 
+const sdkPath = "github.com/InfoDiveLabs/trinetra/sdk"
+
 const metaJSON = `{"origin": "first-party", "maintainers": ["Suraj-Tiwari"], "security_contact": "https://github.com/InfoDiveLabs/trinetra-plugins/security/advisories/new"}`
 
 const readme = "# Demo\n\n## Permissions\n\n<!-- trinetra:permissions -->\n<!-- /trinetra:permissions -->\n"
@@ -73,7 +75,7 @@ func put(t *testing.T, root, rel, body string) {
 }
 
 func goMod(t *testing.T, id string) string {
-	return "module github.com/InfoDiveLabs/trinetra-plugins/plugins/" + id + "\n\ngo " + goVer(t) + "\n\nrequire github.com/InfoDiveLabs/trinetra/sdk v0.1.0\n"
+	return "module github.com/InfoDiveLabs/trinetra-plugins/plugins/" + id + "\n\ngo " + goVer(t) + "\n\nrequire " + sdkPath + " v0.1.0\n"
 }
 
 func writePlugin(t *testing.T, dir, id string) {
