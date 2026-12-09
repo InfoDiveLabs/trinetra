@@ -1159,3 +1159,14 @@ func (h *FakeHost) SetNodeName(n string) {
 	h.nodeName = n
 	h.mu.Unlock()
 }
+
+// ValidateConfig fills schema defaults into values, then calls the plugin's ValidateConfig handler.
+func (h *FakeHost) ValidateConfig(values map[string]any) (protocol.ValidateConfigResult, error) {
+	h.mu.Lock()
+	schema := h.manifest.ConfigSchema
+	h.mu.Unlock()
+	req := protocol.ValidateConfigRequest{Values: manifest.WithDefaults(schema, encode(h.t, values))}
+	var out protocol.ValidateConfigResult
+	err := h.Call(protocol.CallValidateConfig, req, &out)
+	return out, err
+}
