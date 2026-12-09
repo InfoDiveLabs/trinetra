@@ -502,7 +502,7 @@ func TestCatalogMinorLimit(t *testing.T) {
 	c := sampleCatalog(t, 2, 3)
 	base := c.Capabilities[0].Minors[0].Contract
 	var minors []CapMinor
-	for i := 0; i <= maxCapMinors; i++ {
+	for i := 0; i <= capability.MaxCapMinors; i++ {
 		m := base
 		m.Minor = i
 		minors = append(minors, CapMinor{Minor: i, SHA256: m.Hash(), Contract: m})
