@@ -710,8 +710,11 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 	if err != nil {
 		return err
 	}
-	if pushedUpdate {
+	if rec.State == plugin.StateEnabled {
 		consent.Scope = keepTargets(consent.Scope, rec.GrantedScope, consent.Permissions)
+		if !pushedUpdate {
+			consent.Scope = consent.Scope.WithTargets(req.Targets)
+		}
 	}
 	old := rec.Version
 	next := rec
