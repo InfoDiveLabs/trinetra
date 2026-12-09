@@ -292,29 +292,24 @@ func TestIndexMergesPrevious(t *testing.T) {
 
 func TestCheck(t *testing.T) {
 	root := t.TempDir()
-	good := filepath.Join(root, "hello")
-	writeFile(t, filepath.Join(good, "plugin.json"), manifestSrc, 0o644)
-	if err := CheckBasic(good); err != nil {
-		t.Fatalf("good: %v", err)
-	}
 	wrongDir := filepath.Join(root, "other")
 	writeFile(t, filepath.Join(wrongDir, "plugin.json"), manifestSrc, 0o644)
-	if err := CheckBasic(wrongDir); err == nil {
-		t.Fatal("dir/id mismatch accepted")
+	if err := Check(wrongDir); err == nil || !strings.Contains(err.Error(), "must be named after") {
+		t.Fatalf("dir/id mismatch: %v", err)
 	}
 	tmpl := filepath.Join(root, "_template")
 	writeFile(t, filepath.Join(tmpl, "plugin.json"), manifestSrc, 0o644)
-	if err := CheckBasic(tmpl); err != nil {
-		t.Fatalf("template: %v", err)
+	if err := Check(tmpl); err == nil || strings.Contains(err.Error(), "must be named after") {
+		t.Fatalf("template dir: %v", err)
 	}
 	future := filepath.Join(root, "future")
 	writeFile(t, filepath.Join(future, "plugin.json"), strings.Replace(strings.Replace(manifestSrc, `"hello"`, `"future"`, 1), "^1.0", "^7.0", 1), 0o644)
-	if err := CheckBasic(future); !errors.Is(err, protocol.ErrIncompatible) {
+	if err := Check(future); err == nil || !strings.Contains(err.Error(), "host_api") {
 		t.Fatalf("host_api: %v", err)
 	}
 	bad := filepath.Join(root, "bad")
 	writeFile(t, filepath.Join(bad, "plugin.json"), `{"schema":1}`, 0o644)
-	if err := CheckBasic(bad); err == nil {
+	if err := Check(bad); err == nil {
 		t.Fatal("invalid manifest accepted")
 	}
 }
@@ -393,18 +388,16 @@ func TestIndexRefusesPackagesNotSignedByBothKeys(t *testing.T) {
 }
 
 func TestCheckRefusesInternalImports(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "hello")
-	writeFile(t, filepath.Join(dir, "plugin.json"), manifestSrc, 0o644)
-	writeFile(t, filepath.Join(dir, "main.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk\"\n\nfunc main() {}\n", 0o644)
-	writeFile(t, filepath.Join(dir, "main_test.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/internal/plugin\"\n", 0o644)
-	if err := CheckBasic(dir); err != nil {
-		t.Fatalf("SDK import, internal only in a test: %v", err)
+	if err := Check("testdata/embeddemo"); err != nil {
+		t.Fatalf("SDK import only: %v", err)
 	}
-	writeFile(t, filepath.Join(dir, "helper.go"), "package main\n\nimport \"github.com/InfoDiveLabs/trinetra/internal/core\"\n\nvar _ core.Severity\n", 0o644)
-	err := CheckBasic(dir)
+	err := Check("testdata/importsinternal")
 	if err == nil || !strings.Contains(err.Error(), "helper.go") || !strings.Contains(err.Error(), "internal/core") {
 		t.Fatalf("internal import in plugin code: %v", err)
+	}
+	err = Check("testdata/importstest")
+	if err == nil || !strings.Contains(err.Error(), "main_test.go") || !strings.Contains(err.Error(), "internal/plugin") {
+		t.Fatalf("internal import in a test file: %v", err)
 	}
 }
 

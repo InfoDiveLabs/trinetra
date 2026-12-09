@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "importsinternal",
+  "name": "Embed demo",
+  "version": "1.0.0",
+  "publisher": "InfoDiveLabs",
+  "description": "Test plugin for the embedded manifest check.",
+  "license": "Apache-2.0",
+  "homepage": "https://example.com/importsinternal",
+  "host_api": "^1.0",
+  "permissions": [],
+  "binaries": [],
+  "contributes": {}
+}
