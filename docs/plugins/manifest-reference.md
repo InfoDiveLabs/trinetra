@@ -39,6 +39,8 @@ Every plugin ships a `plugin.json`. It is decoded strictly: unknown fields, trai
 }
 ```
 
+Not grantable yet; shown for the shape.
+
 | Field | Meaning |
 |---|---|
 | `verbs` | Verbs the plugin may use. Must be a subset of the permission's verbs. |

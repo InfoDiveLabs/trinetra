@@ -141,7 +141,12 @@ An action permission is interactive by default. The daemon honours a call only w
 
 Unattended use (auto-heal, schedules) is a flag in the plugin's `scope`, with its own consent line. A call with no ticket is accepted only when the grant has that flag. Unattended calls are capped at 6 per target per hour. Two permissions can never be unattended: `host.power` and `packages.upgrade`. `alerts.manage` and `status.manage` are unattended only.
 
-The Mode of a permission is one of: `read` (no ticket), `interactive` (ticket), `interactive or unattended` (ticket, or the scope flag) and `unattended`.
+The Mode of a permission is one of:
+
+- `read`: no ticket.
+- `interactive`: a ticket.
+- `interactive or unattended`: a ticket, or the scope flag.
+- `unattended`: no click; the plugin acts on its own.
 
 ## Tickets
 
@@ -149,7 +154,7 @@ A ticket binds the plugin, the permission, the verb, the target and the user. It
 
 - The verb comes from the action's `verb` field in the manifest (see the [manifest reference](manifest-reference.md#actions)).
 - The target is the container in the click's context, else the `target` parameter, else `host`.
-- A ticket dies with the plugin's registration: disabling, updating or crashing the plugin drops its unspent tickets.
+- Unspent tickets are dropped when the plugin unregisters (disable, update, or the supervisor giving up on it). Otherwise they expire after 10 seconds.
 
 The host mints a ticket only when all of these hold:
 
@@ -162,7 +167,7 @@ Each critical action uses its own assertion. The web consumes it once, so one ta
 
 ## Targets
 
-For a permission that acts on named things (containers, compose projects, units, processes, guests, folders), the admin picks the targets when enabling the plugin. Nothing is selected by default. A target is a name, or a prefix with a trailing `*`.
+For a permission that acts on named things (containers, compose projects, units, processes, guests, folders), the admin picks the targets when enabling the plugin. Nothing is selected by default. A target is a name, or a prefix with a trailing `*`. Where the permission allows them, two selectors stand in for names: `all` (every object of that kind, and it must stand alone) and `label` (only objects carrying the plugin-control label).
 
 - Targets are the admin's choice, not part of what the manifest asks for. They are validated, recorded and audited, and they are not part of the consent digest.
 - A target name may not exist yet. It is checked for grammar when you grant it and against the live inventory on every call.
@@ -178,7 +183,7 @@ For a permission that acts on named things (containers, compose projects, units,
 | In flight per plugin | 2 |
 | In flight per target | 1; a second call reports "already running on `<target>`" |
 | Unattended calls per target | 6 an hour |
-| Live tickets per host | 64 |
+| Live tickets per plugin | 64 |
 | Refused calls written to the audit log | 60 a minute per plugin, then one summary line |
 
 ## Protected targets
@@ -216,7 +221,7 @@ A click relayed from a fleet master is honoured on the child and audited there w
 - Install does not enable. Enabling shows each permission with its consent line.
 - Registry plugins (verified: `plugin.json` signed with Trinetra's release keys by both CI and a maintainer): the permissions are listed and confirmed once, grouped by tier.
 - Community plugins (unverified): a risk warning first, then the operator acknowledges the risk. Administrators can turn unverified plugins off with the `plugins.allow_unverified` setting.
-- Unverified plugins are capped at `high`. If one holds a high permission, the admin also types the plugin id (`--confirm-id <id>` on the CLI). A critical permission is registry-only unless the admin raises `plugins.unverified_max_risk`. Lowering the cap later refuses new consents only; a plugin already granted keeps its grant, and `trinetra doctor` lists it.
+- Unverified plugins are capped at `high`. If one holds a high permission, the admin also types the plugin id (`--confirm-id <id>` on the CLI). A critical permission is registry-only unless the admin raises `plugins.unverified_max_risk`. Lowering the cap later refuses new consents only; a plugin already granted keeps its grant, and `trinetra doctor` lists any unverified plugin granted above the cap.
 - `trinetra plugin info <id>` shows each permission with its tier, its scope and its targets.
 - A fleet push of a plugin with a high or critical permission is refused by a child unless its own `plugins.accept_pushed_control` is `true`.
 - An update that requests new permissions needs re-consent. Until then the plugin keeps running on its old grant.

@@ -819,9 +819,9 @@ host, never around it:
   server name (`server.name`, else the hostname).
 - **Scope and targets.** The host checks the grant the admin consented to,
   never the manifest on disk, and only the targets the admin picked.
-- **Protected set.** `sshd`, `systemd*`, `trinetra*`, the container Trinetra
-  runs in and anything in `plugins.control_deny` are refused whatever the
-  grant says.
+- **Protected set.** The [protected targets](plugins/permissions.md#protected-targets),
+  the container Trinetra runs in and anything in `plugins.control_deny` are
+  refused whatever the grant says.
 - **Audit.** Every call, allowed or refused, writes a `plugin.action` line to
   the plugin audit log before it runs. If the line cannot be written, the
   action does not run.

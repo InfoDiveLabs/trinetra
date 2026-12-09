@@ -152,7 +152,7 @@ sudo trinetra plugin scope <id> --containers none
 
 `plugin info` lists each permission with its tier, scope and targets. `plugin scope` changes the targets of an enabled plugin; `none` clears them. `--confirm-id` is the typed plugin id for an unverified plugin with a high permission.
 
-`trinetra doctor` prints a `plugin control:` line with the unverified cap, whether pushed control is accepted, the deny list and whether the daemon runs as root. A second line names any plugin granted above the current cap.
+`trinetra doctor` prints a `plugin control:` line with the unverified cap, whether pushed control is accepted, the deny list and whether the daemon runs as root. A second line names any unverified plugin granted above the cap.
 
 ## Updating
 
@@ -271,7 +271,7 @@ The registry signs its catalog with an expiry of 21 days and re-signs it every w
 | `plugins.max_tasks` | `512` | The most tasks (processes and threads) a plugin may request. Plugins run with 256M, 50% and 64 tasks unless they hold `resources.raise`. |
 | `plugins.control_deny` | empty | Comma-separated target names no plugin may act on: containers, units, guests and programs. A trailing `*` makes a prefix, for example `db,web-*`. It applies even to a plugin the admin granted that target. |
 | `plugins.accept_pushed_control` | `false` | Whether this node takes a fleet-pushed plugin that holds a high or critical permission. Off by default: such a plugin must be enabled on the host. |
-| `plugins.unverified_max_risk` | `high` | The highest risk tier an unverified plugin may be granted: `low`, `medium`, `high` or `critical`. At `high` the admin types the plugin id first. Critical permissions are registry-only unless you raise this. Lowering it stops new consents; plugins already granted keep their grant and `trinetra doctor` lists them. |
+| `plugins.unverified_max_risk` | `high` | The highest risk tier an unverified plugin may be granted: `low`, `medium`, `high` or `critical`. At `high` the admin types the plugin id first. Critical permissions are registry-only unless you raise this. Lowering it stops new consents; plugins already granted keep their grant and `trinetra doctor` lists any unverified plugin granted above the cap. |
 
 ```bash
 trinetra config get plugins.allow_unverified
