@@ -440,8 +440,9 @@ its last published version needs a higher `version`; CI enforces this
 every plugin is rebuilt, so run `scripts/bump-plugins.sh` to raise their
 versions.
 
-1. A Trinetra release builds each plugin and CI-signs its `plugin.json`,
-   uploading a **draft** release `<id>-vX.Y.Z` to the registry.
+1. After a Trinetra release is published, the registry's `release.yml` builds
+   each plugin from that release, CI-signs its `plugin.json` and creates a
+   draft release `<id>-vX.Y.Z`.
 2. A maintainer co-signs the drafts with the same `trinetra-release` tool:
 
    ```bash
@@ -464,9 +465,10 @@ versions.
 3. The registry has one workflow, `release.yml`. It packages every plugin
    whose two signatures verify against the release keys, refuses the rest,
    publishes, and signs a new `index.json` with the **pointer** key. It also
-   re-signs the index every Monday (the index expires after 21 days).
+   re-signs the index before it goes stale (at least weekly; the index expires
+   after 21 days).
 
-To retry anything that stalled -- a missed dispatch, a failed publish, an
+Once the registry update lands, to retry anything that stalled -- a missed dispatch, a failed publish, an
 index that needs re-signing -- start the same workflow by hand:
 
 ```bash
@@ -479,6 +481,8 @@ CI checks the plugins in this repository in two ways. The plugin smoke test
 uses plugins built from the checkout. A daily `registry-live` job checks the
 live registry. A weekly `go-latest` workflow checks `go.mod` against the
 latest stable Go.
+Scheduled runs start once these workflows reach `main`; until then run them
+with `gh workflow run <file> --ref develop`.
 
 The registry repository has its own `registry` environment, limited to `main`,
 holding the CI and pointer seeds (`TRINETRA_CI_SIGNING_KEY` and
