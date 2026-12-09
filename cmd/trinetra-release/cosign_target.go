@@ -245,9 +245,15 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 	}
 
 	fmt.Fprintf(out, "%s\n", buildInfoLine(o, tg, view, dl))
+	if interruptedNow() {
+		return errInterrupted
+	}
 	confirm := func(want string) error { return requireInteractiveConfirmation(want) }
 	if err := pluginCosign(build, prod, out, confirm, sess.load); err != nil {
 		return err
+	}
+	if interruptedNow() {
+		return errInterrupted
 	}
 	sig := filepath.Join(build, plugin.ManifestMaintSigName)
 	if err := ghRun("release", "upload", tg.tag, sig, "-R", o.repo, "--clobber"); err != nil {

@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
@@ -154,6 +153,9 @@ func cosignRelease(o cosignOpts, version string, prod update.KeySet, sess *keySe
 		return fmt.Errorf("cosign: %w", err)
 	}
 
+	if interruptedNow() {
+		return errInterrupted
+	}
 	priv, err := sess.load()
 	if err != nil {
 		return err
@@ -164,6 +166,9 @@ func cosignRelease(o cosignOpts, version string, prod update.KeySet, sess *keySe
 		return err
 	}
 
+	if interruptedNow() {
+		return errInterrupted
+	}
 	if err := ghRun("release", "upload", version, maintSigPath, "--repo", repo); err != nil {
 		return fmt.Errorf("cosign: upload: %w", err)
 	}
@@ -315,7 +320,10 @@ var errDeclined = errors.New("co-sign not confirmed; aborting")
 // confirmVersion asks the operator to confirm the co-sign of version; y, yes or the version itself confirms.
 func confirmVersion(r io.Reader, w io.Writer, version string) error {
 	fmt.Fprintf(w, "Co-sign %s? [y/N]: ", version)
-	line, err := bufio.NewReader(r).ReadString('\n')
+	line, err := readLine(r)
+	if errors.Is(err, errInterrupted) {
+		return err
+	}
 	if err != nil && err != io.EOF {
 		return err
 	}

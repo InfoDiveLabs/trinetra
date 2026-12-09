@@ -356,7 +356,7 @@ func TestInterruptMidBatchStopsBeforeNextItemAndDispatches(t *testing.T) {
 	if len(uploads) != 1 || len(dispatches) != 1 || !strings.HasSuffix(dispatches[0], "-f tag=alpha-v0.1.0") {
 		t.Fatalf("uploads %v dispatches %v", uploads, dispatches)
 	}
-	if !strings.Contains(out.String(), "interrupt received; finishing the current item, then starting the registry workflow") {
+	if !strings.Contains(out.String(), "interrupt received; abandoning the current item, then starting the registry workflow for signatures already uploaded") {
 		t.Fatalf("out = %q", out.String())
 	}
 }
@@ -446,4 +446,48 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+func TestInterruptAtConfirmPromptAbortsWithoutSigning(t *testing.T) {
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "")
+	calls := batchGH(t, []string{"alpha", "beta", "gamma"}, "")
+	orig := openConfirmTTY
+	t.Cleanup(func() { openConfirmTTY = orig })
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	n := 0
+	openConfirmTTY = func() (io.ReadWriteCloser, error) {
+		n++
+		switch n {
+		case 1, 2:
+			return fakeTTY{r: strings.NewReader("a\n"), w: io.Discard}, nil
+		case 3:
+			return fakeTTY{r: strings.NewReader("y\n"), w: io.Discard}, nil
+		}
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			syscall.Kill(os.Getpid(), syscall.SIGINT)
+		}()
+		return fakeTTY{r: pr, w: io.Discard}, nil
+	}
+	out := &lockedBuffer{}
+	err := cosignInteractive(cosignOpts{keyFile: "k", repo: defaultPluginRepo}, pluginKeys(), newSess(), out)
+	if !errors.Is(err, errInterrupted) {
+		t.Fatalf("err = %v", err)
+	}
+	var uploads, dispatches []string
+	for _, c := range *calls {
+		switch {
+		case strings.HasPrefix(c, "release upload"):
+			uploads = append(uploads, c)
+		case strings.HasPrefix(c, "workflow run"):
+			dispatches = append(dispatches, c)
+		}
+	}
+	if len(uploads) != 1 || !strings.HasPrefix(uploads[0], "release upload alpha-v0.1.0") {
+		t.Fatalf("uploads %v", uploads)
+	}
+	if len(dispatches) != 1 || !strings.HasSuffix(dispatches[0], "-f tag=alpha-v0.1.0") {
+		t.Fatalf("dispatches %v", dispatches)
+	}
 }

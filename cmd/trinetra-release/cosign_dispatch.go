@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -117,7 +118,7 @@ func watchInterrupt(out io.Writer, sigs chan os.Signal) (w *interruptWatch, stop
 			select {
 			case <-sigs:
 				if w.flag.CompareAndSwap(false, true) {
-					fmt.Fprintln(out, "interrupt received; finishing the current item, then starting the registry workflow")
+					fmt.Fprintln(out, "interrupt received; abandoning the current item, then starting the registry workflow for signatures already uploaded")
 					close(w.ch)
 				}
 			case <-w.done:
@@ -132,3 +133,28 @@ func watchInterrupt(out io.Writer, sigs chan os.Signal) (w *interruptWatch, stop
 		activeWatch.CompareAndSwap(w, nil)
 	}
 }
+
+// readLine reads one line from r; while a batch watcher is active an interrupt abandons the read.
+func readLine(r io.Reader) (string, error) {
+	w := activeWatch.Load()
+	if w == nil {
+		return bufio.NewReader(r).ReadString('\n')
+	}
+	type result struct {
+		line string
+		err  error
+	}
+	res := make(chan result, 1)
+	go func() {
+		line, err := bufio.NewReader(r).ReadString('\n')
+		res <- result{line, err}
+	}()
+	select {
+	case x := <-res:
+		return x.line, x.err
+	case <-w.ch:
+		return "", errInterrupted
+	}
+}
+
+func interruptedNow() bool { return activeWatch.Load().interrupted() }
