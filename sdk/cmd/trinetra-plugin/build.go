@@ -188,10 +188,8 @@ func buildPlugin(w *workdir, out string, matrix bool, stdout, stderr io.Writer) 
 	if err := copyFile(filepath.Join(w.dir, "plugin.json"), filepath.Join(dst, "plugin.json")); err != nil {
 		return "", err
 	}
-	for _, sub := range []string{"files", "contracts"} {
-		if err := copyTree(filepath.Join(w.dir, sub), filepath.Join(dst, sub)); err != nil {
-			return "", err
-		}
+	if err := copyAssets(w.dir, dst); err != nil {
+		return "", err
 	}
 	if _, err := pack.FillHashes(dst, "plugin.json"); err != nil {
 		return "", err
@@ -261,6 +259,19 @@ func cmdPackage(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "%s\nsha256 %s\nsize %d\n", path, sum, size)
 	return 0
+}
+
+// copyAssets replaces the files and contracts trees of dst with those of src.
+func copyAssets(src, dst string) error {
+	for _, sub := range []string{"files", "contracts"} {
+		if err := os.RemoveAll(filepath.Join(dst, sub)); err != nil {
+			return err
+		}
+		if err := copyTree(filepath.Join(src, sub), filepath.Join(dst, sub)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func copyFile(src, dst string) error {
