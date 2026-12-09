@@ -17,6 +17,7 @@ const usageText = `usage: trinetra-plugin <command> [flags] [dir|id ...]
   check   [--base REF] [--changed] [--all] [--out DIR] [--sdk-dir PATH] [dir|id ...]
   test    [--sdk-dir PATH] [dir] [-- <go test args>]
   build   [--matrix] [--out DIR] [--sdk-dir PATH] [dir]
+  run     [--watch] [--sdk-dir PATH] [dir]
   package [--os OS] [--arch ARCH] [--out DIR] [dir]
   version`
 
@@ -24,6 +25,9 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
+		if code, ok := maybeSupervise(stderr); ok {
+			return code
+		}
 		fmt.Fprintln(stderr, usageText)
 		return 2
 	}
@@ -34,6 +38,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdTest(args[1:], stdout, stderr)
 	case "build":
 		return cmdBuild(args[1:], stdout, stderr)
+	case "run":
+		return cmdRun(args[1:], stdout, stderr)
 	case "package":
 		return cmdPackage(args[1:], stdout, stderr)
 	case "version":
