@@ -58,6 +58,7 @@ type Service struct {
 	Series    *SeriesGate
 	Logs      *LogSink
 	Actions   *Actions
+	Jobs      *Jobs
 
 	notice func(id string, n plugin.EventNotice)
 	now    func() time.Time
@@ -108,8 +109,9 @@ func NewService(d ServiceDeps) (*Service, error) {
 		Emit:  svc.Broadcast,
 		Now:   d.Now,
 	})
+	jobs := NewJobs(d.Now, func(id, kind string, payload any) { svc.notifyOne(id, kind, payload) })
 	host := NewHost(HostDeps{
-		Actions:   actions,
+		Actions: actions, Jobs: jobs,
 		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core, Caps: d.Caps,
 		Serve: caller.Serve, Catalog: d.Catalog,
 		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
@@ -117,7 +119,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerRun: d.DockerRun,
 	})
 	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg, actions, d.NodeName), Caller: caller, Registrar: reg, Alerts: book,
-		Series: series, Logs: logs, Actions: actions, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
+		Series: series, Logs: logs, Actions: actions, Jobs: jobs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
 	return svc, nil
 }
 
@@ -167,6 +169,9 @@ func pluginGID() int {
 
 // Close stops the listener and removes the socket.
 func (s *Service) Close() error {
+	if s.Jobs != nil {
+		s.Jobs.StopAll()
+	}
 	s.mu.Lock()
 	ln, sock := s.ln, s.sock
 	s.ln = nil
@@ -256,4 +261,12 @@ func (s *Service) Broadcast(kind string, perm plugin.Permission, payload any) {
 	for _, id := range s.Registrar.Holders(perm) {
 		s.notice(id, n)
 	}
+}
+
+func (s *Service) notifyOne(id, kind string, payload any) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	s.notice(id, plugin.EventNotice{Kind: kind, Time: s.now().Unix(), Payload: raw})
 }

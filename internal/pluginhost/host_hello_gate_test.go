@@ -49,6 +49,10 @@ func gatedCalls(r *hostRig) map[string]func() error {
 			_, err := r.h.ReadLogFile(id, plugin.ReadLogFileRequest{Path: "/var/log/a.log"})
 			return err
 		},
+		plugin.MethodJobStatus: func() error {
+			_, err := r.h.JobStatus(id, plugin.JobStatusRequest{ID: "x"})
+			return err
+		},
 		plugin.MethodActiveAlerts: func() error { _, err := r.h.ActiveAlerts(id); return err },
 		plugin.MethodContainers:   func() error { _, err := r.h.Containers(id); return err },
 		plugin.MethodContainerLogs: func() error {
@@ -108,7 +112,7 @@ func TestMethodsAllowedAfterHello(t *testing.T) {
 		t.Fatal(err)
 	}
 	for m, f := range gatedCalls(r) {
-		if err := f(); errors.Is(err, plugin.ErrPermissionDenied) && !strings.Contains(err.Error(), "unknown probe") {
+		if err := f(); errors.Is(err, plugin.ErrPermissionDenied) && !(m == plugin.MethodProbe && strings.Contains(err.Error(), "unknown probe")) {
 			t.Errorf("%s after hello: %v", m, err)
 		}
 	}
