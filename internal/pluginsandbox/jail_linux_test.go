@@ -1004,6 +1004,7 @@ func TestUnisolatedLaunchDropsToPluginUser(t *testing.T) {
 }
 
 func TestUnisolatedCommandBuildsNoNamespaces(t *testing.T) {
+	needRoot(t)
 	s, _ := jailSpec(t)
 	cmd, err := CommandUnisolated("/bin/self", s)
 	if err != nil {

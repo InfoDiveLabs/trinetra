@@ -299,7 +299,7 @@ tagged source produces. Residual risks:
 - **It is opt-in.** A plain `cosign` still works; the release procedure
   requires `--rebuild`.
 
-Required Go version: whatever `go.mod` declares (currently `go 1.24.2`); CI
+Required Go version: whatever `go.mod` declares (currently `go 1.27.5`); CI
 uses the same file through `setup-go`, so the toolchains are identical.
 
 ### Channel pointers and freeze detection
