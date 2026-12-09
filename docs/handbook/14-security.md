@@ -231,7 +231,7 @@ sequenceDiagram
   M->>GH: trinetra-release cosign vX.Y.Z --key maint.key
   GH-->>M: draft manifest.json and manifest.ci.sig
   M->>M: verify CI signature, review version, hashes, key changes
-  M->>M: retype the version, enter the passphrase, sign
+  M->>M: confirm, enter the passphrase, sign
   M->>GH: upload manifest.maint.sig
   M->>M: download the whole draft, verify 2-of-2 and every hash
   M->>GH: publish the release
@@ -259,7 +259,7 @@ The maintainer procedure, with the GitHub environment setup, is in
 ### Reproducible rebuild check
 
 `trinetra-release cosign vX.Y.Z --rebuild` runs after the CI signature and the
-manifest review, and before the version retype and passphrase prompts:
+manifest review, and before the confirmation and passphrase prompts:
 
 1. It clones the tag (`--source URL` overrides the default
    `https://github.com/<repo>.git`) into a fresh temporary directory, never

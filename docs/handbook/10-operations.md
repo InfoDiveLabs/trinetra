@@ -446,7 +446,7 @@ The flow mirrors a release:
 
    Without a target it lists Trinetra release drafts and registry plugin
    drafts and you pick one (`1`), several (`1,3`) or all (`a`). Each item shows
-   what it will sign and asks you to retype its identity; the passphrase is
+   what it will sign and asks `Co-sign <target>? [y/N]`; the passphrase is
    asked once. Releases picked from the menu default to the rebuild check.
    Plugin targets do not support `--rebuild` yet. After signing a plugin it
    uploads `plugin.json.maint.sig` and starts the registry's `release.yml`.

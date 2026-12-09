@@ -271,12 +271,12 @@ func summarizeManifest(m update.Manifest) string {
 	return b.String()
 }
 
-// openConfirmTTY opens the controlling terminal for the version retype gate.
+// openConfirmTTY opens the controlling terminal for the co-sign confirmation.
 var openConfirmTTY = func() (io.ReadWriteCloser, error) {
 	return openTTY()
 }
 
-// requireInteractiveConfirmation reads the "type the version" gate from the controlling
+// requireInteractiveConfirmation reads the co-sign confirmation from the controlling
 // terminal so a pipe on stdin cannot satisfy it.
 func requireInteractiveConfirmation(version string) error {
 	if os.Getenv("TRINETRA_MAINT_PASSPHRASE_FILE") != "" {
@@ -290,22 +290,19 @@ func requireInteractiveConfirmation(version string) error {
 	return confirmVersion(tty, tty, version)
 }
 
-// errDeclined is returned when the operator does not retype the version.
-var errDeclined = errors.New("version confirmation did not match; aborting")
+// errDeclined is returned when the operator does not confirm the co-sign.
+var errDeclined = errors.New("co-sign not confirmed; aborting")
 
-// confirmVersion requires the operator to retype version exactly before a co-sign proceeds.
+// confirmVersion asks the operator to confirm the co-sign of version; y, yes or the version itself confirms.
 func confirmVersion(r io.Reader, w io.Writer, version string) error {
-	prompt := "Type the version to co-sign: "
-	if strings.Contains(version, "@") {
-		prompt = "Type the plugin as <id>@<version> to co-sign: "
-	}
-	fmt.Fprint(w, prompt)
+	fmt.Fprintf(w, "Co-sign %s? [y/N]: ", version)
 	line, err := bufio.NewReader(r).ReadString('\n')
 	if err != nil && err != io.EOF {
 		return err
 	}
-	if strings.TrimSpace(line) != version {
-		return errDeclined
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes", strings.ToLower(version):
+		return nil
 	}
-	return nil
+	return errDeclined
 }

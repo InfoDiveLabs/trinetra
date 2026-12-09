@@ -116,6 +116,8 @@ delivery outcomes in alert history.
 
 - **`trinetra plugin install` now asks before installing required providers;
   scripts pass `--yes`.**
+- **`trinetra-release cosign` asks `Co-sign <target>? [y/N]`** instead of
+  making you retype the version; typing the version still works.
 - **uptime** gains domain-expiry (RDAP), SMTP and IMAP checks, per-check
   availability objectives (`slo=`, `slo_window=`) with burn-rate alerts,
   per-location results on a fleet master and a `down_everywhere` alert.

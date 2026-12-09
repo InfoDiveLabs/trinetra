@@ -206,7 +206,7 @@ func askLine(prompt string) (string, error) {
 }
 
 // cosignInteractive lists pending drafts, lets the maintainer pick, and signs each pick with
-// the full per-item review and retype confirmation; the key is decrypted once.
+// the full per-item review and confirmation; the key is decrypted once.
 func cosignInteractive(o cosignOpts, prod update.KeySet, sess *keySession, out io.Writer) error {
 	rel, plug := pendingRepos(o)
 	tty, err := openConfirmTTY()

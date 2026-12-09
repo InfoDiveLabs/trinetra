@@ -23,16 +23,18 @@ func testPrivFromSeed(b byte) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(seed)
 }
 
-func TestConfirmVersionRequiresExactMatch(t *testing.T) {
-	var out bytes.Buffer
-	if err := confirmVersion(strings.NewReader("v1.2.3\n"), &out, "v1.2.3"); err != nil {
-		t.Fatalf("exact match: %v", err)
+func TestConfirmVersionAcceptsYesOrVersion(t *testing.T) {
+	for _, in := range []string{"y\n", "Y\n", "yes\n", "v1.2.3\n"} {
+		var out bytes.Buffer
+		if err := confirmVersion(strings.NewReader(in), &out, "v1.2.3"); err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
 	}
-	if err := confirmVersion(strings.NewReader("v1.2.4\n"), &out, "v1.2.3"); err == nil {
-		t.Fatal("mismatched version was accepted")
-	}
-	if err := confirmVersion(strings.NewReader(""), &out, "v1.2.3"); err == nil {
-		t.Fatal("empty input was accepted")
+	for _, in := range []string{"", "\n", "n\n", "v1.2.4\n", "yy\n"} {
+		var out bytes.Buffer
+		if err := confirmVersion(strings.NewReader(in), &out, "v1.2.3"); !errors.Is(err, errDeclined) {
+			t.Fatalf("%q accepted: %v", in, err)
+		}
 	}
 }
 
@@ -293,17 +295,12 @@ func parseCosignArgs(args []string) (version, repo, keyFile string, testkeys boo
 	return o.target, o.repo, o.keyFile, o.testkeys, nil
 }
 
-func TestConfirmVersionPromptNamesThePluginForm(t *testing.T) {
+func TestConfirmVersionPromptNamesTheTarget(t *testing.T) {
 	var out bytes.Buffer
-	if err := confirmVersion(strings.NewReader("uptime@0.1.0\n"), &out, "uptime@0.1.0"); err != nil {
+	if err := confirmVersion(strings.NewReader("y\n"), &out, "uptime@0.1.0"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "<id>@<version>") {
-		t.Fatalf("plugin prompt does not say what to type: %q", out.String())
-	}
-	out.Reset()
-	_ = confirmVersion(strings.NewReader("v1.2.3\n"), &out, "v1.2.3")
-	if strings.Contains(out.String(), "@") {
-		t.Fatalf("release prompt mentions the plugin form: %q", out.String())
+	if out.String() != "Co-sign uptime@0.1.0? [y/N]: " {
+		t.Fatalf("prompt = %q", out.String())
 	}
 }

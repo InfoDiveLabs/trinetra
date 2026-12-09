@@ -55,7 +55,7 @@ func cmdPluginCosign(args []string) error {
 }
 
 // pluginCosign checks the CI signature on dir/plugin.json, shows what is being signed, asks
-// for id@version to be retyped, and writes the maintainer signature with a trusted maintainer key.
+// to confirm id@version, and writes the maintainer signature with a trusted maintainer key.
 func pluginCosign(dir string, keys update.KeySet, out io.Writer, confirm func(want string) error, loadKey func() (ed25519.PrivateKey, error)) error {
 	mb, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
 	if err != nil {
