@@ -496,25 +496,54 @@ func TestUnattendedMapStaysBounded(t *testing.T) {
 
 func TestOversizedAndOddFieldsRefused(t *testing.T) {
 	e := newActEnv(t)
-	for name, mut := range map[string]func(*Call){
-		"long target": func(c *Call) { c.Target = strings.Repeat("a", 201) },
-		"odd target":  func(c *Call) { c.Target = "web\n; rm" },
-		"odd verb":    func(c *Call) { c.Verb = "re start" },
-		"no kind":     func(c *Call) { c.Kind = "" },
-		"bad kind":    func(c *Call) { c.Kind = "nope" },
+	e.scope["p"] = dockerScope(true, "all")
+	for name, tc := range map[string]struct {
+		mut  func(*Call)
+		want string
+	}{
+		"long target": {func(c *Call) { c.Target = strings.Repeat("a", 201) }, "characters a name cannot have"},
+		"odd target":  {func(c *Call) { c.Target = "web\n; rm" }, "characters a name cannot have"},
+		"odd verb":    {func(c *Call) { c.Verb = "re start" }, "characters a name cannot have"},
+		"no kind":     {func(c *Call) { c.Kind = "" }, "known target kind"},
+		"bad kind":    {func(c *Call) { c.Kind = "nope" }, "known target kind"},
 	} {
 		c := e.call("web")
-		mut(&c)
-		if _, err := e.a.Begin(c); !errors.Is(err, plugin.ErrPermissionDenied) {
+		tc.mut(&c)
+		if _, err := e.a.Begin(c); !errors.Is(err, plugin.ErrPermissionDenied) || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	c := e.call(strings.Repeat("a\n", 300))
-	_, _ = e.a.Begin(c)
+	e.begin(e.call("web-1")).End(nil)
+	_, _ = e.a.Begin(e.call(strings.Repeat("a\n", 300)))
 	for _, l := range e.lines {
 		if len(l.Detail) > 400 {
 			t.Fatalf("audit line not bounded: %d bytes", len(l.Detail))
 		}
+	}
+}
+
+func TestEscapedUnitNameIsCallable(t *testing.T) {
+	e := newActEnv(t)
+	name := `foo\x2dbar.service`
+	e.scope["p"] = plugin.Scope{Perms: map[plugin.Permission]plugin.PermScope{
+		plugin.PermSystemdControl: {Verbs: []string{"restart"}, Targets: []string{name}}}}
+	c := Call{Plugin: "p", Perm: plugin.PermSystemdControl, Verb: "restart", Target: name, Kind: KindUnit}
+	c.Ticket = e.mint(c)
+	e.begin(c).End(nil)
+	c.Kind, c.Ticket = KindContainer, ""
+	if _, err := e.a.Begin(c); err == nil {
+		t.Fatal("backslash accepted outside the unit kind")
+	}
+}
+
+func TestEmptyViaIsPlugin(t *testing.T) {
+	e := newActEnv(t)
+	c := e.call("web")
+	tk, _ := e.a.Mint(Ticket{Plugin: "p", Perm: c.Perm, Verb: c.Verb, Target: c.Target, User: "alice"})
+	c.Ticket = tk
+	e.begin(c).End(nil)
+	if e.lines[0].Via != "plugin" {
+		t.Fatalf("via %q", e.lines[0].Via)
 	}
 }
 

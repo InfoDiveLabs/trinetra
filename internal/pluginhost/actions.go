@@ -166,9 +166,9 @@ func pruneTimes(ts []time.Time, now time.Time, window time.Duration) []time.Time
 
 const maxFieldLen = 200
 
-func validField(f string) bool {
+func validField(f string, backslash bool) bool {
 	for _, r := range f {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_.@:+/-", r)) {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_.@:+/-", r) || backslash && r == '\\') {
 			return false
 		}
 	}
@@ -184,7 +184,7 @@ func validKind(k TargetKind) bool {
 }
 
 func show(s string) string {
-	if len(s) <= maxFieldLen && validField(s) {
+	if len(s) <= maxFieldLen && validField(s, false) {
 		return s
 	}
 	return fmt.Sprintf("%.40q", s)
@@ -221,8 +221,9 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 		delete(a.tickets, c.Ticket)
 	}
 	a.mu.Unlock()
-	for _, f := range []string{string(c.Perm), c.Verb, c.Target, c.Match, c.ID} {
-		if len(f) > maxFieldLen || (f != "" && !validField(f)) {
+	for i, f := range []string{string(c.Perm), c.Verb, c.Target, c.Match, c.ID} {
+		esc := c.Kind == KindUnit && (i == 2 || i == 3)
+		if len(f) > maxFieldLen || (f != "" && !validField(f, esc)) {
 			return user, via, denied("a call field is empty, too long or has characters a name cannot have")
 		}
 	}
@@ -247,6 +248,9 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 			return user, via, fmt.Errorf("%w: expired, spent or issued for another action", plugin.ErrTicket)
 		}
 		user, via = lt.t.User, lt.t.Via
+		if via == "" {
+			via = "plugin"
+		}
 	} else if !granted.Unattended {
 		return user, via, denied("%s needs an admin's click; this plugin was not granted unattended use", c.Perm)
 	}
