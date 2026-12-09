@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 const emptyHint = "No checks configured. Add lines in the plugin settings, for example: nightly-backup every=24h grace=1h"

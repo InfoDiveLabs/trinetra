@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -280,11 +280,10 @@ func TestSDKIsStdlibOnly(t *testing.T) {
 	if err != nil {
 		t.Skipf("go list unavailable: %v", err)
 	}
-	const mod = "github.com/InfoDiveLabs/trinetra/"
+	const mod = "github.com/InfoDiveLabs/trinetra/sdk/"
 	allowed := map[string]bool{
-		mod + "internal/plugin": true, mod + "internal/core": true, mod + "internal/config": true, mod + "internal/update": true,
-		mod + "pkg/pluginsdk": true, mod + "pkg/pluginsdk/pluginsdktest": true,
-		mod + "sdk/manifest": true, mod + "sdk/protocol": true, mod + "sdk/internal/semver": true,
+		mod + "pluginsdk": true, mod + "pluginsdktest": true,
+		mod + "manifest": true, mod + "protocol": true, mod + "internal/semver": true,
 	}
 	for _, line := range strings.Fields(string(out)) {
 		first := strings.SplitN(line, "/", 2)[0]

@@ -102,7 +102,7 @@ func checkImports(pluginDir string) error {
 		for _, im := range af.Imports {
 			p, _ := strconv.Unquote(im.Path.Value)
 			if strings.Contains(p, "/internal/") || strings.HasSuffix(p, "/internal") {
-				return fmt.Errorf("%s imports %s: plugins may use the standard library and pkg/pluginsdk only", filepath.Base(f), p)
+				return fmt.Errorf("%s imports %s: plugins may use the standard library and the SDK only", filepath.Base(f), p)
 			}
 		}
 	}

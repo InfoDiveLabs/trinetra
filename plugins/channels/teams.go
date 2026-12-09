@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 func deliverTeams(ctx context.Context, s map[string]string, a pluginsdk.DeliverAlert) error {

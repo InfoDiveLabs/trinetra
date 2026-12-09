@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 

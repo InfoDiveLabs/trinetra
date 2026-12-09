@@ -12,8 +12,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 

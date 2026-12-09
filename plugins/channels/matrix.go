@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 func deliverMatrix(ctx context.Context, s map[string]string, a pluginsdk.DeliverAlert) error {

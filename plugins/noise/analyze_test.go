@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdk"
 )
 
 var t0 = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Unix()
