@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,7 +104,7 @@ func (g *SeriesGate) Publish(id string, r plugin.PublishRequest) plugin.PublishR
 	var rejected, fresh []string
 	for _, name := range sortedNames(r.Metrics) {
 		v := r.Metrics[name]
-		if !plugin.MetricPattern.MatchString(name) || math.IsNaN(v) || math.IsInf(v, 0) {
+		if !plugin.MetricPattern.MatchString(name) || strings.HasPrefix(name, id+".") || math.IsNaN(v) || math.IsInf(v, 0) {
 			rejected = append(rejected, name)
 			continue
 		}
@@ -133,6 +134,19 @@ func (g *SeriesGate) Publish(id string, r plugin.PublishRequest) plugin.PublishR
 		g.persist(id, known)
 	}
 	return resp
+}
+
+// Names returns the sorted names id has published.
+func (g *SeriesGate) Names(id string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	k := g.load(id)
+	names := make([]string, 0, len(k))
+	for n := range k {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Count returns how many distinct series id has published.

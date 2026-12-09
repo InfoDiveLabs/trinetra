@@ -156,6 +156,18 @@ func TestAlertsPageListsActiveAlerts(t *testing.T) {
 	}
 }
 
+func TestAlertsPageShowsPluginAlertTitle(t *testing.T) {
+	d, _, _ := configTestDeps(t)
+	d.API = fakeAPI{active: []core.AlertRecord{{Key: "plugin.uptime.check.deadport.down", Time: 1700000000, Source: "plugin:uptime", Title: "deadport is down"}}}
+	h := newHandler(d)
+	req := seedSignedInRequest(t, newUserStore(d.StateDir), newSessionStore(d.StateDir), RoleAdmin, http.MethodGet, "/alerts")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if !strings.Contains(rr.Body.String(), "<b>deadport is down</b>") {
+		t.Fatalf("title not shown:\n%s", rr.Body.String())
+	}
+}
+
 // TestAlertsPageViewerHasNoAckButton pins that a viewer sees active alerts
 // but no Ack action (ack is admin-only).
 func TestAlertsPageViewerHasNoAckButton(t *testing.T) {

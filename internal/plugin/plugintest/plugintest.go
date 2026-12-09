@@ -37,7 +37,7 @@ const Manifest = `{
   "config_schema": {
     "type": "object",
     "properties": {
-      "mode": {"type": "string", "title": "Mode", "enum": ["run", "crash"], "default": "run"}
+      "mode": {"type": "string", "title": "Mode", "description": "Run or crash on purpose", "enum": ["run", "crash"], "default": "run"}
     }
   },
   "contributes": {
@@ -98,6 +98,9 @@ func buildPackage(t testing.TB, dir, src, id string, manifest []byte, filesDir s
 		if err := os.CopyFS(filepath.Join(build, "files"), os.DirFS(filesDir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			t.Fatal(err)
 		}
+	}
+	if err := os.CopyFS(filepath.Join(build, "contracts"), os.DirFS(filepath.Join(src, "contracts"))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
 	}
 	m, err := regtool.FillHashes(build, "plugin.json")
 	if err != nil {

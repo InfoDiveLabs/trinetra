@@ -7,7 +7,8 @@ A plugin is a separate, signed program that extends Trinetra without touching th
 | [Authoring guide](authoring.md) | Build a plugin with the Go SDK, using the `prometheus` plugin as the worked example. Local loop, testing, packaging. |
 | [Manifest reference](manifest-reference.md) | Every `plugin.json` field and the rules that are enforced. |
 | [Slots and widgets](slots-and-widgets.md) | Every slot a plugin can fill, every widget kind, limits and error cards. |
-| [Permissions](permissions.md) | The permission vocabulary, consent flows and the sandbox each grant produces. |
+| [Permissions](permissions.md) | The permission vocabulary, consent flows, host log files, ping and resource limits, and the isolation tiers. |
+| [Capabilities](capabilities.md) | Plugins that provide data and services to other plugins: contracts, bindings, install plans, limits and lint rules. |
 | [Publishing to the registry](publishing.md) | Getting a plugin into the public catalog: pull request, CI, maintainer co-sign, index. |
 
 The worked example lives in [`plugins/prometheus`](../../plugins/prometheus). A smaller starting point is [`plugins/_template`](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/_template) in the registry repository.

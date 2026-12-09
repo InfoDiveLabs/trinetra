@@ -84,6 +84,8 @@ func resolveIntegrationsFlash(r *http.Request) (string, bool) {
 		return "Enter a catalog id (optionally id@version) or an https:// URL.", true
 	case "install-unverified":
 		return "Unverified plugins are disabled on this host (plugins.allow_unverified).", true
+	case "install-no-provider":
+		return "A capability this plugin needs has no verified provider. Install a verified provider first.", true
 	case "updated":
 		return "Update check finished.", false
 	case "update-error":
@@ -179,14 +181,24 @@ func integrationsInstallHandler(d Deps) http.HandlerFunc {
 			redirectIntegrations(w, r, "/integrations", "install-bad-ref")
 			return
 		}
-		res, err := m.Install(plugin.InstallRequest{Ref: ref, Actor: auditUser(r), Via: "web"})
+		plan, err := m.Plan(ref)
+		if err != nil {
+			log.Printf("web: plugin plan %q: %v", ref, err)
+			redirectIntegrations(w, r, "/integrations", planErrFlash(err))
+			return
+		}
+		if len(plan.Steps) > 1 || len(plan.Choices) > 0 {
+			renderInstallPlan(w, r, d, ref, plan)
+			return
+		}
+		pin := ""
+		if len(plan.Steps) == 1 {
+			pin = plan.Steps[0].SHA256
+		}
+		res, err := m.Install(plugin.InstallRequest{Ref: ref, Actor: auditUser(r), Via: "web", ExpectSHA256: pin})
 		if err != nil {
 			log.Printf("web: plugin install %q: %v", ref, err)
-			flash := "install-error"
-			if errors.Is(err, plugin.ErrUnverifiedDisallowed) {
-				flash = "install-unverified"
-			}
-			redirectIntegrations(w, r, "/integrations", flash)
+			redirectIntegrations(w, r, "/integrations", planErrFlash(err))
 			return
 		}
 		logAudit(d, r, "plugin.install", res.ID, "", res.Version)
@@ -225,12 +237,20 @@ func integrationsUpdateHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		logAudit(d, r, "plugin.update", id, "", "")
+		flash := "updated"
 		for _, u := range res {
-			if len(u.NeedsConsent) > 0 {
+			if len(u.NeedsConsent) > 0 || u.Pending {
 				http.Redirect(w, r, "/integrations/"+url.PathEscape(id)+"/enable?pending=1", http.StatusSeeOther)
 				return
 			}
+			if u.NeedsEnable && u.Error == "" {
+				flash = "updated-enable"
+			}
 		}
-		redirectIntegrations(w, r, "/integrations", "updated")
+		target := "/integrations"
+		if flash == "updated-enable" {
+			target += "/" + url.PathEscape(id)
+		}
+		redirectIntegrations(w, r, target, flash)
 	}
 }

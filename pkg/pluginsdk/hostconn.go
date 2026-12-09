@@ -103,13 +103,62 @@ func (h *hostConn) call(method string, params, result any) error {
 			if rep.Error == "" {
 				return errors.New("host call failed")
 			}
-			return errors.New(rep.Error)
+			return plugin.WireError(rep.Error)
 		}
 		if result != nil && len(rep.Result) > 0 {
 			return json.Unmarshal(rep.Result, result)
 		}
 		return nil
 	}
+}
+
+// oneShot makes one call on a connection of its own that ctx can cut short.
+func (h *hostConn) oneShot(ctx context.Context, method string, params, result any) error {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	hctx, cancel := context.WithTimeout(ctx, hostCallTimeout)
+	defer cancel()
+	conn, r, err := handshake(hctx, h.path, h.token)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		select {
+		case <-hctx.Done():
+			_ = conn.SetDeadline(time.Unix(1, 0))
+		case <-stop:
+		}
+	}()
+	_ = conn.SetDeadline(time.Now().Add(hostCallTimeout))
+	if err := plugin.WriteFrame(conn, plugin.Request{ID: 1, Method: method, Params: raw}); err != nil {
+		return ctxOr(hctx, err)
+	}
+	var rep hostReply
+	if err := plugin.ReadFrame(r, &rep); err != nil {
+		return ctxOr(hctx, err)
+	}
+	if !rep.OK {
+		if rep.Error == "" {
+			return errors.New("host call failed")
+		}
+		return plugin.WireError(rep.Error)
+	}
+	if result != nil && len(rep.Result) > 0 {
+		return json.Unmarshal(rep.Result, result)
+	}
+	return nil
+}
+
+func ctxOr(ctx context.Context, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	return err
 }
 
 func (h *hostConn) closeAll() {

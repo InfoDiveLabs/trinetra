@@ -1,6 +1,12 @@
 package plugin
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
+
+// ErrOldSDK marks a plugin whose Hello carries no manifest identity because it was built with an older pluginsdk.
+var ErrOldSDK = errors.New("plugin: built with an older pluginsdk")
 
 var (
 	ErrUnavailable          = errors.New("plugin: subsystem not available")
@@ -17,9 +23,42 @@ var (
 	ErrBadSignature         = errors.New("plugin: signature does not verify")
 	ErrNoRegistryKeys       = errors.New("plugin: registry not configured in this build")
 	ErrCatalogStale         = errors.New("plugin: catalog is stale; refresh before installing registry plugins")
+	ErrProvider             = errors.New("plugin: capability provider failed")
+	ErrRateLimited          = errors.New("plugin: rate limit exceeded")
+	ErrNoLogFile            = errors.New("plugin: log file does not exist")
+	ErrRemoveGuard          = errors.New("plugin: removal blocked")
 )
 
 // Sentinels lists every error above, for control's wire-error reconstruction.
 var Sentinels = []error{ErrUnavailable, ErrNotFound, ErrConsentRequired, ErrUnverifiedDisallowed, ErrIncompatible,
 	ErrRevoked, ErrPermissionDenied, ErrDeadline, ErrTooLarge, ErrBusy, ErrNotRunning, ErrBadSignature,
-	ErrNoRegistryKeys, ErrCatalogStale}
+	ErrNoRegistryKeys, ErrCatalogStale, ErrProvider, ErrRateLimited, ErrNoLogFile, ErrRemoveGuard}
+
+type wireError struct {
+	msg    string
+	target error
+}
+
+func (e *wireError) Error() string { return e.msg }
+func (e *wireError) Unwrap() error { return e.target }
+
+// WireError rebuilds an error from its text, so errors.Is matches the sentinel whose text starts (or, failing that, ends) msg.
+func WireError(msg string) error { return RebuildError(msg, Sentinels) }
+
+// RebuildError is WireError over a caller-chosen sentinel list; prefix matches win over suffix matches.
+func RebuildError(msg string, sentinels []error) error {
+	if msg == "" {
+		return nil
+	}
+	for _, s := range sentinels {
+		if strings.HasPrefix(msg, s.Error()) {
+			return &wireError{msg: msg, target: s}
+		}
+	}
+	for _, s := range sentinels {
+		if strings.HasSuffix(msg, s.Error()) {
+			return &wireError{msg: msg, target: s}
+		}
+	}
+	return errors.New(msg)
+}

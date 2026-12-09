@@ -70,7 +70,9 @@ func (h *fakeHost) ResolveAll(id, reason string) {
 	h.resolved = append(h.resolved, id+":"+reason)
 }
 
-func (h *fakeHost) HostSocket() string { return "/run/trinetra-plugins/host.sock" }
+func (h *fakeHost) HostSocket() string           { return "/run/trinetra-plugins/host.sock" }
+func (h *fakeHost) ResetHello(id string)         {}
+func (h *fakeHost) HelloRefusal(id string) error { return nil }
 
 func (h *fakeHost) Forget(id string) {
 	h.mu.Lock()
@@ -91,10 +93,11 @@ type startCall struct {
 }
 
 type fakeSup struct {
-	mu      sync.Mutex
-	running map[string]bool
-	starts  []startCall
-	stops   []string
+	failStart error
+	mu        sync.Mutex
+	running   map[string]bool
+	starts    []startCall
+	stops     []string
 }
 
 func newFakeSup() *fakeSup { return &fakeSup{running: map[string]bool{}} }
@@ -102,6 +105,9 @@ func newFakeSup() *fakeSup { return &fakeSup{running: map[string]bool{}} }
 func (s *fakeSup) Start(rec plugin.Installed, bin, token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failStart != nil {
+		return s.failStart
+	}
 	s.running[rec.ID] = true
 	s.starts = append(s.starts, startCall{rec, bin, token})
 	return nil
@@ -232,9 +238,9 @@ func (e *env) addRegistryPackage(id, version string, signed bool, perms ...plugi
 			m.Permissions = perms
 		}
 		m.ConfigSchema = &plugin.ConfigSchema{Type: "object", Properties: map[string]*plugin.SchemaProp{
-			"url":    {Type: "string", Title: "URL"},
-			"secret": {Type: "string", Title: "Secret", Format: plugin.FormatSecret},
-			"mode":   {Type: "string", Title: "Mode", Default: json.RawMessage(`"fast"`)},
+			"url":    {Type: "string", Title: "URL", Description: "Endpoint"},
+			"secret": {Type: "string", Title: "Secret", Description: "Token", Format: plugin.FormatSecret},
+			"mode":   {Type: "string", Title: "Mode", Description: "Speed", Default: json.RawMessage(`"fast"`)},
 		}, Required: []string{"url"}}
 		m.Contributes.Files = []plugin.FileDecl{{Name: "doc.txt", Title: "Doc", ContentType: "text/plain"}}
 	})
@@ -823,5 +829,157 @@ func TestFileServesDeclaredOnly(t *testing.T) {
 		if _, _, err := e.m.File("demo", name); !errors.Is(err, plugin.ErrNotFound) {
 			t.Errorf("%q: %v", name, err)
 		}
+	}
+}
+
+func TestStartAllocatesPersistsAndFreesSandboxUID(t *testing.T) {
+	e := newEnv(t)
+	e.m.d.AllocateUID = func(used func(int) bool) (int, error) {
+		for uid := 1000; ; uid++ {
+			if !used(uid) {
+				return uid, nil
+			}
+		}
+	}
+	e.installEnabled("alpha")
+	e.installEnabled("beta")
+	got := map[string]int{}
+	for _, id := range []string{"alpha", "beta"} {
+		rec, err := e.store.Load(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[id] = rec.SandboxUID
+	}
+	if got["alpha"] != 1000 || got["beta"] != 1001 {
+		t.Fatalf("uids %v", got)
+	}
+	last := e.sup.starts[len(e.sup.starts)-1]
+	if last.rec.ID != "beta" || last.rec.SandboxUID != 1001 {
+		t.Fatalf("supervisor saw %+v", last.rec)
+	}
+	e.m.StopAll()
+	e.m.StartEnabled()
+	if rec, _ := e.store.Load("alpha"); rec.SandboxUID != 1000 {
+		t.Fatalf("uid changed across restart: %d", rec.SandboxUID)
+	}
+	if err := e.m.Remove("alpha", "root", "cli"); err != nil {
+		t.Fatal(err)
+	}
+	e.installEnabled("gamma")
+	if rec, _ := e.store.Load("gamma"); rec.SandboxUID != 1000 {
+		t.Fatalf("freed uid not reused: %d", rec.SandboxUID)
+	}
+}
+
+func allocFrom(base int) func(func(int) bool) (int, error) {
+	return func(used func(int) bool) (int, error) {
+		for uid := base; ; uid++ {
+			if !used(uid) {
+				return uid, nil
+			}
+		}
+	}
+}
+
+func TestFailedFirstEnableOnlyPersistsSandboxUID(t *testing.T) {
+	e := newEnv(t)
+	e.m.d.AllocateUID = allocFrom(2000)
+	e.addRegistryPackage("demo", "1.0.0", true)
+	res, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := e.store.Load("demo")
+	e.sup.failStart = errors.New("boom")
+	if err := e.m.Enable(plugin.EnableRequest{ID: "demo", Actor: "root", Via: "cli", Accepted: res.Permissions}); err == nil {
+		t.Fatal("enable should fail")
+	}
+	after, _ := e.store.Load("demo")
+	if after.SandboxUID != 2000 {
+		t.Fatalf("uid %d", after.SandboxUID)
+	}
+	after.SandboxUID = 0
+	if after.State != before.State || len(after.Granted) != len(before.Granted) || len(after.Consents) != len(before.Consents) || after.UpdatedAt != before.UpdatedAt {
+		t.Fatalf("in-flight record leaked into storage:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
+
+func TestFailedUpdateStartKeepsStoredRecordExceptSandboxUID(t *testing.T) {
+	e := newEnv(t)
+	e.installEnabled("demo")
+	before, _ := e.store.Load("demo")
+	e.m.d.AllocateUID = allocFrom(3000)
+	e.addRegistryPackage("demo", "1.1.0", true)
+	e.sup.failStart = errors.New("boom")
+	if res, err := e.m.Update(plugin.UpdateRequest{ID: "demo", Actor: "root", Via: "cli"}); err == nil && (len(res) != 1 || res[0].Error == "") {
+		t.Fatalf("update should fail on start: %+v", res)
+	}
+	after, _ := e.store.Load("demo")
+	if after.SandboxUID != 3000 {
+		t.Fatalf("uid %d", after.SandboxUID)
+	}
+	after.SandboxUID = 0
+	if after.Version != before.Version || after.State != before.State || after.UpdatedAt != before.UpdatedAt || after.PackageSHA256 != before.PackageSHA256 {
+		t.Fatalf("stored record changed:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
+
+func TestStartEnabledRetriesPluginsRefusedForLackOfIsolation(t *testing.T) {
+	e := newEnv(t)
+	e.installEnabled("demo")
+	e.installEnabled("crashy")
+	e.m.MarkFailed("demo", ErrNoIsolation.Error()+" (namespaces-user: EPERM); set plugins.allow_unisolated")
+	e.m.MarkFailed("crashy", "crash loop: 5 crashes in 10 minutes")
+	e.m.StopAll()
+	before := len(e.sup.starts)
+	m2 := NewManager(e.m.d)
+	m2.StartEnabled()
+	if len(e.sup.starts) != before+1 || e.sup.starts[before].rec.ID != "demo" {
+		t.Fatalf("starts %d -> %d", before, len(e.sup.starts))
+	}
+	if rec, _ := e.store.Load("demo"); rec.State != plugin.StateEnabled || rec.Reason != "" {
+		t.Fatalf("demo %s %q", rec.State, rec.Reason)
+	}
+	if rec, _ := e.store.Load("crashy"); rec.State != plugin.StateFailed {
+		t.Fatalf("a crash-looping plugin was restarted: %s", rec.State)
+	}
+}
+
+func TestUpdateOfStoppedPluginSaysEnableToStart(t *testing.T) {
+	for _, state := range []plugin.State{plugin.StateInstalled, plugin.StateFailed} {
+		t.Run(string(state), func(t *testing.T) {
+			e := newEnv(t)
+			e.installEnabled("demo")
+			rec, _ := e.store.Load("demo")
+			rec.State = state
+			if err := e.store.Save(rec); err != nil {
+				t.Fatal(err)
+			}
+			e.addRegistryPackage("demo", "1.1.0", true)
+			res, err := e.m.Update(plugin.UpdateRequest{ID: "demo", Actor: "root", Via: "cli"})
+			if err != nil || len(res) != 1 || res[0].Error != "" || !res[0].NeedsEnable {
+				t.Fatalf("%+v %v", res, err)
+			}
+		})
+	}
+	e := newEnv(t)
+	e.installEnabled("demo")
+	e.addRegistryPackage("demo", "1.1.0", true)
+	if res, err := e.m.Update(plugin.UpdateRequest{ID: "demo", Actor: "root", Via: "cli"}); err != nil || res[0].NeedsEnable {
+		t.Fatalf("an enabled plugin keeps running: %+v %v", res, err)
+	}
+}
+
+func TestMarkFailedIfIgnoresStaleRuns(t *testing.T) {
+	e := newEnv(t)
+	e.installEnabled("demo")
+	e.m.MarkFailedIf("demo", "crash loop", func() bool { return false })
+	if rec, _ := e.store.Load("demo"); rec.State != plugin.StateEnabled {
+		t.Fatalf("a stale run failed the plugin: %s", rec.State)
+	}
+	e.m.MarkFailedIf("demo", "crash loop", func() bool { return true })
+	if rec, _ := e.store.Load("demo"); rec.State != plugin.StateFailed {
+		t.Fatalf("state %s", rec.State)
 	}
 }

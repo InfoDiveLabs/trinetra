@@ -3,20 +3,43 @@ package trinetra
 import (
 	"fmt"
 
-	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 )
 
 const pluginDataRoot = "/var/lib/trinetra-plugins"
 
-// cmdPluginExec <id> <binPath> <tokenPath>: apply Rlimits, PR_SET_NO_NEW_PRIVS, setgid/setuid(trinetra-plugin), set Env*, exec.
+type execMode int
+
+const (
+	execJail execMode = iota
+	execProbe
+	execUnisolated
+)
+
+// cmdPluginExec is the namespace launcher child: it reads its Spec from the environment, jails itself and execs the plugin. "--probe" stops before the exec.
 func cmdPluginExec(args []string) int {
-	if len(args) != 3 {
-		fmt.Fprintln(stderr, "usage: trinetra plugin-exec <id> <binary> <token-file>")
-		return 2
+	switch {
+	case len(args) == 0:
+		return runPluginExec(execJail)
+	case len(args) == 1 && args[0] == "--probe":
+		return runPluginExec(execProbe)
+	case len(args) == 1 && args[0] == "--weak":
+		return runPluginExec(execUnisolated)
+	case len(args) == 1 && args[0] == "--probe-noop":
+		return 0
+	case len(args) == 1 && (args[0] == "--bind-filter" || args[0] == "--sock-filter"):
+		return reportExecErr(pluginsandbox.BindFilterSelf(args[0] == "--bind-filter"))
+	case len(args) == 1 && args[0] == "--bind-verify":
+		return reportExecErr(pluginsandbox.BindFilterVerify())
 	}
-	if !plugin.IDPattern.MatchString(args[0]) {
-		fmt.Fprintf(stderr, "trinetra plugin-exec: invalid plugin id %q\n", args[0])
-		return 2
+	fmt.Fprintln(stderr, "usage: trinetra plugin-exec [--probe|--weak|--probe-noop|--bind-filter|--sock-filter|--bind-verify]")
+	return 2
+}
+
+func reportExecErr(err error) int {
+	if err != nil {
+		fmt.Fprintln(stderr, "plugin-exec:", err)
+		return 1
 	}
-	return runPluginExec(args[0], args[1], args[2])
+	return 0
 }

@@ -177,3 +177,22 @@ func TestChildSkipsOfferAlreadyInstalled(t *testing.T) {
 		t.Fatalf("reports = %+v", r)
 	}
 }
+
+func TestChildFallbackEnablePassesConsentDigest(t *testing.T) {
+	lc := newFleetFakeLifecycle()
+	lc.enabled = false
+	c := newTestPluginChild(t, lc, true)
+	data := []byte("pkg")
+	o := fleet.PluginOffer{ID: "x", Version: "1.0.0", SHA256: shaOf(data), Size: int64(len(data)), Trust: plugin.TrustVerified,
+		Consent: plugin.ConsentRecord{Actor: "root", Version: "1.0.0", Permissions: []plugin.Permission{"metrics.write"}, Digest: "abc123"}}
+	b, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offs []int64
+	c.HandleFrame(fleet.Frame{Type: fleet.FramePluginOffer, Data: b}, sliceFetcher(data, 64, &offs))
+	c.wg.Wait()
+	if len(lc.enables) != 1 || lc.enables[0].ConsentDigest != "abc123" {
+		t.Fatalf("enables = %+v", lc.enables)
+	}
+}

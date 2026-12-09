@@ -16,6 +16,7 @@ const (
 	StreamID               = -1
 	ManifestSigPrefix      = "trinetra-plugin-v1\n"
 	IndexSigPrefix         = "trinetra-plugin-index-v1\n"
+	CapabilitiesSigPrefix  = "trinetra-plugin-capabilities-v1\n"
 	ManifestCISigName      = "plugin.json.ci.sig"
 	ManifestMaintSigName   = "plugin.json.maint.sig"
 )

@@ -478,10 +478,10 @@ func secretChannelFixtures() []secretChannelFixture {
 		{typ: "telegram", secretKey: "token", sentinel: "SEKRIT-telegram-tok", otherOK: map[string]string{"chat_id": "555"}, uiEditable: true},
 		{typ: "email", secretKey: "password", sentinel: "SEKRIT-email-pass", otherOK: map[string]string{"host": "smtp.example.com", "from": "a@example.com", "to": "b@example.com"}, uiEditable: true},
 		{typ: "slack", secretKey: "url", sentinel: "https://hooks.slack.com/services/SEKRIT-slack", uiEditable: true},
-		{typ: "discord", secretKey: "url", sentinel: "https://discord.com/api/webhooks/SEKRIT-discord", uiEditable: false},
+		{typ: "discord", secretKey: "url", sentinel: "https://discord.com/api/webhooks/SEKRIT-discord", uiEditable: true},
 		{typ: "webhook", secretKey: "url", sentinel: "https://example.com/hook/SEKRIT-webhook", uiEditable: true},
 		{typ: "ntfy", secretKey: "token", sentinel: "SEKRIT-ntfy-tok", otherOK: map[string]string{"topic": "alerts"}, uiEditable: true},
-		{typ: "gotify", secretKey: "token", sentinel: "SEKRIT-gotify-tok", otherOK: map[string]string{"server": "https://gotify.example.com"}, uiEditable: false},
+		{typ: "gotify", secretKey: "token", sentinel: "SEKRIT-gotify-tok", otherOK: map[string]string{"server": "https://gotify.example.com"}, uiEditable: true},
 	}
 }
 

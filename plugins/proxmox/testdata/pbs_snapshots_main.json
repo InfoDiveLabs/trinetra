@@ -1,0 +1,7 @@
+{"data":[
+{"backup-type":"vm","backup-id":"100","backup-time":1733629200,"comment":"web01","size":5368709120,"owner":"backup@pbs","protected":false,"files":["index.json.blob"],"verification":{"state":"ok","upid":"UPID:pbs:0000A201:000000F1:00000001:6750B000:verify:main:root@pam:"}},
+{"backup-type":"vm","backup-id":"100","backup-time":1733542800,"comment":"web01","size":5368709120,"owner":"backup@pbs","protected":false,"files":["index.json.blob"],"verification":{"state":"ok","upid":"UPID:pbs:0000A202:000000F1:00000002:6750B000:verify:main:root@pam:"}},
+{"backup-type":"vm","backup-id":"101","backup-time":1733460000,"comment":"db01","size":32212254720,"owner":"backup@pbs","protected":false,"files":["index.json.blob"],"verification":{"state":"failed","upid":"UPID:pbs:0000A203:000000F1:00000003:6750B000:verify:main:root@pam:"}},
+{"backup-type":"ct","backup-id":"200","backup-time":1733622000,"comment":"dns","size":1073741824,"owner":"backup@pbs","protected":true,"files":["pct.conf.blob"]},
+{"backup-type":"vm","backup-id":"555","backup-time":1733632800,"comment":"deleted-guest","size":1048576,"owner":"backup@pbs","protected":false,"files":[]}
+]}

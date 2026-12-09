@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
@@ -29,19 +30,21 @@ func TestManifestValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, _ := filepath.Abs(".")
-	if err := regtool.Check(dir); err != nil {
+	if err := regtool.CheckWith(dir, checksCatalog(t)); err != nil {
 		t.Fatalf("regtool.Check: %v", err)
 	}
 	loose := strings.Replace(string(raw), `"binaries": []`,
 		`"binaries": [{"os":"linux","arch":"amd64","sha256":"`+strings.Repeat("a", 64)+`","size":1}]`, 1)
+	loose = strings.Replace(loose, `"provides": ["checks@1"],`,
+		`"provides": ["checks@1"], "contracts": {"checks@1": "`+strings.Repeat("b", 64)+`"},`, 1)
 	m, err := plugin.DecodeManifest([]byte(loose))
 	if err != nil {
 		t.Fatalf("DecodeManifest: %v", err)
 	}
-	if m.ID != "uptime" {
-		t.Fatalf("id = %q", m.ID)
+	if m.ID != "uptime" || len(m.Provides) != 1 || m.Provides[0] != "checks@1" {
+		t.Fatalf("id = %q provides = %v", m.ID, m.Provides)
 	}
-	want := map[plugin.Permission]bool{plugin.PermNetOutbound: true, plugin.PermMetricsPublish: true, plugin.PermAlertsRaise: true}
+	want := map[plugin.Permission]bool{plugin.PermNetOutbound: true, plugin.PermMetricsPublish: true, plugin.PermAlertsRaise: true, plugin.PermMetricsRead: true, plugin.PermFleetRead: true}
 	if len(m.Permissions) != len(want) {
 		t.Fatalf("permissions = %v", m.Permissions)
 	}
@@ -253,4 +256,27 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func checksCatalog(t *testing.T) capability.Catalog {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "checks@1")
+	b, err := os.ReadFile("contracts/checks@1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "0.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"default_provider":"uptime"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := regtool.DirCatalog(filepath.Dir(dir), "..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
 }

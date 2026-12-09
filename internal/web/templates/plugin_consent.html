@@ -1,7 +1,15 @@
 {{define "content"}}
 <div id="plugin-consent" class="panel">
   <div class="head"><b>{{.Plugin.Manifest.Name}}</b> <span class="badge {{.Plugin.TrustClass}}">{{.Plugin.TrustLabel}}</span></div>
+  {{if .Paused}}<div class="flash" role="status">Installing {{.Paused}} stopped here: this provider's update needs your approval first. Approve it, then install {{.Paused}} again.</div>{{end}}
   {{if .Pending}}<p class="note">This update asks for additional permissions.</p>{{end}}
+  {{with .Changes}}<div class="cap-changes" id="plugin-cap-changes">
+    {{if .NewRequires}}<div class="note">Now needs: {{range $i, $k := .NewRequires}}{{if $i}}, {{end}}<span class="mono">{{$k}}</span>{{end}}</div>{{end}}
+    {{if .NewProvides}}<div class="note">Now provides: {{range $i, $k := .NewProvides}}{{if $i}}, {{end}}<span class="mono">{{$k}}</span>{{end}}</div>{{end}}
+    {{if .RemovedProvides}}<div class="flash err">No longer provides: {{range $i, $k := .RemovedProvides}}{{if $i}}, {{end}}<span class="mono">{{$k}}</span>{{end}}{{if .Affected}}. This breaks: {{range $i, $c := .Affected}}{{if $i}}, {{end}}<span class="mono">{{$c}}</span>{{end}}{{end}}</div>{{end}}
+    {{if .Rebind}}<div class="flash err">Needs a new bind after this update, because the contract or the reads it passes on change: {{range $i, $c := .Rebind}}{{if $i}}, {{end}}<span class="mono">{{$c}}</span>{{end}}</div>{{end}}
+  </div>{{end}}
+  {{if .Notes}}<div class="note">{{range .Notes}}<div>{{.}}</div>{{end}}</div>{{end}}
   {{if and .Unverified .Disallowed}}
   <div class="flash err">Unverified plugins are disabled on this host (<span class="mono">plugins.allow_unverified</span> is false), so this plugin cannot be enabled.</div>
   <a class="btn ghost" href="/integrations/{{.Plugin.ID}}">Back</a>
@@ -10,6 +18,7 @@
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     {{if .Pending}}<input type="hidden" name="pending" value="1">{{end}}
     <input type="hidden" name="version" value="{{.Version}}">
+    <input type="hidden" name="consent_digest" value="{{.Digest}}">
     {{if .Unverified}}<div class="flash err plugin-risk">{{range .Warning}}<p>{{.}}</p>{{end}}</div>{{end}}
     {{if .Perms}}
     <div class="note">This plugin will be allowed to:</div>
@@ -17,6 +26,7 @@
     <div class="row">
       {{if $.Unverified}}<label class="chk"><input type="checkbox" name="accept" value="{{.Name}}" required> <span class="mono">{{.Name}}</span> &mdash; {{.Desc}}</label>
       {{else}}<span class="mono">{{.Name}}</span> &mdash; {{.Desc}}{{end}}
+      {{range .DetailLines}}<div class="note mono perm-detail">{{if $.Pending}}{{if .Granted}}<span class="note">already granted</span> {{else}}<span class="badge ok">new</span> {{end}}{{end}}{{.Text}}</div>{{end}}
     </div>
     {{end}}
     {{else}}<div class="note">No special permissions are requested.</div>{{end}}

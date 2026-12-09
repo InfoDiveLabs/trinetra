@@ -8,7 +8,7 @@ import (
 
 const (
 	HostAPIMajor = 1
-	HostAPIMinor = 0
+	HostAPIMinor = 2
 )
 
 // ParseHostAPI parses "^MAJOR.MINOR" or "MAJOR.MINOR".
@@ -41,5 +41,61 @@ func HostAPICompatible(rng string) error {
 	return fmt.Errorf("%w: plugin wants %s, this core serves %s", ErrIncompatible, rng, HostAPIString())
 }
 
-// HostAPIString is "1.0".
+// HostAPIString is "MAJOR.MINOR".
 func HostAPIString() string { return fmt.Sprintf("%d.%d", HostAPIMajor, HostAPIMinor) }
+
+// MethodMinHostAPI lists the host_api minimum of methods added after 1.0; a missing method means 1.0.
+var MethodMinHostAPI = map[string]string{MethodAlertHistory: "1.1", MethodNotify: "1.1", MethodCapSeries: "1.2", MethodCallCapability: "1.2", MethodPing: "1.2", MethodLogFiles: "1.2", MethodReadLogFile: "1.2"}
+
+// PermissionMinHostAPI lists the host_api minimum of permissions added after 1.0; a missing permission means 1.0.
+var PermissionMinHostAPI = map[Permission]string{PermLogsFiles: "1.2", PermNetICMP: "1.2", PermResourcesRaise: "1.2"}
+
+// HostAPIFloor returns the lower bound of a host_api range such as "^1.1".
+func HostAPIFloor(rng string) (major, minor int, err error) { return ParseHostAPI(rng) }
+
+// MethodAllowedFor returns ErrPermissionDenied when a plugin declaring host_api declared may not call method.
+func MethodAllowedFor(method, declared string) error {
+	min, ok := MethodMinHostAPI[method]
+	if !ok {
+		return nil
+	}
+	wantMaj, wantMin, err := ParseHostAPI(min)
+	if err != nil {
+		return err
+	}
+	maj, mn, err := HostAPIFloor(declared)
+	if err != nil || maj < wantMaj || (maj == wantMaj && mn < wantMin) {
+		return fmt.Errorf("%w: %s needs host_api ^%s; plugin declares %s", ErrPermissionDenied, method, min, declared)
+	}
+	return nil
+}
+
+// ManifestMinAPIErrors reports declarations that need a newer host_api than the manifest declares.
+func ManifestMinAPIErrors(m Manifest) []error {
+	var errs []error
+	if len(m.Contributes.Channels) > 0 {
+		if maj, mn, err := HostAPIFloor(m.HostAPI); err != nil || maj < 1 || (maj == 1 && mn < 1) {
+			errs = append(errs, fmt.Errorf("manifest: contributes.channels needs host_api ^1.1; plugin declares %s", m.HostAPI))
+		}
+	}
+	if err := CapsMinAPIError(m); err != nil {
+		errs = append(errs, err)
+	}
+	return append(errs, PermsMinAPIErrors(m)...)
+}
+
+// PermsMinAPIErrors reports declared permissions that need a newer host_api than the manifest declares.
+func PermsMinAPIErrors(m Manifest) []error {
+	var errs []error
+	for _, p := range m.Permissions {
+		min, ok := PermissionMinHostAPI[p]
+		if !ok {
+			continue
+		}
+		wantMaj, wantMin, _ := ParseHostAPI(min)
+		if maj, mn, err := HostAPIFloor(m.HostAPI); err != nil || maj < wantMaj || (maj == wantMaj && mn < wantMin) {
+			errs = append(errs, fmt.Errorf("%s needs host_api ^%s; plugin declares %s", p, min, m.HostAPI))
+		}
+	}
+	return errs
+}

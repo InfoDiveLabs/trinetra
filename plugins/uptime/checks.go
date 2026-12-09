@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,7 +23,10 @@ type Result struct {
 	Detail   string
 	HasCert  bool
 	CertDays float64
-	At       time.Time
+	// HasDomain and DomainDays carry the registration expiry of a domain check.
+	HasDomain  bool
+	DomainDays float64
+	At         time.Time
 }
 
 // Resolver is the subset of net.Resolver the DNS check uses.
@@ -37,6 +41,11 @@ type Prober struct {
 	Resolver Resolver
 	RootCAs  *x509.CertPool
 	Now      func() time.Time
+	// RDAPBase overrides the RDAP bootstrap service URL.
+	RDAPBase string
+
+	rdapMu    sync.Mutex
+	rdapCache map[string]rdapEntry
 }
 
 func (p *Prober) now() time.Time {
@@ -69,6 +78,12 @@ func (p *Prober) Run(ctx context.Context, c Check, timeout time.Duration) Result
 		r = p.tls(ctx, c)
 	case KindDNS:
 		r = p.dns(ctx, c)
+	case KindDomain:
+		r = p.domain(ctx, c)
+	case KindSMTP:
+		r = p.smtp(ctx, c)
+	case KindIMAP:
+		r = p.imap(ctx, c)
 	default:
 		r = Result{Detail: "unknown check kind"}
 	}
@@ -161,14 +176,9 @@ func (p *Prober) tls(ctx context.Context, c Check) Result {
 		res.Detail = "no certificate presented"
 		return res
 	}
-	now := p.now()
 	res.HasCert = true
-	res.CertDays = daysUntil(certs[0].NotAfter, now)
-	inter := x509.NewCertPool()
-	for _, ic := range certs[1:] {
-		inter.AddCert(ic)
-	}
-	if _, err := certs[0].Verify(x509.VerifyOptions{DNSName: host, Roots: p.RootCAs, Intermediates: inter, CurrentTime: now}); err != nil {
+	res.CertDays = daysUntil(certs[0].NotAfter, p.now())
+	if err := p.verifyChain(host, certs); err != nil {
 		res.Detail = err.Error()
 		return res
 	}

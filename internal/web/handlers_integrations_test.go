@@ -50,8 +50,11 @@ func TestIntegrationsCatalogStaleWarning(t *testing.T) {
 	m.catalog = plugin.Catalog{Stale: true, Error: "x", Entries: []plugin.CatalogEntry{{ID: "uptime", Name: "Uptime Checks", Publisher: "Trinetra", Description: "pings", Latest: "1.0.0"}}}
 	e := newPluginEnv(t, m)
 	body := e.get(RoleAdmin, "/integrations").Body.String()
-	if !strings.Contains(body, "stale") || !strings.Contains(body, "Uptime Checks") {
+	if !strings.Contains(body, "The registry could not be refreshed: showing the last verified catalog") || !strings.Contains(body, "Uptime Checks") {
 		t.Errorf("stale warning or entry missing:\n%s", body)
+	}
+	if strings.Contains(body, "unverified catalog") {
+		t.Errorf("a cached catalog is still verified:\n%s", body)
 	}
 	m.catalog = plugin.Catalog{}
 	m.catErr = plugin.ErrNoRegistryKeys
@@ -124,4 +127,23 @@ func TestIntegrationsInstallAuditedAndUpdate(t *testing.T) {
 		t.Errorf("audit: %s", a)
 	}
 	_ = time.Now
+}
+
+func TestIntegrationShowsUnisolatedWarningBanner(t *testing.T) {
+	st := demoStatus()
+	st.Isolation = "none (opted in: plugins run unisolated)"
+	st.Unisolated = true
+	e := newPluginEnv(t, newFakeManager(st))
+	for _, target := range []string{"/integrations", "/integrations/demo"} {
+		body := e.get(RoleAdmin, target).Body.String()
+		if !strings.Contains(body, `class="collector-warn" role="alert"`) || !strings.Contains(body, "without isolation") {
+			t.Errorf("%s: no warning banner:\n%s", target, body)
+		}
+	}
+	st.Unisolated = false
+	st.Isolation = "namespaces-root"
+	body := newPluginEnv(t, newFakeManager(st)).get(RoleAdmin, "/integrations/demo").Body.String()
+	if strings.Contains(body, "without isolation") || !strings.Contains(body, "Isolation: namespaces-root") {
+		t.Errorf("isolated plugin page wrong:\n%s", body)
+	}
 }

@@ -48,6 +48,9 @@ WantedBy=multi-user.target
 `, binPath)
 }
 
+// appArmorForce lets install replace an AppArmor profile attached to another path.
+var appArmorForce bool
+
 func cmdInstall(args []string) int {
 	force := false
 	requireSigned := false
@@ -83,6 +86,7 @@ func cmdInstall(args []string) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	appArmorForce = force
 	install := func() error { return installBinaryAndUnit(self, requireSigned) }
 	var summary *migrationSummary
 	if plan != nil {
@@ -167,6 +171,9 @@ func installBinaryAndUnit(self string, requireSigned bool) error {
 	// distro (unlike /usr/local/bin, absent on RHEL/CentOS 7 and some minimal images).
 	if err := linkOnPath(dst, secondaryBinPath); err != nil {
 		fmt.Fprintf(stderr, "warning: could not link %s -> %s: %v\n", secondaryBinPath, dst, err)
+	}
+	if err := installAppArmor(osExec{}, dst, appArmorForce); err != nil {
+		fmt.Fprintf(stderr, "warning: %v; a non-root daemon may be unable to isolate plugins\n", err)
 	}
 	// Copy any companion plugin binaries (trinetra-ctl, trinetra-web) sitting next to the
 	// SOURCE binary (self) into the same directory dst was just installed into.
@@ -521,6 +528,7 @@ func cmdUninstall(args []string) int {
 	x := osExec{}
 	_, _ = x.Run("systemctl", "disable", "--now", "trinetra")
 	removePluginSystem()
+	removeAppArmor(x)
 	_ = os.Remove(unitPath)
 	removeWatchdog(defaultUpdatePaths(), x)
 	// Remove the /usr/bin shortcut, but only if it is still OUR symlink into
@@ -831,12 +839,19 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 	if _, err := runMaybeSudo(x, "smartctl", "--scan"); err == nil {
 		smartOK = true
 	}
+	zfsOn, zfsAuto := zfsGate(c)
+	zfsMode := "auto"
+	if !zfsAuto {
+		zfsMode = strconv.FormatBool(zfsOn)
+	}
 	zones, _ := fs.Glob("/sys/class/thermal/thermal_zone*/temp")
 	targets := Discover(x, fs)
 
 	rep := core.DoctorReport{
 		DockerAccess:      fmt.Sprintf("available=%v method=%s", da.available, da.method),
 		SmartctlAvailable: smartOK,
+		ZpoolAvailable:    zpoolInstalled(),
+		ZFSCollect:        zfsMode,
 		ThermalZones:      len(zones),
 		TargetsDiscovered: len(targets),
 		ContainerStatsOn:  c.ContainerStatsEnabled(),
@@ -845,6 +860,9 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 		ProcessesOn:       c.ProcessesEnabled(),
 		SmartAttrsOn:      c.SmartAttrsEnabled(),
 	}
+	rep.Isolation, rep.IsolationNotes = doctorIsolationFn(x, c)
+	rep.PluginPing = doctorPingFn()
+	rep.PluginLogRoots = doctorLogRoots(c, rep.Isolation)
 
 	if store == nil {
 		rep.StoreStats = "unavailable"
@@ -878,11 +896,31 @@ func renderDoctorReport(w io.Writer, rep core.DoctorReport) {
 	} else {
 		fmt.Fprintln(w, "smartctl: unavailable")
 	}
+	zline := "zpool: unavailable"
+	if rep.ZpoolAvailable {
+		zline = "zpool: ok"
+	}
+	if rep.ZFSCollect != "" {
+		zline += " (collect.zfs=" + rep.ZFSCollect + ")"
+	}
+	fmt.Fprintln(w, zline)
 	fmt.Fprintf(w, "thermal zones: %d\n", rep.ThermalZones)
 	fmt.Fprintf(w, "targets discovered: %d\n", rep.TargetsDiscovered)
 	fmt.Fprintf(w, "collectors: container_stats=%s net_throughput=%s services=%s processes=%s smart_attrs=%s\n",
 		onOff(rep.ContainerStatsOn), onOff(rep.NetThroughputOn), onOff(rep.ServicesOn),
 		onOff(rep.ProcessesOn), onOff(rep.SmartAttrsOn))
+	if rep.Isolation != "" {
+		fmt.Fprintf(w, "plugin isolation: %s\n", rep.Isolation)
+		for _, n := range rep.IsolationNotes {
+			fmt.Fprintf(w, "  %s\n", n)
+		}
+	}
+	if rep.PluginPing != "" {
+		fmt.Fprintf(w, "plugin ping: %s\n", rep.PluginPing)
+	}
+	if rep.PluginLogRoots != "" {
+		fmt.Fprintf(w, "plugin log roots: %s\n", rep.PluginLogRoots)
+	}
 	fmt.Fprintf(w, "time-series: %s\n", rep.StoreStats)
 	if rep.StoreWarning != "" {
 		fmt.Fprintf(w, "WARNING: %s\n", rep.StoreWarning)
@@ -895,4 +933,30 @@ func onOff(enabled bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// cmdAppArmorInstall installs the user-namespace AppArmor profile for the running binary; it is for installs without systemd and for CI.
+func cmdAppArmorInstall(args []string) int {
+	force := false
+	for _, a := range args {
+		if a != "--force" {
+			fmt.Fprintf(stderr, "unknown flag %q\nusage: apparmor-install [--force]\n", a)
+			return 2
+		}
+		force = true
+	}
+	if os.Geteuid() != 0 {
+		fmt.Fprintln(stderr, "apparmor-install must run as root")
+		return 1
+	}
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := installAppArmor(osExec{}, self, force); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
 }

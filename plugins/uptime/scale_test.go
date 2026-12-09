@@ -20,6 +20,9 @@ func TestTwoSeriesPerCheck(t *testing.T) {
 		{Check{Name: "w", Kind: KindHTTP}, Result{OK: true, HasCert: true, CertDays: 40, Latency: 12 * time.Millisecond}, []string{"check.w.up", "check.w.latency_ms"}},
 		{Check{Name: "t", Kind: KindTCP}, Result{OK: true, Latency: time.Millisecond}, []string{"check.t.up", "check.t.latency_ms"}},
 		{Check{Name: "c", Kind: KindTLS}, Result{OK: true, HasCert: true, CertDays: 40}, []string{"check.c.up", "cert.c.days_left"}},
+		{Check{Name: "d", Kind: KindDomain}, Result{OK: true, HasDomain: true, DomainDays: 90}, []string{"check.d.up", "domain.d.days_left"}},
+		{Check{Name: "s", Kind: KindSMTP}, Result{OK: true, HasCert: true, CertDays: 40, Latency: time.Millisecond}, []string{"check.s.up", "check.s.latency_ms"}},
+		{Check{Name: "i", Kind: KindIMAP}, Result{OK: true, Latency: time.Millisecond}, []string{"check.i.up", "check.i.latency_ms"}},
 	} {
 		m := seriesFor(c.check, c.res)
 		if len(m) != 2 || m[c.want[0]] != 1 {

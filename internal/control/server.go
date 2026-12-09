@@ -90,6 +90,7 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 	if err := writeFrame(conn, hello{Hello: helloMagic, Version: ProtocolVersion}); err != nil {
 		return
 	}
+	grant.Token = clientHello.Token
 	capped := grant.PluginID != ""
 
 	for {
@@ -106,6 +107,13 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 		if err != nil {
 			// EOF, idle past idleTimeout, an oversized or partial final frame: end quietly.
 			return
+		}
+
+		if capped {
+			// A plugin connection lives only as long as its token is the one registered for that plugin.
+			if cur, ok := auth.Authorize(grant.Token); !ok || cur.PluginID != grant.PluginID {
+				return
+			}
 		}
 
 		if !grant.Allows(req.Method) || (capped && !plugin.IsLocalNode(req.Node)) {
@@ -147,11 +155,18 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 			return
 		}
 
+		ctx, last := context.Background(), false
+		if req.Method == plugin.MethodCallCapability {
+			var cancel context.CancelFunc
+			ctx, cancel = hangupContext(conn, r)
+			defer cancel()
+			last = true
+		}
 		var result json.RawMessage
 		var callErr error
 		switch {
 		case strings.HasPrefix(req.Method, "Plugin."):
-			result, callErr = dispatchPluginHost(host, grant, req.Method, req.Params)
+			result, callErr = dispatchPluginHost(ctx, host, grant, req.Method, req.Params)
 		case strings.HasPrefix(req.Method, "Plugins."):
 			result, callErr = dispatchPlugins(api, req.Method, req.Params)
 		case strings.HasPrefix(req.Method, "Fleet."):
@@ -175,7 +190,20 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 			resp.Result = result
 		}
 
-		if err := writeFrame(conn, resp); err != nil {
+		write := writeFrame
+		if capped {
+			write = plugin.WriteFrame
+		}
+		if err := write(conn, resp); err != nil {
+			if !errors.Is(err, plugin.ErrTooLarge) {
+				return
+			}
+			resp = response{ID: req.ID, Node: req.Node, Error: fmt.Sprintf("%v: reply exceeds %d bytes", plugin.ErrTooLarge, plugin.MaxMessageBytes)}
+			if write(conn, resp) != nil {
+				return
+			}
+		}
+		if last {
 			return
 		}
 	}

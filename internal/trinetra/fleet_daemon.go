@@ -771,7 +771,13 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	managedState := loadManagedChild(managedChildPath(d.stateDir), d.getCfg, d.self, time.Now)
 	// Reconcile once, right after restoring managedState and before the shipper starts.
 	reconcileManagedValuesAtStart(managedState, d.logf)
-	live := newLiveBuilder(d.latestSnapshot, d.alertStatePath, func() HostInfo { return collectHostInfoFor(d.getCfg()) }, managedState)
+	live := newLiveBuilder(d.latestSnapshot, d.alertStatePath, func() HostInfo {
+		h := collectHostInfoFor(d.getCfg())
+		if d.latestSnapshot != nil {
+			h = withSnapshotZFS(h, d.latestSnapshot())
+		}
+		return h
+	}, managedState)
 	reporter := newUpdateReporter(d.getCfg)
 	if !e2eNoUpdateReport() {
 		live.update = reporter.Report

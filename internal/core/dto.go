@@ -277,6 +277,10 @@ type DoctorReport struct {
 	// DockerAccess mirrors cmdDoctor's "docker: available=%v method=%s" line.
 	DockerAccess      string `json:"docker_access"`
 	SmartctlAvailable bool   `json:"smartctl_available"`
+	// ZpoolAvailable is true when zpool is on PATH; ZFSCollect is the collect.zfs setting
+	// ("auto", "true" or "false").
+	ZpoolAvailable    bool   `json:"zpool_available"`
+	ZFSCollect        string `json:"zfs_collect,omitempty"`
 	ThermalZones      int    `json:"thermal_zones"`
 	TargetsDiscovered int    `json:"targets_discovered"`
 
@@ -294,6 +298,14 @@ type DoctorReport struct {
 	// StoreWarning is a non-empty guardrail message when the series count is abnormally high
 	// (#112), e.g. dead Swarm-task series accumulating faster than retention reaps them.
 	StoreWarning string `json:"store_warning,omitempty"`
+
+	// Isolation is the tier plugins run under on this host; IsolationNotes lists why stronger tiers were skipped and how to fix it.
+	Isolation      string   `json:"isolation,omitempty"`
+	IsolationNotes []string `json:"isolation_notes,omitempty"`
+	// PluginPing is how the daemon sends plugin pings: "datagram", "raw (root)" or why it cannot.
+	PluginPing string `json:"plugin_ping,omitempty"`
+	// PluginLogRoots lists the directories logs.files may read and whether the tier-1 unit hides them from plugins.
+	PluginLogRoots string `json:"plugin_log_roots,omitempty"`
 }
 
 // Event is one live daemon event pushed to a core.API.Subscribe stream.
@@ -315,20 +327,36 @@ type LogLine struct {
 // HostInfoView is the static host hardware/OS inventory (#100): RAM, CPU model and
 // core/thread split, kernel and OS, per-disk hardware.
 type HostInfoView struct {
-	Hostname      string         `json:"hostname"`
-	Kernel        string         `json:"kernel"`
-	OS            string         `json:"os"`
-	CPUModel      string         `json:"cpu_model"`
-	CPUSockets    int            `json:"cpu_sockets,omitempty"` // physical packages
-	CPUCores      int            `json:"cpu_cores"`             // physical
-	CPUThreads    int            `json:"cpu_threads"`           // logical
-	CPUBaseMHz    float64        `json:"cpu_base_mhz,omitempty"`
-	MemTotalBytes uint64         `json:"mem_total_bytes"`
-	BootTime      int64          `json:"boot_time"`
-	UptimeSec     int64          `json:"uptime_sec"`
-	LocalIP       string         `json:"local_ip,omitempty"`
-	PublicIP      string         `json:"public_ip,omitempty"`
-	Disks         []HostDiskView `json:"disks,omitempty"`
+	Hostname      string          `json:"hostname"`
+	Kernel        string          `json:"kernel"`
+	OS            string          `json:"os"`
+	CPUModel      string          `json:"cpu_model"`
+	CPUSockets    int             `json:"cpu_sockets,omitempty"` // physical packages
+	CPUCores      int             `json:"cpu_cores"`             // physical
+	CPUThreads    int             `json:"cpu_threads"`           // logical
+	CPUBaseMHz    float64         `json:"cpu_base_mhz,omitempty"`
+	MemTotalBytes uint64          `json:"mem_total_bytes"`
+	BootTime      int64           `json:"boot_time"`
+	UptimeSec     int64           `json:"uptime_sec"`
+	LocalIP       string          `json:"local_ip,omitempty"`
+	PublicIP      string          `json:"public_ip,omitempty"`
+	Disks         []HostDiskView  `json:"disks,omitempty"`
+	ZFSPools      []HostZPoolView `json:"zfs_pools,omitempty"`
+}
+
+// HostZPoolView is one ZFS pool on the host page. LastScrubUnix is 0 when the pool has never
+// completed a scrub; Scrubbing is true while a scrub or resilver runs.
+type HostZPoolView struct {
+	Name          string `json:"name"`
+	Health        string `json:"health"`
+	SizeBytes     uint64 `json:"size_bytes"`
+	AllocBytes    uint64 `json:"alloc_bytes"`
+	FreeBytes     uint64 `json:"free_bytes"`
+	CapPct        int    `json:"cap_pct"`
+	FragPct       int    `json:"frag_pct"`
+	LastScrubUnix int64  `json:"last_scrub_unix,omitempty"`
+	Scrubbing     bool   `json:"scrubbing,omitempty"`
+	Errors        string `json:"errors,omitempty"`
 }
 
 // UpdateStatusView is core's projection of a host's self-update posture.

@@ -22,6 +22,9 @@ func Verify(p Package, reg plugin.Registry, goos, goarch, coreVersion string) (p
 		}
 		return "", fmt.Errorf("%w: %v", plugin.ErrIncompatible, err)
 	}
+	if errs := plugin.ManifestMinAPIErrors(m); len(errs) > 0 {
+		return "", fmt.Errorf("%w: %v", plugin.ErrIncompatible, errs[0])
+	}
 	if m.MinTrinetra != "" && coreVersion != "" && coreVersion != "dev" {
 		need, err := update.ParseVersion(m.MinTrinetra)
 		if err != nil {

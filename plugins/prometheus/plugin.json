@@ -2,11 +2,18 @@
   "schema": 1,
   "id": "prometheus",
   "name": "Prometheus exporter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "InfoDiveLabs",
   "description": "Serves this host's metrics (and, on a fleet master, every node's status) at /metrics in Prometheus text format, with a ready-made Grafana dashboard.",
   "host_api": "^1.0",
   "permissions": ["metrics.read", "net.listen", "fleet.read"],
+  "permission_reasons": {
+    "metrics.read": "Reads the host's current metrics to expose them at /metrics.",
+    "net.listen": "Opens the HTTP port that Prometheus scrapes.",
+    "fleet.read": "Reads every fleet node's status to export per-node series on a master."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/prometheus",
   "binaries": [],
   "config_schema": {
     "type": "object",

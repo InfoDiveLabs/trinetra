@@ -19,6 +19,8 @@ const (
 	serverIdleTimeout  = 2 * time.Minute
 )
 
+var serveTimeout = plugin.CapCallTimeout - 500*time.Millisecond
+
 type connSet struct {
 	mu sync.Mutex
 	m  map[net.Conn]struct{}
@@ -169,6 +171,48 @@ func (p *Plugin) dispatch(ctx context.Context, req plugin.Request) (res any, err
 			return plugin.ValidateConfigResult{}, nil
 		}
 		return plugin.ValidateConfigResult{Errors: f(Config{Values: vr.Values})}, nil
+	case plugin.CallDeliver:
+		var dr plugin.DeliverRequest
+		if err := json.Unmarshal(req.Params, &dr); err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
+		f := p.deliver[dr.Kind]
+		p.mu.Unlock()
+		if f == nil {
+			return nil, fmt.Errorf("no handler for channel kind %q", dr.Kind)
+		}
+		cctx, cancel := context.WithTimeout(ctx, plugin.DeliverTimeout)
+		defer cancel()
+		if err := f(cctx, dr.Settings, dr.Alert); err != nil {
+			return nil, err
+		}
+		return plugin.DeliverResponse{}, nil
+	case plugin.CallServe:
+		var sr plugin.ServeRequest
+		if err := json.Unmarshal(req.Params, &sr); err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
+		f := p.served[serveKey(sr.Capability, sr.Method)]
+		p.mu.Unlock()
+		if f == nil {
+			return nil, errors.New("method not served")
+		}
+		cctx, cancel := context.WithTimeout(ctx, serveTimeout)
+		defer cancel()
+		out, err := f(cctx, sr.CallerID, sr.Request)
+		if err != nil {
+			if cctx.Err() == context.DeadlineExceeded {
+				return nil, fmt.Errorf("%w: the handler ran past %v", plugin.ErrDeadline, serveTimeout)
+			}
+			return nil, err
+		}
+		b, err := json.Marshal(out)
+		if err != nil {
+			return nil, err
+		}
+		return plugin.ServeResponse{Response: b}, nil
 	case plugin.CallOnEvent:
 		var n plugin.EventNotice
 		if err := json.Unmarshal(req.Params, &n); err != nil {

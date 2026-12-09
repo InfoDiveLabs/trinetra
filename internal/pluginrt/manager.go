@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -57,6 +59,16 @@ type Deps struct {
 	WithDefaults    func(*plugin.ConfigSchema, map[string]json.RawMessage) map[string]json.RawMessage
 	Redact          func(*plugin.ConfigSchema, map[string]json.RawMessage) (map[string]json.RawMessage, []string)
 	Logf            func(string, ...any)
+	// AllocateUID picks a per-plugin sandbox uid on hosts that jail plugins by namespace; nil or a zero result means none is needed.
+	AllocateUID func(used func(uid int) bool) (int, error)
+	// Catalog returns the cached capability catalog; nil or a nil result means none is cached.
+	Catalog func() capability.Catalog
+	// Isolation describes the isolation plugins run under, for status output.
+	Isolation func() string
+	// Unisolated reports whether plugins run with no isolation because the admin opted in.
+	Unisolated func() bool
+	// HostPolicy returns the admin's ceilings; nil means the defaults.
+	HostPolicy func() HostPolicy
 }
 
 // Manager implements plugin.Lifecycle; Inventory() is its read view.
@@ -66,10 +78,15 @@ type Manager struct {
 	rmu    sync.RWMutex
 	tokens map[string]string
 	dev    map[string]devSession
+
+	bmu      sync.RWMutex
+	bindings []Binding
+	bindErr  error
 }
 
 var (
-	_ plugin.Lifecycle = (*Manager)(nil)
+	_ plugin.Lifecycle    = (*Manager)(nil)
+	_ capability.Resolver = (*Manager)(nil)
 )
 
 // NewManager returns a Manager over d.
@@ -96,7 +113,9 @@ func NewManager(d Deps) *Manager {
 		d.Host = func() plugin.HostRegistry { return nil }
 	}
 	d.Store.SetPlatform(d.GOOS, d.GOARCH)
-	return &Manager{d: d, tokens: map[string]string{}, dev: map[string]devSession{}}
+	m := &Manager{d: d, tokens: map[string]string{}, dev: map[string]devSession{}}
+	_ = m.loadBindings()
+	return m
 }
 
 func (m *Manager) reg() plugin.Registry {
@@ -132,6 +151,13 @@ func (m *Manager) setToken(id, tok string) {
 	m.rmu.Unlock()
 }
 
+func (m *Manager) hostPolicy() HostPolicy {
+	if m.d.HostPolicy == nil {
+		return DefaultHostPolicy
+	}
+	return m.d.HostPolicy()
+}
+
 func (m *Manager) token(id string) (string, bool) {
 	m.rmu.RLock()
 	defer m.rmu.RUnlock()
@@ -139,13 +165,20 @@ func (m *Manager) token(id string) (string, bool) {
 	return t, ok
 }
 
-func (m *Manager) startLocked(rec plugin.Installed) error {
+// startLocked starts rec; it records a newly allocated sandbox uid in rec so the caller's later Save keeps it.
+func (m *Manager) startLocked(rec *plugin.Installed) error {
 	h := m.host()
 	if h == nil {
 		return plugin.ErrUnavailable
 	}
 	if m.d.Supervisor == nil {
 		return plugin.ErrUnavailable
+	}
+	if err := CheckHostPolicy(rec.GrantedScope, m.hostPolicy()); err != nil {
+		return err
+	}
+	if err := m.ensureSandboxUID(rec); err != nil {
+		return err
 	}
 	tok, err := h.Register(rec.ID, rec.Granted, false)
 	if err != nil {
@@ -155,11 +188,47 @@ func (m *Manager) startLocked(rec plugin.Installed) error {
 		h.Unregister(rec.ID)
 		return err
 	}
-	if err := m.d.Supervisor.Start(rec, m.binPath(rec), tok); err != nil {
+	if err := m.d.Supervisor.Start(*rec, m.binPath(*rec), tok); err != nil {
 		h.Unregister(rec.ID)
 		return err
 	}
 	m.setToken(rec.ID, tok)
+	return nil
+}
+
+// ensureSandboxUID allocates rec's sandbox uid on first use and persists it by updating only that field of the stored record, never the caller's in-flight copy; removing the record frees it.
+func (m *Manager) ensureSandboxUID(rec *plugin.Installed) error {
+	if m.d.AllocateUID == nil || rec.SandboxUID != 0 {
+		return nil
+	}
+	stored, err := m.d.Store.Load(rec.ID)
+	if err != nil {
+		return err
+	}
+	if stored.SandboxUID != 0 {
+		rec.SandboxUID = stored.SandboxUID
+		return nil
+	}
+	others, err := m.d.Store.List()
+	if err != nil {
+		return err
+	}
+	uid, err := m.d.AllocateUID(func(uid int) bool {
+		for _, o := range others {
+			if o.ID != rec.ID && o.SandboxUID == uid {
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil || uid == 0 {
+		return err
+	}
+	stored.SandboxUID = uid
+	if err := m.d.Store.Save(stored); err != nil {
+		return err
+	}
+	rec.SandboxUID = uid
 	return nil
 }
 
@@ -184,10 +253,18 @@ func (m *Manager) StartEnabled() {
 		m.d.Logf("plugins: list: %v", err)
 		return
 	}
+	m.resolveBindingsLocked("system", "system")
+	var enabled []plugin.Installed
 	for _, rec := range recs {
-		if rec.State != plugin.StateEnabled {
-			continue
+		if rec.State == plugin.StateFailed && (strings.HasPrefix(rec.Reason, ErrNoIsolation.Error()) || strings.HasPrefix(rec.Reason, PolicyReasonPrefix)) {
+			rec.State, rec.Reason = plugin.StateEnabled, ""
+			m.setStateLocked(rec, plugin.StateEnabled, "", "plugin.retry")
 		}
+		if rec.State == plugin.StateEnabled {
+			enabled = append(enabled, rec)
+		}
+	}
+	for _, rec := range startOrder(enabled, m.bindingsSnapshot()) {
 		if err := plugin.HostAPICompatible(rec.Manifest.HostAPI); err != nil {
 			m.setStateLocked(rec, plugin.StateIncompatible, err.Error(), "plugin.failed")
 			continue
@@ -198,9 +275,13 @@ func (m *Manager) StartEnabled() {
 				continue
 			}
 		}
-		if err := m.startLocked(rec); err != nil {
+		if err := m.startLocked(&rec); err != nil {
 			m.d.Logf("plugins: start %s: %v", rec.ID, err)
-			m.setStateLocked(rec, plugin.StateFailed, "start: "+err.Error(), "plugin.failed")
+			reason := "start: " + err.Error()
+			if errors.Is(err, ErrHostPolicy) {
+				reason = PolicyReasonPrefix + err.Error()
+			}
+			m.setStateLocked(rec, plugin.StateFailed, reason, "plugin.failed")
 		}
 	}
 }
@@ -248,7 +329,7 @@ func (m *Manager) ApplyRevocations(rv []plugin.Revocation) {
 			if h := m.host(); h != nil {
 				h.ResolveAll(rec.ID, "plugin revoked")
 			}
-			rec.Granted = nil
+			rec.Granted, rec.GrantedScope = nil, plugin.Scope{}
 			m.setStateLocked(rec, plugin.StateRevoked, r.Reason, "plugin.revoked")
 			break
 		}
@@ -256,9 +337,15 @@ func (m *Manager) ApplyRevocations(rv []plugin.Revocation) {
 }
 
 // MarkFailed sets state failed with reason (breaker trip).
-func (m *Manager) MarkFailed(id, reason string) {
+func (m *Manager) MarkFailed(id, reason string) { m.MarkFailedIf(id, reason, nil) }
+
+// MarkFailedIf is MarkFailed for the run current reports on; a nil current, or one still true under the lock, marks the plugin failed.
+func (m *Manager) MarkFailedIf(id, reason string, current func() bool) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
+	if current != nil && !current() {
+		return
+	}
 	rec, err := m.d.Store.Load(id)
 	if err != nil || rec.State != plugin.StateEnabled {
 		return
@@ -406,6 +493,13 @@ func (m *Manager) fetchAndVerify(req plugin.InstallRequest) (v *verified, err er
 			return nil, fmt.Errorf("plugin install: package sha256 %s does not match the expected %s", pkg.SHA256, want)
 		}
 	}
+	hostFs := append(lint.Manifest(pkg.Manifest, lint.ModeHost), lint.Caps(pkg.Manifest, pkg.Contracts, nil, lint.ModeHost)...)
+	if errs := lint.Errors(hostFs, lint.ModeHost); len(errs) > 0 {
+		return nil, fmt.Errorf("plugin install: %s", errs[0])
+	}
+	if err = CheckHostPolicy(pkg.Manifest.Scope(), m.hostPolicy()); err != nil {
+		return nil, fmt.Errorf("plugin install: %w", err)
+	}
 	if fromReg {
 		if id, _ := parseRef(req.Ref); pkg.Manifest.ID != id {
 			return nil, fmt.Errorf("plugin install: registry package contains %q, not %q", pkg.Manifest.ID, id)
@@ -439,7 +533,8 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 		return res, err
 	}
 	known := err == nil
-	if known && cur.Version == mf.Version && cur.PackageSHA256 != v.pkg.SHA256 && needsConsent(cur, mf, v.trust) {
+	pendingDiffers := known && cur.Pending != nil && cur.Pending.Version == mf.Version && cur.Pending.PackageSHA256 != v.pkg.SHA256
+	if known && (pendingDiffers || cur.Version == mf.Version && cur.PackageSHA256 != v.pkg.SHA256) && m.needsConsent(cur, mf, v.trust) {
 		return res, fmt.Errorf("plugin %s %s is installed with different content and this package needs new consent; give it a new version", mf.ID, mf.Version)
 	}
 	if _, err := m.d.Store.Install(v.pkg, mf.Version); err != nil {
@@ -453,6 +548,7 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 			return res, err
 		}
 		m.audit(req.Actor, req.Via, "plugin.install", rec.ID, rec.Version, string(v.trust)+" "+v.source)
+		m.resolveBindingsLocked(req.Actor, req.Via)
 	} else {
 		pending, err = m.swapLocked(req, cur, v, &res)
 		if err != nil {
@@ -463,7 +559,7 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 		return res, nil
 	}
 	er := plugin.EnableRequest{ID: mf.ID, Actor: req.Actor, Via: req.Via, Accepted: req.Consent.Permissions,
-		AcknowledgedRisk: req.Consent.Unverified, Pending: pending}
+		AcknowledgedRisk: req.Consent.Unverified, Pending: pending, ConsentDigest: req.Consent.Digest}
 	if req.Consent.Actor != "" {
 		er.Actor = req.Consent.Actor
 	}
@@ -481,13 +577,15 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	mf := v.pkg.Manifest
 	res.Updated = true
 	newPerms := PlanUpdate(cur, mf)
-	if needsConsent(cur, mf, v.trust) {
-		cur.Pending = &plugin.PendingUpdate{Version: mf.Version, Manifest: mf, PackageSHA256: v.pkg.SHA256, Trust: v.trust, NewPermissions: newPerms}
+	if m.needsConsent(cur, mf, v.trust) {
+		d := m.capDelta(cur, mf, v.trust)
+		cur.Pending = &plugin.PendingUpdate{Version: mf.Version, Manifest: mf, PackageSHA256: v.pkg.SHA256, Trust: v.trust, NewPermissions: newPerms,
+			NewRequires: d.newRequires, NewProvides: d.newProvides, RemovedProvides: d.removed, Affected: d.affected, Rebind: d.rebind}
 		if err := m.d.Store.Save(cur); err != nil {
 			return false, err
 		}
 		res.NewPermissions = newPerms
-		res.Updated = false
+		res.Updated, res.Pending = false, true
 		m.audit(req.Actor, req.Via, "plugin.update", cur.ID, mf.Version, "pending consent")
 		return true, nil
 	}
@@ -499,11 +597,12 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	cur.Version, cur.Manifest, cur.Trust, cur.Source = mf.Version, mf, v.trust, v.source
 	cur.PackageSHA256, cur.UpdatedAt, cur.Pending = v.pkg.SHA256, m.now(), nil
 	cur.Granted = slices.DeleteFunc(slices.Clone(cur.Granted), func(p plugin.Permission) bool { return !slices.Contains(mf.Permissions, p) })
+	cur.GrantedScope = grantedScope(cur.Granted, mf)
 	if !wasEnabled {
-		cur.State, cur.Reason, cur.Granted = plugin.StateInstalled, "", nil
+		cur.State, cur.Reason, cur.Granted, cur.GrantedScope = plugin.StateInstalled, "", nil, plugin.Scope{}
 	}
 	if wasEnabled {
-		if err := m.startLocked(cur); err != nil {
+		if err := m.startLocked(&cur); err != nil {
 			cur.Version, cur.Manifest = old, m.restoreManifest(cur.ID, old, cur.Manifest)
 			m.d.Logf("plugins: update %s: start failed: %v", cur.ID, err)
 			return false, fmt.Errorf("plugin %s: start after update: %w", cur.ID, err)
@@ -513,7 +612,9 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 		return false, err
 	}
 	_ = m.d.Store.PruneVersions(cur.ID, cur.Version)
+	m.resolveBindingsLocked(req.Actor, req.Via)
 	m.audit(req.Actor, req.Via, "plugin.update", cur.ID, mf.Version, "from "+old)
+	res.Enabled = wasEnabled
 	return false, nil
 }
 
@@ -521,6 +622,21 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 func needsConsent(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) bool {
 	downgrade := cur.Trust == plugin.TrustVerified && trust != plugin.TrustVerified
 	return cur.State == plugin.StateEnabled && (len(PlanUpdate(cur, mf)) > 0 || downgrade)
+}
+
+// needsConsent adds the capability changes an update makes to the package-level rule.
+func (m *Manager) needsConsent(cur plugin.Installed, mf plugin.Manifest, trust plugin.Trust) bool {
+	if needsConsent(cur, mf, trust) {
+		return true
+	}
+	if cur.State == plugin.StateRevoked || cur.State == plugin.StateIncompatible {
+		return false
+	}
+	d := m.capDelta(cur, mf, trust)
+	if len(d.affected) > 0 || len(d.rebind) > 0 {
+		return true
+	}
+	return cur.State == plugin.StateEnabled && (len(d.newRequires) > 0 || len(d.newProvides) > 0)
 }
 
 func (m *Manager) restoreManifest(id, version string, fallback plugin.Manifest) plugin.Manifest {
@@ -574,11 +690,16 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 			return fmt.Errorf("%w: %s", plugin.ErrRevoked, reason)
 		}
 	}
-	next.Granted = consent.Permissions
+	if len(next.Manifest.Requires) > 0 {
+		if err := m.checkEnableRequires(next, req.Pending); err != nil {
+			return err
+		}
+	}
+	next.Granted, next.GrantedScope = consent.Permissions, consent.Scope
 	next.Consents = append(append([]plugin.ConsentRecord(nil), rec.Consents...), consent)
 	next.State, next.Reason, next.UpdatedAt = plugin.StateEnabled, "", m.now()
 	m.stopLocked(next.ID)
-	if err := m.startLocked(next); err != nil {
+	if err := m.startLocked(&next); err != nil {
 		return err
 	}
 	if err := m.d.Store.Save(next); err != nil {
@@ -587,6 +708,7 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 	}
 	m.audit(req.Actor, req.Via, "plugin.consent", next.ID, next.Version, permList(consent.Permissions))
 	m.audit(req.Actor, req.Via, "plugin.enable", next.ID, next.Version, "")
+	m.resolveBindingsLocked(req.Actor, req.Via)
 	if req.Pending && old != next.Version {
 		_ = m.d.Store.PruneVersions(next.ID, next.Version)
 		m.audit(req.Actor, req.Via, "plugin.update", next.ID, next.Version, "from "+old)
@@ -606,10 +728,14 @@ func permList(ps []plugin.Permission) string {
 func (m *Manager) Disable(id, actor, via string) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	return m.disableLocked(id, actor, via)
+	if err := m.disableLocked(id, actor, via, ""); err != nil {
+		return err
+	}
+	m.resolveBindingsLocked(actor, via)
+	return nil
 }
 
-func (m *Manager) disableLocked(id, actor, via string) error {
+func (m *Manager) disableLocked(id, actor, via, detail string) error {
 	rec, err := m.d.Store.Load(id)
 	if err != nil {
 		return err
@@ -621,11 +747,11 @@ func (m *Manager) disableLocked(id, actor, via string) error {
 	if rec.State == plugin.StateEnabled || rec.State == plugin.StateFailed {
 		rec.State, rec.Reason = plugin.StateInstalled, ""
 	}
-	rec.Granted, rec.UpdatedAt = nil, m.now()
+	rec.Granted, rec.GrantedScope, rec.UpdatedAt = nil, plugin.Scope{}, m.now()
 	if err := m.d.Store.Save(rec); err != nil {
 		return err
 	}
-	m.audit(actor, via, "plugin.disable", id, rec.Version, "")
+	m.audit(actor, via, "plugin.disable", id, rec.Version, detail)
 	return nil
 }
 
@@ -633,21 +759,8 @@ func (m *Manager) disableLocked(id, actor, via string) error {
 func (m *Manager) Remove(id, actor, via string) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	rec, err := m.d.Store.Load(id)
-	if err != nil {
-		return err
-	}
-	if err := m.disableLocked(id, actor, via); err != nil {
-		return err
-	}
-	if err := m.d.Store.Delete(id); err != nil {
-		return err
-	}
-	if f, ok := m.host().(SeriesForgetter); ok {
-		f.Forget(id)
-	}
-	m.audit(actor, via, "plugin.remove", id, rec.Version, "")
-	return nil
+	_, err := m.removeLocked(id, actor, via, false)
+	return err
 }
 
 // Update implements plugin.Lifecycle.
@@ -694,7 +807,9 @@ func (m *Manager) Update(req plugin.UpdateRequest) ([]plugin.UpdateResult, error
 		if err != nil {
 			ur.Error = err.Error()
 		} else if !ir.Updated {
-			ur.NeedsConsent = ir.NewPermissions
+			ur.NeedsConsent, ur.Pending = ir.NewPermissions, ir.Pending
+		} else {
+			ur.NeedsEnable = !ir.Enabled
 		}
 		out = append(out, ur)
 	}
@@ -875,9 +990,10 @@ func (m *Manager) List() ([]plugin.Status, error) {
 	}
 	m.rmu.RUnlock()
 	sort.Slice(recs, func(i, j int) bool { return recs[i].ID < recs[j].ID })
+	all, _ := m.records(nil)
 	out := make([]plugin.Status, len(recs))
 	for i, rec := range recs {
-		out[i] = m.status(rec)
+		out[i] = m.status(rec, &all)
 	}
 	return out, nil
 }
@@ -888,12 +1004,19 @@ func (m *Manager) Get(id string) (plugin.Status, error) {
 	if !ok {
 		return plugin.Status{}, plugin.ErrNotFound
 	}
-	return m.status(rec), nil
+	return m.status(rec, nil), nil
 }
 
-func (m *Manager) status(rec plugin.Installed) plugin.Status {
+func (m *Manager) status(rec plugin.Installed, recs *records) plugin.Status {
 	st := plugin.Status{Installed: rec}
+	m.capStatus(rec, &st, recs)
 	st.Running, st.Restarts = m.running(rec.ID)
+	if m.d.Isolation != nil {
+		st.Isolation = m.d.Isolation()
+	}
+	if m.d.Unisolated != nil {
+		st.Unisolated = m.d.Unisolated()
+	}
 	if h := m.host(); h != nil {
 		st.Health = h.Health(rec.ID)
 	}

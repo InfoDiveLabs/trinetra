@@ -5,31 +5,71 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
 type permLine struct {
-	Name string
-	Desc string
+	Name        string
+	Desc        string
+	Details     []string
+	DetailLines []detailLine
 }
 
-func permLines(ps []plugin.Permission) []permLine {
-	out := make([]permLine, len(ps))
-	for i, p := range ps {
-		out[i] = permLine{Name: string(p), Desc: plugin.Describe(p)}
+type detailLine struct {
+	Text    string
+	Granted bool
+}
+
+func permLines(m plugin.Manifest, ps []plugin.Permission) []permLine {
+	ls := plugin.ConsentLines(m, ps)
+	out := make([]permLine, len(ls))
+	for i, l := range ls {
+		out[i] = permLine{Name: l.Name, Desc: l.Desc, Details: l.Details}
+		for _, dl := range l.Details {
+			out[i].DetailLines = append(out[i].DetailLines, detailLine{Text: dl})
+		}
 	}
 	return out
 }
 
+// markGranted flags the detail lines of next that cur already holds.
+func markGranted(next []permLine, cur []permLine) {
+	for i := range next {
+		for _, c := range cur {
+			if c.Name != next[i].Name {
+				continue
+			}
+			for j := range next[i].DetailLines {
+				next[i].DetailLines[j].Granted = slices.Contains(c.Details, next[i].DetailLines[j].Text)
+			}
+		}
+	}
+}
+
+// useDaemonBindGap makes consent text take the bind gap from the isolation line the daemon reports through d.Plugins; this process never probes the host, and an unreachable daemon shows the strongest note.
+func useDaemonBindGap(d Deps) {
+	plugin.HostBindGap = plugin.BindGapFrom(func() ([]plugin.Status, error) {
+		m := pluginManager(d)
+		if m == nil {
+			return nil, errors.New("plugins are unavailable")
+		}
+		return m.List()
+	})
+}
+
 type integrationPageOpts struct {
-	Overlay  map[string]string
-	Errs     plugin.FieldErrors
-	Section  plugin.Slot
-	Flash    string
-	FlashErr bool
+	Overlay   map[string]string
+	Errs      plugin.FieldErrors
+	Section   plugin.Slot
+	Flash     string
+	FlashErr  bool
+	Force     bool
+	ForceWhom []string
 }
 
 type IntegrationPageData struct {
@@ -46,6 +86,9 @@ type IntegrationPageData struct {
 	NeedsConsent bool
 	HasPending   bool
 	Push         *pushView
+	Caps         capsView
+	ForceRemove  bool
+	ForceWhom    []string
 }
 
 func renderPluginErr(w http.ResponseWriter, r *http.Request, d Deps, err error) {
@@ -57,6 +100,28 @@ func renderPluginErr(w http.ResponseWriter, r *http.Request, d Deps, err error) 
 	http.Error(w, "plugin manager error", http.StatusInternalServerError)
 }
 
+// flashReason makes err's text safe and short enough to show in a flash.
+func flashReason(err error) string {
+	msg := strings.TrimPrefix(err.Error(), plugin.ErrUnavailable.Error()+": ")
+	msg = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, msg)
+	if r := []rune(msg); len(r) > 300 {
+		msg = string(r[:300]) + "..."
+	}
+	return msg
+}
+
+func renderEnableFailure(w http.ResponseWriter, r *http.Request, d Deps, id string, err error) {
+	renderIntegrationDetail(w, r, d, id, integrationPageOpts{
+		Flash:    "The plugin could not be enabled: " + flashReason(err),
+		FlashErr: true,
+	}, http.StatusUnprocessableEntity)
+}
+
 func resolveIntegrationFlash(r *http.Request) (string, bool) {
 	switch r.URL.Query().Get("flash") {
 	case "saved":
@@ -65,10 +130,16 @@ func resolveIntegrationFlash(r *http.Request) (string, bool) {
 		return "Plugin enabled.", false
 	case "disabled":
 		return "Plugin disabled.", false
+	case "updated-enable":
+		return "Updated; the plugin is not enabled, so enable it to start it.", false
 	case "enable-error":
 		return "The plugin could not be enabled. See the daemon log for details.", true
 	case "pushed":
 		return "Push started.", false
+	case "bound":
+		return "Provider bound.", false
+	case "bind-error":
+		return "The provider could not be bound. See the daemon log for details.", true
 	case "push-error":
 		return "The push failed. See the daemon log for details.", true
 	}
@@ -93,7 +164,7 @@ func renderIntegrationDetail(w http.ResponseWriter, r *http.Request, d Deps, id 
 	data := IntegrationPageData{
 		PageData: newPageData(r, d, st.Manifest.Name, "Integration details"),
 		Plugin:   newIntegrationRow(st),
-		Perms:    permLines(st.Manifest.Permissions),
+		Perms:    permLines(st.Manifest, st.Manifest.Permissions),
 		Consents: st.Consents,
 		Logs:     st.Health.RecentLogs,
 		Files:    st.Manifest.Contributes.Files,
@@ -119,6 +190,8 @@ func renderIntegrationDetail(w http.ResponseWriter, r *http.Request, d Deps, id 
 	data.NeedsConsent = st.State != plugin.StateEnabled && st.State != plugin.StateRevoked && st.State != plugin.StateIncompatible
 	data.HasPending = st.Pending != nil
 	data.Push = buildPushView(r, d, m, st)
+	data.Caps = buildCapsView(m, st)
+	data.ForceRemove, data.ForceWhom = opts.Force, opts.ForceWhom
 	if err := renderIntegrationsPageStatus(w, "integration.html", data, status); err != nil {
 		log.Printf("web: render integration: %v", err)
 	}
@@ -139,6 +212,18 @@ type ConsentPageData struct {
 	Pending    bool
 	Version    string
 	Warning    []string
+	Digest     string
+	Notes      []string
+	Changes    *pendingChanges
+	Paused     string
+}
+
+type pendingChanges struct {
+	NewRequires     []string
+	NewProvides     []string
+	RemovedProvides []string
+	Affected        []string
+	Rebind          []string
 }
 
 func isUnverifiedTrust(t plugin.Trust) bool {
@@ -166,6 +251,13 @@ func consentTarget(st plugin.Status, pending bool) (perms []plugin.Permission, t
 	return st.Manifest.Permissions, st.Trust, st.Manifest, true
 }
 
+func consentSHA(st plugin.Status, pending bool) string {
+	if pending && st.Pending != nil {
+		return st.Pending.PackageSHA256
+	}
+	return st.PackageSHA256
+}
+
 func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		m := pluginManager(d)
@@ -187,14 +279,25 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 		data := ConsentPageData{
 			PageData: newPageData(r, d, "Enable "+orDash(mf.Name), "Review what this plugin may do"),
 			Plugin:   newIntegrationRow(st),
-			Perms:    permLines(perms),
+			Perms:    permLines(mf, perms),
 			Pending:  pending,
 			Version:  mf.Version,
+			Digest:   plugin.ConsentDigest(mf, mf.Permissions, consentSHA(st, pending)),
+			Notes:    st.ConsentNotes,
+		}
+		if pending {
+			markGranted(data.Perms, permLines(st.Manifest, st.Manifest.Permissions))
+			if p := r.URL.Query().Get("paused"); plugin.IDPattern.MatchString(p) {
+				data.Paused = p
+			}
+		}
+		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides)+len(p.Rebind) > 0 {
+			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected, Rebind: p.Rebind}
 		}
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true
 			data.Disallowed = !d.Cfg().PluginsAllowUnverified()
-			data.Warning = strings.Split(plugin.RiskWarning(mf.Name, mf.Version, mf.Publisher), "\n")
+			data.Warning = []string{strings.ReplaceAll(plugin.RiskWarning(mf.Name, mf.Version, mf.Publisher), "\n", " ")}
 		}
 		if err := renderIntegrationsPageStatus(w, "plugin_consent.html", data, http.StatusOK); err != nil {
 			log.Printf("web: render consent: %v", err)
@@ -268,14 +371,14 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 		if pending {
 			accepted = mf.Permissions
 		}
-		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending})
+		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending, ConsentDigest: r.PostForm.Get("consent_digest")})
 		if err != nil {
 			log.Printf("web: plugin enable %q: %v", id, err)
 			if errors.Is(err, plugin.ErrUnverifiedDisallowed) {
 				http.Error(w, "unverified plugins are disabled", http.StatusForbidden)
 				return
 			}
-			redirectIntegrations(w, r, "/integrations/"+url.PathEscape(id), "enable-error")
+			renderEnableFailure(w, r, d, id, err)
 			return
 		}
 		logAudit(d, r, "plugin.consent", id, "", strings.Join(expected, ","))
@@ -301,6 +404,24 @@ func integrationDisableHandler(d Deps) http.HandlerFunc {
 	}
 }
 
+// removeGuardText rewords the Manager's removal guard for the web and returns the consumers it names.
+func removeGuardText(err error) (string, []string) {
+	msg := strings.TrimPrefix(err.Error(), plugin.ErrRemoveGuard.Error()+": ")
+	msg, _ = strings.CutSuffix(msg, "; uninstall them first or use --force")
+	var consumers []string
+	for _, part := range strings.Split(msg, "; ") {
+		if _, list, ok := strings.Cut(part, " to: "); ok {
+			for _, c := range strings.Split(list, ", ") {
+				if c != "" && !slices.Contains(consumers, c) {
+					consumers = append(consumers, c)
+				}
+			}
+		}
+	}
+	sort.Strings(consumers)
+	return msg + ". Uninstall them first, or remove it anyway and disable them.", consumers
+}
+
 func integrationRemoveHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -309,7 +430,27 @@ func integrationRemoveHandler(d Deps) http.HandlerFunc {
 			renderNotFound(w, r, d, "plugins are unavailable")
 			return
 		}
+		if r.PostFormValue("force") == "1" {
+			disabled, err := m.RemoveForce(id, auditUser(r), "web")
+			if err != nil {
+				renderPluginErr(w, r, d, err)
+				return
+			}
+			logAudit(d, r, "plugin.remove", id, "", "forced; disabled: "+strings.Join(disabled, ","))
+			http.Redirect(w, r, "/integrations", http.StatusSeeOther)
+			return
+		}
 		if err := m.Remove(id, auditUser(r), "web"); err != nil {
+			if errors.Is(err, plugin.ErrRemoveGuard) {
+				msg, consumers := removeGuardText(err)
+				renderIntegrationDetail(w, r, d, id, integrationPageOpts{
+					Flash:     msg,
+					FlashErr:  true,
+					Force:     true,
+					ForceWhom: consumers,
+				}, http.StatusConflict)
+				return
+			}
 			renderPluginErr(w, r, d, err)
 			return
 		}

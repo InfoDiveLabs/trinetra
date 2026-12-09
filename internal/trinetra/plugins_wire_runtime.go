@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"runtime"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 )
 
 // wireRuntime builds the plugin lifecycle manager and its process supervisor.
@@ -24,10 +27,20 @@ func wireRuntime(d *pluginDeps) {
 		return
 	}
 	currentPluginDeps = d
+	pluginAudit = store.AppendAudit
+	pluginsandbox.RemoveStaleProbeCgroups()
+	info := detectIsolation(pluginExecutor, pluginsAllowUnisolated(d), true)
+	pluginIsolation.put(info)
+	plugin.HostBindGap = daemonBindGap
+	logf("plugins: isolation %s", describeIsolation(d))
+	if info.Reasons != "" {
+		logf("plugins: isolation: %s", info.Reasons)
+	}
+	recordIsolation(d, info)
 	var mgr *pluginrt.Manager
-	sup := newPluginSupervisor(d, func(id, reason string) {
+	sup := newPluginSupervisor(d, func(id, reason string, current func() bool) {
 		if mgr != nil {
-			mgr.MarkFailed(id, reason)
+			mgr.MarkFailedIf(id, reason, current)
 		}
 	})
 	allow := func() bool { return d.getCfg == nil || d.getCfg().PluginsAllowUnverified() }
@@ -47,14 +60,35 @@ func wireRuntime(d *pluginDeps) {
 		WithDefaults:    plugin.WithDefaults,
 		Redact:          plugin.Redact,
 		Logf:            logf,
+		AllocateUID:     func(used func(uid int) bool) (int, error) { return allocateSandboxUID(d, used) },
+		Isolation:       func() string { return describeIsolation(d) },
+		Unisolated:      func() bool { return pluginsUnisolated(d) },
+		HostPolicy:      func() pluginrt.HostPolicy { return pluginHostPolicy(d) },
+		Catalog:         func() capability.Catalog { return catalogOf(d.registry) },
 	})
 	d.lifecycle = mgr
+	d.caps = mgr
 	d.inventory = mgr.Inventory()
 	if d.registry != nil {
 		d.starts = append(d.starts, func() { d.registry.OnRevoke(mgr.ApplyRevocations) })
 	}
 	d.starts = append(d.starts, mgr.StartEnabled)
 	d.stops = append(d.stops, mgr.StopAll)
+}
+
+// catalogOf returns the registry's capability catalog, or nil when there is no registry or it carries none.
+func catalogOf(r plugin.Registry) capability.Catalog {
+	if r == nil {
+		return nil
+	}
+	c, ok := r.(capability.Catalog)
+	if !ok {
+		return nil
+	}
+	if rv := reflect.ValueOf(r); rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return nil
+	}
+	return c
 }
 
 func pluginFetch(ctx context.Context, url string) (io.ReadCloser, error) {
@@ -83,4 +117,12 @@ func pluginFetch(ctx context.Context, url string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("download %s: %s", url, resp.Status)
 	}
 	return resp.Body, nil
+}
+
+// allocateSandboxUID hands out a per-plugin uid only where plugins run under the root namespace jail.
+func allocateSandboxUID(d *pluginDeps, used func(uid int) bool) (int, error) {
+	if !pluginIsRoot() || currentIsolation(d).Tier != pluginrt.TierNSRoot {
+		return 0, nil
+	}
+	return pluginsandbox.AllocateUID(func(uid int) bool { return used(uid) || pluginsandbox.SystemUIDInUse(uid) })
 }

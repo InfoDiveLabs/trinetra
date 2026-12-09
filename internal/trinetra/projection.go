@@ -14,8 +14,7 @@ func projectMountDaysToFull(store SampleStore, mount string, currentPct float64,
 	}
 	const sevenDaysSecs = 7 * 24 * 3600
 	since := nowUnix - sevenDaysSecs
-	res := PickResolution(since, nowUnix, nowUnix, rawRet)
-	pts, err := store.Query("disk:"+mount, since, nowUnix, res)
+	pts, err := queryAuto(store, "disk:"+mount, since, nowUnix, nowUnix, rawRet)
 	if err != nil {
 		return 0, false
 	}

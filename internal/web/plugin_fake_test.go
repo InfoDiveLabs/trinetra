@@ -35,12 +35,24 @@ type fakeManager struct {
 	updated   []plugin.UpdateRequest
 	setCfg    []plugin.SetConfigRequest
 	pushed    []plugin.PushRequest
+	pushDeps  []plugin.PlanStep
 	renders   []plugin.UIRequest
 	actions   []plugin.UIActionRequest
 	slotNodes []string
 	refreshed int
 
+	binds       []plugin.BindRequest
+	bindErr     error
+	plan        plugin.InstallPlan
+	planErr     error
+	forced      []string
+	removeErr   error
+	pending     map[string]bool
+	forceResult []string
+	calls       []string
+
 	installErr error
+	listErr    error
 	enableErr  error
 	setCfgErr  error
 	updateRes  []plugin.UpdateResult
@@ -59,6 +71,9 @@ func newFakeManager(sts ...plugin.Status) *fakeManager {
 func (f *fakeManager) List() ([]plugin.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	var out []plugin.Status
 	for _, s := range f.statuses {
 		out = append(out, s)
@@ -81,17 +96,49 @@ func (f *fakeManager) Install(r plugin.InstallRequest) (plugin.InstallResult, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.installed = append(f.installed, r)
+	f.calls = append(f.calls, "install "+r.Ref)
 	if f.installErr != nil {
 		return plugin.InstallResult{}, f.installErr
 	}
-	return plugin.InstallResult{ID: "demo", Version: "1.0.0"}, nil
+	id, _, _ := strings.Cut(r.Ref, "@")
+	if id == "" || strings.Contains(id, "/") {
+		id = "demo"
+	}
+	trust := plugin.TrustVerified
+	for _, st := range f.plan.Steps {
+		if st.ID == id {
+			trust = st.Trust
+		}
+	}
+	return plugin.InstallResult{ID: id, Version: "1.0.0", Trust: trust, Pending: f.pending[id]}, nil
 }
 
 func (f *fakeManager) Enable(r plugin.EnableRequest) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.enabled = append(f.enabled, r)
+	f.calls = append(f.calls, "enable "+r.ID)
 	return f.enableErr
+}
+
+func (f *fakeManager) Bind(r plugin.BindRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.binds = append(f.binds, r)
+	return f.bindErr
+}
+
+func (f *fakeManager) Plan(string) (plugin.InstallPlan, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.plan, f.planErr
+}
+
+func (f *fakeManager) RemoveForce(id, actor, via string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forced = append(f.forced, id)
+	return f.forceResult, nil
 }
 
 func (f *fakeManager) Disable(id, actor, via string) error {
@@ -104,6 +151,9 @@ func (f *fakeManager) Disable(id, actor, via string) error {
 func (f *fakeManager) Remove(id, actor, via string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeErr != nil {
+		return f.removeErr
+	}
 	f.removed = append(f.removed, id)
 	return nil
 }
@@ -204,8 +254,11 @@ func (f *fakeManager) InvokeAction(r plugin.UIActionRequest) (plugin.ActionResul
 func (f *fakeManager) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.Preview {
+		return plugin.PushResult{Deps: f.pushDeps, DepsDigest: plugin.DepsDigest(f.pushDeps)}, nil
+	}
 	f.pushed = append(f.pushed, r)
-	return plugin.PushResult{}, nil
+	return plugin.PushResult{Deps: f.pushDeps}, nil
 }
 
 func (f *fakeManager) NodeStates(id string) ([]plugin.NodeState, error) {

@@ -13,6 +13,7 @@ type entry struct {
 	token   string
 	granted []plugin.Permission
 	dev     bool
+	hello   bool
 }
 
 // Registrar mints and revokes the per-plugin tokens accepted on the host socket.
@@ -52,6 +53,42 @@ func (r *Registrar) Unregister(id string) {
 		r.tokens.Remove(old.token)
 		delete(r.byID, id)
 	}
+}
+
+// MarkHello records that id's registration completed Hello; it does nothing, and reports false, when session is not the registration's token. An empty session skips that binding (in-process callers).
+func (r *Registrar) MarkHello(id, session string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.byID[id]
+	if !ok || (session != "" && e.token != session) {
+		return false
+	}
+	e.hello = true
+	r.byID[id] = e
+	return true
+}
+
+// ClearHello forgets id's completed hello when session is its registration's token and reports whether it did.
+func (r *Registrar) ClearHello(id, session string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.byID[id]
+	if !ok || (session != "" && e.token != session) {
+		return false
+	}
+	e.hello = false
+	r.byID[id] = e
+	return true
+}
+
+// ResetHello forgets id's completed hello whatever the session.
+func (r *Registrar) ResetHello(id string) { r.ClearHello(id, "") }
+
+// Helloed reports whether id's current registration completed Hello.
+func (r *Registrar) Helloed(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.byID[id].hello
 }
 
 // Granted returns id's permissions, whether it is a dev session, and whether id is registered.

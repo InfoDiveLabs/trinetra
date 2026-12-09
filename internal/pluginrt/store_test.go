@@ -174,3 +174,23 @@ func TestStoreAuditAppends(t *testing.T) {
 		t.Errorf("audit mode %v", m)
 	}
 }
+
+func TestListSkippedIgnoresDirsWithoutRecord(t *testing.T) {
+	s, _, _ := newStore(t)
+	if err := s.Save(plugin.Installed{ID: "good"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.root(), "empty"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.root(), "bad"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.root(), "bad", plugin.RecordFileName), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recs, skipped, err := s.ListSkipped()
+	if err != nil || len(recs) != 1 || len(skipped) != 1 || skipped[0] != "bad" {
+		t.Fatalf("%v %v %v", recs, skipped, err)
+	}
+}

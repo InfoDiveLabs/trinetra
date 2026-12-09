@@ -1,0 +1,43 @@
+[Service]
+User=trinetra-plugin-demo
+ExecStart=
+ExecStart=/usr/local/lib/trinetra/plugins/demo/1.0.0/bin/linux-amd64/trinetra-plugin-demo
+LoadCredential=token:/var/lib/trinetra/plugins/demo/token
+Environment=TRINETRA_PLUGIN_ID=demo
+Environment=TRINETRA_PLUGIN_HOST_SOCKET=/run/trinetra-plugins/host.sock
+Environment=TRINETRA_PLUGIN_SOCKET=/run/trinetra-plugin/demo/plugin.sock
+Environment=TRINETRA_PLUGIN_TOKEN_FILE=/run/credentials/%n/token
+Environment=TRINETRA_PLUGIN_DATA_DIR=%S/trinetra-plugins/demo
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=50%
+TasksMax=64
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+SocketBindDeny=any
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=char-nvidia-frontend rw
+DeviceAllow=char-nvidia rw
+DeviceAllow=char-nvidia-uvm rw
+DeviceAllow=char-nvidia-caps rw
+DeviceAllow=char-drm rw
+DeviceAllow=/dev/nvidiactl rw
+DeviceAllow=/dev/nvidia0 rw
+DeviceAllow=/dev/nvidia1 rw
+DeviceAllow=/dev/nvidia2 rw
+DeviceAllow=/dev/nvidia3 rw
+DeviceAllow=/dev/nvidia4 rw
+DeviceAllow=/dev/nvidia5 rw
+DeviceAllow=/dev/nvidia6 rw
+DeviceAllow=/dev/nvidia7 rw
+DeviceAllow=/dev/nvidia8 rw
+DeviceAllow=/dev/nvidia9 rw
+DeviceAllow=/dev/nvidia10 rw
+DeviceAllow=/dev/nvidia11 rw
+DeviceAllow=/dev/nvidia12 rw
+DeviceAllow=/dev/nvidia13 rw
+DeviceAllow=/dev/nvidia14 rw
+DeviceAllow=/dev/nvidia15 rw
+DeviceAllow=/dev/nvidia-uvm rw
+DeviceAllow=/dev/nvidia-uvm-tools rw

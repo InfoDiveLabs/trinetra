@@ -72,19 +72,37 @@ func (l *AlertLog) AppendAlertEvent(ev AlertEvent) error {
 	return nil
 }
 
-// AlertEventsSince returns every AlertEvent with Time >= sinceUnix, in on-disk
-// (chronological append) order.
-func (l *AlertLog) AlertEventsSince(sinceUnix int64) ([]AlertEvent, error) {
-	f, err := os.Open(l.path)
+// deliveryRecord is one line of the delivery sidecar: the outcome of one attempt to
+// deliver the event identified by (Key, Kind, Time) to one channel.
+type deliveryRecord struct {
+	Time    int64  `json:"time"`
+	Key     string `json:"key"`
+	Kind    string `json:"kind"`
+	Channel string `json:"channel"`
+	OK      bool   `json:"ok"`
+	Err     string `json:"err,omitempty"`
+}
+
+type eventID struct {
+	key, kind string
+	time      int64
+}
+
+func (l *AlertLog) deliveriesPath() string {
+	return strings.TrimSuffix(l.path, ".jsonl") + "-deliveries.jsonl"
+}
+
+// scanJSONL decodes each well-formed line of path into a T and passes it to fn; malformed
+// lines are skipped and a missing file is not an error.
+func scanJSONL[T any](path string, fn func(T)) error {
+	f, err := os.Open(path)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
-
-	var out []AlertEvent
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
 	for sc.Scan() {
@@ -92,37 +110,118 @@ func (l *AlertLog) AlertEventsSince(sinceUnix int64) ([]AlertEvent, error) {
 		if line == "" {
 			continue
 		}
-		var ev AlertEvent
-		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+		var v T
+		if json.Unmarshal([]byte(line), &v) != nil {
 			continue
 		}
+		fn(v)
+	}
+	return sc.Err()
+}
+
+func (l *AlertLog) rawEventsSince(sinceUnix int64) ([]AlertEvent, error) {
+	var out []AlertEvent
+	err := scanJSONL(l.path, func(ev AlertEvent) {
 		if ev.Time >= sinceUnix {
 			out = append(out, ev)
 		}
-	}
-	return out, sc.Err()
+	})
+	return out, err
 }
 
-// PruneAlertLog rewrites the log keeping only events with Time >= beforeUnix, dropping
-// everything older.
+// AlertEventsSince returns every AlertEvent with Time >= sinceUnix, in on-disk
+// (chronological append) order, with delivery outcomes from the sidecar merged into
+// Delivered (the last result per channel wins).
+func (l *AlertLog) AlertEventsSince(sinceUnix int64) ([]AlertEvent, error) {
+	results := map[eventID][]Delivery{}
+	if err := scanJSONL(l.deliveriesPath(), func(r deliveryRecord) {
+		if r.Time < sinceUnix {
+			return
+		}
+		id := eventID{r.Key, r.Kind, r.Time}
+		results[id] = mergeDelivery(results[id], Delivery{Channel: r.Channel, OK: r.OK, Err: r.Err})
+	}); err != nil {
+		return nil, err
+	}
+	out, err := l.rawEventsSince(sinceUnix)
+	if err != nil || len(results) == 0 {
+		return out, err
+	}
+	last := map[eventID]int{}
+	for i, e := range out {
+		if !e.RoutedToMaster {
+			last[eventID{e.Key, e.Kind, e.Time}] = i
+		}
+	}
+	for id, ds := range results {
+		i, ok := last[id]
+		if !ok {
+			continue
+		}
+		cur := append([]Delivery(nil), out[i].Delivered...)
+		for _, d := range ds {
+			cur = mergeDelivery(cur, d)
+		}
+		out[i].Delivered = cur
+	}
+	return out, nil
+}
+
+func mergeDelivery(cur []Delivery, d Delivery) []Delivery {
+	for i := range cur {
+		if cur[i].Channel == d.Channel {
+			cur[i] = d
+			return cur
+		}
+	}
+	return append(cur, d)
+}
+
+// PruneAlertLog rewrites the log and the delivery sidecar keeping only entries with
+// Time >= beforeUnix, dropping everything older.
 func (l *AlertLog) PruneAlertLog(beforeUnix int64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if _, err := os.Stat(l.path); os.IsNotExist(err) {
 		return nil // nothing to prune; don't create an empty file
 	}
-	evs, err := l.AlertEventsSince(beforeUnix)
-	if err != nil {
+	if err := pruneJSONL(l.path, beforeUnix, func(e AlertEvent) int64 { return e.Time }); err != nil {
 		return err
 	}
+	if _, err := os.Stat(l.deliveriesPath()); os.IsNotExist(err) {
+		return nil
+	}
+	return pruneJSONL(l.deliveriesPath(), beforeUnix, func(r deliveryRecord) int64 { return r.Time })
+}
+
+// pruneJSONL rewrites path without the items older than beforeUnix, and leaves the file alone when there are none.
+func pruneJSONL[T any](path string, beforeUnix int64, timeOf func(T) int64) error {
+	var keep []T
+	dropped := false
+	if err := scanJSONL(path, func(it T) {
+		if timeOf(it) >= beforeUnix {
+			keep = append(keep, it)
+		} else {
+			dropped = true
+		}
+	}); err != nil {
+		return err
+	}
+	if !dropped {
+		return nil
+	}
+	return rewriteJSONL(path, keep)
+}
+
+func rewriteJSONL[T any](path string, items []T) error {
 	var buf strings.Builder
 	enc := json.NewEncoder(&buf)
-	for _, e := range evs {
-		if err := enc.Encode(e); err != nil {
+	for _, it := range items {
+		if err := enc.Encode(it); err != nil {
 			return err
 		}
 	}
-	return writeFileAtomic(l.path, []byte(buf.String()), 0o644)
+	return writeFileAtomic(path, []byte(buf.String()), 0o644)
 }
 
 // deliveriesFrom converts the Dispatcher's []DeliveryResult into the []Delivery shape
@@ -140,4 +239,24 @@ func deliveriesFrom(results []DeliveryResult) []Delivery {
 		out[i] = d
 	}
 	return out
+}
+
+// RecordDeliveries appends one sidecar line per delivery outcome for the event identified
+// by key, kind and t; the alert log itself is never rewritten.
+func (l *AlertLog) RecordDeliveries(key, kind string, t int64, ds []Delivery) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, d := range ds {
+		if err := appendJSONL(l.deliveriesPath(), deliveryRecord{Time: t, Key: key, Kind: kind, Channel: d.Channel, OK: d.OK, Err: d.Err}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// attachDeliveryLog records every delivery attempt q makes into l.
+func attachDeliveryLog(q *NotifierQueue, l *AlertLog) {
+	q.SetObserver(func(a Alert, results []DeliveryResult) {
+		_ = l.RecordDeliveries(a.Key, a.Kind, a.Time, deliveriesFrom(results))
+	})
 }

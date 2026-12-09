@@ -1,0 +1,23 @@
+  pool: mir
+ state: ONLINE
+  scan: resilvered 31.5K in 00:00:00 with 0 errors on Tue Dec  8 13:04:36 2026
+config:
+
+	NAME            STATE     READ WRITE CKSUM
+	mir             ONLINE       0     0     0
+	  mirror-0      ONLINE       0     0     0
+	    /tmp/zv/d1  ONLINE       0     0     0
+	    /tmp/zv/d2  ONLINE       0     0     0
+
+errors: No known data errors
+
+  pool: single
+ state: ONLINE
+  scan: scrub repaired 0B in 00:00:00 with 0 errors on Tue Dec  8 13:04:30 2026
+config:
+
+	NAME          STATE     READ WRITE CKSUM
+	single        ONLINE       0     0     0
+	  /tmp/zv/d3  ONLINE       0     0     0
+
+errors: No known data errors

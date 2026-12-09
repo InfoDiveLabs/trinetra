@@ -19,7 +19,9 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -47,6 +49,7 @@ type pluginChild struct {
 	mu       sync.Mutex
 	reports  map[string]fleet.PluginReport
 	inflight map[string]inflightDownload
+	depCalls map[string]*depCall
 }
 
 type inflightDownload struct {
@@ -111,7 +114,7 @@ func newPluginChild(lifecycle func() plugin.Lifecycle, registry func() plugin.Re
 		logf = func(string, ...any) {}
 	}
 	return &pluginChild{lifecycle: lifecycle, registry: registry, allowUnverified: allowUnverified, masterID: masterID, dir: dir, logf: logf,
-		reports: map[string]fleet.PluginReport{}, inflight: map[string]inflightDownload{}}
+		reports: map[string]fleet.PluginReport{}, inflight: map[string]inflightDownload{}, depCalls: map[string]*depCall{}}
 }
 
 func (c *pluginChild) via() string { return "fleet:" + c.masterID }
@@ -210,6 +213,181 @@ func (c *pluginChild) handleOffer(o fleet.PluginOffer, fetch chunkFetcher) {
 }
 
 func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha string, fetch chunkFetcher) {
+	left, err := c.installDeps(ctx, o.Deps, fetch, 1)
+	if err == nil {
+		_, err = c.installShared(ctx, o, sha, fetch)
+		if err == nil {
+			return
+		}
+	} else {
+		c.report(fleet.PluginReport{ID: o.ID, Version: o.Version, Phase: phaseFailed, Size: o.Size, Error: err.Error()})
+		c.logf("plugins: push of %s from %s failed: %v", o.ID, c.via(), err)
+	}
+	if len(left) > 0 {
+		note := "; dependencies left installed: " + strings.Join(left, ", ")
+		c.mu.Lock()
+		r := c.reports[o.ID]
+		r.Error += note
+		c.reports[o.ID] = r
+		c.mu.Unlock()
+		c.logf("plugins: push of %s from %s failed after installing%s", o.ID, c.via(), note)
+	}
+}
+
+// installDeps installs the providers of an offer before the offer itself, skipping any this node already has; it returns the ids it installed and fails on the first dependency that cannot be satisfied.
+func (c *pluginChild) installDeps(ctx context.Context, deps []fleet.PluginOffer, fetch chunkFetcher, depth int) (installed []string, err error) {
+	for _, d := range deps {
+		if depth > capability.MaxResolveDepth {
+			return installed, fmt.Errorf("dependency %s: requirements nest deeper than %d levels", d.ID, capability.MaxResolveDepth)
+		}
+		sha := strings.ToLower(d.SHA256)
+		if d.Trust != plugin.TrustVerified || !plugin.IDPattern.MatchString(d.ID) || !sha256Pattern.MatchString(sha) {
+			return installed, fmt.Errorf("dependency %s: not a verified package offer", d.ID)
+		}
+		sub, err := c.installDeps(ctx, d.Deps, fetch, depth+1)
+		installed = append(installed, sub...)
+		if err != nil {
+			return installed, err
+		}
+		skip, by, err := c.decide(d, sha)
+		if err != nil {
+			return installed, fmt.Errorf("dependency %s: %w", d.ID, err)
+		}
+		if skip {
+			c.noteSatisfied(d, by)
+			continue
+		}
+		did, err := c.installShared(ctx, d, sha, fetch)
+		var sat errDepSatisfied
+		if errors.As(err, &sat) {
+			continue
+		}
+		if err != nil {
+			return installed, fmt.Errorf("dependency %s: %w", d.ID, err)
+		}
+		if did {
+			installed = append(installed, d.ID)
+		}
+	}
+	return installed, nil
+}
+
+// errDepSatisfied is returned by a dependency install that found another provider already serving the capability; offers waiting on the same package must install it themselves.
+type errDepSatisfied struct{ by string }
+
+func (e errDepSatisfied) Error() string { return "satisfied by " + e.by }
+
+const phaseSatisfied = "satisfied"
+
+// noteSatisfied records that dependency d needed no install because provider by serves it; a package already running under d's own id is not a note.
+func (c *pluginChild) noteSatisfied(d fleet.PluginOffer, by string) {
+	if by == d.ID {
+		return
+	}
+	c.report(fleet.PluginReport{ID: d.ID, Version: d.Version, Phase: phaseSatisfied, Size: d.Size, Error: "satisfied by " + by})
+}
+
+type depCall struct {
+	done chan struct{}
+	err  error
+}
+
+// installShared installs package sha once however many offers, top-level or dependency, need it at the same time; did reports whether this call did the install. A waiter retries once when the install it waited on was cancelled by its own offer.
+func (c *pluginChild) installShared(ctx context.Context, d fleet.PluginOffer, sha string, fetch chunkFetcher) (did bool, err error) {
+	for attempt := 0; ; attempt++ {
+		c.mu.Lock()
+		call, busy := c.depCalls[sha]
+		if !busy {
+			call = &depCall{done: make(chan struct{})}
+			c.depCalls[sha] = call
+		}
+		c.mu.Unlock()
+		if !busy {
+			call.err = c.installOne(ctx, d, sha, fetch)
+			c.mu.Lock()
+			delete(c.depCalls, sha)
+			c.mu.Unlock()
+			close(call.done)
+			return call.err == nil, call.err
+		}
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+		var sat errDepSatisfied
+		switch {
+		case errors.As(call.err, &sat):
+			if d.For == "" && attempt < 2 {
+				continue
+			}
+			return false, call.err
+		case errors.Is(call.err, context.Canceled) && ctx.Err() == nil && attempt == 0:
+			continue
+		}
+		return false, call.err
+	}
+}
+
+// decide says whether dependency d is already satisfied on this node (skip), may be installed, or cannot be: the node's own provider is never replaced by an older one or re-enabled.
+func (c *pluginChild) decide(d fleet.PluginOffer, sha string) (skip bool, by string, err error) {
+	lc := c.lifecycle()
+	if lc == nil {
+		return false, "", plugin.ErrUnavailable
+	}
+	ref, perr := plugin.ParseCapRef(d.For)
+	if perr != nil {
+		return false, "", perr
+	}
+	provides := func(st plugin.Status) bool {
+		for _, ps := range st.Provides {
+			if ps.Capability == ref.Key() && ps.Minor >= ref.Minor {
+				return true
+			}
+		}
+		return false
+	}
+	if st, err := lc.Get(d.ID); err == nil {
+		if st.PackageSHA256 != sha && st.Trust != plugin.TrustVerified && st.Trust != plugin.TrustFirstParty {
+			return false, "", fmt.Errorf("a different copy of %s is installed on this node", d.ID)
+		}
+		switch {
+		case st.State != plugin.StateEnabled:
+			return false, "", fmt.Errorf("provider %s is disabled on this node", d.ID)
+		case st.PackageSHA256 == sha:
+			return true, d.ID, nil
+		case st.Trust == plugin.TrustVerified || st.Trust == plugin.TrustFirstParty:
+			if provides(st) {
+				return true, d.ID, nil
+			}
+			if cmpPluginVersion(d.Version, st.Version) <= 0 {
+				return false, "", fmt.Errorf("provider %s %s on this node cannot serve %s and is not older than the offered %s", d.ID, st.Version, d.For, d.Version)
+			}
+		}
+		return false, "", nil
+	}
+	list, err := lc.List()
+	if err != nil {
+		return false, "", err
+	}
+	for _, st := range list {
+		if st.ID != d.ID && st.State == plugin.StateEnabled && (st.Trust == plugin.TrustVerified || st.Trust == plugin.TrustFirstParty) && provides(st) {
+			return true, st.ID, nil
+		}
+	}
+	return false, "", nil
+}
+
+func cmpPluginVersion(a, b string) int {
+	va, ea := update.ParseVersion(a)
+	vb, eb := update.ParseVersion(b)
+	if ea != nil || eb != nil {
+		return 0
+	}
+	return update.CompareVersions(va, vb)
+}
+
+func (c *pluginChild) installOne(ctx context.Context, o fleet.PluginOffer, sha string, fetch chunkFetcher) error {
 	rep := fleet.PluginReport{ID: o.ID, Version: o.Version, Phase: phaseDownloading, Size: o.Size}
 	fail := func(err error) {
 		rep.Phase, rep.Error = phaseFailed, err.Error()
@@ -223,7 +401,7 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 	})
 	if err != nil {
 		fail(err)
-		return
+		return err
 	}
 	defer os.Remove(path)
 
@@ -231,12 +409,28 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 	defer c.opMu.Unlock()
 	if ctx.Err() != nil {
 		fail(ctx.Err())
-		return
+		return ctx.Err()
 	}
 	lc := c.lifecycle()
 	if lc == nil {
 		fail(plugin.ErrUnavailable)
-		return
+		return plugin.ErrUnavailable
+	}
+	if o.For != "" {
+		skip, by, err := c.decide(o, sha)
+		if err != nil {
+			fail(err)
+			return err
+		}
+		if skip && by != o.ID {
+			c.noteSatisfied(o, by)
+			return errDepSatisfied{by}
+		}
+		if skip {
+			rep.Phase, rep.Received = phaseEnabled, rep.Size
+			c.report(rep)
+			return nil
+		}
 	}
 	consent := o.Consent
 	consent.Via = c.via()
@@ -246,7 +440,7 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 	})
 	if err != nil {
 		fail(err)
-		return
+		return err
 	}
 	rep.Version, rep.Phase, rep.State = res.Version, phaseInstalled, plugin.StateInstalled
 	if res.Enabled {
@@ -256,20 +450,21 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 	if len(o.Config) > 0 {
 		if err := lc.SetConfig(plugin.SetConfigRequest{ID: o.ID, Values: o.Config, Actor: "fleet", Via: c.via()}); err != nil {
 			fail(err)
-			return
+			return err
 		}
 	}
 	if !res.Enabled {
-		err := lc.Enable(plugin.EnableRequest{ID: o.ID, Actor: "fleet", Via: c.via(), Accepted: consent.Permissions, AcknowledgedRisk: consent.Unverified})
+		err := lc.Enable(plugin.EnableRequest{ID: o.ID, Actor: "fleet", Via: c.via(), Accepted: consent.Permissions, AcknowledgedRisk: consent.Unverified, ConsentDigest: consent.Digest})
 		if err != nil {
 			fail(err)
-			return
+			return err
 		}
 		rep.State = plugin.StateEnabled
 	}
 	rep.Phase = phaseEnabled
 	rep.Received = rep.Size
 	c.report(rep)
+	return nil
 }
 
 func (c *pluginChild) handleRemove(r fleet.PluginRemove) {

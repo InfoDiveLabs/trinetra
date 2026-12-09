@@ -149,3 +149,15 @@ func TestPublishDropOnFullReturnsDropped(t *testing.T) {
 		t.Fatal("dropped name consumed cap")
 	}
 }
+
+func TestSeriesGateRejectsIDPrefix(t *testing.T) {
+	s := &sink{ok: true}
+	g := newGate(t, t.TempDir(), s)
+	resp := g.Publish("slo", plugin.PublishRequest{Metrics: map[string]float64{"slo.x": 1, "x": 2}})
+	if resp.Accepted != 1 || len(resp.Rejected) != 1 || resp.Rejected[0] != "slo.x" {
+		t.Fatalf("%+v", resp)
+	}
+	if _, ok := s.got[0]["plugin.slo.x"]; !ok || len(s.got[0]) != 1 {
+		t.Fatalf("%v", s.got)
+	}
+}

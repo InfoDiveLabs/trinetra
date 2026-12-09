@@ -105,9 +105,15 @@ func (s *Store) Save(rec plugin.Installed) error {
 
 // List returns every record sorted by id; unreadable records are skipped.
 func (s *Store) List() ([]plugin.Installed, error) {
+	out, _, err := s.ListSkipped()
+	return out, err
+}
+
+// ListSkipped is List plus the ids of plugin directories whose record could not be read.
+func (s *Store) ListSkipped() (recs []plugin.Installed, skipped []string, err error) {
 	ents, err := os.ReadDir(s.root())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []plugin.Installed
 	for _, e := range ents {
@@ -115,13 +121,17 @@ func (s *Store) List() ([]plugin.Installed, error) {
 			continue
 		}
 		rec, err := s.Load(e.Name())
+		if errors.Is(err, plugin.ErrNotFound) {
+			continue
+		}
 		if err != nil {
+			skipped = append(skipped, e.Name())
 			continue
 		}
 		out = append(out, rec)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out, skipped, nil
 }
 
 // Delete removes the state and library directories of id.

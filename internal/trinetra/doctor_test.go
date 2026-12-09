@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
 
 // TestBuildDoctorReport: buildDoctorReport must report the discovered-target count and
@@ -107,6 +109,8 @@ func TestRenderDoctorReport(t *testing.T) {
 	rep := core.DoctorReport{
 		DockerAccess:      "available=true method=socket",
 		SmartctlAvailable: true,
+		ZpoolAvailable:    true,
+		ZFSCollect:        "auto",
 		ThermalZones:      2,
 		TargetsDiscovered: 5,
 		ContainerStatsOn:  true,
@@ -122,6 +126,7 @@ func TestRenderDoctorReport(t *testing.T) {
 
 	want := "docker: available=true method=socket\n" +
 		"smartctl: ok\n" +
+		"zpool: ok (collect.zfs=auto)\n" +
 		"thermal zones: 2\n" +
 		"targets discovered: 5\n" +
 		"collectors: container_stats=on net_throughput=off services=on processes=off smart_attrs=on\n" +
@@ -144,6 +149,7 @@ func TestRenderDoctorReportUnavailable(t *testing.T) {
 
 	want := "docker: available=false method=\n" +
 		"smartctl: unavailable\n" +
+		"zpool: unavailable\n" +
 		"thermal zones: 0\n" +
 		"targets discovered: 0\n" +
 		"collectors: container_stats=off net_throughput=off services=off processes=off smart_attrs=off\n" +
@@ -156,6 +162,12 @@ func TestRenderDoctorReportUnavailable(t *testing.T) {
 // TestCmdDoctorOutputUnchanged runs the real `doctor` command and checks every line
 // renderDoctorReport produces is present with the wording cmdDoctor has always printed.
 func TestCmdDoctorOutputUnchanged(t *testing.T) {
+	prevIso := doctorIsolationFn
+	doctorIsolationFn = func(Exec, *config.Config) (string, []string) { return "", nil }
+	t.Cleanup(func() { doctorIsolationFn = prevIso })
+	prevPing := doctorPingFn
+	doctorPingFn = func() string { return "" }
+	t.Cleanup(func() { doctorPingFn = prevPing })
 	dir := t.TempDir()
 	cfgPath = filepath.Join(dir, "config.json")
 	stateDir = filepath.Join(dir, "state")
@@ -167,12 +179,13 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 	}
 	got := out.String()
 	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
-	if len(lines) != 6 {
-		t.Fatalf("doctor printed %d lines, want 6; got:\n%s", len(lines), got)
+	if len(lines) != 7 {
+		t.Fatalf("doctor printed %d lines, want 7; got:\n%s", len(lines), got)
 	}
 	wantPrefixes := []string{
 		"docker: available=",
 		"smartctl: ",
+		"zpool: ",
 		"thermal zones: ",
 		"targets discovered: ",
 		"collectors: container_stats=",
@@ -252,5 +265,55 @@ func TestDoctorFileAPINilStoreDegrades(t *testing.T) {
 	}
 	if rep.StoreStats != "unavailable" {
 		t.Errorf("StoreStats = %q, want %q", rep.StoreStats, "unavailable")
+	}
+}
+
+func TestDoctorPrintsPluginPing(t *testing.T) {
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", PluginPing: "datagram"})
+	if !strings.Contains(buf.String(), "plugin ping: datagram\n") {
+		t.Fatalf("%s", buf.String())
+	}
+	buf.Reset()
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable"})
+	if strings.Contains(buf.String(), "plugin ping") {
+		t.Fatalf("%s", buf.String())
+	}
+}
+
+func TestDoctorPingReportsNotPermittedHint(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	if got := doctorPing(); got == "" {
+		t.Fatal("empty on linux")
+	}
+}
+
+func TestDoctorPrintsPluginLogRoots(t *testing.T) {
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", PluginLogRoots: "/var/log (hidden from plugins)"})
+	if !strings.Contains(buf.String(), "plugin log roots: /var/log (hidden from plugins)\n") {
+		t.Fatalf("%s", buf.String())
+	}
+	buf.Reset()
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable"})
+	if strings.Contains(buf.String(), "plugin log roots") {
+		t.Fatalf("%s", buf.String())
+	}
+}
+
+func TestDoctorLogRootsLine(t *testing.T) {
+	var c config.Config
+	_ = c.Set("plugins.log_roots", "/var/log,/srv/app/logs")
+	got := doctorLogRoots(&c, string(pluginrt.TierSystemd))
+	if !strings.HasPrefix(got, "/var/log, /srv/app/logs") || !strings.Contains(got, "hidden") {
+		t.Fatalf("%q", got)
+	}
+	if got := doctorLogRoots(&c, string(pluginrt.TierNSRoot)); !strings.Contains(got, "not mounted") || strings.Contains(got, "hidden by") {
+		t.Fatalf("%q", got)
+	}
+	if doctorLogRoots(&c, "") != "" {
+		t.Fatal("unknown isolation prints nothing")
 	}
 }

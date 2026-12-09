@@ -1,0 +1,21 @@
+  pool: mir
+ state: ONLINE
+config:
+
+	NAME            STATE     READ WRITE CKSUM
+	mir             ONLINE       0     0     0
+	  mirror-0      ONLINE       0     0     0
+	    /tmp/zv/d1  ONLINE       0     0     0
+	    /tmp/zv/d2  ONLINE       0     0     0
+
+errors: No known data errors
+
+  pool: single
+ state: ONLINE
+config:
+
+	NAME          STATE     READ WRITE CKSUM
+	single        ONLINE       0     0     0
+	  /tmp/zv/d3  ONLINE       0     0     0
+
+errors: No known data errors

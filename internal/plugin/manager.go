@@ -1,6 +1,12 @@
 package plugin
 
-import "encoding/json"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"sort"
+	"strings"
+)
 
 type InstallRequest struct {
 	Ref             string         `json:"ref"` // id[@version] | /abs/path.tar.gz | https://...
@@ -19,6 +25,7 @@ type InstallResult struct {
 	NewPermissions []Permission `json:"new_permissions,omitempty"`
 	Enabled        bool         `json:"enabled"`
 	Updated        bool         `json:"updated"`
+	Pending        bool         `json:"pending,omitempty"` // an update is staged awaiting consent
 }
 
 type EnableRequest struct {
@@ -28,6 +35,8 @@ type EnableRequest struct {
 	Accepted         []Permission `json:"accepted"`
 	AcknowledgedRisk bool         `json:"acknowledged_risk"`
 	Pending          bool         `json:"pending,omitempty"` // consent applies to the staged update
+	// ConsentDigest is plugin.ConsentDigest of the manifest the user was shown; it is required when that manifest has scope details.
+	ConsentDigest string `json:"consent_digest,omitempty"`
 }
 
 type UpdateRequest struct {
@@ -41,6 +50,8 @@ type UpdateResult struct {
 	From         string       `json:"from"`
 	To           string       `json:"to"`
 	NeedsConsent []Permission `json:"needs_consent,omitempty"`
+	Pending      bool         `json:"pending,omitempty"`      // an update is staged awaiting consent
+	NeedsEnable  bool         `json:"needs_enable,omitempty"` // updated, but the plugin was not enabled, so it is not running
 	Error        string       `json:"error,omitempty"`
 }
 
@@ -50,6 +61,58 @@ type SetConfigRequest struct {
 	Unset  []string          `json:"unset,omitempty"`
 	Actor  string            `json:"actor"`
 	Via    string            `json:"via"`
+}
+
+// BindRequest binds Consumer's requirement for Capability (name@major) to Provider.
+type BindRequest struct {
+	Consumer   string `json:"consumer"`
+	Capability string `json:"capability"`
+	Provider   string `json:"provider"`
+	Actor      string `json:"actor"`
+	Via        string `json:"via"`
+}
+
+// PlanStep is one package an install brings: a provider the plugin needs, or the plugin itself.
+type PlanStep struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Version     string       `json:"version"`
+	Trust       Trust        `json:"trust"`
+	Permissions []Permission `json:"permissions"`
+	Provides    []string     `json:"provides,omitempty"`
+	For         string       `json:"for,omitempty"` // the plugin this step was added for
+	Installed   bool         `json:"installed,omitempty"`
+	SHA256      string       `json:"sha256"`            // the package the plan was made from; installs pin it
+	Details     []string     `json:"details,omitempty"` // scope details the consent screen shows
+	// ConsentDigest is the digest of the permissions and scope the step asks for.
+	ConsentDigest string `json:"consent_digest,omitempty"`
+}
+
+// DepsDigest is a digest over steps (id, version, package sha256 and consent digest), independent of their order.
+func DepsDigest(steps []PlanStep) string {
+	lines := make([]string, len(steps))
+	for i, s := range steps {
+		lines[i] = strings.Join([]string{s.ID, s.Version, s.SHA256, s.ConsentDigest}, "\x00")
+	}
+	sort.Strings(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+// InstallPlan lists what installing a plugin installs, providers first and the requested plugin last.
+type InstallPlan struct {
+	Steps []PlanStep `json:"steps"`
+	Notes []string   `json:"notes,omitempty"`
+	// Choices are the unbound requirements a user must pick a provider for after installing.
+	Choices []PlanChoice `json:"choices,omitempty"`
+}
+
+// PlanChoice is a requirement of Consumer that an installed community Provider could serve; Default is the verified provider to install instead, if any.
+type PlanChoice struct {
+	Consumer   string `json:"consumer"`
+	Capability string `json:"capability"`
+	Provider   string `json:"provider"`
+	Default    string `json:"default,omitempty"`
 }
 
 type PackageInfo struct {
@@ -140,6 +203,9 @@ type PushRequest struct {
 	Remove           bool         `json:"remove,omitempty"`
 	AcknowledgedRisk bool         `json:"acknowledged_risk,omitempty"`
 	Accepted         []Permission `json:"accepted,omitempty"`
+	// Preview returns the providers the push would also install, and sends nothing; DepsDigest is the digest the preview returned, sent back to confirm exactly those providers.
+	Preview    bool   `json:"preview,omitempty"`
+	DepsDigest string `json:"deps_digest,omitempty"`
 }
 
 type NodeState struct {
@@ -155,6 +221,9 @@ type NodeState struct {
 
 type PushResult struct {
 	Targets []NodeState `json:"targets"`
+	// Deps are the providers installed on each node ahead of the plugin.
+	Deps       []PlanStep `json:"deps,omitempty"`
+	DepsDigest string     `json:"deps_digest,omitempty"`
 }
 
 // Lifecycle is install/consent/config management (runtime track).
@@ -172,6 +241,11 @@ type Lifecycle interface {
 	PackageFile(id string) (PackageInfo, error)
 	DevAttach(DevRequest) (DevSession, error)
 	DevDetach(id string) error
+	Bind(BindRequest) error
+	// Plan resolves what installing ref installs, providers before the plugin itself.
+	Plan(ref string) (InstallPlan, error)
+	// RemoveForce removes id after disabling the consumers that depend on it, and returns their ids.
+	RemoveForce(id, actor, via string) (disabled []string, err error)
 }
 
 // UI renders slots and runs actions on this node (hostapi track).
@@ -238,4 +312,8 @@ type HostRegistry interface {
 	Health(id string) Health
 	ResolveAll(id, reason string)
 	HostSocket() string
+	// ResetHello forgets id's completed hello and open streams; the supervisor calls it before every spawn.
+	ResetHello(id string)
+	// HelloRefusal returns the last identity or compatibility refusal of id's hello, or nil.
+	HelloRefusal(id string) error
 }

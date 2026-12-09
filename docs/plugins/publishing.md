@@ -6,8 +6,8 @@ You do not have to publish. Anyone can distribute a plugin as a package file or 
 
 ## The flow
 
-1. **Prepare.** Copy [`plugins/_template`](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/_template) to `plugins/<id>` in a fork of the registry and implement it. Keep to the checklist: a valid manifest, only the permissions you use (each with a one-line reason in your plugin README), standard library and the plugin SDK only, timeouts on every outbound call, and `binaries: []` in source. A published version is immutable, so fixes ship as a new `version`.
-2. **Open a pull request.** CI (`pr.yml`) runs `go vet`, `go test` and `go build` for linux on amd64, arm64 and arm, validates the manifest and its `host_api` range, and checks the binaries hash. Pull request builds have no access to signing secrets.
+1. **Prepare.** Copy [`plugins/_template`](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/_template) to `plugins/<id>` in a fork of the registry and implement it. Keep to the checklist: a valid manifest that the binary embeds, only the permissions you use (each with a `permission_reasons` entry, which `trinetra plugin lint --fix` writes into a generated Permissions section of your README), `publisher`, a `description` of at most 160 characters, an SPDX `license` and a `homepage` that links to the source, standard library and the plugin SDK only, timeouts on every outbound call, and `binaries: []` in source. A published version is immutable, so fixes ship as a new `version`.
+2. **Open a pull request.** CI (`pr.yml`) runs `go vet`, `go test` and `go build` for linux on amd64, arm64 and arm, validates the manifest and its `host_api` range, lints the plugin with every warning counted as an error (the same rules as `trinetra plugin lint --registry`), builds the binary and checks that `<binary> manifest` matches your `plugin.json`, and checks the binaries hash. Pull request builds have no access to signing secrets.
 3. **Review.** A maintainer reads the code and the permissions you ask for. Expect questions about anything broader than your features need, undeclared network use, missing timeouts, and unclear publisher identity. The criteria are listed in CONTRIBUTING.md and in the maintainers' [MAINTAINING.md](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/MAINTAINING.md).
 4. **Merge.** On merge to `main`, CI builds each new plugin version, writes the binary hashes into `plugin.json`, signs it with the CI key and prepares a draft release `<id>-v<version>`. Nothing is public yet.
 5. **Maintainer co-signature.** A maintainer checks the draft against the pull request they reviewed and signs it with the offline maintainer key. You do not do anything in this step, and it can take a while, since it is a deliberate human action.
@@ -23,11 +23,17 @@ Nothing reaches the verified catalog without a maintainer signature.
 ## Verifying your build before you submit
 
 ```bash
-trinetra-registry check -dir plugins/<id>      # validate the manifest
+trinetra-registry check -dir plugins/<id>      # manifest, registry lint rules (warnings are errors) and the embedded manifest
+trinetra-registry check -dir plugins/<id> -catalog capabilities   # required when the plugin provides or requires a capability
+trinetra plugin lint plugins/<id>              # the same rules with warnings shown as warnings
 scripts/build-all.sh /tmp/build <id>           # vet, test, build and hash, like CI
 sudo trinetra plugin dev /tmp/build/<id>       # run it on a local daemon
 ```
 
 These commands, and how to get `trinetra-registry`, are described in CONTRIBUTING.md.
+
+## Capabilities
+
+A plugin that provides a capability ships its contract in `contracts/`. The registry checks that the contract equals the catalog's entry (or, for a new capability, adds it to `capabilities/` after review), that a new minor only adds to the previous one, and that a verified plugin's mandatory requirements have a verified default provider. See [Capabilities](capabilities.md#proposing-a-capability) and run `trinetra plugin lint --registry --catalog <registry>/capabilities plugins/<id>` from a local checkout of the registry to check it first.
 
 See also: the [manifest reference](manifest-reference.md) for every `plugin.json` rule and [permissions](permissions.md) for what each permission grants.

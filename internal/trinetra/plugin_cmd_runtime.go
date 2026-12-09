@@ -17,6 +17,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/lint"
+	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
 )
 
 // pluginStdin is the seam for interactive prompts.
@@ -72,6 +74,7 @@ func permNames(ps []plugin.Permission) string {
 
 // cmdPluginRuntime handles install|enable|disable|remove|update|set|list|status|dev.
 func cmdPluginRuntime(sub string, args []string) int {
+	useDaemonBindGap()
 	var err error
 	switch sub {
 	case "install":
@@ -84,12 +87,16 @@ func cmdPluginRuntime(sub string, args []string) int {
 		err = pluginUpdate(args)
 	case "set":
 		err = pluginSet(args)
+	case "bind":
+		err = pluginBind(args)
 	case "list":
 		err = pluginList()
 	case "status":
 		err = pluginStatus(args)
 	case "dev":
 		err = pluginDev(args)
+	case "lint":
+		err = pluginLint(args)
 	default:
 		fmt.Fprintln(stderr, pluginUsage)
 		return 2
@@ -120,7 +127,7 @@ func splitFlags(args []string) (pos []string, flags map[string]string) {
 			continue
 		}
 		k, v, hasV := strings.Cut(strings.TrimPrefix(a, "--"), "=")
-		if !hasV && (k == "sha256" || k == "bin") && i+1 < len(args) {
+		if !hasV && (k == "sha256" || k == "bin" || k == "catalog" || k == "plugins") && i+1 < len(args) {
 			i++
 			v = args[i]
 		}
@@ -142,9 +149,19 @@ func pluginInstall(args []string) error {
 		}
 	}
 	var res plugin.InstallResult
+	var shown plugin.Manifest
+	var shownSHA string
+	var notes []string
 	err := pluginWithClient(func(m plugin.Manager) error {
-		var err error
-		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: flags["sha256"]})
+		pin, n, err := installProviders(m, ref, flags)
+		if err != nil {
+			return err
+		}
+		notes = n
+		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: pin})
+		if err == nil {
+			shown, shownSHA = installedManifest(m, res)
+		}
 		return err
 	})
 	if err != nil {
@@ -153,7 +170,7 @@ func pluginInstall(args []string) error {
 	verb := "installed"
 	if res.Updated {
 		verb = "updated"
-	} else if len(res.NewPermissions) > 0 {
+	} else if res.Pending || len(res.NewPermissions) > 0 {
 		verb = "downloaded (update pending consent)"
 	}
 	fmt.Fprintf(stdout, "%s %s %s (%s)\n", verb, res.ID, res.Version, res.Trust)
@@ -161,15 +178,69 @@ func pluginInstall(args []string) error {
 		fmt.Fprintln(stdout, "permissions: none")
 	} else {
 		fmt.Fprintln(stdout, "permissions:")
-		for _, p := range res.Permissions {
-			fmt.Fprintf(stdout, "  - %s: %s\n", p, plugin.Describe(p))
-		}
+		printConsentLines(shown, res.Permissions)
+	}
+	if plugin.HasConsentDetails(shown) {
+		fmt.Fprintf(stdout, "consent digest: %s\n", plugin.ConsentDigest(shown, shown.Permissions, shownSHA))
 	}
 	if res.Trust != plugin.TrustVerified {
 		fmt.Fprintln(stdout, "note: this plugin is UNVERIFIED; enabling it asks for explicit risk acknowledgement.")
 	}
 	fmt.Fprintf(stdout, "next: trinetra plugin enable %s\n", res.ID)
+	for _, n := range notes {
+		fmt.Fprintln(stdout, "note: "+plugin.SanitizePrintable(n))
+	}
 	return nil
+}
+
+// installProviders installs the providers a plugin needs ahead of it, after showing the plan and asking once; it returns the sha256 the plugin itself must match and the plan's notes.
+func installProviders(m plugin.Manager, ref string, flags map[string]string) (pin string, notes []string, err error) {
+	plan, err := m.Plan(ref)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(plan.Steps) == 0 {
+		return flags["sha256"], plan.Notes, nil
+	}
+	pin = plan.Steps[len(plan.Steps)-1].SHA256
+	if want := flags["sha256"]; want != "" && pin != "" && !strings.EqualFold(want, pin) {
+		return "", nil, fmt.Errorf("package sha256 %s does not match the expected %s", pin, want)
+	}
+	if pin == "" {
+		pin = flags["sha256"]
+	}
+	providers := plan.Steps[:len(plan.Steps)-1]
+	for _, s := range providers {
+		perms := "nothing"
+		if len(s.Permissions) > 0 {
+			perms = permNames(s.Permissions)
+		}
+		verb := "installs"
+		if s.Installed {
+			verb = "updates"
+		}
+		fmt.Fprintf(stdout, "also %s: %s %s (provides %s) — asks for: %s\n", verb, plugin.SanitizePrintable(s.Name), plugin.SanitizePrintable(s.Version),
+			plugin.SanitizePrintable(strings.Join(s.Provides, ", ")), perms)
+		for _, d := range s.Details {
+			fmt.Fprintf(stdout, "      %s\n", plugin.SanitizePrintable(d))
+		}
+	}
+	if len(providers) > 0 {
+		if _, ok := flags["yes"]; !ok {
+			in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
+			if !in.yes("Install these first? [y/N] ") {
+				return "", nil, errors.New("aborted; nothing installed")
+			}
+		}
+	}
+	for _, s := range providers {
+		res, err := m.Install(plugin.InstallRequest{Ref: s.ID + "@" + s.Version, Actor: pluginActor(), Via: "cli", RequireVerified: true, ExpectSHA256: s.SHA256})
+		if err != nil {
+			return "", nil, fmt.Errorf("installing %s: %w", s.ID, err)
+		}
+		fmt.Fprintf(stdout, "installed %s %s (%s)\nenable it first: trinetra plugin enable %s\n", res.ID, res.Version, res.Trust, res.ID)
+	}
+	return pin, plan.Notes, nil
 }
 
 func pluginEnable(args []string) error {
@@ -184,11 +255,14 @@ func pluginEnable(args []string) error {
 		if err != nil {
 			return err
 		}
+		mf, sha := st.Manifest, st.PackageSHA256
 		perms, ver, trust, pending := st.Manifest.Permissions, st.Version, st.Trust, false
 		name, publisher := st.Manifest.Name, st.Manifest.Publisher
 		if st.Pending != nil {
+			mf, sha = st.Pending.Manifest, st.Pending.PackageSHA256
 			perms, ver, trust, pending = st.Pending.Manifest.Permissions, st.Pending.Version, st.Pending.Trust, true
 			name, publisher = st.Pending.Manifest.Name, st.Pending.Manifest.Publisher
+			printCapabilityChanges(st)
 		}
 		unverified := trust != plugin.TrustVerified && trust != plugin.TrustFirstParty
 		req := plugin.EnableRequest{ID: id, Actor: pluginActor(), Via: "cli", Pending: pending}
@@ -203,27 +277,35 @@ func pluginEnable(args []string) error {
 				req.AcknowledgedRisk = true
 			}
 			req.Accepted = perms
+			req.ConsentDigest = flags["consent"]
+			if plugin.HasConsentDetails(mf) && req.ConsentDigest == "" {
+				fmt.Fprintf(stdout, "%s %s requests:\n", name, ver)
+				printConsentLines(mf, perms)
+				return fmt.Errorf("this plugin's permissions have a scope; review it above and pass --consent %s with --accept", plugin.ConsentDigest(mf, mf.Permissions, sha))
+			}
 		} else if unverified {
 			fmt.Fprintln(stdout, plugin.RiskWarning(name, ver, publisher))
 			if s, err := in.line(`Type "yes" to continue: `); err != nil || s != "yes" {
 				return errors.New("aborted; nothing granted")
 			}
 			req.AcknowledgedRisk = true
-			for _, p := range perms {
-				if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", p, plugin.Describe(p))) {
+			for _, l := range plugin.ConsentLines(mf, perms) {
+				printConsentDetails(l)
+				if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))) {
 					return errors.New("aborted; nothing granted")
 				}
-				req.Accepted = append(req.Accepted, p)
+				req.Accepted = append(req.Accepted, plugin.Permission(l.Name))
 			}
 		} else {
 			fmt.Fprintf(stdout, "%s %s requests:\n", name, ver)
-			for _, p := range perms {
-				fmt.Fprintf(stdout, "  - %s: %s\n", p, plugin.Describe(p))
-			}
+			printConsentLines(mf, perms)
 			if !in.yes("Grant these permissions? [y/N] ") {
 				return errors.New("aborted; nothing granted")
 			}
 			req.Accepted = perms
+		}
+		if _, ok := flags["accept"]; !ok {
+			req.ConsentDigest = plugin.ConsentDigest(mf, mf.Permissions, sha)
 		}
 		if err := m.Enable(req); err != nil {
 			return err
@@ -231,6 +313,30 @@ func pluginEnable(args []string) error {
 		fmt.Fprintf(stdout, "enabled %s %s\n", id, ver)
 		return nil
 	})
+}
+
+// printCapabilityChanges lists what a pending update changes in the plugin's capabilities, and the consent notes.
+func printCapabilityChanges(st plugin.Status) {
+	p := st.Pending
+	for _, k := range p.NewRequires {
+		fmt.Fprintf(stdout, "  adds requirement: %s\n", plugin.SanitizePrintable(k))
+	}
+	for _, k := range p.NewProvides {
+		fmt.Fprintf(stdout, "  adds provided capability: %s\n", plugin.SanitizePrintable(k))
+	}
+	for _, k := range p.RemovedProvides {
+		line := "  removes provided capability: " + plugin.SanitizePrintable(k)
+		if len(p.Affected) > 0 {
+			line += " (used by: " + plugin.SanitizePrintable(strings.Join(p.Affected, ", ")) + ")"
+		}
+		fmt.Fprintln(stdout, line)
+	}
+	if len(p.Rebind) > 0 {
+		fmt.Fprintf(stdout, "  needs a new bind after this update: %s\n", plugin.SanitizePrintable(strings.Join(p.Rebind, ", ")))
+	}
+	for _, n := range st.ConsentNotes {
+		fmt.Fprintf(stdout, "  %s\n", plugin.SanitizePrintable(n))
+	}
 }
 
 func checkAccept(acc string, perms []plugin.Permission) error {
@@ -249,19 +355,48 @@ func checkAccept(acc string, perms []plugin.Permission) error {
 }
 
 func pluginDisableRemove(sub string, args []string) error {
-	pos, _ := splitFlags(args)
-	if len(pos) != 1 {
-		return usageError{"want a plugin id", "trinetra plugin " + sub + " <id>"}
+	pos, flags := splitFlags(args)
+	_, force := flags["force"]
+	if len(pos) != 1 || (force && sub != "remove") {
+		return usageError{"want a plugin id", "trinetra plugin " + sub + " <id>" + map[string]string{"remove": " [--force]"}[sub]}
 	}
 	return pluginWithClient(func(m plugin.Manager) error {
 		var err error
-		if sub == "disable" {
+		switch {
+		case sub == "disable":
+			if st, gerr := m.Get(pos[0]); gerr == nil {
+				for _, ps := range st.Provides {
+					if len(ps.Consumers) > 0 {
+						fmt.Fprintf(stdout, "warning: %s provides %s to %s; they will wait for it\n", pos[0], ps.Capability, strings.Join(ps.Consumers, ", "))
+					}
+				}
+			}
 			err = m.Disable(pos[0], pluginActor(), "cli")
-		} else {
+		case force:
+			var disabled []string
+			disabled, err = m.RemoveForce(pos[0], pluginActor(), "cli")
+			if len(disabled) > 0 {
+				fmt.Fprintf(stdout, "disabled %s (they depended on %s)\n", strings.Join(disabled, ", "), pos[0])
+			}
+		default:
 			err = m.Remove(pos[0], pluginActor(), "cli")
 		}
 		if err == nil {
 			fmt.Fprintf(stdout, "%s %s\n", map[string]string{"disable": "disabled", "remove": "removed"}[sub], pos[0])
+		}
+		return err
+	})
+}
+
+func pluginBind(args []string) error {
+	pos, _ := splitFlags(args)
+	if len(pos) != 3 {
+		return usageError{"want a consumer, a capability and a provider", "trinetra plugin bind <consumer> <capability> <provider>"}
+	}
+	return pluginWithClient(func(m plugin.Manager) error {
+		err := m.Bind(plugin.BindRequest{Consumer: pos[0], Capability: pos[1], Provider: pos[2], Actor: pluginActor(), Via: "cli"})
+		if err == nil {
+			fmt.Fprintf(stdout, "%s now uses %s for %s\n", pos[0], pos[2], pos[1])
 		}
 		return err
 	})
@@ -297,6 +432,10 @@ func pluginUpdate(args []string) error {
 			fmt.Fprintf(stdout, "%s: %s\n", r.ID, r.Error)
 		case len(r.NeedsConsent) > 0:
 			fmt.Fprintf(stdout, "%s %s -> %s: run: trinetra plugin enable %s (new permissions: %s)\n", r.ID, r.From, r.To, r.ID, permNames(r.NeedsConsent))
+		case r.Pending:
+			fmt.Fprintf(stdout, "%s %s -> %s: pending review; run: trinetra plugin enable %s\n", r.ID, r.From, r.To, r.ID)
+		case r.NeedsEnable:
+			fmt.Fprintf(stdout, "%s %s -> %s: updated; enable to start: trinetra plugin enable %s\n", r.ID, r.From, r.To, r.ID)
 		case r.From == r.To:
 			fmt.Fprintf(stdout, "%s %s is up to date\n", r.ID, r.From)
 		default:
@@ -381,13 +520,17 @@ func pluginList() error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 8, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tVERSION\tTRUST\tSTATE\tUPDATE")
+	fmt.Fprintln(tw, "ID\tVERSION\tTRUST\tSTATE\tUPDATE\tISOLATION")
 	for _, s := range l {
 		up := s.UpdateAvailable
 		if up == "" {
 			up = "-"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.ID, s.Version, s.Trust, s.State, up)
+		iso := s.Isolation
+		if iso == "" {
+			iso = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Version, s.Trust, s.State, up, iso)
 	}
 	return tw.Flush()
 }
@@ -412,6 +555,9 @@ func pluginStatus(args []string) error {
 	}
 	fmt.Fprintln(stdout)
 	fmt.Fprintf(stdout, "running:  %v (restarts %d)\n", s.Running, s.Restarts)
+	if s.Isolation != "" {
+		fmt.Fprintf(stdout, "isolation: %s\n", s.Isolation)
+	}
 	h := s.Health
 	status := h.Status.State
 	if status == "" {
@@ -430,6 +576,27 @@ func pluginStatus(args []string) error {
 	}
 	if len(s.Granted) > 0 {
 		fmt.Fprintf(stdout, "granted:  %s\n", permNames(s.Granted))
+	}
+	for _, r := range s.Requires {
+		line := fmt.Sprintf("requires: %s: %s", r.Capability, r.State)
+		if r.Provider != "" {
+			line += " (" + r.Provider
+			if r.Unverified {
+				line += ", unverified"
+			}
+			line += ")"
+		}
+		if r.Optional {
+			line += " [optional]"
+		}
+		fmt.Fprintln(stdout, line)
+	}
+	for _, p := range s.Provides {
+		line := fmt.Sprintf("provides: %s.%d", p.Capability, p.Minor)
+		if len(p.Consumers) > 0 {
+			line += ", used by " + strings.Join(p.Consumers, ", ")
+		}
+		fmt.Fprintln(stdout, line)
 	}
 	if len(s.Consents) > 0 {
 		fmt.Fprintln(stdout, "consents:")
@@ -472,11 +639,12 @@ func pluginDev(args []string) error {
 	}
 	in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
 	var accepted []plugin.Permission
-	for _, p := range mf.Permissions {
-		if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", p, plugin.Describe(p))) {
+	for _, l := range plugin.ConsentLines(mf, mf.Permissions) {
+		printConsentDetails(l)
+		if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))) {
 			return errors.New("aborted; nothing granted")
 		}
-		accepted = append(accepted, p)
+		accepted = append(accepted, plugin.Permission(l.Name))
 	}
 	return pluginWithClient(func(m plugin.Manager) error {
 		sess, err := m.DevAttach(plugin.DevRequest{Dir: dir, Actor: pluginActor(), Accepted: accepted})
@@ -537,5 +705,92 @@ func pluginDev(args []string) error {
 			return nil
 		}
 		return err
+	})
+}
+
+func pluginLint(args []string) error {
+	pos, flags := splitFlags(args)
+	if len(pos) != 1 {
+		return usageError{"want a plugin directory", "trinetra plugin lint [--fix] [--registry] [--catalog <dir> [--plugins <dir>]] <dir>"}
+	}
+	mode := lint.ModeAuthor
+	if _, ok := flags["registry"]; ok {
+		mode = lint.ModeRegistry
+	}
+	if _, ok := flags["fix"]; ok {
+		if err := lint.Fix(pos[0]); err != nil {
+			return err
+		}
+	}
+	var opts lint.Options
+	if dir, ok := flags["catalog"]; ok {
+		plugins := flags["plugins"]
+		if plugins == "" {
+			abs, err := filepath.Abs(pos[0])
+			if err != nil {
+				return err
+			}
+			plugins = filepath.Dir(abs)
+		}
+		cat, err := regtool.DirCatalog(dir, plugins)
+		if err != nil {
+			return err
+		}
+		opts.Catalog = cat
+	}
+	fs, err := lint.DirWith(pos[0], mode, opts)
+	if err != nil {
+		return err
+	}
+	bad := lint.Errors(fs, mode)
+	for _, f := range fs {
+		level := "error"
+		if f.Warn && mode != lint.ModeRegistry {
+			level = "warning"
+		}
+		fmt.Fprintf(stderr, "%s: %s\n", level, f)
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("%d error(s)", len(bad))
+	}
+	fmt.Fprintln(stdout, "ok")
+	return nil
+}
+
+// installedManifest is the manifest an install result describes: the pending one for an update awaiting consent.
+func installedManifest(m plugin.Manager, res plugin.InstallResult) (plugin.Manifest, string) {
+	st, err := m.Get(res.ID)
+	if err != nil {
+		return plugin.Manifest{}, ""
+	}
+	if st.Pending != nil && st.Pending.Version == res.Version {
+		return st.Pending.Manifest, st.Pending.PackageSHA256
+	}
+	return st.Manifest, st.PackageSHA256
+}
+
+func printConsentLines(mf plugin.Manifest, perms []plugin.Permission) {
+	for _, l := range plugin.ConsentLines(mf, perms) {
+		fmt.Fprintf(stdout, "  - %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(l.Desc))
+		for _, d := range l.Details {
+			fmt.Fprintf(stdout, "      %s\n", plugin.SanitizePrintable(d))
+		}
+	}
+}
+
+func printConsentDetails(l plugin.ConsentLine) {
+	for _, d := range l.Details {
+		fmt.Fprintf(stdout, "      %s: %s\n", plugin.SanitizePrintable(l.Name), plugin.SanitizePrintable(d))
+	}
+}
+
+// useDaemonBindGap makes consent text take the bind gap from the isolation line the daemon reports; it never probes this host.
+func useDaemonBindGap() {
+	plugin.HostBindGap = plugin.BindGapFrom(func() (sts []plugin.Status, err error) {
+		err = pluginWithClient(func(m plugin.Manager) (e error) {
+			sts, e = m.List()
+			return e
+		})
+		return sts, err
 	})
 }

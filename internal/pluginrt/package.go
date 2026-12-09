@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
 const (
@@ -33,6 +34,7 @@ var (
 var (
 	binEntryRe  = regexp.MustCompile(`^bin/([a-z0-9]+)-([a-z0-9]+)/(trinetra-plugin-[a-z][a-z0-9-]{1,31})$`)
 	fileEntryRe = regexp.MustCompile(`^files/([a-z0-9][a-z0-9._-]{0,63})$`)
+	contractRe  = regexp.MustCompile(`^contracts/[a-z][a-z0-9-]{1,31}@[1-9][0-9]{0,5}\.json$`)
 )
 
 // Package is an extracted, not yet trusted plugin package.
@@ -41,9 +43,11 @@ type Package struct {
 	ManifestBytes []byte
 	Sigs          plugin.ManifestSigs
 	Manifest      plugin.Manifest
-	SHA256        string
-	Size          int64
-	Archive       string
+	// Contracts are the package's capability contracts keyed by name@major, each pinned by Manifest.Contracts.
+	Contracts map[string]capability.Contract
+	SHA256    string
+	Size      int64
+	Archive   string
 }
 
 type countingReader struct {
@@ -61,7 +65,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// ReadPackage hashes and extracts a tar.gz into dst (which must be empty), allowing only plugin.json, its CI and maintainer .sig files, bin/<os>-<arch>/trinetra-plugin-<id>, files/<name>.
+// ReadPackage hashes and extracts a tar.gz into dst (which must be empty), allowing only plugin.json, its CI and maintainer .sig files, bin/<os>-<arch>/trinetra-plugin-<id>, files/<name>, contracts/<name>@<major>.json.
 func ReadPackage(r io.Reader, dst string) (Package, error) {
 	ents, err := os.ReadDir(dst)
 	if err != nil {
@@ -151,6 +155,8 @@ func extract(r io.Reader, dst string) (Package, error) {
 			bins = append(bins, name)
 		case fileEntryRe.MatchString(name):
 			files = append(files, fileEntryRe.FindStringSubmatch(name)[1])
+		case contractRe.MatchString(name):
+			limit = min(limit, capability.MaxContractBytes)
 		default:
 			return Package{}, fmt.Errorf("package: unexpected entry %q", name)
 		}
@@ -215,6 +221,13 @@ func extract(r io.Reader, dst string) (Package, error) {
 			return Package{}, fmt.Errorf("package: file %q is not declared in contributes.files", f)
 		}
 	}
-	return Package{Dir: dst, ManifestBytes: manifestB, Sigs: sigs, Manifest: m,
+	contracts, _, err := capability.ReadDir(filepath.Join(dst, "contracts"))
+	if err != nil {
+		return Package{}, fmt.Errorf("package: %w", err)
+	}
+	if err := capability.CheckPins(m, contracts); err != nil {
+		return Package{}, fmt.Errorf("package: %w", err)
+	}
+	return Package{Dir: dst, ManifestBytes: manifestB, Sigs: sigs, Manifest: m, Contracts: contracts,
 		SHA256: hex.EncodeToString(h.Sum(nil)), Size: cr.n}, nil
 }

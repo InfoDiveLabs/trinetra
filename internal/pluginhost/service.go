@@ -14,6 +14,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
 const (
@@ -26,13 +27,18 @@ type ServiceDeps struct {
 	StateDir    string
 	Inventory   func() plugin.Inventory
 	Core        core.API
+	Caps        capability.Resolver
+	Catalog     func() capability.Catalog
 	Fleet       func() core.FleetAPI
+	NodeAPI     func(id string) (core.API, error)
 	NodeID      string
 	CoreVersion string
 	Submit      func(ts int64, ms map[string]float64) bool
 	Deliver     func(AlertOut)
+	Report      func(AlertOut)
 	Logf        func(format string, args ...any)
 	Now         func() time.Time
+	LogRoots    func() []string
 }
 
 // Service bundles the host pieces and implements plugin.HostRegistry.
@@ -68,9 +74,16 @@ func NewService(d ServiceDeps) (*Service, error) {
 	series := NewSeriesGate(d.StateDir, d.Submit, d.Now)
 	logs := NewLogSink(d.Logf, d.Now)
 	caller := NewCaller(d.Inventory)
+	caller.helloed = reg.Helloed
+	var reports *Reports
+	if d.Report != nil {
+		reports = NewReports(d.Report, d.Now)
+	}
 	host := NewHost(HostDeps{
-		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Core: d.Core,
-		Fleet: d.Fleet, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
+		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core, Caps: d.Caps,
+		Serve: caller.Serve, Catalog: d.Catalog,
+		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
+		LogRoots: d.LogRoots,
 	})
 	return &Service{Host: host, UI: NewUI(d.Inventory, caller, reg), Caller: caller, Registrar: reg, Alerts: book,
 		Series: series, Logs: logs, tokens: tokens, core: d.Core}, nil
@@ -139,10 +152,17 @@ func (s *Service) Register(id string, granted []plugin.Permission, dev bool) (st
 	return s.Registrar.Register(id, granted, dev)
 }
 
+// ResetHello forgets id's completed hello and closes its config streams.
+func (s *Service) ResetHello(id string) { s.Host.ResetHello(id) }
+
+// HelloRefusal returns the last refusal of id's hello, or nil.
+func (s *Service) HelloRefusal(id string) error { return s.Host.HelloRefusal(id) }
+
 // Unregister revokes id's token and ends its streams and queued events.
 func (s *Service) Unregister(id string) {
 	s.Registrar.Unregister(id)
 	s.Host.Disconnect(id)
+	s.Host.clearRefusal(id)
 	s.Caller.Stop(id)
 }
 
@@ -160,15 +180,23 @@ func (s *Service) ValidateConfig(id string, values map[string]json.RawMessage) (
 // Health summarizes id's host-side observations.
 func (s *Service) Health(id string) plugin.Health {
 	st, at := s.Logs.Status(id)
+	serveErrs, serveRej := s.Host.ServeStats(id)
 	return plugin.Health{
 		Status: st, ReportedAt: at, Connected: s.Host.Connected(id), SeriesCount: s.Series.Count(id),
 		SeriesRejected: s.Series.Rejected(id), LogsDropped: s.Logs.Dropped(id), EventsDropped: s.Caller.EventsDropped(id),
+		ServeErrors: serveErrs, ServeRejected: serveRej,
 		RecentLogs: s.Logs.Recent(id),
 	}
 }
 
-// Forget drops id's series cap state; the runtime calls it when a plugin is removed.
-func (s *Service) Forget(id string) { s.Series.Forget(id) }
+// Forget drops the state held for id; the runtime calls it when a plugin is removed.
+func (s *Service) Forget(id string) {
+	s.Series.Forget(id)
+	if s.Logs != nil {
+		s.Logs.Forget(id)
+	}
+	s.Host.Forget(id)
+}
 
 // ResolveAll resolves every active alert of id.
 func (s *Service) ResolveAll(id, reason string) { s.Alerts.ResolveAll(id, reason) }

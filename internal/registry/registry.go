@@ -33,12 +33,17 @@ type Options struct {
 type Registry struct {
 	o Options
 
-	mu        sync.Mutex
-	index     *Index
-	state     State
-	lastErr   string
-	onRevoke  []func([]plugin.Revocation)
-	refreshMu sync.Mutex
+	mu         sync.Mutex
+	index      *Index
+	state      State
+	lastErr    string
+	capCat     *CapCatalog
+	capExpires time.Time
+	capState   CapState
+	capErr     string
+	capBlocked bool
+	onRevoke   []func([]plugin.Revocation)
+	refreshMu  sync.Mutex
 }
 
 var _ plugin.Registry = (*Registry)(nil)
@@ -62,6 +67,7 @@ func (r *Registry) loadCache() {
 	if r.o.Dir == "" || len(r.o.Keys.Pointer) == 0 {
 		return
 	}
+	r.loadCapState()
 	st, err := LoadState(r.path("state.json"))
 	if err != nil {
 		r.o.Logf("registry: state: %v", err)
@@ -82,6 +88,46 @@ func (r *Registry) loadCache() {
 	}
 	nst.FetchedAt = st.FetchedAt
 	r.index, r.state = &ix, nst
+	r.loadCapCache()
+}
+
+func (r *Registry) loadCapState() {
+	st, err := LoadCapState(r.path("capabilities.state.json"))
+	if err != nil {
+		r.capErr = fmt.Sprintf("registry: capability state unreadable: %v", err)
+		r.capBlocked = true
+		r.o.Logf("%s", r.capErr)
+		return
+	}
+	r.capState = st
+}
+
+func (r *Registry) loadCapCache() {
+	if r.capBlocked {
+		return
+	}
+	st := r.capState
+	b, err := os.ReadFile(r.path("capabilities.json"))
+	if err != nil {
+		return
+	}
+	sig, err := os.ReadFile(r.path("capabilities.json.sig"))
+	if err != nil {
+		return
+	}
+	c, nst, err := VerifyCapCatalog(r.o.Keys, b, sig, r.o.Now(), st, 0)
+	if err != nil {
+		if !errors.Is(err, ErrCapExpired) {
+			r.o.Logf("registry: cached capability catalog rejected: %v", err)
+		}
+		return
+	}
+	r.setCapCatalog(c, nst)
+}
+
+func (r *Registry) setCapCatalog(c CapCatalog, st CapState) {
+	expires, _ := time.Parse(time.RFC3339, c.Expires)
+	r.capCat, r.capExpires, r.capState = &c, expires, st
 }
 
 // Refresh fetches index.json(.sig) from BaseURL, verifies, persists, and fires OnRevoke callbacks with the full revoke list.
@@ -89,6 +135,9 @@ func (r *Registry) Refresh(ctx context.Context) error {
 	r.refreshMu.Lock()
 	defer r.refreshMu.Unlock()
 	err := r.refresh(ctx)
+	if err == nil {
+		r.refreshCapCatalog(ctx)
+	}
 	r.mu.Lock()
 	if err != nil {
 		r.lastErr = err.Error()
@@ -125,6 +174,60 @@ func (r *Registry) refresh(ctx context.Context) error {
 	}
 	r.fireRevoke(ix.Revoked)
 	return nil
+}
+
+func (r *Registry) refreshCapCatalog(ctx context.Context) {
+	r.mu.Lock()
+	blocked := r.capBlocked
+	r.mu.Unlock()
+	if blocked {
+		return
+	}
+	b, sig, err := r.fetchCapCatalog(ctx)
+	if errors.Is(err, errNotFound) {
+		r.mu.Lock()
+		r.capErr = ""
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Lock()
+	st, indexSerial := r.capState, r.state.LastSerial
+	r.mu.Unlock()
+	var c CapCatalog
+	if err == nil {
+		c, st, err = VerifyCapCatalog(r.o.Keys, b, sig, r.o.Now(), st, indexSerial)
+	}
+	if err != nil {
+		r.mu.Lock()
+		r.capErr = err.Error()
+		r.mu.Unlock()
+		r.o.Logf("registry: capability catalog refused: %v", err)
+		return
+	}
+	perr := r.persistCap(b, sig, st)
+	r.mu.Lock()
+	r.setCapCatalog(c, st)
+	r.capErr = ""
+	if perr != nil {
+		r.capErr = perr.Error()
+	}
+	r.mu.Unlock()
+}
+
+func (r *Registry) persistCap(b, sig []byte, st CapState) error {
+	if r.o.Dir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(r.o.Dir, 0o700); err != nil {
+		return err
+	}
+	if err := update.WriteFileAtomic(r.path("capabilities.json"), b, 0o600); err != nil {
+		return err
+	}
+	if err := update.WriteFileAtomic(r.path("capabilities.json.sig"), sig, 0o600); err != nil {
+		return err
+	}
+	return SaveCapState(r.path("capabilities.state.json"), st)
 }
 
 func (r *Registry) persist(index, sig []byte, st State) error {
@@ -245,10 +348,10 @@ func (r *Registry) findPlugin(id string) *IndexPlugin {
 	return nil
 }
 
-// latestLocked prefers the highest unrevoked version, falling back to the highest overall.
+// latestLocked prefers the highest unrevoked version this core can serve, then the highest unrevoked, then the highest overall.
 func (r *Registry) latestLocked(p *IndexPlugin) (IndexVersion, bool) {
-	var best, bestAny *IndexVersion
-	var bv, bav update.Version
+	var served, best, bestAny *IndexVersion
+	var sv, bv, bav update.Version
 	for i := range p.Versions {
 		v := &p.Versions[i]
 		pv, err := update.ParseVersion(v.Version)
@@ -264,12 +367,14 @@ func (r *Registry) latestLocked(p *IndexPlugin) (IndexVersion, bool) {
 		if best == nil || update.CompareVersions(pv, bv) > 0 {
 			best, bv = v, pv
 		}
+		if plugin.HostAPICompatible(v.HostAPI) == nil && (served == nil || update.CompareVersions(pv, sv) > 0) {
+			served, sv = v, pv
+		}
 	}
-	if best != nil {
-		return *best, true
-	}
-	if bestAny != nil {
-		return *bestAny, true
+	for _, v := range []*IndexVersion{served, best, bestAny} {
+		if v != nil {
+			return *v, true
+		}
 	}
 	return IndexVersion{}, false
 }

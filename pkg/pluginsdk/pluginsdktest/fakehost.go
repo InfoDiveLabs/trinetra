@@ -6,10 +6,13 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -40,15 +43,30 @@ type FakeHost struct {
 	known     map[string]bool
 	alerts    []plugin.AlertRequest
 	resolved  []plugin.ResolveRequest
+	notified  []plugin.NotifyRequest
 	status    plugin.StatusReport
 	logs      []plugin.LogEntry
 	hellos    int
+	helloErr  string
 	snapshot  core.DashboardView
 	fleet     []core.NodeSummary
 	conts     []core.ContainerView
 	contLogs  map[string]string
 	series    map[string][]core.SeriesPoint
+	capSeries map[string]map[string][]core.SeriesPoint
+	capUnav   map[string]string
+	capTrunc  map[string]bool
+	capReply  map[string]capReply
+	capGate   <-chan struct{}
+	pingFn    func(plugin.PingRequest) (plugin.PingResponse, error)
+	logFiles  map[string]*fakeLog
+	logSeq    int
+	logErr    string
+	logThrot  int
+	logTrunc  bool
 	active    []core.AlertRecord
+	nodeSer   map[string][]core.SeriesPoint
+	history   []core.AlertRecord
 	watchers  map[chan plugin.ConfigResponse]struct{}
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -109,6 +127,21 @@ func (h *FakeHost) PluginSocket() string { return h.plugSck }
 
 // Token is the secret the core presents to the plugin.
 func (h *FakeHost) Token() string { return fakeToken }
+
+// RefuseHello makes the fake host answer every Hello with msg as an error.
+func (h *FakeHost) RefuseHello(msg string) {
+	h.mu.Lock()
+	h.helloErr = msg
+	h.mu.Unlock()
+}
+
+// Env is the TRINETRA_PLUGIN_* environment that points a plugin at this fake host.
+func (h *FakeHost) Env() map[string]string {
+	return map[string]string{
+		plugin.EnvPluginID: h.id, plugin.EnvHostSocket: h.hostSck, plugin.EnvPluginSocket: h.plugSck,
+		plugin.EnvTokenFile: h.tokFile, plugin.EnvDataDir: h.dir,
+	}
+}
 
 // Start runs p against the fake host in a goroutine and returns once it has connected; it stops on test cleanup.
 func (h *FakeHost) Start(p *pluginsdk.Plugin) {
@@ -229,6 +262,178 @@ func (h *FakeHost) SetSeries(metric string, pts []core.SeriesPoint) {
 	h.mu.Unlock()
 }
 
+// SetPing sets the function that answers Plugin.Ping, which must not call the fake host; without one the fake host answers every echo with 1 ms.
+func (h *FakeHost) SetPing(fn func(plugin.PingRequest) (plugin.PingResponse, error)) {
+	h.mu.Lock()
+	h.pingFn = fn
+	h.mu.Unlock()
+}
+
+type fakeLog struct {
+	id   string
+	data []byte
+}
+
+func (h *FakeHost) newLogID() string {
+	h.logSeq++
+	return fmt.Sprintf("fa:%x", h.logSeq)
+}
+
+// SetLogFile sets the content of the fake host log file at path; an existing file keeps its id, so a shorter content is a truncation.
+func (h *FakeHost) SetLogFile(path, content string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.logFiles == nil {
+		h.logFiles = map[string]*fakeLog{}
+	}
+	f, ok := h.logFiles[path]
+	if !ok {
+		f = &fakeLog{id: h.newLogID()}
+		h.logFiles[path] = f
+	}
+	f.data = []byte(content)
+}
+
+// RotateLogFile renames the fake log file at path to path+".1" and leaves a new empty file with a new id at path.
+func (h *FakeHost) RotateLogFile(path string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.logFiles == nil {
+		h.logFiles = map[string]*fakeLog{}
+	}
+	if f, ok := h.logFiles[path]; ok {
+		h.logFiles[path+".1"] = f
+	}
+	h.logFiles[path] = &fakeLog{id: h.newLogID()}
+}
+
+// ThrottleLogFile makes the next n Plugin.LogFiles and Plugin.ReadLogFile calls fail with a rate-limit error.
+func (h *FakeHost) ThrottleLogFile(n int) {
+	h.mu.Lock()
+	h.logThrot = n
+	h.mu.Unlock()
+}
+
+// RemoveLogFile deletes the fake log file at path.
+func (h *FakeHost) RemoveLogFile(path string) {
+	h.mu.Lock()
+	delete(h.logFiles, path)
+	h.mu.Unlock()
+}
+
+// SetLogFilesTruncated makes Plugin.LogFiles report that it dropped entries.
+func (h *FakeHost) SetLogFilesTruncated(v bool) {
+	h.mu.Lock()
+	h.logTrunc = v
+	h.mu.Unlock()
+}
+
+func (h *FakeHost) throttled() error {
+	if h.logThrot > 0 {
+		h.logThrot--
+		return fmt.Errorf("%w: log reads rate limited", plugin.ErrRateLimited)
+	}
+	return nil
+}
+
+// SetLogFileError makes Plugin.LogFiles and Plugin.ReadLogFile fail with msg; an empty msg restores them.
+func (h *FakeHost) SetLogFileError(msg string) {
+	h.mu.Lock()
+	h.logErr = msg
+	h.mu.Unlock()
+}
+
+// SetCapSeries sets the series Plugin.CapSeries returns for capRef, keyed by contract name.
+func (h *FakeHost) SetCapSeries(capRef string, series map[string][]core.SeriesPoint) {
+	h.mu.Lock()
+	if h.capSeries == nil {
+		h.capSeries = map[string]map[string][]core.SeriesPoint{}
+	}
+	h.capSeries[capRef] = series
+	h.mu.Unlock()
+}
+
+// SetCapTruncated makes Plugin.CapSeries for capRef report that the host dropped series.
+func (h *FakeHost) SetCapTruncated(capRef string, v bool) {
+	h.mu.Lock()
+	if h.capTrunc == nil {
+		h.capTrunc = map[string]bool{}
+	}
+	h.capTrunc[capRef] = v
+	h.mu.Unlock()
+}
+
+type capReply struct {
+	resp any
+	err  error
+}
+
+// SetCapReply sets what Plugin.CallCapability answers for method of capRef: resp, or err when non-nil.
+func (h *FakeHost) SetCapReply(capRef, method string, resp any, err error) {
+	h.mu.Lock()
+	if h.capReply == nil {
+		h.capReply = map[string]capReply{}
+	}
+	h.capReply[capRef+"\x00"+method] = capReply{resp, err}
+	h.mu.Unlock()
+}
+
+// SetCapGate makes every Plugin.CallCapability wait until gate is closed before it answers.
+func (h *FakeHost) SetCapGate(gate <-chan struct{}) {
+	h.mu.Lock()
+	h.capGate = gate
+	h.mu.Unlock()
+}
+
+// CallServe calls the plugin's Plugin.Serve handler for method of capRef as callerID and returns its raw response.
+func (h *FakeHost) CallServe(capRef, method, callerID string, req any) (json.RawMessage, error) {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	var out plugin.ServeResponse
+	if err := h.Call(plugin.CallServe, plugin.ServeRequest{Capability: capRef, Method: method, CallerID: callerID, Request: raw}, &out); err != nil {
+		return nil, err
+	}
+	return out.Response, nil
+}
+
+// SetCapUnavailable makes Plugin.CapSeries for capRef fail with ErrUnavailable and reason.
+func (h *FakeHost) SetCapUnavailable(capRef, reason string) {
+	h.mu.Lock()
+	if h.capUnav == nil {
+		h.capUnav = map[string]string{}
+	}
+	h.capUnav[capRef] = reason
+	h.mu.Unlock()
+}
+
+func capMatch(pattern, key string) bool {
+	for _, tok := range []string{"*", "<name>"} {
+		if pre, suf, ok := strings.Cut(pattern, tok); ok {
+			return len(key) > len(pre)+len(suf) && strings.HasPrefix(key, pre) && strings.HasSuffix(key, suf)
+		}
+	}
+	return key == pattern
+}
+
+// SetNodeSeries sets the points Plugin.Series returns for metric on fleet node.
+func (h *FakeHost) SetNodeSeries(node, metric string, pts []core.SeriesPoint) {
+	h.mu.Lock()
+	if h.nodeSer == nil {
+		h.nodeSer = map[string][]core.SeriesPoint{}
+	}
+	h.nodeSer[node+"\x00"+metric] = pts
+	h.mu.Unlock()
+}
+
+// SetAlertHistory sets the records Plugin.AlertHistory filters by From, To and Limit.
+func (h *FakeHost) SetAlertHistory(recs []core.AlertRecord) {
+	h.mu.Lock()
+	h.history = recs
+	h.mu.Unlock()
+}
+
 // SetActiveAlerts sets the list Plugin.ActiveAlerts returns.
 func (h *FakeHost) SetActiveAlerts(a []core.AlertRecord) {
 	h.mu.Lock()
@@ -255,6 +460,13 @@ func (h *FakeHost) Resolved() []plugin.ResolveRequest {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]plugin.ResolveRequest(nil), h.resolved...)
+}
+
+// Notified returns the Plugin.Notify requests received.
+func (h *FakeHost) Notified() []plugin.NotifyRequest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]plugin.NotifyRequest(nil), h.notified...)
 }
 
 // Status returns the last reported status.
@@ -287,6 +499,12 @@ func (h *FakeHost) Invoke(req plugin.ActionRequest) (plugin.ActionResult, error)
 	var out plugin.ActionResult
 	err := h.Call(plugin.CallInvokeAction, req, &out)
 	return out, err
+}
+
+// Deliver calls the plugin's alert delivery handler for channel kind.
+func (h *FakeHost) Deliver(kind string, settings map[string]string, a plugin.DeliverAlert) error {
+	var out plugin.DeliverResponse
+	return h.Call(plugin.CallDeliver, plugin.DeliverRequest{Kind: kind, Settings: settings, Alert: a}, &out)
 }
 
 type reply struct {
@@ -368,7 +586,7 @@ func (h *FakeHost) serve(c net.Conn) {
 			h.stream(c, r, req.ID)
 			return
 		}
-		res, err := h.handle(req)
+		res, err := h.handleCall(req)
 		resp := plugin.Response{ID: req.ID}
 		if err != nil {
 			resp.Error = err.Error()
@@ -424,6 +642,34 @@ func decode(req plugin.Request, v any) error {
 	return json.Unmarshal(req.Params, v)
 }
 
+func (h *FakeHost) handleCall(req plugin.Request) (any, error) {
+	if req.Method != plugin.MethodCallCapability {
+		return h.handle(req)
+	}
+	var r plugin.CapCallRequest
+	if err := decode(req, &r); err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	gate := h.capGate
+	rep, ok := h.capReply[r.Capability+"\x00"+r.Method]
+	h.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: %s %s is not available: no reply set", plugin.ErrUnavailable, r.Capability, r.Method)
+	}
+	if rep.err != nil {
+		return nil, rep.err
+	}
+	b, err := json.Marshal(rep.resp)
+	if err != nil {
+		return nil, err
+	}
+	return plugin.CapCallResponse{Response: b}, nil
+}
+
 func (h *FakeHost) handle(req plugin.Request) (any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -433,8 +679,11 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		if err := decode(req, &hr); err != nil {
 			return nil, err
 		}
-		if err := plugin.HostAPICompatible("^" + hr.HostAPI); err != nil {
+		if err := plugin.HostAPICompatible("^" + strings.TrimPrefix(hr.HostAPI, "^")); err != nil {
 			return nil, err
+		}
+		if h.helloErr != "" {
+			return nil, errors.New(h.helloErr)
 		}
 		h.hellos++
 		return plugin.HelloResponse{HostAPI: plugin.HostAPIString(), PluginID: h.id, Granted: h.granted, NodeID: "fake-node", TrinetraVersion: "fake"}, nil
@@ -457,7 +706,104 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 		if err := decode(req, &r); err != nil {
 			return nil, err
 		}
+		if r.Node != "" && r.Node != core.SelfNodeID {
+			if len(plugin.Missing(h.granted, []plugin.Permission{plugin.PermFleetRead})) > 0 {
+				return nil, fmt.Errorf("%w: series of node %s needs fleet.read", plugin.ErrPermissionDenied, r.Node)
+			}
+			return h.nodeSer[r.Node+"\x00"+r.Metric], nil
+		}
 		return h.series[r.Metric], nil
+	case plugin.MethodCapSeries:
+		var r plugin.CapSeriesRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if reason, ok := h.capUnav[r.Capability]; ok {
+			return nil, fmt.Errorf("%w: %s is not available: %s", plugin.ErrUnavailable, r.Capability, reason)
+		}
+		out := plugin.CapSeriesResponse{Series: map[string][]core.SeriesPoint{}, Truncated: h.capTrunc[r.Capability]}
+		for k, pts := range h.capSeries[r.Capability] {
+			if capMatch(r.Pattern, k) {
+				out.Series[k] = pts
+			}
+		}
+		return out, nil
+	case plugin.MethodPing:
+		var r plugin.PingRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if fn := h.pingFn; fn != nil {
+			h.mu.Unlock()
+			defer h.mu.Lock()
+			return fn(r)
+		}
+		n := max(r.Count, 1)
+		out := plugin.PingResponse{Addr: r.Host, Sent: n, Received: n, RTTMicros: make([]int64, n)}
+		for i := range out.RTTMicros {
+			out.RTTMicros[i] = 1000
+		}
+		return out, nil
+	case plugin.MethodLogFiles:
+		if h.logErr != "" {
+			return nil, errors.New(h.logErr)
+		}
+		if err := h.throttled(); err != nil {
+			return nil, err
+		}
+		out := plugin.LogFilesResponse{Files: []plugin.LogFileInfo{}, Truncated: h.logTrunc}
+		for path, f := range h.logFiles {
+			out.Files = append(out.Files, plugin.LogFileInfo{Path: path, Size: int64(len(f.data)), ModTime: 1, ID: f.id})
+		}
+		sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Path < out.Files[j].Path })
+		return out, nil
+	case plugin.MethodReadLogFile:
+		var r plugin.ReadLogFileRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if h.logErr != "" {
+			return nil, errors.New(h.logErr)
+		}
+		if err := h.throttled(); err != nil {
+			return nil, err
+		}
+		f, ok := h.logFiles[r.Path]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", plugin.ErrNoLogFile, r.Path)
+		}
+		size := int64(len(f.data))
+		off := r.Offset
+		if off < 0 {
+			off = max(size+off, 0)
+		}
+		n := r.Max
+		if n <= 0 {
+			n = plugin.DefaultLogRead
+		}
+		n = min(n, plugin.MaxLogRead)
+		data := []byte{}
+		if off < size {
+			data = append(data, f.data[off:min(off+int64(n), size)]...)
+		}
+		return plugin.ReadLogFileResponse{Data: data, Offset: off, Size: size, ID: f.id, EOF: off+int64(len(data)) >= size}, nil
+	case plugin.MethodAlertHistory:
+		var r plugin.AlertHistoryRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		limit := r.Limit
+		if limit <= 0 {
+			limit = plugin.DefaultAlertHistory
+		}
+		limit = min(limit, plugin.MaxAlertHistory)
+		var out []core.AlertRecord
+		for _, a := range h.history {
+			if a.Time >= r.From && (r.To <= 0 || a.Time <= r.To) && len(out) < limit {
+				out = append(out, a)
+			}
+		}
+		return out, nil
 	case plugin.MethodActiveAlerts:
 		return h.active, nil
 	case plugin.MethodReportStatus:
@@ -485,6 +831,12 @@ func (h *FakeHost) handle(req plugin.Request) (any, error) {
 			return nil, err
 		}
 		h.alerts = append(h.alerts, a)
+	case plugin.MethodNotify:
+		var n plugin.NotifyRequest
+		if err := decode(req, &n); err != nil {
+			return nil, err
+		}
+		h.notified = append(h.notified, n)
 	case plugin.MethodResolveAlert:
 		var a plugin.ResolveRequest
 		if err := decode(req, &a); err != nil {

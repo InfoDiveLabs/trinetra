@@ -291,27 +291,27 @@ func TestCheck(t *testing.T) {
 	root := t.TempDir()
 	good := filepath.Join(root, "hello")
 	writeFile(t, filepath.Join(good, "plugin.json"), manifestSrc, 0o644)
-	if err := Check(good); err != nil {
+	if err := CheckBasic(good); err != nil {
 		t.Fatalf("good: %v", err)
 	}
 	wrongDir := filepath.Join(root, "other")
 	writeFile(t, filepath.Join(wrongDir, "plugin.json"), manifestSrc, 0o644)
-	if err := Check(wrongDir); err == nil {
+	if err := CheckBasic(wrongDir); err == nil {
 		t.Fatal("dir/id mismatch accepted")
 	}
 	tmpl := filepath.Join(root, "_template")
 	writeFile(t, filepath.Join(tmpl, "plugin.json"), manifestSrc, 0o644)
-	if err := Check(tmpl); err != nil {
+	if err := CheckBasic(tmpl); err != nil {
 		t.Fatalf("template: %v", err)
 	}
 	future := filepath.Join(root, "future")
 	writeFile(t, filepath.Join(future, "plugin.json"), strings.Replace(strings.Replace(manifestSrc, `"hello"`, `"future"`, 1), "^1.0", "^7.0", 1), 0o644)
-	if err := Check(future); !errors.Is(err, plugin.ErrIncompatible) {
+	if err := CheckBasic(future); !errors.Is(err, plugin.ErrIncompatible) {
 		t.Fatalf("host_api: %v", err)
 	}
 	bad := filepath.Join(root, "bad")
 	writeFile(t, filepath.Join(bad, "plugin.json"), `{"schema":1}`, 0o644)
-	if err := Check(bad); err == nil {
+	if err := CheckBasic(bad); err == nil {
 		t.Fatal("invalid manifest accepted")
 	}
 }
@@ -395,12 +395,31 @@ func TestCheckRefusesInternalImports(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "plugin.json"), manifestSrc, 0o644)
 	writeFile(t, filepath.Join(dir, "main.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk\"\n\nfunc main() {}\n", 0o644)
 	writeFile(t, filepath.Join(dir, "main_test.go"), "package main\n\nimport _ \"github.com/InfoDiveLabs/trinetra/internal/plugin\"\n", 0o644)
-	if err := Check(dir); err != nil {
+	if err := CheckBasic(dir); err != nil {
 		t.Fatalf("SDK import, internal only in a test: %v", err)
 	}
 	writeFile(t, filepath.Join(dir, "helper.go"), "package main\n\nimport \"github.com/InfoDiveLabs/trinetra/internal/core\"\n\nvar _ core.Severity\n", 0o644)
-	err := Check(dir)
+	err := CheckBasic(dir)
 	if err == nil || !strings.Contains(err.Error(), "helper.go") || !strings.Contains(err.Error(), "internal/core") {
 		t.Fatalf("internal import in plugin code: %v", err)
+	}
+}
+
+func TestCheckComparesEmbeddedManifest(t *testing.T) {
+	if err := Check("testdata/embeddemo"); err != nil {
+		t.Fatalf("matching embedded manifest: %v", err)
+	}
+	err := Check("testdata/embedstale")
+	if err == nil || !strings.Contains(err.Error(), "embedded manifest") {
+		t.Fatalf("stale embedded manifest: %v", err)
+	}
+}
+
+func TestCheckAppliesRegistryRules(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "hello")
+	writeFile(t, filepath.Join(dir, "plugin.json"), manifestSrc, 0o644)
+	err := Check(dir)
+	if err == nil || !strings.Contains(err.Error(), "license") {
+		t.Fatalf("registry lint not applied: %v", err)
 	}
 }

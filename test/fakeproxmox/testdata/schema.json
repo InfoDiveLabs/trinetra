@@ -1,0 +1,916 @@
+{
+ "pbs": {
+  "/admin/datastore/{store}/namespace": {
+   "parameters": {
+    "additionalProperties": false,
+    "description": "List the namespaces of a datastore.",
+    "properties": {
+     "max-depth": {
+      "default": 7,
+      "description": "How many levels of namespaces should be operated on (0 == no recursion)",
+      "maximum": 7,
+      "minimum": 0,
+      "optional": 1,
+      "type": "integer"
+     },
+     "parent": {
+      "description": "Namespace.",
+      "maxLength": 256,
+      "optional": 1,
+      "pattern": "/^(?:(?:(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)/){0,7}(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*))?$/",
+      "type": "string"
+     },
+     "store": {
+      "description": "Datastore name.",
+      "maxLength": 32,
+      "minLength": 3,
+      "pattern": "/^(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)$/",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "permissions": {
+    "description": "Requires DATASTORE_AUDIT, DATASTORE_MODIFY or DATASTORE_BACKUP /datastore/{store}[/{parent}]",
+    "user": "all"
+   },
+   "returns": {
+    "description": "Returns the list of backup namespaces.",
+    "items": {
+     "additionalProperties": false,
+     "description": "Basic information about a backup namespace.",
+     "properties": {
+      "comment": {
+       "description": "The first line from the namespace's \"notes\"",
+       "optional": 1,
+       "type": "string"
+      },
+      "ns": {
+       "description": "Namespace.",
+       "maxLength": 256,
+       "pattern": "/^(?:(?:(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)/){0,7}(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*))?$/",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "/admin/datastore/{store}/snapshots": {
+   "parameters": {
+    "additionalProperties": false,
+    "description": "List backup snapshots.",
+    "properties": {
+     "backup-id": {
+      "description": "Backup ID.",
+      "optional": 1,
+      "pattern": "/^[A-Za-z0-9_][A-Za-z0-9._\\-]*$/",
+      "type": "string"
+     },
+     "backup-type": {
+      "description": "Backup types.",
+      "enum": [
+       "vm",
+       "ct",
+       "host"
+      ],
+      "optional": 1,
+      "type": "string"
+     },
+     "ns": {
+      "description": "Namespace.",
+      "maxLength": 256,
+      "optional": 1,
+      "pattern": "/^(?:(?:(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)/){0,7}(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*))?$/",
+      "type": "string"
+     },
+     "store": {
+      "description": "Datastore name.",
+      "maxLength": 32,
+      "minLength": 3,
+      "pattern": "/^(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)$/",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "permissions": {
+    "description": "Requires on /datastore/{store}[/{namespace}] either DATASTORE_AUDIT for any or DATASTORE_BACKUP and being the owner of the group",
+    "user": "all"
+   },
+   "returns": {
+    "description": "Returns the list of snapshots.",
+    "items": {
+     "allOf": [
+      {
+       "additionalProperties": false,
+       "description": "<INNER: Basic information about backup snapshot.>",
+       "properties": {
+        "comment": {
+         "description": "Comment.",
+         "maxLength": 128,
+         "optional": 1,
+         "pattern": "/^[[:^cntrl:]]*$/",
+         "type": "string"
+        },
+        "files": {
+         "description": "List of contained archive files.",
+         "items": {
+          "description": "Backup archive name.",
+          "pattern": "/^(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)$/",
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "fingerprint": {
+         "description": "Fingerprint of encryption key",
+         "optional": 1,
+         "type": "string"
+        },
+        "owner": {
+         "description": "Authentication ID",
+         "maxLength": 64,
+         "minLength": 3,
+         "optional": 1,
+         "pattern": "/^(?:(?:[^\\s:/[:cntrl:]]+)@(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)|(?:[^\\s:/[:cntrl:]]+)@(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)!(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*))$/",
+         "type": "string"
+        },
+        "protected": {
+         "description": "Protection from prunes",
+         "type": "boolean"
+        },
+        "size": {
+         "description": "Overall snapshot size (sum of all archive sizes).",
+         "minimum": 0,
+         "optional": 1,
+         "type": "integer"
+        },
+        "verification": {
+         "additionalProperties": false,
+         "description": "Task properties.",
+         "optional": 1,
+         "properties": {
+          "state": {
+           "description": "Result of a verify operation.",
+           "enum": [
+            "ok",
+            "failed"
+           ],
+           "type": "string"
+          },
+          "upid": {
+           "description": "Unique Process/Task Identifier",
+           "minLength": 36,
+           "pattern": "/^UPID:(?P<node>[a-zA-Z0-9]([a-zA-Z0-9\\-]*[a-zA-Z0-9])?):(?P<pid>[0-9A-Fa-f]{8}):(?P<pstart>[0-9A-Fa-f]{8,9}):(?P<task_id>[0-9A-Fa-f]{8,16}):(?P<starttime>[0-9A-Fa-f]{8}):(?P<wtype>[^:\\s]+):(?P<wid>[^:\\s]*):(?P<authid>[^:\\s]+):$/",
+           "type": "string"
+          }
+         },
+         "type": "object"
+        }
+       },
+       "type": "object"
+      },
+      {
+       "allOf": [
+        {
+         "additionalProperties": false,
+         "description": "<INNER: Uniquely identify a Backup (relative to data store)\n\nWe also call this a backup snaphost.>",
+         "properties": {
+          "backup-time": {
+           "description": "Backup time (Unix epoch.)",
+           "minimum": 1,
+           "type": "integer"
+          }
+         },
+         "type": "object"
+        },
+        {
+         "additionalProperties": false,
+         "description": "A backup group (without a data store).",
+         "properties": {
+          "backup-id": {
+           "description": "Backup ID.",
+           "pattern": "/^[A-Za-z0-9_][A-Za-z0-9._\\-]*$/",
+           "type": "string"
+          },
+          "backup-type": {
+           "description": "Backup types.",
+           "enum": [
+            "vm",
+            "ct",
+            "host"
+           ],
+           "type": "string"
+          }
+         },
+         "type": "object"
+        }
+       ],
+       "description": "Uniquely identify a Backup (relative to data store)\n\nWe also call this a backup snaphost.",
+       "type": "object"
+      }
+     ],
+     "description": "Basic information about backup snapshot.",
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "/nodes/{node}/tasks": {
+   "parameters": {
+    "additionalProperties": false,
+    "description": "List tasks.",
+    "properties": {
+     "errors": {
+      "default": false,
+      "description": "Only list erroneous tasks.",
+      "optional": 1,
+      "type": "boolean"
+     },
+     "limit": {
+      "default": 50,
+      "description": "Only list this amount of tasks. (0 means no limit)",
+      "optional": 1,
+      "type": "integer"
+     },
+     "node": {
+      "description": "Node name (or 'localhost')",
+      "pattern": "/^(?:[a-zA-Z0-9](?:[a-zA-Z0-9\\-]*[a-zA-Z0-9])?)$/",
+      "type": "string"
+     },
+     "running": {
+      "default": false,
+      "description": "Only list running tasks.",
+      "optional": 1,
+      "type": "boolean"
+     },
+     "since": {
+      "description": "Only list tasks since this UNIX epoch.",
+      "optional": 1,
+      "type": "integer"
+     },
+     "start": {
+      "default": 0,
+      "description": "List tasks beginning from this offset.",
+      "optional": 1,
+      "type": "integer"
+     },
+     "statusfilter": {
+      "description": "Only list tasks which have any one of the listed status.",
+      "items": {
+       "description": "The state (result) of a finished worker task.",
+       "enum": [
+        "ok",
+        "warning",
+        "error",
+        "unknown"
+       ],
+       "type": "string"
+      },
+      "optional": 1,
+      "type": "array"
+     },
+     "store": {
+      "description": "Datastore name.",
+      "maxLength": 32,
+      "minLength": 3,
+      "optional": 1,
+      "pattern": "/^(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)$/",
+      "type": "string"
+     },
+     "typefilter": {
+      "description": "Only list tasks whose type contains this.",
+      "optional": 1,
+      "type": "string"
+     },
+     "until": {
+      "description": "Only list tasks until this UNIX epoch.",
+      "optional": 1,
+      "type": "integer"
+     },
+     "userfilter": {
+      "description": "Only list tasks from this user.",
+      "optional": 1,
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "permissions": {
+    "description": "Users can only see their own tasks, unless they have Sys.Audit on /system/tasks.",
+    "user": "all"
+   },
+   "returns": {
+    "description": "A list of tasks.",
+    "items": {
+     "additionalProperties": false,
+     "description": "Task properties.",
+     "properties": {
+      "endtime": {
+       "description": "The task end time (Epoch)",
+       "optional": 1,
+       "type": "integer"
+      },
+      "node": {
+       "description": "The node name where the task is running on.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "The Unix PID",
+       "type": "integer"
+      },
+      "pstart": {
+       "description": "The task start time (Epoch)",
+       "minimum": 0,
+       "type": "integer"
+      },
+      "starttime": {
+       "description": "The task start time (Epoch)",
+       "type": "integer"
+      },
+      "status": {
+       "description": "Task end status",
+       "optional": 1,
+       "type": "string"
+      },
+      "upid": {
+       "description": "Unique Process/Task Identifier",
+       "minLength": 36,
+       "pattern": "/^UPID:(?P<node>[a-zA-Z0-9]([a-zA-Z0-9\\-]*[a-zA-Z0-9])?):(?P<pid>[0-9A-Fa-f]{8}):(?P<pstart>[0-9A-Fa-f]{8,9}):(?P<task_id>[0-9A-Fa-f]{8,16}):(?P<starttime>[0-9A-Fa-f]{8}):(?P<wtype>[^:\\s]+):(?P<wid>[^:\\s]*):(?P<authid>[^:\\s]+):$/",
+       "type": "string"
+      },
+      "user": {
+       "description": "The authenticated entity who started the task",
+       "type": "string"
+      },
+      "worker_id": {
+       "description": "Worker ID (arbitrary ASCII string)",
+       "optional": 1,
+       "type": "string"
+      },
+      "worker_type": {
+       "description": "Worker type (arbitrary ASCII string)",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "/status/datastore-usage": {
+   "parameters": {
+    "additionalProperties": false,
+    "description": "List Datastore usages and estimates",
+    "properties": {},
+    "type": "object"
+   },
+   "permissions": {
+    "user": "all"
+   },
+   "returns": {
+    "description": "Lists the Status of the Datastores.",
+    "items": {
+     "additionalProperties": false,
+     "description": "Status of a Datastore",
+     "properties": {
+      "avail": {
+       "description": "The available bytes of the underlying storage. (-1 on error)",
+       "minimum": 0,
+       "optional": 1,
+       "type": "integer"
+      },
+      "backend-type": {
+       "default": "filesystem",
+       "description": "Datastore backend type",
+       "enum": [
+        "filesystem",
+        "s3"
+       ],
+       "type": "string"
+      },
+      "error": {
+       "description": "An error description, for example, when the datastore could not be looked up",
+       "optional": 1,
+       "type": "string"
+      },
+      "estimated-full-date": {
+       "description": "Estimation of the UNIX epoch when the storage will be full.\nIt's calculated via a simple Linear Regression (Least Squares) over the RRD data of the\nlast Month. Missing if not enough data points are available yet. An estimate in the past\nmeans that usage is declining or not changing.",
+       "optional": 1,
+       "type": "integer"
+      },
+      "gc-status": {
+       "additionalProperties": false,
+       "description": "Garbage collection status.",
+       "optional": 1,
+       "properties": {
+        "cache-stats": {
+         "additionalProperties": false,
+         "description": "Garbage collection cache statistics",
+         "optional": 1,
+         "properties": {
+          "hits": {
+           "description": "Number of atime update cache hits",
+           "minimum": 0,
+           "type": "integer"
+          },
+          "misses": {
+           "description": "Number of atime update cache misses",
+           "minimum": 0,
+           "type": "integer"
+          }
+         },
+         "type": "object"
+        },
+        "disk-bytes": {
+         "description": "Bytes used on disk.",
+         "minimum": 0,
+         "type": "integer"
+        },
+        "disk-chunks": {
+         "description": "Chunks used on disk.",
+         "minimum": 0,
+         "type": "integer"
+        },
+        "index-data-bytes": {
+         "description": "Sum of bytes referred by index files.",
+         "minimum": 0,
+         "type": "integer"
+        },
+        "index-file-count": {
+         "description": "Number of processed index files.",
+         "minimum": 0,
+         "type": "integer"
+        },
+        "pending-bytes": {
+         "description": "Sum of pending bytes (pending removal - kept for safety).",
+         "minimum": 0,
+         "type": "integer"
+        },
+        "pending-chunks": {
+         "description": "Number of pending chunks (pending removal - kept for safety).",
+         "minimum": 0,
+         "type": "integer"
+        },
+        "removed-bad": {
+         "description": "Number of chunks marked as .bad by verify that have been removed by GC.",
+         "minimum": 0,
+         "type": "integer"
+        },
+        "removed-bytes": {
+         "description": "Sum of removed bytes.",
+         "minimum": 0,
+         "type": "integer"
+        },
+        "removed-chunks": {
+         "description": "Number of removed chunks.",
+         "minimum": 0,
+         "type": "integer"
+        },
+        "still-bad": {
+         "description": "Number of chunks still marked as .bad after garbage collection.",
+         "minimum": 0,
+         "type": "integer"
+        },
+        "upid": {
+         "description": "Unique Process/Task Identifier",
+         "minLength": 36,
+         "optional": 1,
+         "pattern": "/^UPID:(?P<node>[a-zA-Z0-9]([a-zA-Z0-9\\-]*[a-zA-Z0-9])?):(?P<pid>[0-9A-Fa-f]{8}):(?P<pstart>[0-9A-Fa-f]{8,9}):(?P<task_id>[0-9A-Fa-f]{8,16}):(?P<starttime>[0-9A-Fa-f]{8}):(?P<wtype>[^:\\s]+):(?P<wid>[^:\\s]*):(?P<authid>[^:\\s]+):$/",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "history": {
+       "description": "A list of usages of the past (last Month).",
+       "items": {
+        "description": "The usage of a time in the past. Either null or between 0.0 and 1.0.",
+        "type": "number"
+       },
+       "optional": 1,
+       "type": "array"
+      },
+      "history-delta": {
+       "description": "History resolution (seconds)",
+       "minimum": 0,
+       "optional": 1,
+       "type": "integer"
+      },
+      "history-start": {
+       "description": "History start time (epoch)",
+       "minimum": 0,
+       "optional": 1,
+       "type": "integer"
+      },
+      "mount-status": {
+       "default": "nonremovable",
+       "description": "Current mounting status of a datastore, useful for removable datastores.",
+       "enum": [
+        "mounted",
+        "notmounted",
+        "nonremovable"
+       ],
+       "type": "string"
+      },
+      "store": {
+       "description": "Datastore name.",
+       "maxLength": 32,
+       "minLength": 3,
+       "pattern": "/^(?:[A-Za-z0-9_][A-Za-z0-9._\\-]*)$/",
+       "type": "string"
+      },
+      "total": {
+       "description": "The Size of the underlying storage in bytes.",
+       "minimum": 0,
+       "optional": 1,
+       "type": "integer"
+      },
+      "used": {
+       "description": "The used bytes of the underlying storage.",
+       "minimum": 0,
+       "optional": 1,
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  }
+ },
+ "pve": {
+  "/cluster/resources": {
+   "parameters": {
+    "additionalProperties": 0,
+    "properties": {
+     "type": {
+      "description": "Resource type.",
+      "enum": [
+       "vm",
+       "storage",
+       "node",
+       "sdn"
+      ],
+      "optional": 1,
+      "type": "string"
+     }
+    }
+   },
+   "permissions": {
+    "user": "all"
+   },
+   "returns": {
+    "items": {
+     "properties": {
+      "cgroup-mode": {
+       "description": "The cgroup mode the node operates under (for type 'node').",
+       "optional": 1,
+       "type": "integer"
+      },
+      "content": {
+       "description": "Allowed storage content types (for type 'storage').",
+       "format": "pve-storage-content-list",
+       "optional": 1,
+       "type": "string"
+      },
+      "cpu": {
+       "description": "CPU utilization (for types 'node', 'qemu' and 'lxc').",
+       "minimum": 0,
+       "optional": 1,
+       "renderer": "fraction_as_percentage",
+       "type": "number"
+      },
+      "disk": {
+       "description": "Used disk space in bytes (for type 'storage'), used root image space for VMs (for types 'qemu' and 'lxc').",
+       "minimum": 0,
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "diskread": {
+       "description": "The number of bytes the guest read from its block devices since the guest was started. This info is not available for all storage types. (for types 'qemu' and 'lxc')",
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "diskwrite": {
+       "description": "The number of bytes the guest wrote to its block devices since the guest was started. This info is not available for all storage types. (for types 'qemu' and 'lxc')",
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "hastate": {
+       "description": "HA service status (for HA managed VMs).",
+       "optional": 1,
+       "type": "string"
+      },
+      "host-arch": {
+       "default": "x86_64",
+       "description": "The node's CPU architecture. (for type 'node').",
+       "enum": [
+        "x86_64",
+        "aarch64"
+       ],
+       "optional": 1,
+       "type": "string"
+      },
+      "id": {
+       "description": "Resource id.",
+       "type": "string"
+      },
+      "level": {
+       "description": "Support level (for type 'node').",
+       "optional": 1,
+       "type": "string"
+      },
+      "lock": {
+       "description": "The guest's current config lock (for types 'qemu' and 'lxc')",
+       "optional": 1,
+       "type": "string"
+      },
+      "maxcpu": {
+       "description": "Number of available CPUs (for types 'node', 'qemu' and 'lxc').",
+       "minimum": 0,
+       "optional": 1,
+       "type": "number"
+      },
+      "maxdisk": {
+       "description": "Storage size in bytes (for type 'storage'), root image size for VMs (for types 'qemu' and 'lxc').",
+       "minimum": 0,
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "maxmem": {
+       "description": "Number of available memory in bytes (for types 'node', 'qemu' and 'lxc').",
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "mem": {
+       "description": "Used memory in bytes (for types 'node', 'qemu' and 'lxc').",
+       "minimum": 0,
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "memhost": {
+       "description": "Used memory in bytes from the point of view of the host (for types 'qemu').",
+       "minimum": 0,
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "name": {
+       "description": "Name of the resource.",
+       "optional": 1,
+       "type": "string"
+      },
+      "netin": {
+       "description": "The amount of traffic in bytes that was sent to the guest over the network since it was started. (for types 'qemu' and 'lxc')",
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "netout": {
+       "description": "The amount of traffic in bytes that was sent from the guest over the network since it was started. (for types 'qemu' and 'lxc')",
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "network": {
+       "description": "The name of a Network entity (for type 'network').",
+       "optional": 1,
+       "type": "string"
+      },
+      "network-type": {
+       "description": "The type of network resource (for type 'network').",
+       "enum": [
+        "fabric",
+        "zone"
+       ],
+       "optional": 1,
+       "type": "string"
+      },
+      "node": {
+       "description": "The cluster node name (for types 'node', 'storage', 'qemu', and 'lxc').",
+       "format": "pve-node",
+       "optional": 1,
+       "type": "string"
+      },
+      "plugintype": {
+       "description": "More specific type, if available.",
+       "optional": 1,
+       "type": "string"
+      },
+      "pool": {
+       "description": "The pool name (for types 'pool', 'qemu' and 'lxc').",
+       "optional": 1,
+       "type": "string"
+      },
+      "protocol": {
+       "description": "The protocol of a fabric (for type 'network', network-type 'fabric').",
+       "optional": 1,
+       "type": "string"
+      },
+      "rtime": {
+       "description": "Time the guest was registered in this cluster, for example by creation, a restore to a free VMID, or a migration from another cluster, in milliseconds since the UNIX epoch (for types 'qemu' and 'lxc').",
+       "maximum": 999999999999999,
+       "minimum": 0,
+       "optional": 1,
+       "type": "integer"
+      },
+      "sdn": {
+       "description": "The name of an SDN entity (for type 'sdn')",
+       "optional": 1,
+       "type": "string"
+      },
+      "shared": {
+       "description": "Determines whether the storage is shared",
+       "optional": 1,
+       "type": "boolean"
+      },
+      "status": {
+       "description": "Resource type dependent status.",
+       "optional": 1,
+       "type": "string"
+      },
+      "storage": {
+       "description": "The storage identifier (for type 'storage').",
+       "format": "pve-storage-id",
+       "format_description": "storage ID",
+       "optional": 1,
+       "type": "string"
+      },
+      "tags": {
+       "description": "The guest's tags (for types 'qemu' and 'lxc')",
+       "optional": 1,
+       "type": "string"
+      },
+      "template": {
+       "default": 0,
+       "description": "Determines if the guest is a template. (for types 'qemu' and 'lxc')",
+       "optional": 1,
+       "type": "boolean"
+      },
+      "type": {
+       "description": "Resource type.",
+       "enum": [
+        "node",
+        "storage",
+        "pool",
+        "qemu",
+        "lxc",
+        "openvz",
+        "sdn",
+        "network"
+       ],
+       "type": "string"
+      },
+      "uid": {
+       "description": "Random identifier of the guest, kept across restores and migrations and independent of the VMID (for types 'qemu' and 'lxc').",
+       "optional": 1,
+       "pattern": "[a-z2-7]{20}",
+       "type": "string"
+      },
+      "uptime": {
+       "description": "Uptime of node or virtual guest in seconds (for types 'node', 'qemu' and 'lxc').",
+       "optional": 1,
+       "renderer": "duration",
+       "type": "integer"
+      },
+      "vmid": {
+       "description": "The numerical vmid (for types 'qemu' and 'lxc').",
+       "format": "pve-vmid",
+       "maximum": 999999999,
+       "minimum": 100,
+       "optional": 1,
+       "type": "integer"
+      },
+      "zone-type": {
+       "description": "The type of an SDN zone (for type 'sdn').",
+       "optional": 1,
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "/nodes": {
+   "parameters": {
+    "additionalProperties": 0
+   },
+   "permissions": {
+    "user": "all"
+   },
+   "returns": {
+    "items": {
+     "properties": {
+      "cpu": {
+       "description": "CPU utilization.",
+       "optional": 1,
+       "renderer": "fraction_as_percentage",
+       "type": "number"
+      },
+      "level": {
+       "description": "Support level.",
+       "optional": 1,
+       "type": "string"
+      },
+      "maxcpu": {
+       "description": "Number of available CPUs.",
+       "optional": 1,
+       "type": "integer"
+      },
+      "maxmem": {
+       "description": "Number of available memory in bytes.",
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "mem": {
+       "description": "Used memory in bytes.",
+       "optional": 1,
+       "renderer": "bytes",
+       "type": "integer"
+      },
+      "node": {
+       "description": "The cluster node name.",
+       "format": "pve-node",
+       "type": "string"
+      },
+      "ssl_fingerprint": {
+       "description": "The SSL fingerprint for the node certificate.",
+       "optional": 1,
+       "type": "string"
+      },
+      "status": {
+       "description": "Node status.",
+       "enum": [
+        "unknown",
+        "online",
+        "offline"
+       ],
+       "type": "string"
+      },
+      "uptime": {
+       "description": "Node uptime in seconds.",
+       "optional": 1,
+       "renderer": "duration",
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    },
+    "links": [
+     {
+      "href": "{node}",
+      "rel": "child"
+     }
+    ],
+    "type": "array"
+   }
+  },
+  "/version": {
+   "parameters": {
+    "additionalProperties": 0
+   },
+   "permissions": {
+    "user": "all"
+   },
+   "returns": {
+    "properties": {
+     "console": {
+      "description": "The default console viewer to use.",
+      "enum": [
+       "applet",
+       "vv",
+       "html5",
+       "xtermjs"
+      ],
+      "optional": 1,
+      "type": "string"
+     },
+     "release": {
+      "description": "The current Proxmox VE point release in `x.y` format.",
+      "type": "string"
+     },
+     "repoid": {
+      "description": "The short git revision from which this version was build.",
+      "pattern": "[0-9a-fA-F]{8,64}",
+      "type": "string"
+     },
+     "version": {
+      "description": "The full pve-manager package version of this node.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   }
+  }
+ }
+}

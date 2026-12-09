@@ -6,6 +6,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 )
 
 const (
@@ -15,21 +16,23 @@ const (
 
 // pluginDeps carries the daemon's facilities to each plugin track's wiring and collects the parts they build.
 type pluginDeps struct {
-	stateDir     string
-	libDir       string
-	hostDir      string
-	getCfg       func() *config.Config
-	self         core.API
-	fleet        *fleetProvider
-	submitSeries func(ts int64, ms MetricSet) bool
-	deliverAlert func(a Alert)
-	logf         func(format string, args ...any)
-	now          func() time.Time
-	coreVersion  string
+	stateDir      string
+	libDir        string
+	hostDir       string
+	getCfg        func() *config.Config
+	self          core.API
+	fleet         *fleetProvider
+	submitSeries  func(ts int64, ms MetricSet) bool
+	deliverAlert  func(a Alert)
+	deliverReport func(a Alert)
+	logf          func(format string, args ...any)
+	now           func() time.Time
+	coreVersion   string
 
 	registry  plugin.Registry
 	lifecycle plugin.Lifecycle
 	inventory plugin.Inventory
+	caps      capability.Resolver
 	hostReg   plugin.HostRegistry
 	ui        plugin.UI
 	fleetOps  plugin.FleetOps

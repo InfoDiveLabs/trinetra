@@ -11,6 +11,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk/pluginsdktest"
 )
 
 type hostTestInventory struct {
@@ -56,6 +57,16 @@ func enabledInstalled(id string, perms ...plugin.Permission) plugin.Installed {
 		Manifest: plugin.Manifest{ID: id, Permissions: perms}}
 }
 
+// sdkInstalled is an enabled plugin whose manifest is the one pluginsdktest.ManifestJSON(id) embeds.
+func sdkInstalled(t *testing.T, id string, perms ...plugin.Permission) plugin.Installed {
+	t.Helper()
+	m, err := plugin.DecodeSourceManifest(pluginsdktest.ManifestJSON(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plugin.Installed{ID: id, Version: m.Version, State: plugin.StateEnabled, Granted: perms, Manifest: m}
+}
+
 func TestWireHostSetsRegistryAndUI(t *testing.T) {
 	var delivered []Alert
 	d := &pluginDeps{
@@ -84,6 +95,7 @@ func TestWireHostSetsRegistryAndUI(t *testing.T) {
 	if _, err := d.hostReg.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false); err != nil {
 		t.Fatal(err)
 	}
+	d.hostReg.(*pluginhost.Service).Registrar.MarkHello("probe", "")
 	if pluginAlertBook.Load() == nil {
 		t.Fatal("alert book not registered with the inproc API")
 	}
@@ -118,6 +130,7 @@ func TestActiveAlertsIncludesPluginAlerts(t *testing.T) {
 	t.Cleanup(func() { d.stops[0]() })
 	svc := d.hostReg.(*pluginhost.Service)
 	_, _ = svc.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false)
+	svc.Registrar.MarkHello("probe", "")
 	if err := svc.Host.RaiseAlert("probe", plugin.AlertRequest{Key: "check.down", Severity: "warning", Title: "T"}); err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +150,7 @@ func TestFileAPIActiveAlertsIncludesPluginAlerts(t *testing.T) {
 	wireHost(d)
 	svc := d.hostReg.(*pluginhost.Service)
 	_, _ = svc.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false)
+	svc.Registrar.MarkHello("probe", "")
 	if err := svc.Host.RaiseAlert("probe", plugin.AlertRequest{Key: "check.down", Severity: "critical", Title: "T"}); err != nil {
 		t.Fatal(err)
 	}
@@ -161,6 +175,7 @@ func TestAckAlertRoutesPluginKeys(t *testing.T) {
 	t.Cleanup(func() { d.stops[0]() })
 	svc := d.hostReg.(*pluginhost.Service)
 	_, _ = svc.Register("probe", []plugin.Permission{plugin.PermAlertsRaise}, false)
+	svc.Registrar.MarkHello("probe", "")
 	_ = svc.Host.RaiseAlert("probe", plugin.AlertRequest{Key: "k", Severity: "info", Title: "T"})
 	api := &inprocAPI{stateDir: t.TempDir()}
 	if err := api.AckAlert("plugin.probe.k"); err != nil {

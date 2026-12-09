@@ -20,6 +20,14 @@ func TestParseCheckDSL(t *testing.T) {
 		{"tls example.com:8443 name=Cert_A", Check{Name: "cert_a", Kind: KindTLS, Target: "example.com:8443"}},
 		{"dns example.com record=TXT value=hello", Check{Name: "example-com", Kind: KindDNS, Target: "example.com", Record: "TXT", Value: "hello"}},
 		{"dns example.com", Check{Name: "example-com", Kind: KindDNS, Target: "example.com", Record: "A"}},
+		{"domain Example.COM", Check{Name: "example-com", Kind: KindDomain, Target: "example.com"}},
+		{"domain example.org name=reg", Check{Name: "reg", Kind: KindDomain, Target: "example.org"}},
+		{"smtp mail.example.com", Check{Name: "mail-example-com-25", Kind: KindSMTP, Target: "mail.example.com:25", StartTLS: "auto"}},
+		{"smtp mail.example.com:587 starttls=require", Check{Name: "mail-example-com-587", Kind: KindSMTP, Target: "mail.example.com:587", StartTLS: "require"}},
+		{"smtp mail.example.com:465", Check{Name: "mail-example-com-465", Kind: KindSMTP, Target: "mail.example.com:465", Implicit: true}},
+		{"imap mx.example.com", Check{Name: "mx-example-com-143", Kind: KindIMAP, Target: "mx.example.com:143", StartTLS: "auto"}},
+		{"imap mx.example.com:143 starttls=off name=i", Check{Name: "i", Kind: KindIMAP, Target: "mx.example.com:143", StartTLS: "off"}},
+		{"imap mx.example.com:993", Check{Name: "mx-example-com-993", Kind: KindIMAP, Target: "mx.example.com:993", Implicit: true}},
 	}
 	for _, c := range ok {
 		got, err := ParseCheck(c.line)
@@ -53,6 +61,19 @@ func TestParseCheckDSL(t *testing.T) {
 		{"http https://x.test name=", 21, "empty"},
 		{"http https://x.test keyword=\"open", 21, "unterminated"},
 		{"http https://x.test junk", 21, "key=value"},
+		{"domain", 7, "target"},
+		{"domain https://example.com", 8, "host name"},
+		{"domain localhost", 8, "domain name"},
+		{"smtp", 5, "target"},
+		{"smtp host:0", 6, "port"},
+		{"smtp host:x", 6, "port"},
+		{"smtp host starttls=maybe", 11, "starttls"},
+		{"smtp host:465 starttls=off", 15, "implicit TLS"},
+		{"imap host:993 starttls=require", 15, "implicit TLS"},
+		{"tcp a:1 starttls=auto", 9, "only applies to smtp and imap"},
+		{"domain example.com starttls=auto", 20, "only applies to smtp and imap"},
+		{"domain example.com keyword=x", 20, "only applies to http"},
+		{"smtp host record=A", 11, "only applies to dns"},
 	}
 	for _, b := range bad {
 		_, err := ParseCheck(b.line)

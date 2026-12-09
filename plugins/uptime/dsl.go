@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"strconv"
@@ -13,10 +14,13 @@ import (
 type Kind string
 
 const (
-	KindHTTP Kind = "http"
-	KindTCP  Kind = "tcp"
-	KindTLS  Kind = "tls"
-	KindDNS  Kind = "dns"
+	KindHTTP   Kind = "http"
+	KindTCP    Kind = "tcp"
+	KindTLS    Kind = "tls"
+	KindDNS    Kind = "dns"
+	KindDomain Kind = "domain"
+	KindSMTP   Kind = "smtp"
+	KindIMAP   Kind = "imap"
 )
 
 const (
@@ -36,6 +40,13 @@ type Check struct {
 	Expect   int
 	Record   string
 	Value    string
+	// StartTLS is require, auto or off for smtp and imap checks on a plain port.
+	StartTLS string
+	// Implicit marks smtp on 465 and imap on 993, which speak TLS from the first byte.
+	Implicit bool
+	// SLO is the availability target in percent (0 = none) over SLOWindow.
+	SLO       float64
+	SLOWindow time.Duration
 }
 
 // ParseError locates a DSL problem by 1-based column.
@@ -106,7 +117,7 @@ func sanitizeName(s string) string {
 }
 
 // ParseCheck parses one DSL line:
-// <kind> <target> [name=n] [interval=d] [timeout=d] [keyword=t] [expect=code] [record=A|AAAA|CNAME|TXT] [value=v].
+// <kind> <target> [name=n] [interval=d] [timeout=d] [keyword=t] [expect=code] [record=A|AAAA|CNAME|TXT] [value=v] [starttls=require|auto|off] [slo=<percent>] [slo_window=<1d..90d>].
 func ParseCheck(line string) (Check, error) {
 	toks, err := tokenize(line)
 	if err != nil {
@@ -117,10 +128,10 @@ func ParseCheck(line string) (Check, error) {
 	}
 	var c Check
 	switch k := Kind(toks[0].text); k {
-	case KindHTTP, KindTCP, KindTLS, KindDNS:
+	case KindHTTP, KindTCP, KindTLS, KindDNS, KindDomain, KindSMTP, KindIMAP:
 		c.Kind = k
 	default:
-		return Check{}, &ParseError{Col: toks[0].col, Msg: fmt.Sprintf("unknown kind %q (use http, tcp, tls or dns)", toks[0].text)}
+		return Check{}, &ParseError{Col: toks[0].col, Msg: fmt.Sprintf("unknown kind %q (use http, tcp, tls, dns, domain, smtp or imap)", toks[0].text)}
 	}
 	if len(toks) < 2 {
 		return Check{}, &ParseError{Col: toks[0].col + len(toks[0].text), Msg: "missing target"}
@@ -129,13 +140,26 @@ func ParseCheck(line string) (Check, error) {
 	if err := c.setTarget(target); err != nil {
 		return Check{}, err
 	}
+	windowCol := 0
 	for _, t := range toks[2:] {
 		if err := c.setOption(t); err != nil {
 			return Check{}, err
 		}
+		if strings.HasPrefix(t.text, "slo_window=") {
+			windowCol = t.col
+		}
+	}
+	if windowCol > 0 && c.SLO == 0 {
+		return Check{}, &ParseError{Col: windowCol, Msg: "slo_window needs slo="}
+	}
+	if c.SLO > 0 && c.SLOWindow == 0 {
+		c.SLOWindow = defaultSLOWindow
 	}
 	if c.Record == "" && c.Kind == KindDNS {
 		c.Record = "A"
+	}
+	if c.StartTLS == "" && !c.Implicit && (c.Kind == KindSMTP || c.Kind == KindIMAP) {
+		c.StartTLS = "auto"
 	}
 	if c.Name == "" {
 		c.Name = sanitizeName(c.Target)
@@ -174,7 +198,41 @@ func (c *Check) setTarget(t token) error {
 		if strings.ContainsAny(t.text, "/:@=") {
 			return bad("target must be a host name")
 		}
+	case KindDomain:
+		name := strings.TrimSuffix(strings.ToLower(t.text), ".")
+		if strings.ContainsAny(name, "/:@=") {
+			return bad("target must be a host name")
+		}
+		if !strings.Contains(name, ".") {
+			return bad("target must be a domain name such as example.com")
+		}
+		c.Target = name
+	case KindSMTP, KindIMAP:
+		return c.setMailTarget(t)
 	}
+	return nil
+}
+
+func (c *Check) setMailTarget(t token) error {
+	def, implicit := "25", "465"
+	if c.Kind == KindIMAP {
+		def, implicit = "143", "993"
+	}
+	host, port, err := net.SplitHostPort(t.text)
+	if err != nil {
+		if strings.Contains(t.text, ":") && !strings.HasPrefix(t.text, "[") {
+			return &ParseError{Col: t.col, Msg: "target must be host or host:port"}
+		}
+		host, port = strings.Trim(t.text, "[]"), def
+	}
+	if host == "" {
+		return &ParseError{Col: t.col, Msg: "target must be host or host:port"}
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return &ParseError{Col: t.col, Msg: "port must be 1-65535"}
+	}
+	c.Target = net.JoinHostPort(host, port)
+	c.Implicit = port == implicit
 	return nil
 }
 
@@ -233,6 +291,19 @@ func (c *Check) setOption(t token) error {
 			return bad("expect must be an HTTP status code")
 		}
 		c.Expect = n
+	case "starttls":
+		if c.Kind != KindSMTP && c.Kind != KindIMAP {
+			return bad("starttls only applies to smtp and imap checks")
+		}
+		if c.Implicit {
+			return bad("starttls does not apply to implicit TLS port %s", c.Target[strings.LastIndexByte(c.Target, ':')+1:])
+		}
+		switch v := strings.ToLower(val); v {
+		case "require", "auto", "off":
+			c.StartTLS = v
+		default:
+			return bad("starttls must be require, auto or off")
+		}
 	case "record":
 		if err := only(KindDNS); err != nil {
 			return err
@@ -244,6 +315,27 @@ func (c *Check) setOption(t token) error {
 		default:
 			return bad("record must be A, AAAA, CNAME or TXT")
 		}
+	case "slo":
+		if c.Kind == KindDomain {
+			return bad("slo does not apply to domain checks (they run every 12h)")
+		}
+		f, err := strconv.ParseFloat(val, 64)
+		if err != nil {
+			return bad("slo must be a number such as 99.9")
+		}
+		if math.IsNaN(f) || f <= 0 || f >= 100 {
+			return bad("slo must be between 0 and 100 (exclusive)")
+		}
+		c.SLO = f
+	case "slo_window":
+		d, err := ParseSLODuration(val)
+		if err != nil {
+			return bad("slo_window must be a duration such as 30d")
+		}
+		if d < minSLOWindow || d > maxSLOWindow {
+			return bad("slo_window must be 1d to 90d")
+		}
+		c.SLOWindow = d
 	case "value":
 		if err := only(KindDNS); err != nil {
 			return err

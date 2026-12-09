@@ -22,7 +22,7 @@ type Limits struct {
 const SharedNprocCap = 512
 
 // DefaultLimits applies to every plugin.
-var DefaultLimits = Limits{MemoryMax: "256M", CPUQuota: "50%", TasksMax: 64}
+var DefaultLimits = Limits{MemoryMax: plugin.DefaultResources.Memory, CPUQuota: plugin.DefaultResources.CPU, TasksMax: plugin.DefaultResources.Tasks}
 
 const TemplateUnitPath = "/etc/systemd/system/trinetra-plugin@.service"
 
@@ -31,44 +31,58 @@ func DropInPath(id string) string {
 	return "/etc/systemd/system/trinetra-plugin@" + id + ".service.d/50-trinetra.conf"
 }
 
+// hardenedServiceProps are the [Service] properties shared by the template unit and the tier-1 probe, in unit-file order.
+var hardenedServiceProps = []string{
+	"Type=simple",
+	"Restart=no",
+	"DynamicUser=yes",
+	"SupplementaryGroups=trinetra-plugin",
+	"NoNewPrivileges=yes",
+	"ProtectSystem=strict",
+	"ProtectHome=yes",
+	"PrivateTmp=yes",
+	"PrivateDevices=yes",
+	"ProtectKernelTunables=yes",
+	"ProtectKernelModules=yes",
+	"ProtectKernelLogs=yes",
+	"ProtectControlGroups=yes",
+	"ProtectClock=yes",
+	"ProtectHostname=yes",
+	"ProtectProc=invisible",
+	"RestrictSUIDSGID=yes",
+	"RestrictNamespaces=yes",
+	"RestrictRealtime=yes",
+	"LockPersonality=yes",
+	"MemoryDenyWriteExecute=yes",
+	"SystemCallArchitectures=native",
+	"SystemCallFilter=@system-service",
+	"SystemCallErrorNumber=EPERM",
+	"CapabilityBoundingSet=",
+	"AmbientCapabilities=",
+	"UMask=0077",
+	"StateDirectory=trinetra-plugins/%i",
+	"RuntimeDirectory=trinetra-plugin/%i",
+	"RuntimeDirectoryMode=0700",
+}
+
 // RenderTemplateUnit is the shared hardened template.
 func RenderTemplateUnit() string {
-	return `[Unit]
-Description=Trinetra plugin %i
-BindsTo=trinetra.service
-After=trinetra.service
+	return "[Unit]\nDescription=Trinetra plugin %i\nBindsTo=trinetra.service\nAfter=trinetra.service\n\n[Service]\n" +
+		strings.Join(hardenedServiceProps, "\n") + "\n"
+}
 
-[Service]
-Type=simple
-Restart=no
-DynamicUser=yes
-SupplementaryGroups=trinetra-plugin
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-ProtectHostname=yes
-ProtectProc=invisible
-RestrictSUIDSGID=yes
-RestrictNamespaces=yes
-RestrictRealtime=yes
-LockPersonality=yes
-MemoryDenyWriteExecute=yes
-SystemCallArchitectures=native
-SystemCallFilter=@system-service
-CapabilityBoundingSet=
-AmbientCapabilities=
-UMask=0077
-StateDirectory=trinetra-plugins/%i
-RuntimeDirectory=trinetra-plugin/%i
-RuntimeDirectoryMode=0700
-`
+// ProbeUnitProperties are the template's sandboxing properties for a transient probe unit, without the instance-specific entries.
+func ProbeUnitProperties() []string {
+	var out []string
+	for _, p := range hardenedServiceProps {
+		k, _, _ := strings.Cut(p, "=")
+		switch k {
+		case "Type", "Restart", "StateDirectory", "RuntimeDirectory", "RuntimeDirectoryMode":
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // DynamicUserName is the per-plugin systemd dynamic user; it never equals the static trinetra-plugin user (systemd would reuse that one) and stays within systemd's 31 character limit.
@@ -83,8 +97,51 @@ func DynamicUserName(id string) string {
 
 func unitEscape(s string) string { return strings.ReplaceAll(s, "%", "%%") }
 
-// RenderDropIn sets ExecStart, credentials, env and the per-permission network policy; it returns "" for an invalid id.
-func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Permission, lim Limits) string {
+// unitPath escapes an absolute path for a unit file; it reports false for a path with whitespace, quotes, backslashes or control characters.
+func unitPath(p string) (string, bool) {
+	if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, " \t\"'\\\x7f") {
+		return "", false
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 {
+			return "", false
+		}
+	}
+	return unitEscape(p), true
+}
+
+// gpuDeviceLines undoes the template's PrivateDevices=yes and allows only NVIDIA and DRM device nodes.
+// DevicePolicy=closed keeps /dev/null, /dev/zero, /dev/full, /dev/random and /dev/urandom reachable.
+var gpuDeviceLines = func() string {
+	var b strings.Builder
+	b.WriteString("PrivateDevices=no\nDevicePolicy=closed\n")
+	for _, g := range []string{"char-nvidia-frontend", "char-nvidia", "char-nvidia-uvm", "char-nvidia-caps", "char-drm"} {
+		fmt.Fprintf(&b, "DeviceAllow=%s rw\n", g)
+	}
+	b.WriteString("DeviceAllow=/dev/nvidiactl rw\n")
+	for i := 0; i < 16; i++ {
+		fmt.Fprintf(&b, "DeviceAllow=/dev/nvidia%d rw\n", i)
+	}
+	b.WriteString("DeviceAllow=/dev/nvidia-uvm rw\nDeviceAllow=/dev/nvidia-uvm-tools rw\n")
+	return b.String()
+}()
+
+// BindFilterExecStartPre is the privileged ExecStartPre line that attaches the bind filter (the protocol program alone when bind is false); it reports false when unit files cannot carry self.
+func BindFilterExecStartPre(self string, bind bool) (string, bool) {
+	p, ok := unitPath(self)
+	if !ok {
+		return "", false
+	}
+	flag := "--bind-filter"
+	if !bind {
+		flag = "--sock-filter"
+	}
+	return "+" + p + " plugin-exec " + flag, true
+}
+
+// RenderDropIn sets ExecStart, credentials, env, the per-permission network policy and hides the log roots from every plugin; it returns "" for an invalid id or, with filterSelf set, a filterSelf that unit files cannot carry.
+// A non-empty filterSelf replaces SocketBindDeny with an ExecStartPre that attaches the bind filter.
+func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Permission, lim Limits, logRoots []string, filterSelf string) string {
 	if !plugin.IDPattern.MatchString(id) {
 		return ""
 	}
@@ -98,6 +155,13 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	fmt.Fprintf(&b, "User=%s\n", DynamicUserName(id))
 	b.WriteString("ExecStart=\n")
 	fmt.Fprintf(&b, "ExecStart=%s\n", unitEscape(execPath))
+	if filterSelf != "" {
+		line, ok := BindFilterExecStartPre(filterSelf, !has[plugin.PermNetListen])
+		if !ok {
+			return ""
+		}
+		b.WriteString("ExecStartPre=\nExecStartPre=" + line + "\n")
+	}
 	fmt.Fprintf(&b, "LoadCredential=token:%s\n", unitEscape(tokenPath))
 	fmt.Fprintf(&b, "Environment=%s=%s\n", plugin.EnvPluginID, id)
 	fmt.Fprintf(&b, "Environment=%s=%s\n", plugin.EnvHostSocket, unitEscape(hostSocket))
@@ -105,6 +169,7 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	fmt.Fprintf(&b, "Environment=%s=/run/credentials/%%n/token\n", plugin.EnvTokenFile)
 	fmt.Fprintf(&b, "Environment=%s=%%S/trinetra-plugins/%s\n", plugin.EnvDataDir, id)
 	fmt.Fprintf(&b, "MemoryMax=%s\n", lim.MemoryMax)
+	b.WriteString("MemorySwapMax=0\n")
 	fmt.Fprintf(&b, "CPUQuota=%s\n", lim.CPUQuota)
 	fmt.Fprintf(&b, "TasksMax=%d\n", lim.TasksMax)
 	families := "AF_UNIX"
@@ -115,8 +180,16 @@ func RenderDropIn(id, execPath, hostSocket, tokenPath string, perms []plugin.Per
 	if !net {
 		b.WriteString("IPAddressDeny=any\n")
 	}
-	if !has[plugin.PermNetListen] {
+	if filterSelf == "" && !has[plugin.PermNetListen] {
 		b.WriteString("SocketBindDeny=any\n")
+	}
+	for _, r := range logRoots {
+		if p, ok := unitPath(r); ok {
+			fmt.Fprintf(&b, "InaccessiblePaths=-%s\n", p)
+		}
+	}
+	if has[plugin.PermHWGPU] {
+		b.WriteString(gpuDeviceLines)
 	}
 	return b.String()
 }

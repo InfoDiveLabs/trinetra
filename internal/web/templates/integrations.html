@@ -13,18 +13,21 @@
         <a href="/integrations/{{.ID}}"><b>{{.Manifest.Name}}</b></a>
         <span class="badge {{.TrustClass}}">{{.TrustLabel}}</span>
       </div>
-      <div class="note mono">{{.ID}} {{.Version}} &middot; {{.Manifest.Publisher}}</div>
+      <div class="note mono">{{.ID}} {{.Version}} &middot; {{.Manifest.Publisher}}{{if .Isolation}} &middot; isolation: {{.Isolation}}{{end}}</div>
+      {{if .Unisolated}}<div class="collector-warn" role="alert">Runs without isolation: this host cannot isolate plugins and plugins.allow_unisolated is set.</div>{{end}}
       <p class="note">{{.Manifest.Description}}</p>
       <div class="plugin-badges">
         <span class="badge">{{.StateLabel}}</span>
         <span class="badge {{.HealthClass}}">{{.HealthLabel}}</span>
         {{if .UpdateAvailable}}<span class="badge ok">Update available: {{.UpdateAvailable}}</span>{{end}}
+        {{with .Pending}}<span class="badge warn">Update {{.Version}} awaits review</span>{{end}}
       </div>
       {{if and .Running .Health.Status.Message}}<div class="note mono plugin-status">{{.Health.Status.Message}}</div>{{end}}
       {{if .RevokedReason}}<div class="flash err">Revoked: {{.RevokedReason}}</div>{{else if eq (printf "%s" .State) "revoked"}}<div class="flash err">Revoked by the registry.</div>{{end}}
       {{if .Reason}}<div class="{{if eq (printf "%s" .State) "failed"}}flash err{{else}}note{{end}}">{{.Reason}}</div>{{end}}
       <div class="plugin-actions">
         <a class="btn ghost" href="/integrations/{{.ID}}">Open</a>
+        {{if .Pending}}<a class="btn primary" href="/integrations/{{.ID}}/enable?pending=1">Review update</a>{{end}}
         {{if .UpdateAvailable}}<form method="post" action="/integrations/{{.ID}}/update"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button class="btn primary" type="submit">Update to {{.UpdateAvailable}}</button></form>{{end}}
       </div>
     </div>
@@ -40,7 +43,7 @@
   {{if .NotConfigured}}
   <div class="panel"><div class="note">The catalog is empty: registry not configured in this build. You can still install from an https:// URL below.</div></div>
   {{else}}
-    {{if .CatalogStale}}<div class="flash err" role="status">The catalog is stale. Refresh it before installing from the registry.</div>{{end}}
+    {{if .CatalogStale}}<div class="flash err" role="status">The registry could not be refreshed: showing the last verified catalog. Installing from the registry waits until a refresh succeeds.</div>{{end}}
     {{if .CatalogNote}}<div class="flash err" role="status">{{.CatalogNote}}</div>{{end}}
     {{if .Available}}
     <div class="grid g-2 plugin-cards">

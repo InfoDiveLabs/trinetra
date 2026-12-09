@@ -3,18 +3,22 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
 type fakeHost struct {
-	mu      sync.Mutex
-	logs    []plugin.LogEntry
-	ids     []string
-	configs []plugin.ConfigResponse
+	capPoints int
+	capWait   chan error
+	mu        sync.Mutex
+	logs      []plugin.LogEntry
+	ids       []string
+	configs   []plugin.ConfigResponse
 }
 
 func (h *fakeHost) Hello(id string, r plugin.HelloRequest) (plugin.HelloResponse, error) {
@@ -53,7 +57,39 @@ func (h *fakeHost) Containers(id string) ([]core.ContainerView, error) { return 
 func (h *fakeHost) ContainerLogs(id string, r plugin.ContainerLogsRequest) (string, error) {
 	return "", nil
 }
-func (h *fakeHost) FleetNodes(id string) ([]core.NodeSummary, error) { return nil, nil }
+func (h *fakeHost) AlertHistory(id string, r plugin.AlertHistoryRequest) ([]core.AlertRecord, error) {
+	return nil, nil
+}
+func (h *fakeHost) FleetNodes(id string) ([]core.NodeSummary, error)       { return nil, nil }
+func (h *fakeHost) NotifyChannels(id string, r plugin.NotifyRequest) error { return nil }
+func (h *fakeHost) CapSeries(id string, r plugin.CapSeriesRequest) (plugin.CapSeriesResponse, error) {
+	return plugin.CapSeriesResponse{Series: map[string][]core.SeriesPoint{"s": make([]core.SeriesPoint, h.capPoints)}}, nil
+}
+
+func (h *fakeHost) CallCapability(ctx context.Context, id string, r plugin.CapCallRequest) (plugin.CapCallResponse, error) {
+	if h.capWait != nil {
+		select {
+		case <-ctx.Done():
+			h.capWait <- ctx.Err()
+		case <-time.After(5 * time.Second):
+			h.capWait <- nil
+		}
+		return plugin.CapCallResponse{}, ctx.Err()
+	}
+	return plugin.CapCallResponse{Response: r.Request}, nil
+}
+
+func (h *fakeHost) Ping(id string, r plugin.PingRequest) (plugin.PingResponse, error) {
+	return plugin.PingResponse{Addr: r.Host, Sent: 1, Received: 1, RTTMicros: []int64{250}}, nil
+}
+
+func (h *fakeHost) LogFiles(id string) (plugin.LogFilesResponse, error) {
+	return plugin.LogFilesResponse{Files: []plugin.LogFileInfo{{Path: "/var/log/a.log", ID: "1:2"}}}, nil
+}
+
+func (h *fakeHost) ReadLogFile(id string, r plugin.ReadLogFileRequest) (plugin.ReadLogFileResponse, error) {
+	return plugin.ReadLogFileResponse{Data: []byte(r.Path), Offset: r.Offset, ID: id}, nil
+}
 
 var _ plugin.Host = (*fakeHost)(nil)
 
@@ -98,5 +134,81 @@ func TestWatchConfigStreams(t *testing.T) {
 		if f.ID != plugin.StreamID || json.Unmarshal(f.Result, &c) != nil || c.Revision != want {
 			t.Fatalf("frame %+v cfg %+v", f, c)
 		}
+	}
+}
+
+func TestOversizedPluginReplyBecomesError(t *testing.T) {
+	h := &fakeHost{capPoints: 40000}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: plugin.AllowedMethods(nil)})
+	env, ok := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	if !ok {
+		t.Fatal("rejected")
+	}
+	r := env.call(t, 1, plugin.MethodCapSeries, plugin.CapSeriesRequest{Capability: "checks@1", Pattern: "x"}, "")
+	if r.OK || !strings.Contains(r.Error, plugin.ErrTooLarge.Error()) || reconstructWireErr(r.Error) == nil {
+		t.Fatalf("%+v", r.OK)
+	}
+	h.capPoints = 1
+	if r := env.call(t, 2, plugin.MethodCapSeries, plugin.CapSeriesRequest{}, ""); !r.OK {
+		t.Fatalf("connection unusable after refusal: %s", r.Error)
+	}
+}
+
+func TestPingDispatchIsGatedByNetICMP(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("without", Grant{PluginID: "alpha", Methods: plugin.AllowedMethods(nil)})
+	tk.Set("with", Grant{PluginID: "beta", Methods: plugin.AllowedMethods([]plugin.Permission{plugin.PermNetICMP})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "without")
+	if r := env.call(t, 1, plugin.MethodPing, plugin.PingRequest{Host: "127.0.0.1"}, ""); r.OK {
+		t.Fatal("Ping dispatched without net.icmp")
+	}
+	env, _ = dialAuth(t, &fakeAPI{}, h, tk, "with")
+	r := env.call(t, 1, plugin.MethodPing, plugin.PingRequest{Host: "127.0.0.1"}, "")
+	var resp plugin.PingResponse
+	if !r.OK || json.Unmarshal(r.Result, &resp) != nil || resp.Addr != "127.0.0.1" || len(resp.RTTMicros) != 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestLogFilesDispatchIsGatedByLogsFiles(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("without", Grant{PluginID: "alpha", Methods: plugin.AllowedMethods(nil)})
+	tk.Set("with", Grant{PluginID: "beta", Methods: plugin.AllowedMethods([]plugin.Permission{plugin.PermLogsFiles})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "without")
+	if r := env.call(t, 1, plugin.MethodLogFiles, struct{}{}, ""); r.OK {
+		t.Fatal("LogFiles dispatched without logs.files")
+	}
+	if r := env.call(t, 2, plugin.MethodReadLogFile, plugin.ReadLogFileRequest{Path: "/var/log/a.log"}, ""); r.OK {
+		t.Fatal("ReadLogFile dispatched without logs.files")
+	}
+	env, _ = dialAuth(t, &fakeAPI{}, h, tk, "with")
+	var list plugin.LogFilesResponse
+	r := env.call(t, 1, plugin.MethodLogFiles, struct{}{}, "")
+	if !r.OK || json.Unmarshal(r.Result, &list) != nil || len(list.Files) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	var read plugin.ReadLogFileResponse
+	r = env.call(t, 2, plugin.MethodReadLogFile, plugin.ReadLogFileRequest{Path: "/var/log/a.log", Offset: 7}, "")
+	if !r.OK || json.Unmarshal(r.Result, &read) != nil || string(read.Data) != "/var/log/a.log" || read.Offset != 7 || read.ID != "beta" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestCallCapabilityEndsWhenTheConsumerHangsUp(t *testing.T) {
+	h := &fakeHost{capWait: make(chan error, 1)}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: plugin.AllowedMethods([]plugin.Permission{plugin.PermMetricsRead})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	raw, _ := json.Marshal(plugin.CapCallRequest{Capability: "checks@1", Method: "list"})
+	if err := writeFrame(env.conn, request{ID: 1, Method: plugin.MethodCallCapability, Params: raw}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	env.conn.Close()
+	if err := <-h.capWait; err == nil {
+		t.Fatal("the provider call outlived the consumer's connection")
 	}
 }

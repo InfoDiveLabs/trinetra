@@ -140,7 +140,10 @@ the data is gathered and graphable but nothing fires on it.
 Every fire and every recover is appended to `alertlog.jsonl` in the data
 directory the moment it happens: timestamp, kind (`fire`/`recover`), key,
 severity, title, and (routed alerts only) whether it was handed off to a
-fleet master. The file is pruned to roughly 30 days.
+fleet master. The file is pruned to roughly 30 days. Delivery outcomes (per
+channel, including retries) are appended to `alertlog-deliveries.jsonl` beside
+it and merged into each event when the history is read, so `alertlog.jsonl`
+itself is never rewritten.
 
 Read it with the `alerts` command. Bare `alerts` is the same as `alerts list`
 and prints two sections. The first, ACTIVE ALERTS, lists each key currently
@@ -270,6 +273,7 @@ a restart:
 
 ```bash
 trinetra channel list            # every channel with its type and routing
+trinetra channel types           # built-in types and the ones plugins add
 trinetra channel add <name> --type <type>
 trinetra channel set <name> setting.<key> <value>
 trinetra channel set <name> min_severity critical
@@ -329,6 +333,20 @@ sudo trinetra channel set ops-email setting.to ops@home.lan
 sudo trinetra channel set ops-email min_severity critical
 sudo trinetra channel test ops-email
 ```
+
+### Plugin channels
+
+A plugin with the `alerts.deliver` permission can add channel types of its own, for example a chat service the core does not speak. Once the plugin is enabled, its types appear in the channel type list on the web Notifications page and in `trinetra channel types`, named `plugin:<plugin id>/<kind>`:
+
+```bash
+trinetra channel types
+trinetra channel add ops-teams --type plugin:channels/teams --set url=https://...
+trinetra channel test ops-teams
+```
+
+The settings a type asks for are listed by `channel types`; secret ones are masked on the web page. Routing, quiet hours and retries work exactly as for the built-in types. If the plugin is disabled or removed, the channel stays in the config and each delivery fails with `plugin <id> is not running` until the plugin is back. A slow plugin is cut off after 10 seconds, and other channels receive the same alert in parallel. `channel test` for a plugin channel needs the daemon running, because the daemon is what calls the plugin.
+
+A plugin with the `notify.send` permission can also send a one-off report, such as a daily digest, through your channels. It arrives like an alert of kind `report` from `plugin:<id>`, follows each channel's minimum severity, kinds and quiet hours, shows in the alert history, and is not an active alert you can acknowledge. Each plugin may send 6 per hour.
 
 Other useful `channel set` keys are `enabled true|false`, `include_kinds
 disk,docker`, `exclude_kinds smart`, and `critical_overrides_quiet

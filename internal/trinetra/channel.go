@@ -12,6 +12,7 @@ import (
 
 const usageChannel = `usage:
   trinetra channel list
+  trinetra channel types
   trinetra channel add <name> --type <type> [--set key=value ...] [--disabled]
   trinetra channel remove <name>
   trinetra channel set <name> <key> <value>
@@ -22,6 +23,9 @@ func cmdChannel(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usageChannel)
 		return 2
+	}
+	if args[0] == "types" {
+		return cmdChannelTypes()
 	}
 	c, err := loadCfg()
 	if err != nil {
@@ -160,7 +164,11 @@ func cmdChannelTest(c *config.Config, args []string) int {
 		return 2
 	}
 	name := args[0]
-	if err := sendTestNotification(c, name, "cli"); err != nil {
+	send := sendTestNotification
+	if cc, ok := c.GetChannel(name); ok && strings.HasPrefix(cc.Type, pluginChannelPrefix) {
+		send = func(_ *config.Config, name, _ string) error { return daemonTestChannel(name) }
+	}
+	if err := send(c, name, "cli"); err != nil {
 		fmt.Fprintf(stderr, "channel %q: %v\n", name, err)
 		return 1
 	}

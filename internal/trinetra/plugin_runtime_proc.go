@@ -1,6 +1,8 @@
 package trinetra
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,10 +12,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -25,7 +31,7 @@ const (
 // pluginSupervisor implements pluginrt.Supervisor with one companion per plugin.
 type pluginSupervisor struct {
 	d        *pluginDeps
-	onFailed func(id, reason string)
+	onFailed func(id, reason string, current func() bool)
 	mu       sync.Mutex
 	runs     map[string]*pluginRun
 }
@@ -61,7 +67,7 @@ func (r *pluginRun) alive() bool {
 
 var _ pluginrt.Supervisor = (*pluginSupervisor)(nil)
 
-func newPluginSupervisor(d *pluginDeps, onFailed func(id, reason string)) *pluginSupervisor {
+func newPluginSupervisor(d *pluginDeps, onFailed func(id, reason string, current func() bool)) *pluginSupervisor {
 	return &pluginSupervisor{d: d, onFailed: onFailed, runs: map[string]*pluginRun{}}
 }
 
@@ -102,6 +108,13 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 		if cause != nil {
 			reason += "; last error: " + cause.Error()
 		}
+		if s.d != nil && s.d.hostReg != nil {
+			if rf := s.d.hostReg.HelloRefusal(id); errors.Is(rf, plugin.ErrOldSDK) {
+				reason = "plugin was built with an older pluginsdk; update the plugin"
+			} else if errors.Is(rf, plugin.ErrIncompatible) {
+				reason = "host refused the plugin's hello: " + rf.Error()
+			}
+		}
 		s.logf("plugin %s: %s", id, reason)
 		if s.d != nil && s.d.deliverAlert != nil {
 			s.d.deliverAlert(Alert{Key: "plugin." + id + ".crashloop", Severity: SevInfo, Kind: "fire", Source: "plugin",
@@ -109,30 +122,60 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 				Body:  reason,
 				Time:  s.clock()().Unix()})
 		}
-		if s.onFailed != nil {
-			go s.onFailed(id, reason)
-		}
+		s.failRun(id, run, reason)
 		return false
 	}
 	spec := companionSpec{
 		Name:    "plugin-" + id,
 		Resolve: func() (string, error) { return verifyPluginBinary(rec, binPath) },
 		Start: func(path string, _ []string) (supervisedProc, error) {
+			if s.d != nil && s.d.hostReg != nil {
+				s.d.hostReg.ResetHello(id)
+			}
 			p, err := pluginStartProc(rec, path, token)
 			if err == nil {
 				run.setUp(true)
 			}
 			return p, err
 		},
-		OnExit:      func(exitErr error, _ time.Duration) bool { return crashed(exitErr) },
-		OnStartFail: crashed,
-		Logf:        s.logf,
+		OnExit: func(exitErr error, _ time.Duration) bool { return crashed(exitErr) },
+		OnStartFail: func(err error) bool {
+			if errors.Is(err, errDaemonStopping) {
+				s.logf("plugin %s: %v", id, err)
+				return false
+			}
+			if errors.Is(err, pluginrt.ErrHostPolicy) {
+				s.logf("plugin %s: %v", id, err)
+				s.failRun(id, run, pluginrt.PolicyReasonPrefix+err.Error())
+				return false
+			}
+			if errors.Is(err, pluginrt.ErrNoIsolation) {
+				reason := noIsolationReason(s.d)
+				s.logf("plugin %s: %s", id, reason)
+				s.failRun(id, run, reason)
+				return false
+			}
+			return crashed(err)
+		},
+		Logf: s.logf,
 	}
 	s.mu.Lock()
 	s.runs[id] = run
 	s.mu.Unlock()
 	go superviseCompanion(spec, run.stopCh, run.done)
 	return nil
+}
+
+// failRun reports run's failure; the callback can ask whether run is still the plugin's current run.
+func (s *pluginSupervisor) failRun(id string, run *pluginRun, reason string) {
+	if s.onFailed == nil {
+		return
+	}
+	go s.onFailed(id, reason, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.runs[id] == run
+	})
 }
 
 // Stop stops the plugin and waits for its supervisor to exit.
@@ -195,10 +238,38 @@ type unitProc struct {
 
 func pluginUnitName(id string) string { return "trinetra-plugin@" + id + ".service" }
 
+var shuttingDown atomic.Bool
+
+// errDaemonStopping marks a start skipped because the daemon is going down; it is neither a crash nor a failure of the plugin.
+var errDaemonStopping = errors.New("trinetra.service is stopping")
+
+// markShuttingDown stops the supervisor from starting plugin units once daemon shutdown has begun.
+func markShuttingDown() { shuttingDown.Store(true) }
+
+// daemonUnitStopping reports whether trinetra.service is going down: shutdown began, the unit is deactivating or a stop job is queued. A plugin unit's BindsTo would otherwise pull a start job for it and cancel the stop.
+func daemonUnitStopping(x Exec) bool {
+	if shuttingDown.Load() {
+		return true
+	}
+	if out, _ := x.Run("systemctl", "is-active", "trinetra.service"); strings.TrimSpace(string(out)) == "deactivating" {
+		return true
+	}
+	out, _ := x.Run("systemctl", "list-jobs", "--no-legend")
+	for _, l := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(l); len(f) >= 3 && f[1] == "trinetra.service" && (f[2] == "stop" || f[2] == "restart" || f[2] == "try-restart") {
+			return true
+		}
+	}
+	return false
+}
+
 func startUnitProc(x Exec, id string) (*unitProc, error) {
 	u := pluginUnitName(id)
+	if daemonUnitStopping(x) {
+		return nil, fmt.Errorf("not starting %s: %w", u, errDaemonStopping)
+	}
 	_, _ = x.Run("systemctl", "reset-failed", u)
-	if out, err := x.Run("systemctl", "restart", u); err != nil {
+	if out, err := x.Run("systemctl", "restart", "--job-mode=fail", u); err != nil {
 		return nil, fmt.Errorf("systemctl restart %s: %v: %s", u, err, strings.TrimSpace(string(out)))
 	}
 	return &unitProc{unit: u, x: x, sleep: time.Sleep}, nil
@@ -255,15 +326,48 @@ func defaultPluginStartProc(rec plugin.Installed, binPath, token string) (superv
 	if d == nil {
 		return nil, fmt.Errorf("plugin runtime is not wired")
 	}
+	if err := pluginrt.CheckHostPolicy(rec.GrantedScope, pluginHostPolicy(d)); err != nil {
+		return nil, err
+	}
 	tokenPath := filepath.Join(d.stateDir, "plugins", rec.ID, plugin.TokenFileName)
 	hostSock := filepath.Join(d.hostDir, "host.sock")
-	if pluginIsRoot() && hasSystemd() {
+	switch currentIsolation(d).Tier {
+	case pluginrt.TierSystemd:
 		if err := writePluginUnitFn(pluginExecutor, rec, binPath, hostSock, tokenPath); err != nil {
 			return nil, err
 		}
 		return startUnitProc(pluginExecutor, rec.ID)
+	case pluginrt.TierNSRoot:
+		return startProc(rec, binPath, hostSock, tokenPath, procJailRoot)
+	case pluginrt.TierNSUser:
+		return startProc(rec, binPath, hostSock, tokenPath, procJailUser)
 	}
-	return startExecProc(rec, binPath, hostSock, tokenPath)
+	if !pluginsAllowUnisolated(d) {
+		return nil, pluginrt.ErrNoIsolation
+	}
+	return startUnisolated(rec, binPath, hostSock, tokenPath)
+}
+
+// pluginHostPolicy is the admin's plugin limits from the config, or the defaults.
+func pluginHostPolicy(d *pluginDeps) pluginrt.HostPolicy {
+	if d == nil {
+		return pluginrt.DefaultHostPolicy
+	}
+	protected := []string{d.stateDir, d.libDir, d.hostDir}
+	var c *config.Config
+	if d.getCfg != nil {
+		c = d.getCfg()
+	}
+	if c == nil {
+		p := pluginrt.DefaultHostPolicy
+		p.ProtectedDirs = protected
+		return p
+	}
+	return pluginrt.HostPolicy{
+		ProtectedDirs: protected,
+		Ceiling:       pluginrt.Limits{MemoryMax: c.PluginsMaxMemory(), CPUQuota: c.PluginsMaxCPU(), TasksMax: c.PluginsMaxTasks()},
+		LogRoots:      c.PluginsLogRoots(),
+	}
 }
 
 // currentPluginDeps is set by wireRuntime so the default process starter can find paths.
@@ -289,9 +393,16 @@ func writePluginUnit(x Exec, rec plugin.Installed, binPath, hostSock, tokenPath 
 		}
 		reload = true
 	}
-	body := pluginrt.RenderDropIn(rec.ID, binPath, hostSock, tokenPath, rec.Granted, pluginrt.DefaultLimits)
+	filterSelf := ""
+	if currentIsolation(currentPluginDeps).BindFilter {
+		var err error
+		if filterSelf, err = os.Executable(); err != nil {
+			return fmt.Errorf("bind restriction could not be applied: %w", err)
+		}
+	}
+	body := pluginrt.RenderDropIn(rec.ID, binPath, hostSock, tokenPath, rec.Granted, pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope), pluginHostPolicy(currentPluginDeps).LogRoots, filterSelf)
 	if body == "" {
-		return fmt.Errorf("plugin id %q is invalid", rec.ID)
+		return fmt.Errorf("plugin %q has an invalid id or the unit cannot be rendered", rec.ID)
 	}
 	path := pluginDropInPath(rec.ID)
 	if cur, err := os.ReadFile(path); err != nil || string(cur) != body {
@@ -338,29 +449,307 @@ func prepareRuntimeDir(id string, chownToPluginUser bool) error {
 	return nil
 }
 
-func startExecProc(rec plugin.Installed, binPath, hostSock, tokenPath string) (supervisedProc, error) {
-	root := pluginIsRoot()
-	if err := pluginPrepareRuntimeDir(rec.ID, root); err != nil {
+type procMode int
+
+const (
+	procUnisolated procMode = iota
+	procJailRoot
+	procJailUser
+)
+
+func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode procMode) (proc supervisedProc, startErr error) {
+	if err := pluginPrepareRuntimeDir(rec.ID, false); err != nil {
 		return nil, err
 	}
 	var cmd *exec.Cmd
-	if root {
-		self, err := os.Executable()
+	var jail *pluginsandbox.Spec
+	limFlush := func() {}
+	if mode != procUnisolated || pluginIsRoot() {
+		var c *exec.Cmd
+		var sp pluginsandbox.Spec
+		var err error
+		if mode == procUnisolated {
+			c, sp, err = unisolatedRootCommand(rec, binPath, hostSock, tokenPath)
+		} else {
+			c, sp, err = jailCommand(rec, binPath, hostSock, tokenPath, mode == procJailUser)
+		}
 		if err != nil {
 			return nil, err
 		}
-		cmd = exec.Command(self, "plugin-exec", rec.ID, binPath, tokenPath)
-		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", plugin.EnvHostSocket + "=" + hostSock}
+		cmd, jail = c, &sp
+		defer func() {
+			if serr := pluginsandbox.Started(cmd); serr != nil && startErr == nil {
+				_ = cmd.Wait()
+				pluginsandbox.Cleanup(sp)
+				proc, startErr = nil, serr
+			}
+		}()
+		logf := func(string, ...any) {}
+		if d := currentPluginDeps; d != nil && d.logf != nil {
+			logf = d.logf
+		}
+		if !pluginsandbox.CgroupApplied(cmd) {
+			logf("plugin %s: running without cgroup limits (rlimits only)", rec.ID)
+		}
+		limFlush = wirePluginOutput(cmd, rec.ID, logf)
 	} else {
+		dataDir, err := unprivilegedPluginDataDir(tokenPath)
+		if err != nil {
+			return nil, err
+		}
 		cmd = exec.Command(binPath)
-		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, filepath.Join(filepath.Dir(tokenPath), "data"))
+		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
+		setParentDeathSignal(cmd)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	}
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	setParentDeathSignal(cmd)
 	if err := cmd.Start(); err != nil {
+		if jail != nil {
+			pluginsandbox.Cleanup(*jail)
+		}
 		return nil, err
 	}
+	if jail != nil {
+		return &jailProc{execProc: execProc{cmd: cmd}, spec: *jail, flush: limFlush}, nil
+	}
 	return &execProc{cmd: cmd}, nil
+}
+
+// pluginWaitDelay bounds how long Wait waits for the output pipes after the plugin exits, since a grandchild may still hold them.
+var pluginWaitDelay = 5 * time.Second
+
+// wirePluginOutput sends the plugin's stdout and stderr through the rate-limited line logger and returns the flush to call once the process has exited.
+func wirePluginOutput(cmd *exec.Cmd, id string, logf func(string, ...any)) func() {
+	prefix := "plugin " + id + ": "
+	lim := &logLimiter{now: time.Now}
+	cmd.Stdout = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+	cmd.Stderr = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+	cmd.WaitDelay = pluginWaitDelay
+	return func() { lim.flush(logf, prefix) }
+}
+
+// pluginUserIDs is the uid and gid of the shared trinetra-plugin user.
+var pluginUserIDs = func() (int, int, error) {
+	u, err := user.Lookup(pluginSystemUser)
+	if err != nil {
+		return 0, 0, err
+	}
+	uid, err := strconv.Atoi(u.Uid)
+	if err != nil {
+		return 0, 0, err
+	}
+	gid, err := strconv.Atoi(u.Gid)
+	return uid, gid, err
+}
+
+// unisolatedSpec describes a root daemon's unisolated start: the plugin runs as the shared trinetra-plugin user with no namespaces.
+func unisolatedSpec(rec plugin.Installed, binPath, hostSock, tokenPath string) (pluginsandbox.Spec, error) {
+	var zero pluginsandbox.Spec
+	uid, gid, err := pluginUserIDs()
+	if err != nil {
+		return zero, err
+	}
+	if uid == 0 || gid == 0 {
+		return zero, fmt.Errorf("the %s user resolves to uid %d gid %d: refusing to run a plugin as root", pluginSystemUser, uid, gid)
+	}
+	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
+	dataDir := filepath.Join(pluginDataRoot, rec.ID)
+	lim := pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope)
+	return pluginsandbox.Spec{
+		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"),
+		HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
+		UID: uid, GID: gid, SupGID: gid,
+		Limits: lim, RequireCgroup: requireCgroup(isolationInfo{Tier: pluginrt.TierNone}, lim),
+		Env: pluginEnv(rec.ID, hostSock, filepath.Join(runDir, plugin.TokenFileName), dataDir),
+	}, nil
+}
+
+// unisolatedRootCommand prepares the plugin's directories and returns the launcher that drops a root daemon's plugin to the trinetra-plugin user.
+func unisolatedRootCommand(rec plugin.Installed, binPath, hostSock, tokenPath string) (*exec.Cmd, pluginsandbox.Spec, error) {
+	var zero pluginsandbox.Spec
+	s, err := unisolatedSpec(rec, binPath, hostSock, tokenPath)
+	if err != nil {
+		return nil, zero, err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, zero, err
+	}
+	if err := pluginsandbox.PrepareDirs(s); err != nil {
+		return nil, zero, err
+	}
+	cmd, err := pluginsandbox.CommandUnisolated(self, s)
+	return cmd, s, err
+}
+
+// jailProc is a jailed plugin process; it removes the jail's host leftovers once the process has exited.
+type jailProc struct {
+	execProc
+	spec  pluginsandbox.Spec
+	flush func()
+}
+
+// Kill kills the plugin's cgroup and process group before the launcher, so nothing it spawned keeps its output open.
+func (p *jailProc) Kill() error {
+	pluginsandbox.KillCgroup(p.spec)
+	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	return p.cmd.Process.Kill()
+}
+
+func (p *jailProc) Wait() error {
+	err := p.execProc.Wait()
+	p.flush()
+	pluginsandbox.Cleanup(p.spec)
+	return err
+}
+
+const (
+	pluginLogMaxLine   = 2048
+	pluginLogLinesPerS = 50
+)
+
+// logLimiter caps how many plugin output lines reach the daemon log per second and summarises the rest.
+type logLimiter struct {
+	mu      sync.Mutex
+	now     func() time.Time
+	start   time.Time
+	n       int
+	dropped int
+}
+
+// allow reports whether another line may be logged, emitting a one-line summary through logf when a window that dropped lines ends.
+func (l *logLimiter) allow(logf func(string, ...any), prefix string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	if now.Sub(l.start) >= time.Second {
+		if l.dropped > 0 {
+			logf("%s%d lines dropped", prefix, l.dropped)
+		}
+		l.start, l.n, l.dropped = now, 0, 0
+	}
+	if l.n >= pluginLogLinesPerS {
+		l.dropped++
+		return false
+	}
+	l.n++
+	return true
+}
+
+func (l *logLimiter) flush(logf func(string, ...any), prefix string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.dropped > 0 {
+		logf("%s%d lines dropped", prefix, l.dropped)
+		l.dropped = 0
+	}
+}
+
+// lineLogger writes each complete line it receives through logf, with control characters removed, long lines cut and the rate limited.
+type lineLogger struct {
+	logf   func(string, ...any)
+	prefix string
+	lim    *logLimiter
+	mu     sync.Mutex
+	buf    []byte
+}
+
+func sanitizeLogLine(b []byte) string {
+	out := make([]rune, 0, len(b))
+	for _, r := range string(b) {
+		if (r < 0x20 && r != '\t') || r == 0x7f {
+			continue
+		}
+		out = append(out, r)
+		if len(out) >= pluginLogMaxLine {
+			break
+		}
+	}
+	return string(out)
+}
+
+func (l *lineLogger) emit(line []byte) {
+	if l.lim == nil || l.lim.allow(l.logf, l.prefix) {
+		l.logf("%s%s", l.prefix, sanitizeLogLine(line))
+	}
+}
+
+func (l *lineLogger) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf = append(l.buf, b...)
+	for {
+		i := bytes.IndexByte(l.buf, '\n')
+		if i < 0 {
+			break
+		}
+		l.emit(l.buf[:i])
+		l.buf = l.buf[i+1:]
+	}
+	if len(l.buf) > 64<<10 {
+		l.emit(l.buf)
+		l.buf = nil
+	}
+	return len(b), nil
+}
+
+// jailCommand prepares the plugin's directories and returns the namespace launcher command.
+func jailCommand(rec plugin.Installed, binPath, hostSock, tokenPath string, userNS bool) (*exec.Cmd, pluginsandbox.Spec, error) {
+	var zero pluginsandbox.Spec
+	self, err := os.Executable()
+	if err != nil {
+		return nil, zero, err
+	}
+	uid, gid, supGID := rec.SandboxUID, rec.SandboxUID, 0
+	dataDir := filepath.Join(pluginDataRoot, rec.ID)
+	if userNS {
+		if dataDir, err = unprivilegedPluginDataDir(tokenPath); err != nil {
+			return nil, zero, err
+		}
+		uid, gid = os.Getuid(), os.Getgid()
+	} else {
+		if rec.SandboxUID == 0 {
+			return nil, zero, fmt.Errorf("plugin %s has no sandbox uid", rec.ID)
+		}
+		g, err := user.LookupGroup(pluginSystemUser)
+		if err != nil {
+			return nil, zero, err
+		}
+		if supGID, err = strconv.Atoi(g.Gid); err != nil {
+			return nil, zero, err
+		}
+	}
+	has := map[plugin.Permission]bool{}
+	for _, p := range rec.Granted {
+		has[p] = true
+	}
+	runDir := filepath.Dir(pluginrt.PluginSocketPath(rec.ID))
+	libDir := ""
+	if currentPluginDeps != nil {
+		libDir = currentPluginDeps.libDir
+	}
+	info, lim := currentIsolation(currentPluginDeps), pluginrt.EffectiveLimits(rec.Granted, rec.GrantedScope)
+	s := pluginsandbox.Spec{
+		ID: rec.ID, BinPath: binPath, DataDir: dataDir, RunDir: runDir, RootDir: filepath.Join(filepath.Dir(runDir), ".jail-root"), LibDir: libDir, HostDir: filepath.Dir(hostSock), TokenPath: tokenPath,
+		UID: uid, GID: gid, SupGID: supGID, UserNS: userNS,
+		Net: has[plugin.PermNetOutbound] || has[plugin.PermNetListen], Listen: has[plugin.PermNetListen], GPU: has[plugin.PermHWGPU],
+		Limits: lim, RequireCgroup: requireCgroup(info, lim),
+		RequireBindFilter: requireBindFilter(info, userNS, rec.Granted),
+		Env:               pluginEnv(rec.ID, hostSock, pluginsandbox.JailTokenPath, dataDir),
+	}
+	if err := pluginsandbox.PrepareDirs(s); err != nil {
+		return nil, zero, err
+	}
+	cmd, err := pluginsandbox.Command(self, s)
+	return cmd, s, err
+}
+
+// unprivilegedPluginDataDir creates the data dir next to the plugin's token, private to the daemon user.
+func unprivilegedPluginDataDir(tokenPath string) (string, error) {
+	dir := filepath.Join(filepath.Dir(tokenPath), "data")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, os.Chmod(dir, 0o700)
 }
 
 func pluginEnv(id, hostSock, tokenPath, dataDir string) []string {

@@ -11,6 +11,7 @@ import (
 
 // newHandler builds the full ServeMux Start binds an http.Server around.
 func newHandler(d Deps) http.Handler {
+	useDaemonBindGap(d)
 	assetsSub, err := fs.Sub(assetsFS, "assets")
 	if err != nil {
 		// assetsFS is a compile-time //go:embed of a directory that exists in this package
@@ -138,12 +139,14 @@ func newHandler(d Deps) http.Handler {
 	mux.HandleFunc("POST /updates/rollback", updatesMutation(d, updatesRollbackHandler(d)))
 	mux.HandleFunc("GET /integrations", requireRole(RoleAdmin, d, integrationsPageHandler(d)))
 	mux.HandleFunc("POST /integrations/install", integrationsMutation(d, integrationsInstallHandler(d)))
+	mux.HandleFunc("POST /integrations/install-plan", integrationsMutation(d, integrationsInstallPlanHandler(d)))
 	mux.HandleFunc("POST /integrations/catalog/refresh", integrationsMutation(d, integrationsRefreshHandler(d)))
 	mux.HandleFunc("POST /integrations/{id}/update", integrationsMutation(d, integrationsUpdateHandler(d)))
 	mux.HandleFunc("GET /integrations/{id}", requireRole(RoleAdmin, d, integrationDetailHandler(d)))
 	mux.HandleFunc("POST /integrations/{id}/config", integrationsMutation(d, integrationConfigHandler(d)))
 	mux.HandleFunc("GET /integrations/{id}/enable", requireRole(RoleAdmin, d, integrationEnablePageHandler(d)))
 	mux.HandleFunc("POST /integrations/{id}/enable", integrationsMutation(d, integrationEnableHandler(d)))
+	mux.HandleFunc("POST /integrations/{id}/bind", integrationsMutation(d, integrationBindHandler(d)))
 	mux.HandleFunc("POST /integrations/{id}/disable", integrationsMutation(d, integrationDisableHandler(d)))
 	mux.HandleFunc("POST /integrations/{id}/remove", integrationsMutation(d, integrationRemoveHandler(d)))
 	mux.HandleFunc("POST /integrations/{id}/push", integrationsMutation(d, integrationPushHandler(d)))

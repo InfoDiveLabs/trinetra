@@ -1,6 +1,9 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -19,6 +22,8 @@ type pushView struct {
 	Unverified bool
 	Warning    []string
 	States     []plugin.NodeState
+	Deps       []plugin.PlanStep
+	DepsDigest string
 }
 
 func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) *pushView {
@@ -26,7 +31,7 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	if !isMaster {
 		return nil
 	}
-	pv := &pushView{Perms: permLines(st.Manifest.Permissions), ShownPerms: shownPermsFor(st.Manifest.Permissions)}
+	pv := &pushView{Perms: permLines(st.Manifest, st.Manifest.Permissions), ShownPerms: shownPermsFor(st.Manifest)}
 	tags := map[string]bool{}
 	for _, n := range nodes {
 		if n.Self {
@@ -44,6 +49,9 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	if isUnverifiedTrust(st.Trust) {
 		pv.Unverified = true
 		pv.Warning = strings.Split(plugin.RiskWarningOn(st.Manifest.Name, st.Manifest.Version, st.Manifest.Publisher, "the nodes you select below"), "\n")
+	}
+	if pv2, err := m.Push(plugin.PushRequest{ID: st.ID, Preview: true, Actor: auditUser(r), Via: "web"}); err == nil {
+		pv.Deps, pv.DepsDigest = pv2.Deps, pv2.DepsDigest
 	}
 	if states, err := m.NodeStates(st.ID); err == nil {
 		pv.States = states
@@ -78,14 +86,20 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 			http.Error(w, "choose at least one node or a tag", http.StatusBadRequest)
 			return
 		}
-		if !remove && r.PostForm.Get("shown_perms") != shownPermsFor(st.Manifest.Permissions) {
+		if !remove && r.PostForm.Get("shown_perms") != shownPermsFor(st.Manifest) {
 			renderIntegrationDetail(w, r, d, id, integrationPageOpts{
 				Flash:    "This plugin's permissions changed since this page was loaded. Review the permissions below and push again.",
 				FlashErr: true,
 			}, http.StatusConflict)
 			return
 		}
-		req := plugin.PushRequest{ID: id, Nodes: nodes, Tag: tag, Actor: auditUser(r), Via: "web", Remove: remove}
+		if !remove {
+			if pv, err := m.Push(plugin.PushRequest{ID: id, Preview: true, Actor: auditUser(r), Via: "web"}); err == nil && len(pv.Deps) > 0 && r.PostForm.Get("confirm_deps") == "" {
+				http.Error(w, "confirm the providers that are also installed on each node", http.StatusBadRequest)
+				return
+			}
+		}
+		req := plugin.PushRequest{ID: id, Nodes: nodes, Tag: tag, Actor: auditUser(r), Via: "web", Remove: remove, DepsDigest: r.PostForm.Get("deps_digest")}
 		if !remove && isUnverifiedTrust(st.Trust) {
 			if !d.Cfg().PluginsAllowUnverified() {
 				http.Error(w, "unverified plugins are disabled", http.StatusForbidden)
@@ -115,11 +129,13 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 	}
 }
 
-func shownPermsFor(perms []plugin.Permission) string {
-	names := make([]string, len(perms))
-	for i, p := range perms {
-		names[i] = string(p)
+// shownPermsFor is a token over the permission names and their detail lines, so a changed scope is stale too.
+func shownPermsFor(m plugin.Manifest) string {
+	lines := permLines(m, m.Permissions)
+	sort.Slice(lines, func(i, j int) bool { return lines[i].Name < lines[j].Name })
+	h := sha256.New()
+	for _, l := range lines {
+		fmt.Fprintf(h, "%s\x00%s\x00", l.Name, strings.Join(l.Details, "\x01"))
 	}
-	sort.Strings(names)
-	return strings.Join(names, ",")
+	return hex.EncodeToString(h.Sum(nil))
 }

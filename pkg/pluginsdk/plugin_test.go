@@ -32,10 +32,10 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 func TestSDKHelloAndConfigAgainstFakeHost(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsPublish}, map[string]any{"url": "http://x", "n": 3})
-	p := pluginsdk.New(pluginsdk.Options{Version: "1.2.3"})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	hello := p.Hello()
-	if hello.PluginID != "probe" || hello.NodeID != "fake-node" || hello.HostAPI != "1.0" || len(hello.Granted) != 1 {
+	if hello.PluginID != "probe" || hello.NodeID != "fake-node" || hello.HostAPI != "1.2" || len(hello.Granted) != 1 {
 		t.Fatalf("%+v", hello)
 	}
 	cfg := p.Config()
@@ -46,7 +46,7 @@ func TestSDKHelloAndConfigAgainstFakeHost(t *testing.T) {
 
 func TestSDKConfigUpdateCallsOnConfig(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, map[string]any{"n": 1})
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	var mu sync.Mutex
 	var seen []int64
 	p.OnConfig(func(c pluginsdk.Config) {
@@ -69,7 +69,7 @@ func TestSDKConfigUpdateCallsOnConfig(t *testing.T) {
 
 func TestSDKServesRenderSlot(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	p.HandleSlot("main", func(ctx context.Context, req plugin.SlotRequest) ([]plugin.Widget, error) {
 		return []plugin.Widget{pluginsdk.Stat("Up", "99", "%"), pluginsdk.Text("T", req.Context.Node)}, nil
 	})
@@ -94,7 +94,7 @@ func TestSDKServesRenderSlot(t *testing.T) {
 
 func TestSDKServesInvokeAction(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	p.HandleAction("echo", func(ctx context.Context, req plugin.ActionRequest) (plugin.ActionResult, error) {
 		return plugin.ActionResult{OK: true, Message: req.Params["m"] + "/" + string(req.User.Role)}, nil
 	})
@@ -126,7 +126,7 @@ func TestSDKServesInvokeAction(t *testing.T) {
 
 func TestSDKRejectsWrongCoreToken(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	p.HandleSlot("main", func(context.Context, plugin.SlotRequest) ([]plugin.Widget, error) { return nil, nil })
 	h.Start(p)
 	for _, tok := range []string{"wrong", ""} {
@@ -155,7 +155,7 @@ func TestSDKRejectsWrongCoreToken(t *testing.T) {
 
 func TestSDKPublishAndAlert(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsPublish, plugin.PermAlertsRaise}, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	resp, err := p.Publish(0, map[string]float64{"a": 1, "b": 2})
 	if err != nil || resp.Accepted != 2 {
@@ -191,7 +191,7 @@ func TestSDKPublishAndAlert(t *testing.T) {
 
 func TestSDKPublishDeniedWithoutGrant(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	if _, err := p.Publish(0, map[string]float64{"a": 1}); err == nil || !strings.Contains(err.Error(), "not permitted") {
 		t.Fatalf("%v", err)
@@ -203,7 +203,7 @@ func TestSDKPublishDeniedWithoutGrant(t *testing.T) {
 
 func TestSDKSeriesBuilderPrefixesNamespace(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", nil, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	p.HandleSlot("chart", func(context.Context, plugin.SlotRequest) ([]plugin.Widget, error) {
 		return []plugin.Widget{pluginsdk.Timeseries("Latency", "ms", pluginsdk.Series("latency_ms", "p50"), plugin.SeriesRef{Metric: "cpu"})}, nil
 	})
@@ -268,7 +268,7 @@ func TestConfigAccessors(t *testing.T) {
 }
 
 func TestSDKRunFailsWithoutEnv(t *testing.T) {
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	p.SetEnv(func(string) string { return "" })
 	if err := p.Run(context.Background()); err == nil {
 		t.Fatal("Run succeeded without environment")
@@ -302,7 +302,7 @@ func TestSDKReadCalls(t *testing.T) {
 	h.SetContainerLogs("web", "line1\nline2")
 	h.SetSeries("cpu", []core.SeriesPoint{{TS: 10, Avg: 1.5}})
 	h.SetActiveAlerts([]core.AlertRecord{{Key: "cpu"}})
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	cs, err := p.Containers()
 	if err != nil || len(cs) != 1 || cs[0].Name != "web" || cs[0].MemMiB != 40 {
@@ -324,12 +324,73 @@ func TestSDKReadCalls(t *testing.T) {
 
 func TestSDKReadCallsDeniedWithoutGrant(t *testing.T) {
 	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermDockerRead}, nil)
-	p := pluginsdk.New(pluginsdk.Options{})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	if _, err := p.ContainerLogs("web", 10); err == nil || !strings.Contains(err.Error(), "not permitted") {
 		t.Fatalf("logs without logs.read: %v", err)
 	}
 	if _, err := p.ActiveAlerts(); err == nil {
 		t.Fatal("alerts without alerts.read")
+	}
+}
+
+func TestSDKNodeSeries(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsRead, plugin.PermFleetRead}, nil)
+	h.SetSeries("cpu", []core.SeriesPoint{{TS: 1, Avg: 1}})
+	h.SetNodeSeries("n2", "cpu", []core.SeriesPoint{{TS: 2, Avg: 7}})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
+	h.Start(p)
+	pts, err := p.NodeSeries("n2", "cpu", 0, 100, 0)
+	if err != nil || len(pts) != 1 || pts[0].Avg != 7 {
+		t.Fatalf("%+v %v", pts, err)
+	}
+	if pts, err := p.NodeSeries("", "cpu", 0, 100, 0); err != nil || len(pts) != 1 || pts[0].Avg != 1 {
+		t.Fatalf("local %+v %v", pts, err)
+	}
+}
+
+func TestSDKAlertHistory(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermAlertsRead}, nil)
+	h.SetAlertHistory([]core.AlertRecord{{Key: "old", Time: 5}, {Key: "a", Time: 50}, {Key: "b", Time: 60}})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
+	h.Start(p)
+	got, err := p.AlertHistory(10, 55, 0)
+	if err != nil || len(got) != 1 || got[0].Key != "a" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestSDKAlertHistoryNeedsAlertsRead(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsRead}, nil)
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
+	h.Start(p)
+	if _, err := p.AlertHistory(0, 0, 10); err == nil || !strings.Contains(err.Error(), "not permitted") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestSDKNodeSeriesNeedsFleetRead(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", []plugin.Permission{plugin.PermMetricsRead}, nil)
+	h.SetNodeSeries("n2", "cpu", []core.SeriesPoint{{TS: 2}})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
+	h.Start(p)
+	if _, err := p.NodeSeries("n2", "cpu", 0, 100, 0); err == nil || !strings.Contains(err.Error(), "fleet.read") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestSDKHelloRefusedAsIncompatibleFailsFast(t *testing.T) {
+	h := pluginsdktest.New(t, "probe", nil, nil)
+	h.RefuseHello("plugin_version \"1.0.0\" does not match installed \"2.0.0\": " + plugin.ErrIncompatible.Error())
+	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
+	env := h.Env()
+	p.SetEnv(func(k string) string { return env[k] })
+	start := time.Now()
+	err := p.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "does not match installed") {
+		t.Fatalf("err = %v", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("retried for %v", d)
 	}
 }

@@ -361,18 +361,19 @@ func (a *inprocAPI) Monitoring() (core.MonitoringView, error) {
 }
 
 // Series implements core.API: core.ResAuto resolves to raw-vs-1m via the existing
-// PickResolution.
+// queryAuto.
 func (a *inprocAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
 	if a.store == nil {
 		return nil, nil
 	}
 
-	var swRes Resolution
+	var pts []Point
+	var err error
 	switch res {
 	case core.ResRaw:
-		swRes = ResRaw
+		pts, err = a.store.Query(metric, from, to, ResRaw)
 	case core.Res1m:
-		swRes = Res1m
+		pts, err = a.store.Query(metric, from, to, Res1m)
 	default: // core.ResAuto (or any future/unrecognized value): let the picker decide
 		rawRetention := defaultRawRetention
 		if a.getCfg != nil {
@@ -380,10 +381,9 @@ func (a *inprocAPI) Series(metric string, from, to int64, res core.Resolution) (
 				rawRetention = configuredRawRetention(cfg)
 			}
 		}
-		swRes = PickResolution(from, to, time.Now().Unix(), rawRetention)
+		pts, err = queryAuto(a.store, metric, from, to, time.Now().Unix(), rawRetention)
 	}
 
-	pts, err := a.store.Query(metric, from, to, swRes)
 	if err != nil {
 		return nil, err
 	}
@@ -443,7 +443,14 @@ func (a *inprocAPI) Doctor() (core.DoctorReport, error) {
 
 // HostInfo implements core.API (#100).
 func (a *inprocAPI) HostInfo() (core.HostInfoView, error) {
-	return buildHostInfoView(collectHostInfoFor(a.getCfg()), time.Now().Unix()), nil
+	return buildHostInfoView(withSnapshotZFS(collectHostInfoFor(a.getCfg()), a.getSnap()), time.Now().Unix()), nil
+}
+
+// withSnapshotZFS fills the ZFS fields from the latest slow-tier snapshot, so reading the host
+// inventory never shells out to zpool.
+func withSnapshotZFS(h HostInfo, s Snapshot) HostInfo {
+	h.ZFSPools, h.ZFSStatus = s.ZFSPools, s.ZFSStatus
+	return h
 }
 
 // Version implements core.API: the daemon's own build-stamped version (#107).
@@ -541,7 +548,17 @@ func buildHostInfoView(h HostInfo, nowUnix int64) core.HostInfoView {
 			Mount:      d.Mount,
 		})
 	}
+	var pools []core.HostZPoolView
+	for _, p := range h.ZFSPools {
+		st := h.ZFSStatus[p.Name]
+		pools = append(pools, core.HostZPoolView{
+			Name: p.Name, Health: p.Health, SizeBytes: p.Size, AllocBytes: p.Alloc, FreeBytes: p.Free,
+			CapPct: p.CapPct, FragPct: p.FragPct, LastScrubUnix: st.LastScrubUnix,
+			Scrubbing: st.Scrubbing(), Errors: st.Errors,
+		})
+	}
 	return core.HostInfoView{
+		ZFSPools:      pools,
 		Hostname:      h.Hostname,
 		Kernel:        h.Kernel,
 		OS:            h.OS,

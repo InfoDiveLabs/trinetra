@@ -6,6 +6,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 )
 
@@ -65,4 +66,47 @@ func (listFake) PackageFile(string) (plugin.PackageInfo, error) { return plugin.
 func (listFake) DevAttach(plugin.DevRequest) (plugin.DevSession, error) {
 	return plugin.DevSession{}, nil
 }
-func (listFake) DevDetach(string) error { return nil }
+func (listFake) DevDetach(string) error                  { return nil }
+func (listFake) Bind(plugin.BindRequest) error           { return nil }
+func (listFake) Plan(string) (plugin.InstallPlan, error) { return plugin.InstallPlan{}, nil }
+func (listFake) RemoveForce(string, string, string) ([]string, error) {
+	return nil, nil
+}
+
+type catalogRegistry struct {
+	plugin.Registry
+	verifiedDefault
+}
+
+type verifiedDefault struct{}
+
+func (verifiedDefault) Contract(string, int) (capability.Contract, string, bool) {
+	return capability.Contract{}, "", false
+}
+func (verifiedDefault) DefaultProvider(string) (string, bool, bool) { return "uptime", true, true }
+func (verifiedDefault) Providers(string) []string                   { return []string{"uptime"} }
+
+func TestCatalogOfFollowsRegistry(t *testing.T) {
+	if catalogOf(nil) != nil || catalogOf(listRegistryOnly{}) != nil {
+		t.Fatal("catalog without a registry catalog")
+	}
+	var nilReg *registry.Registry
+	if catalogOf(nilReg) != nil {
+		t.Fatal("typed nil registry produced a catalog")
+	}
+	c := catalogOf(catalogRegistry{})
+	if c == nil {
+		t.Fatal("registry catalog not exposed")
+	}
+	if id, verified, ok := c.DefaultProvider("checks@1"); id != "uptime" || !verified || !ok {
+		t.Fatalf("%s %v %v", id, verified, ok)
+	}
+	d := &pluginDeps{stateDir: filepath.Join(t.TempDir(), "state"), getCfg: func() *config.Config { return &config.Config{} }}
+	wireRegistry(d)
+	defer d.stops[0]()
+	if _, ok := catalogOf(d.registry).(*registry.Registry); !ok {
+		t.Fatalf("real registry is not exposed as the catalog: %T", catalogOf(d.registry))
+	}
+}
+
+type listRegistryOnly struct{ plugin.Registry }

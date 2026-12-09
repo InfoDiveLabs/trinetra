@@ -1,0 +1,79 @@
+name: plugins-isolation
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - "internal/pluginsandbox/**"
+      - "internal/pluginrt/**"
+      - "internal/icmpecho/**"
+      - "internal/hostlog/**"
+      - "internal/trinetra/plugin*"
+      - "pkg/pluginsdk/**"
+      - "test/sandboxprobe*/**"
+      - "internal/plugin/**"
+      - "internal/config/**"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/plugins-isolation.yml"
+  push:
+    branches: [develop, "smoke/**"]
+    paths:
+      - "internal/pluginsandbox/**"
+      - "internal/pluginrt/**"
+      - "internal/icmpecho/**"
+      - "internal/hostlog/**"
+      - "internal/trinetra/plugin*"
+      - "pkg/pluginsdk/**"
+      - "test/sandboxprobe*/**"
+      - "internal/plugin/**"
+      - "internal/config/**"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/plugins-isolation.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: plugins-isolation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    name: ${{ matrix.mode }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: systemd, os: ubuntu-24.04 }
+          - { mode: systemd, os: ubuntu-22.04 }
+          - { mode: ns-root, os: ubuntu-24.04 }
+          - { mode: ns-user, os: ubuntu-24.04 }
+          - { mode: weak, os: ubuntu-24.04 }
+          - { mode: refuse, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: host
+        run: |
+          uname -r
+          id
+          cat /proc/1/comm
+          stat -fc %T /sys/fs/cgroup
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone kernel.unprivileged_bpf_disabled net.ipv4.ip_local_port_range 2>&1 || true
+          systemctl --version | head -n 1
+      - name: build
+        run: |
+          go build -o trinetra ./cmd/trinetra
+          go build -o trinetra-ctl ./cmd/trinetra-ctl
+          go build -o trinetra-web ./cmd/trinetra-web
+      - name: unit tests of the expectations
+        run: go test ./test/sandboxprobe/...
+      - name: bind filter unit tests (root)
+        if: matrix.mode == 'systemd' || matrix.mode == 'ns-root'
+        run: sudo env "PATH=$PATH" TRINETRA_REQUIRE_BPF=1 go test ./internal/pluginsandbox/ -run 'BindFilter|SockFilter|BPFAttr' -count=1 -v
+      - name: probe ${{ matrix.mode }}
+        run: test/sandboxprobe/ci.sh ${{ matrix.mode }}

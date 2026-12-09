@@ -16,6 +16,7 @@ import (
 // core.AlertRecord.
 type activeAlertView struct {
 	Key    string
+	Title  string
 	Reason string
 	Since  int64
 	Acked  bool
@@ -50,6 +51,7 @@ func fetchActiveAlertsViaAPI(r *http.Request, d Deps) []activeAlertView {
 	for _, rec := range recs {
 		out = append(out, activeAlertView{
 			Key:      rec.Key,
+			Title:    rec.Title,
 			Reason:   rec.Source,
 			Since:    rec.Time,
 			Acked:    rec.Acked,

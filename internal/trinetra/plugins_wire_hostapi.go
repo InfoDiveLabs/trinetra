@@ -5,7 +5,9 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin/capability"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
 
 // pluginAlertBook is the live plugin alert store consulted by the inproc core API.
@@ -26,11 +28,13 @@ func wireHost(d *pluginDeps) {
 	}
 	nodeID := core.SelfNodeID
 	var fleetFn func() core.FleetAPI
+	var nodeAPI func(string) (core.API, error)
 	if d.fleet != nil {
 		if d.fleet.nodeID != "" {
 			nodeID = d.fleet.nodeID
 		}
 		fleetFn = d.fleet.Fleet
+		nodeAPI = d.fleet.Node
 	}
 	var submit func(int64, map[string]float64) bool
 	if d.submitSeries != nil {
@@ -40,7 +44,10 @@ func wireHost(d *pluginDeps) {
 		StateDir:    d.stateDir,
 		Inventory:   func() plugin.Inventory { return d.inventory },
 		Core:        d.self,
+		Caps:        lazyCaps{d},
+		Catalog:     func() capability.Catalog { return catalogOf(d.registry) },
 		Fleet:       fleetFn,
+		NodeAPI:     nodeAPI,
 		NodeID:      nodeID,
 		CoreVersion: d.coreVersion,
 		Submit:      submit,
@@ -49,21 +56,30 @@ func wireHost(d *pluginDeps) {
 				d.deliverAlert(alertFromPlugin(a))
 			}
 		},
+		Report: func(a pluginhost.AlertOut) {
+			if d.deliverReport != nil {
+				d.deliverReport(alertFromPlugin(a))
+			}
+		},
 		Logf: logf,
 		Now:  d.now,
+
+		LogRoots: func() []string { return pluginHostPolicy(d).LogRoots },
 	})
 	if err != nil {
 		logf("plugins: host API unavailable: %v", err)
 		return
 	}
 	d.hostReg = svc
+	var deliverer pluginDeliverer = svc.Caller
+	pluginDelivery.Store(&deliverer)
 	d.ui = svc.UI
 	pluginAlertBook.Store(svc.Alerts)
 	d.starts = append(d.starts, func() {
 		if d.hostDir == "" {
 			return
 		}
-		if pluginIsRoot() && !hasSystemd() {
+		if pluginIsRoot() && currentIsolation(d).Tier != pluginrt.TierSystemd {
 			if err := pluginEnsureUser(); err != nil {
 				logf("plugins: %v", err)
 			}
@@ -75,5 +91,16 @@ func wireHost(d *pluginDeps) {
 	d.stops = append(d.stops, func() {
 		_ = svc.Close()
 		pluginAlertBook.CompareAndSwap(svc.Alerts, nil)
+		pluginDelivery.CompareAndSwap(&deliverer, nil)
 	})
+}
+
+// lazyCaps resolves through the Manager, which is wired after the host.
+type lazyCaps struct{ d *pluginDeps }
+
+func (l lazyCaps) Resolve(consumer, ref string) (capability.Bound, error) {
+	if l.d.caps == nil {
+		return capability.Bound{}, plugin.ErrUnavailable
+	}
+	return l.d.caps.Resolve(consumer, ref)
 }

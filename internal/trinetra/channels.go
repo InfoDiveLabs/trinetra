@@ -158,6 +158,9 @@ func buildNotifier(cc config.ChannelConfig, c *config.Config) (Notifier, error) 
 			client: newGuardedHTTPClient(pushRequestTimeout, c.Notify.BlockPrivateTargets),
 		}, nil
 	default:
+		if strings.HasPrefix(cc.Type, pluginChannelPrefix) {
+			return newPluginNotifier(cc, c)
+		}
 		return nil, fmt.Errorf("channel type %q not implemented yet", cc.Type)
 	}
 }

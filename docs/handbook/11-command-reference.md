@@ -42,6 +42,7 @@ column.
 | `config get [key]` | Print the full effective config, or one key. | read-only |
 | `config set <key> <value>` | Set one config key. | persists + SIGHUP |
 | `config unset <key>` | Reset one config key to its default. | persists + SIGHUP |
+| `apparmor-install [--force]` | Install the AppArmor profile that lets a non-root daemon create the user namespaces plugins are isolated with (Ubuntu 23.10 and later). Needs root; does nothing where AppArmor does not restrict them. See [Isolation](15-plugins.md#isolation). | writes `/etc/apparmor.d` |
 | `install [--force] [--require-signed] [--state-already-at-new-path]` | Write the systemd unit and enable/start the service. `--require-signed` refuses an install unless a signed manifest (`manifest.json` + both `.sig` files) sits next to the binary. | persists (see Notes) |
 | `uninstall [--purge]` | Remove the systemd unit; `--purge` also removes config and state. | persists (see Notes) |
 | `daemon` | Run the sampler/notifier loop in the foreground. | long-running |
@@ -50,7 +51,7 @@ column.
 | `users` | Manage web UI accounts; runs `trinetra-web users …` (see [trinetra users](#trinetra-users)). | none |
 | `status` | Print the last status snapshot. | read-only |
 | `version [--json]` | Print the build-stamped version this binary was compiled with. | read-only |
-| `doctor` | Print a diagnostic report (collectors, tools, targets). | read-only |
+| `doctor` | Print a diagnostic report (collectors, tools, targets, plugin isolation). | read-only |
 | `migrate [--force]` | Import legacy data into the time-series store. | persists (see Notes) |
 | `dump --metric <id> [...]` | Export one metric's series to stdout. | read-only |
 | `alerts [list] [...]` | List recent alerts. | read-only |
@@ -404,7 +405,7 @@ or managing headless.
 | `schedule daily HH:MM` / `schedule weekly dow@HH:MM` / `schedule off` | Set or clear the digest schedule. |
 | `quiet-hours HH-HH` / `quiet-hours off` | Set or clear the quiet-hours window. |
 | `healthchecks set <url>` / `healthchecks off` | Set or clear the healthchecks.io ping URL. |
-| `channel list\|add\|remove\|set\|test` | List, add, remove, modify, or test-notify a notification channel. |
+| `channel list\|types\|add\|remove\|set\|test` | List, add, remove, modify, or test-notify a notification channel; `types` lists the channel types, including those from plugins. |
 | `telegram set-token <token>` | Store the Telegram bot token and print the enrollment PIN (#90, below). |
 
 Every one of these persists to `/etc/trinetra/config.json` and sends a

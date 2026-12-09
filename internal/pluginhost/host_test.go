@@ -21,6 +21,9 @@ type hostRig struct {
 	tk   *control.Tokens
 	inv  *fakeInv
 	core *fakeCore
+
+	fleet core.FleetAPI
+	nodes map[string]core.API
 }
 
 func newHostRig(t *testing.T) *hostRig {
@@ -30,6 +33,7 @@ func newHostRig(t *testing.T) *hostRig {
 	inv := newFakeInv()
 	dir := t.TempDir()
 	fc := &fakeCore{}
+	rig := &hostRig{reg: reg, tk: tk, inv: inv, core: fc, nodes: map[string]core.API{}}
 	var out []AlertOut
 	book, err := OpenAlertBook(filepath.Join(dir, "alerts.json"), func(a AlertOut) { out = append(out, a) }, nil)
 	if err != nil {
@@ -39,11 +43,19 @@ func newHostRig(t *testing.T) *hostRig {
 		Inventory: func() plugin.Inventory { return inv }, Registrar: reg,
 		Series: NewSeriesGate(dir, func(int64, map[string]float64) bool { return true }, nil),
 		Alerts: book, Logs: NewLogSink(nil, nil), Core: fc, NodeID: "node-1", CoreVersion: "v9",
+		Fleet: func() core.FleetAPI { return rig.fleet },
+		NodeAPI: func(id string) (core.API, error) {
+			if n, ok := rig.nodes[id]; ok {
+				return n, nil
+			}
+			return nil, core.ErrNoSuchNode
+		},
 	})
-	return &hostRig{h: h, reg: reg, tk: tk, inv: inv, core: fc}
+	rig.h = h
+	return rig
 }
 
-func (r *hostRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
+func (r *hostRig) enableNoHello(t *testing.T, id string, perms ...plugin.Permission) {
 	t.Helper()
 	r.inv.add(enabledPlugin(id, perms...))
 	if _, err := r.reg.Register(id, perms, false); err != nil {
@@ -51,14 +63,25 @@ func (r *hostRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
 	}
 }
 
+// enable registers an enabled plugin and completes its Hello.
+func (r *hostRig) enable(t *testing.T, id string, perms ...plugin.Permission) {
+	t.Helper()
+	r.enableNoHello(t, id, perms...)
+	p, _ := r.inv.Get(id)
+	if _, err := r.h.Hello(id, identityReq(t, p.Manifest)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHelloReturnsGrantAndRejectsIncompatible(t *testing.T) {
 	r := newHostRig(t)
 	r.enable(t, "probe", plugin.PermMetricsRead)
-	resp, err := r.h.Hello("probe", plugin.HelloRequest{HostAPI: "1.0"})
+	probe, _ := r.inv.Get("probe")
+	resp, err := r.h.Hello("probe", identityReq(t, probe.Manifest))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.PluginID != "probe" || resp.NodeID != "node-1" || resp.TrinetraVersion != "v9" || resp.HostAPI != "1.0" ||
+	if resp.PluginID != "probe" || resp.NodeID != "node-1" || resp.TrinetraVersion != "v9" || resp.HostAPI != "1.2" ||
 		len(resp.Granted) != 1 || resp.Granted[0] != plugin.PermMetricsRead {
 		t.Fatalf("%+v", resp)
 	}
@@ -76,7 +99,7 @@ func TestHelloReturnsGrantAndRejectsIncompatible(t *testing.T) {
 	}
 	r.inv.add(plugin.Installed{ID: "off", State: plugin.StateInstalled})
 	_, _ = r.reg.Register("off", nil, false)
-	if _, err := r.h.Hello("off", plugin.HelloRequest{HostAPI: "1.0"}); !errors.Is(err, plugin.ErrPermissionDenied) {
+	if _, err := r.h.Hello("off", identityReq(t, probe.Manifest)); !errors.Is(err, plugin.ErrPermissionDenied) {
 		t.Fatalf("disabled: %v", err)
 	}
 	_, _ = r.reg.Register("devp", nil, true)
@@ -106,7 +129,8 @@ func TestWatchConfigLatestWins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = r.h.Hello("probe", plugin.HelloRequest{HostAPI: "1.0"})
+	probe, _ := r.inv.Get("probe")
+	_, _ = r.h.Hello("probe", identityReq(t, probe.Manifest))
 	for i := 1; i <= 5; i++ {
 		r.h.Notify("probe", plugin.ConfigResponse{Revision: int64(i)})
 	}
@@ -178,6 +202,7 @@ func TestHostRechecksGrant(t *testing.T) {
 		"contain":  func() error { _, e := r.h.Containers("bare"); return e },
 		"clogs":    func() error { _, e := r.h.ContainerLogs("bare", plugin.ContainerLogsRequest{Name: "a"}); return e },
 		"fleet":    func() error { _, e := r.h.FleetNodes("bare"); return e },
+		"history":  func() error { _, e := r.h.AlertHistory("bare", plugin.AlertHistoryRequest{}); return e },
 	}
 	for name, f := range calls {
 		if err := f(); !errors.Is(err, plugin.ErrPermissionDenied) {
@@ -220,7 +245,7 @@ func TestSilentConnectionClosedAfterHelloTimeout(t *testing.T) {
 		t.Skip("waits for the 10s hello timeout")
 	}
 	r := newHostRig(t)
-	r.enable(t, "probe", plugin.PermMetricsRead)
+	r.enableNoHello(t, "probe", plugin.PermMetricsRead)
 	sock := filepath.Join(sockDir(t), "h.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -245,5 +270,92 @@ func TestSilentConnectionClosedAfterHelloTimeout(t *testing.T) {
 	}
 	if r.h.Connected("probe") {
 		t.Fatal("silent peer marked connected")
+	}
+}
+
+func TestNodeSeriesNeedsFleetRead(t *testing.T) {
+	r := newHostRig(t)
+	r.fleet = &fakeFleet{}
+	r.nodes["n2"] = &fakeCore{}
+	r.enable(t, "probe", plugin.PermMetricsRead)
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "cpu", Node: "n2"}); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("%v", err)
+	}
+	r.enable(t, "fleety", plugin.PermFleetRead)
+	if _, err := r.h.Series("fleety", plugin.SeriesRequest{Metric: "cpu", Node: "n2"}); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("needs metrics.read too: %v", err)
+	}
+}
+
+func TestNodeSeriesReadsReplica(t *testing.T) {
+	r := newHostRig(t)
+	r.fleet = &fakeFleet{}
+	n2 := &fakeCore{}
+	r.nodes["n2"] = n2
+	r.enable(t, "probe", plugin.PermMetricsRead, plugin.PermFleetRead)
+	pts, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "cpu", From: 5, Node: "n2"})
+	if err != nil || len(pts) != 1 || pts[0].TS != 5 || n2.lastMetric != "cpu" || r.core.lastMetric != "" {
+		t.Fatalf("%v %v remote=%q local=%q", pts, err, n2.lastMetric, r.core.lastMetric)
+	}
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "cpu", Node: core.SelfNodeID}); err != nil || r.core.lastMetric != "cpu" {
+		t.Fatalf("self node reads locally: %v", err)
+	}
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "cpu", Node: "gone"}); !errors.Is(err, core.ErrNoSuchNode) {
+		t.Fatalf("%v", err)
+	}
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "plugin.probe.x", Node: "n2"}); err != nil || n2.lastMetric != "plugin.probe.x" {
+		t.Fatalf("own namespace on a node: %v", err)
+	}
+}
+
+func TestNodeSeriesNotMaster(t *testing.T) {
+	r := newHostRig(t)
+	r.enable(t, "probe", plugin.PermMetricsRead, plugin.PermFleetRead)
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "cpu", Node: "n2"}); !errors.Is(err, core.ErrNotMaster) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestNodeSeriesRefusesOtherPluginNamespace(t *testing.T) {
+	r := newHostRig(t)
+	r.fleet = &fakeFleet{}
+	r.nodes["n2"] = &fakeCore{}
+	r.enable(t, "probe", plugin.PermMetricsRead, plugin.PermFleetRead)
+	if _, err := r.h.Series("probe", plugin.SeriesRequest{Metric: "plugin.other.x", Node: "n2"}); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestAlertHistoryNeedsAlertsRead(t *testing.T) {
+	r := newHostRig(t)
+	r.core.history = []core.AlertRecord{{Key: "cpu", Time: 50}}
+	r.enable(t, "bare", plugin.PermMetricsRead)
+	if _, err := r.h.AlertHistory("bare", plugin.AlertHistoryRequest{}); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("%v", err)
+	}
+	r.enable(t, "digest", plugin.PermAlertsRead)
+	got, err := r.h.AlertHistory("digest", plugin.AlertHistoryRequest{From: 10})
+	if err != nil || len(got) != 1 || got[0].Key != "cpu" || r.core.histSince != 10 {
+		t.Fatalf("%+v %v since=%d", got, err, r.core.histSince)
+	}
+}
+
+func TestAlertHistoryLimitCapped(t *testing.T) {
+	r := newHostRig(t)
+	r.enable(t, "digest", plugin.PermAlertsRead)
+	for _, tc := range []struct{ in, want int }{{0, 500}, {-3, 500}, {40, 40}, {99999, 1000}} {
+		if _, err := r.h.AlertHistory("digest", plugin.AlertHistoryRequest{Limit: tc.in}); err != nil || r.core.histLimit != tc.want {
+			t.Fatalf("limit %d: got %d want %d (%v)", tc.in, r.core.histLimit, tc.want, err)
+		}
+	}
+}
+
+func TestAlertHistoryHonoursTo(t *testing.T) {
+	r := newHostRig(t)
+	r.core.history = []core.AlertRecord{{Key: "a", Time: 90}, {Key: "b", Time: 50}, {Key: "c", Time: 20}}
+	r.enable(t, "digest", plugin.PermAlertsRead)
+	got, err := r.h.AlertHistory("digest", plugin.AlertHistoryRequest{From: 10, To: 60, Limit: 1})
+	if err != nil || len(got) != 1 || got[0].Key != "b" {
+		t.Fatalf("%+v %v", got, err)
 	}
 }

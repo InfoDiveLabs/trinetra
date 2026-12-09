@@ -29,4 +29,4 @@ var statusPageMethods = []string{
 var PluginsMethods = []string{"Plugins.List", "Plugins.Get", "Plugins.Install", "Plugins.Enable", "Plugins.Disable",
 	"Plugins.Remove", "Plugins.Update", "Plugins.SetConfig", "Plugins.Config", "Plugins.File", "Plugins.PackageFile",
 	"Plugins.DevAttach", "Plugins.DevDetach", "Plugins.Slots", "Plugins.RenderSlot", "Plugins.InvokeAction",
-	"Plugins.Catalog", "Plugins.Push", "Plugins.NodeStates"}
+	"Plugins.Catalog", "Plugins.Push", "Plugins.NodeStates", "Plugins.Bind", "Plugins.Plan", "Plugins.RemoveForce"}

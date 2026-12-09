@@ -100,6 +100,7 @@ func buildSlowChecks(snap Snapshot, c *config.Config, active map[string]ActiveAl
 		recoverMsg := fmt.Sprintf("SMART health recovered on %s", dev)
 		checks = append(checks, binaryCheck(key, bad, fireMsg, recoverMsg, slowInterval))
 	}
+	checks = append(checks, buildZFSChecks(snap, c, slowInterval)...)
 	// systemd: only failed units appear in the list.
 	failed := map[string]bool{}
 	for _, u := range snap.FailedUnits {
@@ -126,6 +127,13 @@ func buildSlowChecks(snap Snapshot, c *config.Config, active map[string]ActiveAl
 			name := strings.TrimPrefix(key, "docker:")
 			if _, ok := snap.Containers[name]; !ok {
 				recoverMsg := fmt.Sprintf("container %s recovered", name)
+				checks = append(checks, binaryCheck(key, false, "", recoverMsg, slowInterval))
+			}
+		}
+		if strings.HasPrefix(key, "zfs:") {
+			pool := zfsPoolOfKey(key)
+			if !snapHasPool(snap, pool) {
+				recoverMsg := fmt.Sprintf("ZFS pool %s is ONLINE", pool)
 				checks = append(checks, binaryCheck(key, false, "", recoverMsg, slowInterval))
 			}
 		}
@@ -359,6 +367,14 @@ func collectSlow(x Exec, fs FileSource, da dockerAccess, c *config.Config, store
 			snap.Units = units
 		}
 	}
+	if on, auto := zfsGate(c); on || (auto && zpoolInstalled()) {
+		snap.collectorsAttempted["zfs"] = true
+		if pools, st, err := collectZFS(x); err == nil {
+			snap.ZFSPools, snap.ZFSStatus = pools, st
+		} else {
+			recordCollectorErr(&snap, "zfs", err)
+		}
+	}
 	// SMART health for every discovered device (all queried each cycle -> recovery works),
 	// throttled to smartIntervalSec.
 	doScan := sc == nil || sc.health == nil || nowUnix-sc.lastScan >= int64(smartIntervalSec)
@@ -420,6 +436,8 @@ func mergeSlowFields(merged *Snapshot, slow Snapshot) {
 	merged.FailedUnits = slow.FailedUnits
 	merged.SmartHealth = slow.SmartHealth
 	merged.SmartAttrs = slow.SmartAttrs
+	merged.ZFSPools = slow.ZFSPools
+	merged.ZFSStatus = slow.ZFSStatus
 	merged.ContainerStats = slow.ContainerStats
 	merged.Units = slow.Units
 	merged.CollectorHealth = slow.CollectorHealth
@@ -501,6 +519,19 @@ func enqueueAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, qui
 	if route := alertRoute.Load(); route != nil {
 		deliverLocally = (*route)(a)
 	}
+	recordAlert(alog, bus, a, !deliverLocally)
+	if deliverLocally {
+		q.Enqueue(a, quiet)
+	}
+}
+
+// enqueueReport logs a one-off report and delivers it on this node's channels; it is never handed to a fleet master.
+func enqueueReport(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, quiet bool) {
+	recordAlert(alog, bus, a, false)
+	q.Enqueue(a, quiet)
+}
+
+func recordAlert(alog *AlertLog, bus *eventBus, a Alert, routedToMaster bool) {
 	title := a.plain().Title
 	if alog != nil {
 		_ = alog.AppendAlertEvent(AlertEvent{
@@ -510,7 +541,7 @@ func enqueueAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, qui
 			Severity:       a.Severity.String(),
 			Kind:           a.Kind,
 			Source:         a.Source,
-			RoutedToMaster: !deliverLocally,
+			RoutedToMaster: routedToMaster,
 			FiredAt:        a.Time,
 		})
 	}
@@ -521,9 +552,6 @@ func enqueueAndLog(alog *AlertLog, bus *eventBus, q *NotifierQueue, a Alert, qui
 		Title:    title,
 		Time:     a.Time,
 	})
-	if deliverLocally {
-		q.Enqueue(a, quiet)
-	}
 }
 
 // logFleetAlert records a fleet master alert-engine history entry to the AlertLog and the
@@ -583,6 +611,7 @@ func alertEventKind(a Alert) string {
 }
 
 func cmdDaemon(args []string) int {
+	captureNotifySocket()
 	if e2eCrashOnStart == "1" {
 		fmt.Fprintln(stderr, "e2e crash")
 		return 1
@@ -670,6 +699,7 @@ func cmdDaemon(args []string) int {
 	signal.Notify(term, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		<-term
+		markShuttingDown()
 		_ = writeCleanStop(st.CleanStopPath(), clock.Now())
 		daemonCancel()
 		runStops(&fleetStop)
@@ -728,6 +758,7 @@ func cmdDaemon(args []string) int {
 	baseline.LoadFrom(st.BaselinePath(), fs)
 	alerts := LoadAlertState(st.AlertStatePath(), fs)
 	alog := NewAlertLog(st.AlertLogPath())
+	attachDeliveryLog(q, alog)
 	var net NetTracker
 	// prevCPU belongs solely to the sampler goroutine (this function).
 	var prevCPU CPUStat
@@ -814,6 +845,9 @@ func cmdDaemon(args []string) int {
 		},
 		deliverAlert: func(a Alert) {
 			enqueueAndLog(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()))
+		},
+		deliverReport: func(a Alert) {
+			enqueueReport(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()))
 		},
 		logf:        func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) },
 		now:         time.Now,
@@ -1057,6 +1091,9 @@ func cmdDaemon(args []string) int {
 				if sm := smartMetricSet(merged); len(sm) > 0 {
 					sets = append(sets, sm)
 				}
+				if zm := zfsMetricSet(merged); len(zm) > 0 {
+					sets = append(sets, zm)
+				}
 			}
 			// Run the fsync-heavy Downsample+Prune only every storeMaintenanceInterval, not every
 			// slow tick.
@@ -1153,9 +1190,8 @@ func digestNow(store SampleStore, now time.Time, days int, title string, rawRete
 	}
 	// Peaks use the coarsest resolution that still covers the window (raw for recent windows
 	// → finer recent peaks; 1m for windows older than raw retention).
-	res := PickResolution(since, nowUnix, nowUnix, rawRetention)
-	cpuPts, _ := store.Query("cpu", since, nowUnix, res)
-	memPts, _ := store.Query("mem", since, nowUnix, res)
+	cpuPts, _ := queryAuto(store, "cpu", since, nowUnix, nowUnix, rawRetention)
+	memPts, _ := queryAuto(store, "mem", since, nowUnix, nowUnix, rawRetention)
 	downs, _ := store.Events(since, nowUnix)
 	var peakCPU, peakMem float64
 	for _, p := range cpuPts {

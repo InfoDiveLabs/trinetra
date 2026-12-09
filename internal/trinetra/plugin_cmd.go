@@ -16,11 +16,13 @@ const pluginUsage = `usage:
   trinetra plugin disable <id>
   trinetra plugin remove <id>
   trinetra plugin update [<id> | --all]
+  trinetra plugin bind <consumer> <capability> <provider>
   trinetra plugin set <id> key=value [key=value ...]
   trinetra plugin list
   trinetra plugin status <id>
   trinetra plugin push <id> (--nodes a,b | --tag T) [--remove]
-  trinetra plugin dev <dir>`
+  trinetra plugin dev <dir>
+  trinetra plugin lint [--fix] [--registry] <dir>`
 
 var (
 	pluginCatalogHandler = cmdPluginCatalog
@@ -39,7 +41,7 @@ func cmdPlugin(args []string) int {
 		return pluginCatalogHandler(args[1:])
 	case "push":
 		return pluginPushHandler(args[1:])
-	case "install", "enable", "disable", "remove", "update", "set", "list", "status", "dev":
+	case "install", "enable", "disable", "remove", "update", "set", "bind", "list", "status", "dev", "lint":
 		return pluginRuntimeHandler(sub, args[1:])
 	}
 	fmt.Fprintln(stderr, pluginUsage)

@@ -59,20 +59,30 @@ func RoleRank(r Role) int {
 
 // Manifest is plugin.json.
 type Manifest struct {
-	Schema       int           `json:"schema"`
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Version      string        `json:"version"`
-	Publisher    string        `json:"publisher"`
-	Description  string        `json:"description"`
-	Homepage     string        `json:"homepage,omitempty"`
-	HostAPI      string        `json:"host_api"`
-	MinTrinetra  string        `json:"min_trinetra,omitempty"`
-	Permissions  []Permission  `json:"permissions"`
-	Binaries     []Binary      `json:"binaries"`
-	ConfigSchema *ConfigSchema `json:"config_schema,omitempty"`
-	Contributes  Contributes   `json:"contributes"`
-	Activation   Activation    `json:"activation,omitempty"`
+	Schema      int          `json:"schema"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Version     string       `json:"version"`
+	Publisher   string       `json:"publisher"`
+	Description string       `json:"description"`
+	License     string       `json:"license,omitempty"`
+	Homepage    string       `json:"homepage,omitempty"`
+	HostAPI     string       `json:"host_api"`
+	MinTrinetra string       `json:"min_trinetra,omitempty"`
+	Permissions []Permission `json:"permissions"`
+	// PermissionReasons is consent text shown per permission and rendered into the README.
+	PermissionReasons map[Permission]string `json:"permission_reasons,omitempty"`
+	Binaries          []Binary              `json:"binaries"`
+	ConfigSchema      *ConfigSchema         `json:"config_schema,omitempty"`
+	Contributes       Contributes           `json:"contributes"`
+	Activation        Activation            `json:"activation,omitempty"`
+	// Provides lists capabilities as name@major; Contracts pins each one's contract hash and is filled by the registry tool.
+	Provides  []string          `json:"provides,omitempty"`
+	Requires  []Requirement     `json:"requires,omitempty"`
+	Contracts map[string]string `json:"contracts,omitempty"`
+	// LogFiles are the host log patterns logs.files covers; Resources is the request resources.raise covers.
+	LogFiles  []string   `json:"log_files,omitempty"`
+	Resources *Resources `json:"resources,omitempty"`
 }
 
 // Binary is one per-platform executable in the package.
@@ -88,7 +98,30 @@ type Contributes struct {
 	Slots   []SlotDecl   `json:"slots,omitempty"`
 	Actions []ActionDecl `json:"actions,omitempty"`
 	Files   []FileDecl   `json:"files,omitempty"`
+	// Channels lists alert channel kinds the plugin delivers to; they need alerts.deliver.
+	Channels []ChannelDecl `json:"channels,omitempty"`
 }
+
+// ChannelDecl declares one alert channel kind the plugin can deliver to.
+type ChannelDecl struct {
+	Kind   string         `json:"kind"`
+	Title  string         `json:"title"`
+	Fields []ChannelField `json:"fields,omitempty"`
+}
+
+// ChannelField is one setting a channel kind asks for; Secret values are masked in the UI.
+type ChannelField struct {
+	Key         string `json:"key"`
+	Title       string `json:"title"`
+	Secret      bool   `json:"secret,omitempty"`
+	Required    bool   `json:"required,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+const (
+	maxChannelsPerPlugin = 8
+	maxFieldsPerChannel  = 8
+)
 
 // SlotDecl declares one slot the plugin fills.
 type SlotDecl struct {
@@ -117,6 +150,43 @@ type FileDecl struct {
 
 // DecodeManifest strictly decodes plugin.json (unknown fields and trailing bytes rejected) and validates it.
 func DecodeManifest(b []byte) (Manifest, error) {
+	m, err := decodeStrict(b)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := m.Validate(); err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
+
+// DecodeSourceManifest is DecodeManifest for a plugin.json in source form: binaries must be empty, they are filled after the build.
+func DecodeSourceManifest(b []byte) (Manifest, error) {
+	m, err := decodeStrict(b)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if len(m.Binaries) != 0 {
+		return Manifest{}, errors.New("manifest: binaries must be empty in a source plugin.json")
+	}
+	if len(m.Contracts) != 0 {
+		return Manifest{}, errors.New("manifest: contracts must be empty in a source plugin.json")
+	}
+	probe := m
+	probe.Binaries = []Binary{{OS: "linux", Arch: "amd64", SHA256: strings.Repeat("0", 64), Size: 1}}
+	if len(m.Provides) > 0 {
+		probe.Contracts = map[string]string{}
+		for _, p := range m.Provides {
+			probe.Contracts[p] = strings.Repeat("0", 64)
+		}
+	}
+	if err := probe.Validate(); err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
+
+func decodeStrict(b []byte) (Manifest, error) {
 	var m Manifest
 	if len(b) > MaxManifestBytes {
 		return m, fmt.Errorf("manifest: larger than %d bytes", MaxManifestBytes)
@@ -128,9 +198,6 @@ func DecodeManifest(b []byte) (Manifest, error) {
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Manifest{}, errors.New("manifest: trailing bytes after the JSON document")
-	}
-	if err := m.Validate(); err != nil {
-		return Manifest{}, err
 	}
 	return m, nil
 }
@@ -197,7 +264,62 @@ func (m Manifest) Validate() error {
 			return fmt.Errorf("manifest: config_schema: %w", err)
 		}
 	}
+	if err := m.validateChannels(); err != nil {
+		return err
+	}
+	if err := m.validateCaps(); err != nil {
+		return err
+	}
+	if err := m.validateScope(); err != nil {
+		return err
+	}
 	return m.validateContributes()
+}
+
+func (m Manifest) validateChannels() error {
+	chs := m.Contributes.Channels
+	if len(chs) == 0 {
+		return nil
+	}
+	if !containsPerm(m.Permissions, PermAlertsDeliver) {
+		return fmt.Errorf("manifest: channels need the %s permission", PermAlertsDeliver)
+	}
+	if len(chs) > maxChannelsPerPlugin {
+		return fmt.Errorf("manifest: at most %d channels may be declared", maxChannelsPerPlugin)
+	}
+	kinds := map[string]bool{}
+	for _, c := range chs {
+		if !IDPattern.MatchString(c.Kind) {
+			return fmt.Errorf("manifest: channel kind %q is invalid", c.Kind)
+		}
+		if kinds[c.Kind] {
+			return fmt.Errorf("manifest: channel %q is declared twice", c.Kind)
+		}
+		kinds[c.Kind] = true
+		if !runesIn(c.Title, 1, 64) {
+			return fmt.Errorf("manifest: channel %q title must be 1-64 characters", c.Kind)
+		}
+		if len(c.Fields) > maxFieldsPerChannel {
+			return fmt.Errorf("manifest: channel %q may have at most %d fields", c.Kind, maxFieldsPerChannel)
+		}
+		keys := map[string]bool{}
+		for _, f := range c.Fields {
+			if !KeyPattern.MatchString(f.Key) {
+				return fmt.Errorf("manifest: channel %q field key %q is invalid", c.Kind, f.Key)
+			}
+			if keys[f.Key] {
+				return fmt.Errorf("manifest: channel %q field %q is declared twice", c.Kind, f.Key)
+			}
+			keys[f.Key] = true
+			if !runesIn(f.Title, 1, 64) {
+				return fmt.Errorf("manifest: channel %q field %q title must be 1-64 characters", c.Kind, f.Key)
+			}
+			if !runesIn(f.Description, 0, 200) {
+				return fmt.Errorf("manifest: channel %q field %q description must be at most 200 characters", c.Kind, f.Key)
+			}
+		}
+	}
+	return nil
 }
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -345,4 +467,11 @@ func BinaryName(id string) string { return "trinetra-plugin-" + id }
 // BinaryPath is "bin/<os>-<arch>/trinetra-plugin-<id>".
 func BinaryPath(goos, goarch, id string) string {
 	return "bin/" + goos + "-" + goarch + "/" + BinaryName(id)
+}
+
+// IdentityJSON is the manifest encoded without its binaries and contract hashes; a plugin binary prints it for `manifest`, and the registry compares it with the submitted plugin.json.
+func (m Manifest) IdentityJSON() ([]byte, error) {
+	m.Binaries = nil
+	m.Contracts = nil
+	return json.Marshal(m)
 }

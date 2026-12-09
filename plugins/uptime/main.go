@@ -1,10 +1,13 @@
-// Command trinetra-plugin-uptime is the Trinetra uptime plugin: HTTP, TCP, TLS-expiry and DNS checks.
+// Command trinetra-plugin-uptime is the Trinetra uptime plugin: HTTP, TCP, TLS-expiry, DNS, domain-expiry, SMTP and IMAP checks.
 package main
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"sort"
@@ -16,13 +19,16 @@ import (
 	"github.com/InfoDiveLabs/trinetra/pkg/pluginsdk"
 )
 
+//go:embed plugin.json
+var manifestJSON []byte
+
 const (
-	version         = "0.1.0"
-	maxChecks       = 100
-	defaultInterval = 60 * time.Second
-	defaultTimeout  = 10 * time.Second
-	defaultDownRuns = 3
-	defaultCertDays = 14
+	maxChecks         = 100
+	defaultInterval   = 60 * time.Second
+	defaultTimeout    = 10 * time.Second
+	defaultDownRuns   = 3
+	defaultCertDays   = 14
+	defaultDomainDays = 30
 )
 
 type app struct {
@@ -32,33 +38,77 @@ type app struct {
 	rules  *Rules
 	sched  *Scheduler
 
-	mu           sync.Mutex
-	downAfter    int
-	certWarnDays int
-	warnedReject bool
-	running      int
-	notRun       int
-	lineErrs     []string
-	unrecorded   map[string]bool
+	now       func() time.Time
+	locMu     sync.Mutex
+	locations *Locations
+	sloMu     sync.Mutex
+	sloKick   chan struct{}
+
+	mu             sync.Mutex
+	downAfter      int
+	certWarnDays   int
+	domainWarnDays int
+	warnedReject   bool
+	running        int
+	notRun         int
+	lineErrs       []string
+	unrecorded     map[string]bool
+	slo            sloPlan
 }
 
 func newApp(prober *Prober) *app {
 	a := &app{
-		p: pluginsdk.New(pluginsdk.Options{Version: version}), prober: prober,
-		store: NewStore(), rules: NewRules(), downAfter: defaultDownRuns, certWarnDays: defaultCertDays,
+		p: pluginsdk.New(pluginsdk.Options{Manifest: manifestJSON}), prober: prober,
+		store: NewStore(), rules: NewRules(), now: time.Now, locations: NewLocations(), sloKick: make(chan struct{}, 1), slo: sloPlan{entries: map[string]*sloEntry{}}, downAfter: defaultDownRuns, certWarnDays: defaultCertDays, domainWarnDays: defaultDomainDays,
 	}
 	a.sched = NewScheduler(prober.Run, a.onResult)
 	a.p.OnConfig(a.apply)
 	a.p.HandleValidateConfig(validateConfig)
 	a.p.HandleSlot("checks", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
 		cs, res := a.store.Snapshot()
-		return ChecksPage(cs, res, a.notes()), nil
+		out := append(ChecksPage(cs, res, a.notes()), Objectives(cs, a.sloSnapshot())...)
+		nodes, cells := a.locations.snapshot(a.now())
+		return append(out, LocationTables(cs, nodes, cells)...), nil
+	})
+	a.p.Serve("checks@1", "list", func(ctx context.Context, callerID string, req json.RawMessage) (any, error) {
+		return a.listChecks(), nil
 	})
 	a.p.HandleSlot("overview", func(ctx context.Context, req pluginsdk.SlotRequest) ([]pluginsdk.Widget, error) {
 		cs, res := a.store.Snapshot()
 		return Overview(cs, res), nil
 	})
 	return a
+}
+
+type checkInfo struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+}
+
+const maxListTarget = 512
+
+// publicTarget drops credentials, query and fragment from a URL target and bounds its length.
+func publicTarget(t string) string {
+	if strings.Contains(t, "://") {
+		if u, err := url.Parse(t); err == nil {
+			u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+			t = u.String()
+		}
+	}
+	if r := []rune(t); len(r) > maxListTarget {
+		t = string(r[:maxListTarget])
+	}
+	return t
+}
+
+func (a *app) listChecks() map[string]any {
+	cs, _ := a.store.Snapshot()
+	out := make([]checkInfo, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, checkInfo{Name: c.Name, Kind: string(c.Kind), Target: publicTarget(c.Target)})
+	}
+	return map[string]any{"checks": out}
 }
 
 type parsed struct {
@@ -124,6 +174,7 @@ func (a *app) apply(cfg pluginsdk.Config) {
 	}
 	a.mu.Lock()
 	a.running, a.notRun, a.lineErrs, a.unrecorded = len(p.checks), notRun, p.errs, map[string]bool{}
+	a.planSLO(p.checks)
 	a.downAfter = int(cfg.Int("down_after_runs"))
 	if a.downAfter < 1 {
 		a.downAfter = defaultDownRuns
@@ -132,6 +183,10 @@ func (a *app) apply(cfg pluginsdk.Config) {
 	if a.certWarnDays < 1 {
 		a.certWarnDays = defaultCertDays
 	}
+	a.domainWarnDays = int(cfg.Int("domain_warn_days"))
+	if a.domainWarnDays < 1 {
+		a.domainWarnDays = defaultDomainDays
+	}
 	a.mu.Unlock()
 
 	a.sched.Stop()
@@ -139,25 +194,39 @@ func (a *app) apply(cfg pluginsdk.Config) {
 	for _, c := range p.checks {
 		live[c.Name] = true
 	}
+	a.sloMu.Lock()
 	for _, name := range a.rules.Names() {
 		if !live[name] {
 			a.send(a.rules.Forget(name))
 		}
 	}
+	for _, c := range p.checks {
+		if c.SLO == 0 {
+			a.send(a.rules.DropSLO(c.Name))
+		}
+	}
 	a.store.SetChecks(p.checks)
+	a.sloMu.Unlock()
 	a.sched.Apply(p.checks, orDefault(cfg.Duration("default_interval"), defaultInterval), orDefault(cfg.Duration("default_timeout"), defaultTimeout))
 
 	a.reportStatus()
+	select {
+	case a.sloKick <- struct{}{}:
+	default:
+	}
 }
 
 func seriesNames(c Check) []string {
-	if c.Kind == KindTLS {
+	switch c.Kind {
+	case KindTLS:
 		return []string{"check." + c.Name + ".up", "cert." + c.Name + ".days_left"}
+	case KindDomain:
+		return []string{"check." + c.Name + ".up", "domain." + c.Name + ".days_left"}
 	}
 	return []string{"check." + c.Name + ".up", "check." + c.Name + ".latency_ms"}
 }
 
-// seriesFor returns what a result publishes: up always, plus latency (success) or certificate days left (tls).
+// seriesFor returns what a result publishes: up always, plus latency (success), certificate days left (tls) or registration days left (domain).
 func seriesFor(c Check, r Result) map[string]float64 {
 	names := seriesNames(c)
 	m := map[string]float64{names[0]: 0}
@@ -167,6 +236,10 @@ func seriesFor(c Check, r Result) map[string]float64 {
 	switch {
 	case c.Kind == KindTLS && r.HasCert:
 		m[names[1]] = r.CertDays
+	case c.Kind == KindDomain:
+		if r.HasDomain {
+			m[names[1]] = r.DomainDays
+		}
 	case c.Kind != KindTLS && r.OK:
 		m[names[1]] = float64(r.Latency.Microseconds()) / 1000
 	}
@@ -177,9 +250,9 @@ func (a *app) onResult(c Check, r Result) {
 	a.store.Record(c, r)
 	a.publish(c, seriesFor(c, r))
 	a.mu.Lock()
-	down, cert := a.downAfter, a.certWarnDays
+	down, cert, dom := a.downAfter, a.certWarnDays, a.domainWarnDays
 	a.mu.Unlock()
-	a.send(a.rules.Observe(c, r, down, cert))
+	a.send(a.rules.Observe(c, r, down, cert, dom))
 }
 
 func (a *app) publish(c Check, m map[string]float64) {
@@ -235,9 +308,22 @@ func (a *app) summary() (state, msg string, notes []string, unrecorded map[strin
 		}
 		notes = append(notes, fmt.Sprintf("%d checks not recorded: the host's series limit for this plugin is reached, so their results are shown here but not stored or graphed (%s%s).", len(names), strings.Join(list, ", "), more))
 	}
-	if len(notes) > 0 || len(a.lineErrs) > 0 {
+	if a.slo.skipped > 0 {
+		notes = append(notes, fmt.Sprintf("%d objectives have no budget series: the checks' own series use the plugin's series limit (%d). Their alerts and the Objectives table still work.", a.slo.skipped, maxSeries))
+	}
+	var failed []string
+	for n, e := range a.slo.entries {
+		if e.Err != "" {
+			failed = append(failed, n)
+		}
+	}
+	sort.Strings(failed)
+	if len(notes) > 0 || len(a.lineErrs) > 0 || len(failed) > 0 {
 		state = "degraded"
 		parts := append([]string(nil), notes...)
+		if len(failed) > 0 {
+			parts = append(parts, "objective series read failed for "+strings.Join(failed, ", ")+".")
+		}
 		if len(a.lineErrs) > 0 {
 			parts = append(parts, joinErrs(a.lineErrs))
 		}
@@ -273,6 +359,8 @@ func (a *app) send(ops []Op) {
 
 func (a *app) run(ctx context.Context) error {
 	defer a.sched.Stop()
+	go a.locationLoop(ctx)
+	go a.sloLoop(ctx)
 	return a.p.Run(ctx)
 }
 

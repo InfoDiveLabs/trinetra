@@ -102,3 +102,8 @@ func (noLifecycle) File(string, string) (FileDecl, []byte, error) {
 func (noLifecycle) PackageFile(string) (PackageInfo, error)  { return PackageInfo{}, ErrUnavailable }
 func (noLifecycle) DevAttach(DevRequest) (DevSession, error) { return DevSession{}, ErrUnavailable }
 func (noLifecycle) DevDetach(string) error                   { return ErrUnavailable }
+func (noLifecycle) Bind(BindRequest) error                   { return ErrUnavailable }
+func (noLifecycle) Plan(string) (InstallPlan, error)         { return InstallPlan{}, ErrUnavailable }
+func (noLifecycle) RemoveForce(string, string, string) ([]string, error) {
+	return nil, ErrUnavailable
+}
