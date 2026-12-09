@@ -1384,8 +1384,7 @@
   }
 
   // ---- critical plugin actions (templates/plugin_widgets.html) ----
-  // Each press asks the device for a fresh passkey assertion bound to this action; the
-  // server spends it once and only then lets the daemon see a re-authentication time.
+  // One fresh passkey assertion per press, bound to this action.
   document.addEventListener('submit',function(e){
     var f=e.target;
     if(!f||!f.hasAttribute||!f.hasAttribute('data-reauth')||f.getAttribute('data-reauth-done')) return;
@@ -1406,7 +1405,7 @@
         f.setAttribute('data-reauth-done','1');
         f.submit();
       })
-      .catch(function(err){ say(err&&err.name?pkErrorText(err,false):'Error: '+err.message); });
+      .catch(function(err){ say(pkErrorText(err,false)); });
   });
 
   // ---- quiet-hours preview (templates/config.html, Task 10/#66) ----

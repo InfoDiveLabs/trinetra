@@ -46,6 +46,15 @@ func newUserID() (string, error) {
 // webAuthnConfig builds a *webauthn.WebAuthn configured for the current request: the
 // operator-configured web.rp_id/web.origin when set.
 func webAuthnConfig(cfg *config.Config, r *http.Request) (*webauthn.WebAuthn, error) {
+	return webAuthnWith(cfg, r, protocol.VerificationPreferred)
+}
+
+// webAuthnReauthConfig is webAuthnConfig for a critical action: the passkey must verify the user with a PIN or biometric.
+func webAuthnReauthConfig(cfg *config.Config, r *http.Request) (*webauthn.WebAuthn, error) {
+	return webAuthnWith(cfg, r, protocol.VerificationRequired)
+}
+
+func webAuthnWith(cfg *config.Config, r *http.Request, uv protocol.UserVerificationRequirement) (*webauthn.WebAuthn, error) {
 	rpID, origin := cfg.Web.RPID, cfg.Web.Origin
 	if rpID == "" || origin == "" {
 		origin = requestOriginFromContext(r)
@@ -70,7 +79,7 @@ func webAuthnConfig(cfg *config.Config, r *http.Request) (*webauthn.WebAuthn, er
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
 			ResidentKey:        protocol.ResidentKeyRequirementPreferred,
 			RequireResidentKey: &requireRK,
-			UserVerification:   protocol.VerificationPreferred,
+			UserVerification:   uv,
 		},
 		AttestationPreference: protocol.PreferNoAttestation,
 	})

@@ -163,7 +163,10 @@ func pluginInstall(args []string) error {
 			return err
 		}
 		notes = n
-		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: pin})
+		if _, err = targetsFromFlags(flags, nil); err != nil {
+			return err
+		}
+		res, err = m.Install(plugin.InstallRequest{Ref: ref, Actor: pluginActor(), Via: "cli", ExpectSHA256: pin, TypedID: flags["confirm-id"]})
 		if err == nil {
 			shown, shownSHA = installedManifest(m, res)
 		}
@@ -333,10 +336,16 @@ var targetKinds = []string{"containers", "projects", "units", "processes", "gues
 // targetsFromFlags maps each target flag onto every permission in perms that takes that kind; a flag no permission can use is an error.
 func targetsFromFlags(flags map[string]string, perms []plugin.Permission) (map[plugin.Permission][]string, error) {
 	var out map[plugin.Permission][]string
+	if v, ok := flags["confirm-id"]; ok && v == "" {
+		return nil, usageError{"--confirm-id needs a value", pluginUsage}
+	}
 	for _, kind := range targetKinds {
 		v, ok := flags[kind]
 		if !ok {
 			continue
+		}
+		if v == "" {
+			return nil, usageError{"--" + kind + " needs a value", pluginUsage}
 		}
 		used := false
 		for _, p := range perms {
@@ -399,7 +408,7 @@ func pluginScope(args []string) error {
 			ps := st.GrantedScope.Perms[p]
 			fmt.Fprintf(stdout, "%s (%s)\n", p, plugin.InfoOf(p).Tier)
 			if len(ps.Verbs) > 0 {
-				fmt.Fprintf(stdout, "  verbs:   %s\n", strings.Join(ps.Verbs, ", "))
+				fmt.Fprintf(stdout, "  verbs:   %s\n", plugin.SanitizePrintable(strings.Join(ps.Verbs, ", ")))
 			}
 			if plugin.InfoOf(p).Targets != "" {
 				t := "nothing"

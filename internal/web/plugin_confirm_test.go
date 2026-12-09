@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
@@ -165,4 +166,57 @@ func TestNonAuthErrorStaysGeneric(t *testing.T) {
 	n := nonceFrom(t, a.get(slotURL))
 	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}})
 	mustNotContain(t, rr.Body.String(), "LEAKY")
+}
+
+func formSlotEnv(t *testing.T) *pluginEnv {
+	e, m := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
+		return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetForm, Form: &plugin.FormWidget{Action: "act", Fields: []plugin.FormField{{Name: "target", Type: "text", Value: "cache"}}}}}}, nil
+	}
+	return e
+}
+
+func TestFormInContainerSlotConfirmsContainer(t *testing.T) {
+	e := formSlotEnv(t)
+	mustContain(t, e.get(RoleAdmin, "/plugins/slot?slot=container.section&plugin=demo&slot_id=sec&container=db").Body.String(), "on <b>db</b>")
+	mustContain(t, e.get(RoleAdmin, "/plugins/slot?slot=container.section&plugin=demo&slot_id=sec").Body.String(), "the target you enter")
+}
+
+func TestRepromptNamesNodeFromRoster(t *testing.T) {
+	m := newFakeManager(ticketedStatus(plugin.PermHostPower, "reboot"))
+	m.offers = []plugin.SlotOffer{{PluginID: "demo", PluginName: "Demo Plugin", Slot: plugin.SlotContainerSection, SlotID: "sec", Title: "Sec", MinRole: plugin.RoleViewer}}
+	m.renderFn = func(plugin.UIRequest) (plugin.RenderResult, error) {
+		return plugin.RenderResult{Widgets: []plugin.Widget{{Kind: plugin.WidgetAction, Action: &plugin.ActionWidget{Action: "act"}}}}, nil
+	}
+	m.actionFn = func(plugin.UIActionRequest) (plugin.ActionResult, error) {
+		return plugin.ActionResult{}, plugin.ErrTypedHost
+	}
+	d := fleetAdminDeps(t, &fakeFleet{nodes: []core.NodeSummary{{ID: "self", Name: "self", Self: true}, {ID: "n-7f", Name: "web seven", State: "online"}}})
+	d.Plugins = func() plugin.Manager { return m }
+	e := &pluginEnv{t: t, d: d, h: newHandler(d), m: m, users: newUserStore(d.StateDir), sessions: newSessionStore(d.StateDir)}
+	a := e.as(RoleAdmin)
+	n := nonceFrom(t, a.get(slotURL))
+	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}, "node": {"n-7f"}})
+	mustContain(t, rr.Body.String(), "web seven")
+	mustNotContain(t, rr.Body.String(), "node <b>n-7f</b>")
+}
+
+func TestTicketedAuditRecordsOutcome(t *testing.T) {
+	e, m := actionSlotEnv(t, plugin.PermDockerControl, "restart")
+	a := e.as(RoleAdmin)
+	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}})
+	m.actionFn = func(plugin.UIActionRequest) (plugin.ActionResult, error) {
+		return plugin.ActionResult{}, plugin.ErrBusy
+	}
+	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}})
+	au := readAuditActions(t, e.d.StateDir)
+	mustContain(t, au, "ran", "refused")
+}
+
+func TestWebInstallPassesTypedID(t *testing.T) {
+	m := newFakeManager()
+	e := newPluginEnv(t, m)
+	if rr := e.post(RoleAdmin, "/integrations/install", map[string][]string{"ref": {"demo"}, "typed_id": {"demo"}}); rr.Code != http.StatusSeeOther || len(m.installed) != 1 || m.installed[0].TypedID != "demo" {
+		t.Fatalf("%d %+v", rr.Code, m.installed)
+	}
 }

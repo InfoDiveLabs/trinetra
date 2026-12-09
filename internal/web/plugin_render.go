@@ -194,6 +194,18 @@ type widgetCtx struct {
 	Role                                      plugin.Role
 }
 
+// nodeDisplayName is the roster name of a relayed node id, or the host's own name when node is empty.
+func nodeDisplayName(r *http.Request, d Deps, node string) string {
+	if node == "" {
+		return hostNameFor(r, d)
+	}
+	_, nodes := resolveMasterAndNodes(r, d)
+	if n, ok := findNode(nodes, node); ok && n.Name != "" {
+		return n.Name
+	}
+	return node
+}
+
 // hostNameFor is the name an admin types to confirm a critical action on the node r is scoped to.
 func hostNameFor(r *http.Request, d Deps) string {
 	if ns := nodeFrom(r); !ns.Self && ns.Name != "" {
@@ -295,7 +307,7 @@ func buildWidgetView(st plugin.Status, w plugin.Widget, c widgetCtx, idx int) wi
 				fld.Checked = fl.Value == "true"
 			}
 			fv.Fields = append(fv.Fields, fld)
-			if fl.Name == "target" {
+			if fl.Name == "target" && c.Container == "" {
 				fv.Target = ""
 			}
 		}

@@ -36,8 +36,7 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	}
 	pv := &pushView{Perms: permLines(st.Manifest, st.Manifest.Permissions), ShownPerms: shownPermsFor(st.Manifest)}
 	for _, l := range pv.Perms {
-		if buildPicker(plugin.Permission(l.Name), nil, nil) != nil {
-			l.Picker = buildPicker(plugin.Permission(l.Name), nil, nil)
+		if l.Picker = buildPicker(plugin.Permission(l.Name), nil, nil); l.Picker != nil {
 			pv.Pickers = append(pv.Pickers, l)
 		}
 	}

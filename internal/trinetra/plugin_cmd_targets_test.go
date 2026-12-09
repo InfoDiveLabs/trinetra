@@ -116,3 +116,13 @@ func TestPushTargetFlagsAndConfirmID(t *testing.T) {
 		t.Error("flag for a missing kind accepted")
 	}
 }
+
+func TestInstallConfirmIDAndTrailingFlag(t *testing.T) {
+	f := &fakePluginMgr{status: dockerStatus(plugin.TrustVerified)}
+	if code, _, errOut := runPluginCmd(t, f, "", "install", "demo", "--confirm-id", "demo"); code != 0 || f.installs[0].TypedID != "demo" {
+		t.Fatalf("code %d %s %+v", code, errOut, f.installs)
+	}
+	if code, _, _ := runPluginCmd(t, f, "y\n", "enable", "demo", "--containers"); code != 2 {
+		t.Errorf("trailing flag code %d, want 2", code)
+	}
+}

@@ -71,6 +71,14 @@ func (r *reauthRig) begin(t *testing.T, action string) (ceremony, challenge stri
 	return out.Ceremony, out.Options.PublicKey.Challenge
 }
 
+func TestReauthRequiresUserVerification(t *testing.T) {
+	r := newReauthRig(t)
+	rr := r.e.postRaw(r.c, "/plugins/action/reauth", map[string][]string{"csrf_token": {r.csrf}, "plugin": {"demo"}, "action": {"act"}})
+	if !strings.Contains(rr.Body.String(), `"userVerification":"required"`) {
+		t.Errorf("options: %s", rr.Body.String())
+	}
+}
+
 func (r *reauthRig) act(nonce, ceremony, assertion string) *httptest.ResponseRecorder {
 	return r.e.postRaw(r.c, "/plugins/action", map[string][]string{"csrf_token": {r.csrf}, "plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"},
 		"nonce": {nonce}, "typed_host": {"attic-pi"}, "reauth_ceremony": {ceremony}, "reauth_assertion": {assertion}})

@@ -196,6 +196,9 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		params := map[string]string{}
+		if v := r.PostForm.Get("param.target"); v != "" && len(v) <= plugin.MaxWidgetString {
+			params["target"] = v
+		}
 		for k, v := range r.PostForm {
 			if name, ok := strings.CutPrefix(k, "param."); ok && len(v) > 0 && len(params) < 64 && len(v[0]) <= plugin.MaxWidgetString {
 				params[name] = v[0]
@@ -230,7 +233,14 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 				target = strings.TrimSpace(target + " container " + container)
 			}
 			if ticketed {
-				target = strings.TrimSpace(fmt.Sprintf("%s %s %s %s", decl.Permission, decl.Verb, actionTarget(info, container, params), target))
+				outcome := "ran"
+				switch {
+				case errors.Is(err, errReauth), errors.Is(err, plugin.ErrReauthRequired):
+					outcome = "reauth-failed"
+				case err != nil:
+					outcome = "refused"
+				}
+				target = strings.TrimSpace(fmt.Sprintf("%s %s %s %s [%s]", decl.Permission, decl.Verb, actionTarget(info, container, params), target, outcome))
 			}
 			logAudit(d, r, "plugin.action", pid+"/"+aid, "", target)
 		}
@@ -242,7 +252,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			}
 			if errors.Is(err, plugin.ErrReauthRequired) || errors.Is(err, plugin.ErrTypedHost) || errors.Is(err, errReauth) {
 				data.Widgets = renderWidgets(st, []plugin.Widget{{Kind: plugin.WidgetAction, Action: &plugin.ActionWidget{Action: aid, Params: params}}},
-					widgetCtx{CSRF: sess.CSRF, Node: node, Container: container, Role: role, NodeName: nodeNameFor(node, hostNameFor(r, d)), IDPrefix: "pa-" + pid + "-" + aid})
+					widgetCtx{CSRF: sess.CSRF, Node: node, Container: container, Role: role, NodeName: nodeDisplayName(r, d, node), IDPrefix: "pa-" + pid + "-" + aid})
 			}
 		} else {
 			data.OK, data.Message = res.OK, res.Message
@@ -251,21 +261,13 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 				if sess != nil {
 					csrf = sess.CSRF
 				}
-				data.Widgets = renderWidgets(st, res.Widgets, widgetCtx{CSRF: csrf, Node: node, Container: container, Role: role, NodeName: nodeNameFor(node, hostNameFor(r, d)), IDPrefix: "pa-" + pid + "-" + aid})
+				data.Widgets = renderWidgets(st, res.Widgets, widgetCtx{CSRF: csrf, Node: node, Container: container, Role: role, NodeName: nodeDisplayName(r, d, node), IDPrefix: "pa-" + pid + "-" + aid})
 			}
 		}
 		if err := renderIntegrationsPageStatus(w, "plugin_action.html", data, http.StatusOK); err != nil {
 			log.Printf("web: render plugin action: %v", err)
 		}
 	}
-}
-
-// nodeNameFor is the name shown for a relayed node, or the host's own name when the action ran here.
-func nodeNameFor(node, own string) string {
-	if node != "" {
-		return node
-	}
-	return own
 }
 
 // actionRefusal returns the host's own reason for an action it refused, which the admin should see.

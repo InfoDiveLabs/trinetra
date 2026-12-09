@@ -99,7 +99,7 @@ func reauthBeginHandler(d Deps) http.HandlerFunc {
 			http.Error(w, "unknown user", http.StatusForbidden)
 			return
 		}
-		wa, err := webAuthnConfig(d.Cfg(), r)
+		wa, err := webAuthnReauthConfig(d.Cfg(), r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -137,8 +137,8 @@ func consumeReauth(d Deps, r *http.Request, sess *Session, id, assertion, bind s
 	ceremonies := newCeremonyStore(d.StateDir)
 	reauthMu.Lock()
 	c, ok := ceremonies.Get(id)
-	if ok {
-		_ = ceremonies.Delete(id)
+	if ok && ceremonies.Delete(id) != nil {
+		ok = false
 	}
 	reauthMu.Unlock()
 	if !ok || c.UserID != sess.UserID {
@@ -153,7 +153,7 @@ func consumeReauth(d Deps, r *http.Request, sess *Session, id, assertion, bind s
 	if !ok {
 		return errReauth
 	}
-	wa, err := webAuthnConfig(d.Cfg(), r)
+	wa, err := webAuthnReauthConfig(d.Cfg(), r)
 	if err != nil {
 		return errReauth
 	}

@@ -195,7 +195,7 @@ func integrationsInstallHandler(d Deps) http.HandlerFunc {
 		if len(plan.Steps) == 1 {
 			pin = plan.Steps[0].SHA256
 		}
-		res, err := m.Install(plugin.InstallRequest{Ref: ref, Actor: auditUser(r), Via: "web", ExpectSHA256: pin})
+		res, err := m.Install(plugin.InstallRequest{Ref: ref, Actor: auditUser(r), Via: "web", ExpectSHA256: pin, TypedID: r.FormValue("typed_id")})
 		if err != nil {
 			log.Printf("web: plugin install %q: %v", ref, err)
 			redirectIntegrations(w, r, "/integrations", planErrFlash(err))

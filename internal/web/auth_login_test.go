@@ -102,7 +102,7 @@ func assertionResponseBody(t *testing.T, priv *ecdsa.PrivateKey, challenge, orig
 	rpIDHash := sha256.Sum256([]byte(rpID))
 	var authData bytes.Buffer
 	authData.Write(rpIDHash[:])
-	authData.WriteByte(0x01) // flags: UP only (no attested credential data on an assertion).
+	authData.WriteByte(0x05) // flags: UP and UV (no attested credential data on an assertion).
 	if err := binary.Write(&authData, binary.BigEndian, counter); err != nil {
 		t.Fatalf("write counter: %v", err)
 	}

@@ -98,3 +98,21 @@ func TestPushPostsTargetsAndTypedID(t *testing.T) {
 		t.Errorf("push request: %+v", p)
 	}
 }
+
+func TestTargetsRoundTripFromAllToNames(t *testing.T) {
+	e, tm := targetsEnv(t)
+	st := tm.statuses["demo"]
+	st.GrantedScope.Perms[plugin.PermDockerControl] = plugin.PermScope{Verbs: []string{"restart"}, Targets: []string{"all"}}
+	tm.statuses["demo"] = st
+	page := e.get(RoleAdmin, "/integrations/demo").Body.String()
+	mustContain(t, page, `value=""`, "Only the names below")
+	if !strings.Contains(page, `value="all" checked`) {
+		t.Errorf("all not preselected:\n%s", page)
+	}
+	if rr := e.post(RoleAdmin, "/integrations/demo/targets", map[string][]string{"targets.docker.control": {"", "db"}}); rr.Code != http.StatusSeeOther {
+		t.Fatalf("status %d", rr.Code)
+	}
+	if got := tm.sets[0].Targets[plugin.PermDockerControl]; len(got) != 1 || got[0] != "db" {
+		t.Errorf("targets = %v", got)
+	}
+}
