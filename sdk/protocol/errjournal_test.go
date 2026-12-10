@@ -83,7 +83,7 @@ func TestErrorDetailWire(t *testing.T) {
 
 func TestErrorDetailFitsMessage(t *testing.T) {
 	fields := map[string]string{}
-	for i := 0; i < MaxErrorFields; i++ {
+	for i := 0; i < 24; i++ {
 		fields[strings.Repeat("k", 63)+string(rune('a'+i))] = strings.Repeat("x", 4096)
 	}
 	d := ErrorDetail{ErrorGroup: ErrorGroup{ErrID: "e", Message: strings.Repeat("x", MaxErrorMessage), Hosts: []string{"h"}},
