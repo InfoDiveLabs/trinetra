@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"unicode"
 
@@ -57,7 +58,7 @@ func (a dockerAccess) composeProject(x Exec, name string) (pluginhost.ComposePro
 	if len(lines) != len(ids) {
 		return p, errDockerAnswer
 	}
-	var files, wd string
+	var files, wd, envFile string
 	for i, l := range lines {
 		f := strings.Split(l, "\t")
 		var cname string
@@ -66,16 +67,19 @@ func (a dockerAccess) composeProject(x Exec, name string) (pluginhost.ComposePro
 			labels["com.docker.compose.project"] != name {
 			return p, errDockerAnswer
 		}
-		cf, cw := labels["com.docker.compose.project.config_files"], labels["com.docker.compose.project.working_dir"]
-		if i > 0 && (cf != files || cw != wd) {
-			return p, fmt.Errorf("the containers of Compose project %s disagree on its compose files or working directory", name)
+		cf, cw, ce := labels["com.docker.compose.project.config_files"], labels["com.docker.compose.project.working_dir"], labels["com.docker.compose.project.environment_file"]
+		if i > 0 && (cf != files || cw != wd || ce != envFile) {
+			return p, fmt.Errorf("the containers of Compose project %s disagree on its compose files, working directory or env file", name)
 		}
-		files, wd = cf, cw
+		files, wd, envFile = cf, cw, ce
 		p.Containers = append(p.Containers, pluginhost.ProjectContainer{Name: strings.TrimPrefix(cname, "/"),
 			ContainerFacts: pluginhost.ContainerFacts{ID: f[0], HostnamePath: f[3], HostsPath: f[4], ResolvConfPath: f[5], NetworkMode: f[6]}})
 	}
 	if files == "" || wd == "" {
 		return p, fmt.Errorf("Compose project %s has no compose file labels", name)
+	}
+	if envFile != "" && envFile != filepath.Join(wd, ".env") {
+		return p, fmt.Errorf("Compose project %s was started with label com.docker.compose.project.environment_file %s; an update reads only %s", name, qpath(envFile), qpath(filepath.Join(wd, ".env")))
 	}
 	p.Name, p.WorkingDir, p.Files = name, wd, strings.Split(files, ",")
 	return p, nil
@@ -104,13 +108,35 @@ func (a dockerAccess) composeRun(x Exec, p pluginhost.ComposeProject, step strin
 	}
 	b, err := x.Run(pre[0], append(args, tail...)...)
 	_, _ = out.Write(b)
-	if err != nil && slices.ContainsFunc(composeMissing, func(s string) bool { return strings.Contains(err.Error(), s) }) {
+	return a.composeError("compose "+step, b, err)
+}
+
+var composeSeen atomic.Bool
+
+// composeAvailable runs docker compose version until it first succeeds, so a missing plugin is refused before a ticket is spent.
+func (a dockerAccess) composeAvailable(x Exec) error {
+	pre := dockerPrefix(a)
+	if pre == nil {
+		return errors.New("docker is not available")
+	}
+	if composeSeen.Load() {
+		return nil
+	}
+	b, err := x.Run(pre[0], append(slices.Clone(pre[1:]), "compose", "version")...)
+	if err = a.composeError("compose version", b, err); err == nil {
+		composeSeen.Store(true)
+	}
+	return err
+}
+
+func (a dockerAccess) composeError(verb string, out []byte, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case slices.ContainsFunc(composeMissing, func(s string) bool { return strings.Contains(err.Error(), s) || strings.Contains(string(out), s) }):
 		return fmt.Errorf("%w: the Docker Compose plugin (docker compose) is not installed", protocol.ErrNotAvailable)
 	}
-	if err != nil {
-		return a.dockerError("compose "+step, err)
-	}
-	return nil
+	return a.dockerError(verb, err)
 }
 
 func cleanAbs(p string) bool { return filepath.IsAbs(p) && filepath.Clean(p) == p }
@@ -169,12 +195,22 @@ var (
 	composeAliasKeyRE = regexp.MustCompile(`(?:^|[\s{,?\[\x{85}\x{2028}\x{2029}])\*\S+\s*:`)
 	composeExplicitRE = regexp.MustCompile(`(?:^|[\s{,\[\x{85}\x{2028}\x{2029}])\?(?:\s|$)`)
 	composeEscapeRE   = regexp.MustCompile(`\\([xuU]|\r?\n)`)
+	composeTagRE      = regexp.MustCompile(`(?:^|[\s{,:\[\x{85}\x{2028}\x{2029}])!`)
+	composeSecOptRE   = regexp.MustCompile(`(?:^|[\s"'{,\[])(seccomp|apparmor|label|credentialspec)\s*[=:]\s*([^\s"',\]}]*)`)
 	composeTopKeys    = []string{"version", "name", "services", "networks", "volumes", "secrets", "configs", "models"}
 )
 
 // composeRefusal names what in a compose file could make Compose read a file the check has not seen, or hide such a key from this scan; it errs towards refusing.
 func composeRefusal(b []byte) string {
 	s := strings.TrimPrefix(string(b), "\ufeff")
+	if composeTagRE.MatchString(s) {
+		return "uses a YAML tag"
+	}
+	for _, m := range composeSecOptRE.FindAllStringSubmatch(s, -1) {
+		if v := m[2]; m[1] == "seccomp" && v != "unconfined" || m[1] != "seccomp" && (strings.ContainsAny(v, "/$~") || strings.HasPrefix(v, ".")) {
+			return "uses " + m[1] + " " + qpath(v) + " in security_opt, which can make Docker read a file this check has not seen"
+		}
+	}
 	switch m := composeRefKeyRE.FindStringSubmatch(s); {
 	case m != nil:
 		return "uses " + m[1] + ", which makes Compose read files this check does not follow"
@@ -185,10 +221,21 @@ func composeRefusal(b []byte) string {
 	case composeEscapeRE.MatchString(s):
 		return "uses a YAML escape this check does not read"
 	}
+	root := true
 	for _, l := range strings.Split(s, "\n") {
-		if l = strings.TrimRight(l, "\r"); l == "" || strings.IndexByte(" \t#", l[0]) >= 0 || l == "---" || l == "..." {
+		l = strings.TrimRight(l, "\r")
+		switch t := strings.TrimLeft(l, " \t"); {
+		case t == "" || t[0] == '#' || l == "...":
+			continue
+		case l == "---":
+			root = true
+			continue
+		case root && t != l:
+			return "has an indented root"
+		case t != l:
 			continue
 		}
+		root = false
 		if k, _, _ := strings.Cut(l, ":"); !slices.Contains(composeTopKeys, strings.TrimSpace(k)) && !strings.HasPrefix(k, "x-") {
 			return "has a top-level key Compose does not know"
 		}

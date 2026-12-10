@@ -114,6 +114,9 @@ func wireHost(d *pluginDeps) {
 			return d.docker.prune(cancelExec{ctx}, what, out)
 		},
 		ComposeProject: func(ctx context.Context, name string) (pluginhost.ComposeProject, error) {
+			if err := d.docker.composeAvailable(cancelExec{ctx}); err != nil {
+				return pluginhost.ComposeProject{}, err
+			}
 			return d.docker.composeProject(cancelExec{ctx}, name)
 		},
 		ComposeCheck: func(p pluginhost.ComposeProject) error { return composeCheck(p, os.Geteuid()) },

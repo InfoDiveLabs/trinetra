@@ -114,5 +114,19 @@ func TestComposeUpdateLive(t *testing.T) {
 	if _, err := update(); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, ".env")+" is writable by group or others") {
 		t.Fatalf("writable .env: %v", err)
 	}
+	write(filepath.Join(dir, ".env"), "A=1\n", 0o644)
+	for rule, extra := range map[string]string{
+		"uses seccomp":    "    security_opt:\n      - seccomp=./nope.json\n",
+		"uses a YAML tag": "    !!binary ZW52X2ZpbGU=: ./app.env\n",
+	} {
+		write(file, strings.Replace(body, "  worker:", extra+"  worker:", 1), 0o644)
+		if _, err := update(); err == nil || !strings.Contains(err.Error(), file+" "+rule) {
+			t.Fatalf("%s: %v", rule, err)
+		}
+	}
+	write(file, body, 0o644)
+	if st, err := update(); err != nil || st.State != protocol.JobOK {
+		t.Fatalf("update after restoring: %v %+v", err, st)
+	}
 	t.Logf("audit:\n%s", strings.Join(audit, "\n"))
 }
