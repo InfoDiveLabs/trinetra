@@ -23,6 +23,11 @@ func TestSDKRequire(t *testing.T) {
 		{"quoted", "module m\n\nrequire \"" + sdk + "\" v0.1.0\n", ""},
 		{"replace single", "module m\n\nrequire " + sdk + " v0.1.0\nreplace " + sdk + " => ../x\n", ""},
 		{"replace block", "module m\n\nrequire " + sdk + " v0.1.0\nreplace (\n\t" + sdk + " => ../x\n)\n", ""},
+		{"glued block", "module m\n\nrequire(\n\t" + sdk + " v0.2.0\n)\nrequire " + sdk + " v0.1.0\n", ""},
+		{"stray close", "module m\n\nrequire " + sdk + " v0.1.0\n)\n", ""},
+		{"module block", "module (\n\tm\n)\nrequire " + sdk + " v0.1.0\n", ""},
+		{"nbsp separator", "module m\n\nrequire " + sdk + "\u00a0v0.1.0\n", ""},
+		{"exclude same version left to module rule and -mod=readonly", "module m\n\nexclude " + sdk + " v0.1.0\nrequire " + sdk + " v0.1.0\n", "v0.1.0"},
 		{"unknown block verb", "module m\n\nfoo (\n" + sdk + " v0.1.0\n)\nrequire " + sdk + " v0.1.0\n", ""},
 	} {
 		got, err := SDKRequire([]byte(c.mod))

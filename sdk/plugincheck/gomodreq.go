@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 // SDKRequire returns the SDK version a canonically formatted go.mod requires; text it cannot read exactly is an error.
@@ -16,7 +17,7 @@ func SDKRequire(gomod []byte) (string, error) {
 		if j := strings.Index(line, "//"); j >= 0 {
 			line = line[:j]
 		}
-		f := strings.Fields(line)
+		f := strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '\t' || r == '\r' })
 		if len(f) == 0 {
 			continue
 		}
@@ -32,7 +33,7 @@ func SDKRequire(gomod []byte) (string, error) {
 			}
 		}
 		for _, w := range f {
-			if w == "(" || w == ")" || strings.HasPrefix(w, `"`) || strings.HasPrefix(w, "`") {
+			if w == "(" || w == ")" || strings.HasPrefix(w, `"`) || strings.HasPrefix(w, "`") || strings.IndexFunc(w, unicode.IsSpace) >= 0 {
 				return "", fmt.Errorf("go.mod line %d is not in a form SDKRequire reads", i+1)
 			}
 		}
