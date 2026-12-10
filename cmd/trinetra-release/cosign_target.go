@@ -249,22 +249,19 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 		return fmt.Errorf("cosign: the draft's plugin.json is %s %s, which does not match target %s", m.ID, m.Version, tg.tag)
 	}
 
-	line, bi := buildInfoLine(o, tg, view, dl)
+	line, biRaw := buildInfoLine(o, tg, view, dl)
 	fmt.Fprintf(out, "%s\n", line)
-	if bi != nil {
-		status, mismatch := trailerCheck(view.Body, bi)
+	status, mismatch := trailerCheck(view.Body, biRaw)
+	if status != "" {
 		fmt.Fprintln(out, status)
-		if mismatch {
-			fmt.Fprintln(out, "warning: build-info.json is not the file the release notes name; answer N unless you know why")
-			if os.Getenv("TRINETRA_MAINT_PASSPHRASE_FILE") != "" {
-				return fmt.Errorf("cosign: %s: build-info.json does not match the trinetra-build trailer; refusing without an interactive confirmation", tg.tag)
-			}
-		}
+	}
+	if mismatch {
+		fmt.Fprintf(out, "warning: build-info.json is not the file the release notes name; type %s@%s only if you know why\n", tg.id, tg.version)
 	}
 	if interruptedNow() {
 		return errInterrupted
 	}
-	confirm := func(want string) error { return requireInteractiveConfirmation(want) }
+	confirm := func(want string) error { return requireConfirmation(want, mismatch) }
 	if err := pluginCosign(build, prod, out, confirm, sess.load); err != nil {
 		return err
 	}
@@ -423,19 +420,25 @@ func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) (
 	return line + " (schema 1: no sdk or origin recorded)", b
 }
 
-// trailerCheck compares raw with the last "trinetra-build: <sha256>" line of the release body.
+// trailerCheck compares raw with the single "trinetra-build: <sha256>" line of the release body;
+// raw is nil when no build-info.json could be read.
 func trailerCheck(body string, raw []byte) (status string, mismatch bool) {
-	want, found := "", false
+	var trailers []string
 	for _, l := range strings.Split(body, "\n") {
 		if v, ok := strings.CutPrefix(strings.TrimRight(l, "\r"), "trinetra-build: "); ok {
-			want, found = strings.TrimSpace(v), true
+			trailers = append(trailers, strings.TrimSpace(v))
 		}
 	}
-	if !found {
-		return "no trailer", false
+	switch {
+	case raw == nil && len(trailers) == 0:
+		return "", false
+	case raw == nil || len(trailers) > 1:
+		return "build-info DOES NOT MATCH trailer", true
+	case len(trailers) == 0:
+		return "no trailer", true
 	}
 	sum := sha256.Sum256(raw)
-	if want == hex.EncodeToString(sum[:]) {
+	if trailers[0] == hex.EncodeToString(sum[:]) {
 		return "build-info matches trailer", false
 	}
 	return "build-info DOES NOT MATCH trailer", true

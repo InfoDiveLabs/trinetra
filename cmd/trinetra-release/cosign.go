@@ -299,7 +299,16 @@ var openConfirmTTY = func() (io.ReadWriteCloser, error) {
 // requireInteractiveConfirmation reads the co-sign confirmation from the controlling
 // terminal so a pipe on stdin cannot satisfy it.
 func requireInteractiveConfirmation(version string) error {
+	return requireConfirmation(version, false)
+}
+
+// requireConfirmation is requireInteractiveConfirmation; typed demands the version itself
+// and is never satisfied by TRINETRA_MAINT_PASSPHRASE_FILE.
+func requireConfirmation(version string, typed bool) error {
 	if os.Getenv("TRINETRA_MAINT_PASSPHRASE_FILE") != "" {
+		if typed {
+			return fmt.Errorf("%s needs a typed confirmation; refusing with TRINETRA_MAINT_PASSPHRASE_FILE set", version)
+		}
 		return nil
 	}
 	tty, err := openConfirmTTY()
@@ -307,6 +316,9 @@ func requireInteractiveConfirmation(version string) error {
 		return errors.New("no terminal available to confirm the version; set TRINETRA_MAINT_PASSPHRASE_FILE for automation")
 	}
 	defer tty.Close()
+	if typed {
+		return confirmTyped(tty, tty, version)
+	}
 	return confirmVersion(tty, tty, version)
 }
 
@@ -315,7 +327,20 @@ var errDeclined = errors.New("co-sign not confirmed; aborting")
 
 // confirmVersion asks the operator to confirm the co-sign of version; y, yes or the version itself confirms.
 func confirmVersion(r io.Reader, w io.Writer, version string) error {
-	fmt.Fprintf(w, "Co-sign %s? [y/N]: ", version)
+	return confirmAnswer(r, w, version, false)
+}
+
+// confirmTyped accepts only the version itself, typed exactly.
+func confirmTyped(r io.Reader, w io.Writer, version string) error {
+	return confirmAnswer(r, w, version, true)
+}
+
+func confirmAnswer(r io.Reader, w io.Writer, version string, typed bool) error {
+	if typed {
+		fmt.Fprintf(w, "Co-sign %s anyway? Type %s to confirm [N]: ", version, version)
+	} else {
+		fmt.Fprintf(w, "Co-sign %s? [y/N]: ", version)
+	}
 	line, err := readLine(r)
 	if errors.Is(err, errInterrupted) {
 		return err
@@ -323,7 +348,14 @@ func confirmVersion(r io.Reader, w io.Writer, version string) error {
 	if err != nil && err != io.EOF {
 		return err
 	}
-	switch strings.ToLower(strings.TrimSpace(line)) {
+	answer := strings.TrimSpace(line)
+	if typed {
+		if answer == version {
+			return nil
+		}
+		return errDeclined
+	}
+	switch strings.ToLower(answer) {
 	case "y", "yes", strings.ToLower(version):
 		return nil
 	}
