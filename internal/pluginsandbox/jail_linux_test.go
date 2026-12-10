@@ -1459,3 +1459,18 @@ func TestProbeUserNSAsNonRoot(t *testing.T) {
 		t.Fatalf("a non-root daemon cannot isolate plugins: %v", err)
 	}
 }
+
+func TestRootOwnedCgroupParentMeansNoCgroup(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a non-root user: root ignores directory permissions")
+	}
+	_, parent := fakeCgroupRoot(t)
+	if err := os.Chmod(parent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+	s := Spec{ID: "big", Limits: pluginrt.Limits{MemoryMax: "1G", CPUQuota: "200%", TasksMax: 256}, Env: []string{}, RootDir: filepath.Join(t.TempDir(), "root"), RequireCgroup: true}
+	if h, err := applyCgroup(s); err != nil || h != nil {
+		t.Fatalf("a trinetra-plugins cgroup this user cannot write must mean no cgroup, as an unwritable root does: h=%v err=%v", h, err)
+	}
+}

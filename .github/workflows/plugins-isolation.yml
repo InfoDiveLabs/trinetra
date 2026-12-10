@@ -81,6 +81,8 @@ jobs:
           sudo touch /usr/lib/trinetra-ci-submount
           sudo mount --bind /etc/hostname /usr/lib/trinetra-ci-submount
           findmnt /usr/lib/trinetra-ci-submount
+      - name: probe ${{ matrix.mode }}
+        run: test/sandboxprobe/ci.sh ${{ matrix.mode }}
       - name: jail submount tests (root)
         if: matrix.mode == 'ns-root' || matrix.mode == 'ns-user'
         run: sudo env "PATH=$PATH" go test ./internal/pluginsandbox/ -run 'Submount|Symlinked|Writable|CheckTree|RootTier' -count=1 -v
@@ -94,5 +96,3 @@ jobs:
           [ "$restrict" = absent ] || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns="$restrict"
           grep -q -- '--- PASS: TestProbeUserNSAsNonRoot' nonroot.log || rc=1
           exit "$rc"
-      - name: probe ${{ matrix.mode }}
-        run: test/sandboxprobe/ci.sh ${{ matrix.mode }}
