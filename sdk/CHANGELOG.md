@@ -6,6 +6,8 @@
 - `protocol.ContainerView` gains `ID`, `Image`, `ImageID`, `Health`, `Restarts`, `StartedAt`, `ComposeProject` and `Labels`. `Labels` holds only keys starting `com.docker.compose.`, `trinetra.` or `org.opencontainers.image.`, at most 32 (the first in sorted order); keys over 128 bytes and keys or values with control characters are dropped; values are cut at 256 bytes on a rune boundary.
 - Probe `docker.df` (`docker system df --format json`: per-type totals, size and reclaimable space, cached 60 s) needs `docker.read`.
 - The `docker.read` consent line names images and health.
+- `TableWidget.RowActions` and `TableWidget.RowTargets` give each table row up to `MaxRowActions` (4) action buttons and the target they act on, for at most `MaxActionRows` (200) rows. Each target is 1 to 200 bytes of printable ASCII; the host shows it next to every ticketed button.
+- A form whose action is ticketed may not have a field named `target`: the host refuses the view.
 
 ## v0.1.1
 

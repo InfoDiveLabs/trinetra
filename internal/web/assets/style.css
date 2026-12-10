@@ -861,6 +861,8 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .plugin-table-wrap{overflow-x:auto; max-width:100%}
 .plugin-table-wrap table{width:100%; border-collapse:collapse; font-size:13px}
 .plugin-table-wrap th,.plugin-table-wrap td{text-align:left; padding:6px 10px; border-top:1px solid var(--border-soft); white-space:nowrap}
+.plugin-table-wrap td.pw-row-actions{white-space:normal; min-width:260px}
+.pw-row-actions .pw-action{display:inline-grid; vertical-align:top; margin:0 10px 6px 0}
 .pw-kv{display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:6px 14px; margin:0}
 .pw-kv dt{color:var(--muted); font-size:12px} .pw-kv dd{margin:0; overflow-wrap:anywhere}
 .plugin-log{margin:0; max-height:320px; overflow:auto; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere}

@@ -8,7 +8,7 @@
 
 {{define "pw-stat"}}<div class="pw-stat-val{{if .Stat.Tone}} tone-{{.Stat.Tone}}{{end}}"><span class="val">{{.Stat.Value}}</span>{{if .Stat.Unit}} <span class="unit mono">{{.Stat.Unit}}</span>{{end}}</div>{{if .Stat.Hint}}<div class="note">{{.Stat.Hint}}</div>{{end}}{{end}}
 
-{{define "pw-table"}}<div class="plugin-table-wrap"><table><thead><tr>{{range .Table.Columns}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{range .Table.Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>{{end}}
+{{define "pw-table"}}<div class="plugin-table-wrap"><table><thead><tr>{{range .Table.Columns}}<th>{{.}}</th>{{end}}{{if .Table.Actions}}<th></th>{{end}}</tr></thead><tbody>{{range .Table.Rows}}<tr>{{range .Cells}}<td>{{.}}</td>{{end}}{{if $.Table.Actions}}<td class="pw-row-actions">{{range .Actions}}{{template "pw-action" .}}{{end}}</td>{{end}}</tr>{{end}}</tbody></table></div>{{end}}
 
 {{define "pw-kv"}}<dl class="pw-kv">{{range .KV}}<dt>{{.Key}}</dt><dd class="mono">{{.Value}}</dd>{{end}}</dl>{{end}}
 
@@ -22,7 +22,7 @@
 
 {{define "pw-denied"}}<div class="note pw-denied">An admin runs this action.</div>{{end}}
 
-{{define "pw-confirm"}}{{if .Ticketed}}<div class="pw-run">This runs <code>{{.Perm}} {{.Verb}}</code> on {{if .Target}}<b>{{.Target}}</b>{{else}}the target you enter{{end}} (node <b>{{.NodeName}}</b>).</div>{{if .Confirm}}<div class="note">{{.Confirm}}</div>{{end}}{{if .Critical}}<label class="field pw-typed"><span class="lb">Type the host name <b>{{.NodeName}}</b> to confirm</span><input type="text" name="typed_host" autocomplete="off" spellcheck="false" required></label><div class="note pw-reauth-status" role="status">Your passkey is asked for when you press the button.</div>{{end}}<label class="pw-confirm"><input type="checkbox" name="confirmed" value="1" required> Run it</label>{{else if .Mutating}}<label class="pw-confirm"><input type="checkbox" name="confirmed" value="1" required> {{if .Confirm}}{{.Confirm}}{{else}}Confirm{{end}}</label>{{end}}{{end}}
+{{define "pw-confirm"}}{{if .Ticketed}}<div class="pw-run">This runs <code>{{.Perm}} {{.Verb}}</code> on <b>{{.Target}}</b> (node <b>{{.NodeName}}</b>).</div>{{if .Confirm}}<div class="note">{{.Confirm}}</div>{{end}}{{if .Critical}}<label class="field pw-typed"><span class="lb">Type the host name <b>{{.NodeName}}</b> to confirm</span><input type="text" name="typed_host" autocomplete="off" spellcheck="false" required></label><div class="note pw-reauth-status" role="status">Your passkey is asked for when you press the button.</div>{{end}}<label class="pw-confirm"><input type="checkbox" name="confirmed" value="1" required> Run it</label>{{else if .Mutating}}<label class="pw-confirm"><input type="checkbox" name="confirmed" value="1" required> {{if .Confirm}}{{.Confirm}}{{else}}Confirm{{end}}</label>{{end}}{{end}}
 
 {{define "pw-action"}}{{if .Denied}}{{template "pw-denied" .}}{{else}}<form method="post" action="/plugins/action" class="pw-action"{{if and .Confirm (not .Ticketed)}} data-confirm="{{.Confirm}}"{{end}}{{if .Critical}} data-reauth{{end}}>{{template "pw-hidden" .}}{{range .Params}}<input type="hidden" name="param.{{.K}}" value="{{.V}}">{{end}}{{template "pw-confirm" .}}<button class="btn{{if .Mutating}} ghost{{end}}" type="submit">{{.Label}}</button></form>{{end}}{{end}}
 

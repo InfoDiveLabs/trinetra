@@ -24,6 +24,8 @@ const (
 	MaxLogLines       = 1000
 	MaxWidgetString   = 4096
 	MaxSeriesPerChart = 12
+	MaxRowActions     = 4
+	MaxActionRows     = 200
 )
 
 type UserContext struct {
@@ -96,9 +98,12 @@ type StatWidget struct {
 	Tone  string `json:"tone,omitempty"` // "" | ok | warn | crit
 }
 
+// TableWidget is a table; RowActions and RowTargets, when set, give each row its action buttons and the target they act on.
 type TableWidget struct {
-	Columns []string   `json:"columns"`
-	Rows    [][]string `json:"rows"`
+	Columns    []string   `json:"columns"`
+	Rows       [][]string `json:"rows"`
+	RowActions [][]string `json:"row_actions,omitempty"`
+	RowTargets []string   `json:"row_targets,omitempty"`
 }
 
 type KV struct {
