@@ -95,3 +95,26 @@ func TestSidebarMinRoleResponder(t *testing.T) {
 		t.Error("admin should see both")
 	}
 }
+
+func TestErrorsNavAdminOnly(t *testing.T) {
+	has := func(role string) bool {
+		for _, n := range navForRole(role, NavCounts{}, nodeScope{Self: true}, "solo") {
+			if n.Href == "/errors" && n.Label == "Errors" && n.Icon == "bug" {
+				return true
+			}
+		}
+		return false
+	}
+	if !has("admin") {
+		t.Error("admin sidebar should show Errors")
+	}
+	if has("viewer") || has("responder") {
+		t.Error("viewer and responder sidebars should not show Errors")
+	}
+	items := navForRole("admin", NavCounts{}, nodeScope{Self: true}, "solo")
+	for i, n := range items {
+		if n.Href == "/updates" && (i+1 >= len(items) || items[i+1].Href != "/errors") {
+			t.Error("Errors should follow Updates")
+		}
+	}
+}

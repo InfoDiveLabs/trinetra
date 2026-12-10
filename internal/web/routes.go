@@ -134,6 +134,9 @@ func newHandler(d Deps) http.Handler {
 	// /updates: self-update status + manual actions over
 	// core.API.UpdateStatus/UpdateCheck/UpdateApply/UpdateRollback.
 	mux.HandleFunc("GET /updates", requireRole(RoleAdmin, d, updatesPageHandler(d)))
+	mux.HandleFunc("GET /errors", requireRole(RoleAdmin, d, errorsPageHandler(d)))
+	mux.HandleFunc("GET /errors/{id}", requireRole(RoleAdmin, d, errorDetailHandler(d)))
+	mux.HandleFunc("GET /errors/crash/{name}", requireRole(RoleAdmin, d, crashPageHandler(d)))
 	mux.HandleFunc("POST /updates/check", updatesMutation(d, updatesCheckHandler(d)))
 	mux.HandleFunc("POST /updates/apply", updatesMutation(d, updatesApplyHandler(d)))
 	mux.HandleFunc("POST /updates/rollback", updatesMutation(d, updatesRollbackHandler(d)))

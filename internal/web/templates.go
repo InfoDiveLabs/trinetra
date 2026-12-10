@@ -206,6 +206,7 @@ var navItems = []navEntry{
 	{NavItem: NavItem{Href: "/users", Icon: "users", Label: "Users"}, AdminOnly: true},
 	{NavItem: NavItem{Href: "/integrations", Icon: "plug", Label: "Integrations"}, AdminOnly: true},
 	{NavItem: NavItem{Href: "/updates", Icon: "update", Label: "Updates"}, AdminOnly: true},
+	{NavItem: NavItem{Href: "/errors", Icon: "bug", Label: "Errors"}, AdminOnly: true},
 }
 
 // navForRole returns navItems filtered to what role may see.
