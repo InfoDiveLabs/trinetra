@@ -301,31 +301,7 @@ func (l *masterLoop) nodeDownAlerted(id string) bool {
 }
 
 func (l *masterLoop) tick(now time.Time) {
-	l.mu.Lock()
-	trackUnseen(l.reg, l.tracker, now.Unix())
-	name := func(id string) string {
-		if n, ok := l.reg.Get(id); ok {
-			return n.Name
-		}
-		return id
-	}
-	ev := l.holdRestartDowns(l.tracker.Evaluate(now.Unix()), now)
-	intents := l.alerter.Plan(ev, now.Unix(), name)
-	var nodeIDs []string
-	if l.engine != nil || l.managed != nil {
-		for _, n := range l.reg.List() {
-			if !n.Revoked {
-				nodeIDs = append(nodeIDs, n.ID)
-			}
-		}
-	}
-	// checkOrphanedIncidents runs exactly once, on the first tick at or after the blind
-	// window.
-	runOrphanCheck := !l.orphanChecked && now.Sub(l.started) >= l.nodeDownAfter
-	if runOrphanCheck {
-		l.orphanChecked = true
-	}
-	l.mu.Unlock()
+	ev, intents, nodeIDs, runOrphanCheck := l.evaluate(now)
 	for _, in := range intents {
 		l.alert(fleetAlert(in, now.Unix()))
 	}
@@ -367,6 +343,48 @@ func (l *masterLoop) tick(now time.Time) {
 		})
 	default: // previous slice still running
 	}
+}
+
+func (l *masterLoop) evaluate(now time.Time) (ev fleet.Evaluation, intents []fleet.AlertIntent, nodeIDs []string, runOrphanCheck bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	trackUnseen(l.reg, l.tracker, now.Unix())
+	name := func(id string) string {
+		if n, ok := l.reg.Get(id); ok {
+			return n.Name
+		}
+		return id
+	}
+	ev = l.holdRestartDowns(l.tracker.Evaluate(now.Unix()), now)
+	intents = l.alerter.Plan(ev, now.Unix(), name)
+	if l.engine != nil || l.managed != nil {
+		for _, n := range l.reg.List() {
+			if !n.Revoked {
+				nodeIDs = append(nodeIDs, n.ID)
+			}
+		}
+	}
+	// checkOrphanedIncidents runs exactly once, on the first tick at or after the blind
+	// window.
+	runOrphanCheck = !l.orphanChecked && now.Sub(l.started) >= l.nodeDownAfter
+	if runOrphanCheck {
+		l.orphanChecked = true
+	}
+	return ev, intents, nodeIDs, runOrphanCheck
+}
+
+func (l *masterLoop) forget(id string) ([]fleet.AlertIntent, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n, ok := l.reg.Get(id)
+	if !ok {
+		return nil, core.ErrNoSuchNode
+	}
+	if err := l.reg.Delete(id); err != nil {
+		return nil, err
+	}
+	l.tracker.Forget(id)
+	return l.alerter.Forget(id, n.Name), nil
 }
 
 // holdRestartDowns keeps a node that is restarting for its rollout update from being paged as
@@ -498,19 +516,10 @@ func abs64(v int64) int64 {
 // remove deletes node id from the registry and liveness tracking and
 // resolves any open alert for it. Its replica directory is left on disk.
 func (l *masterLoop) remove(id string, now time.Time) error {
-	l.mu.Lock()
-	n, ok := l.reg.Get(id)
-	if !ok {
-		l.mu.Unlock()
-		return core.ErrNoSuchNode
-	}
-	if err := l.reg.Delete(id); err != nil {
-		l.mu.Unlock()
+	intents, err := l.forget(id)
+	if err != nil {
 		return err
 	}
-	l.tracker.Forget(id)
-	intents := l.alerter.Forget(id, n.Name)
-	l.mu.Unlock()
 	for _, in := range intents {
 		l.alert(fleetAlert(in, now.Unix()))
 	}

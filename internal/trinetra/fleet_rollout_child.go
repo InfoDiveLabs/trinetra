@@ -254,9 +254,14 @@ func (a *rolloutAgent) updaterFor(c *config.Config, rolloutID string) updater {
 
 func (a *rolloutAgent) run(ctx context.Context, cancel context.CancelFunc, done func(error), rec agentRecord, c *config.Config) {
 	defer cancel()
-	err := releasing(done, func() error {
+	err := errUpdatePanicked
+	defer func() { a.finish(rec, err) }()
+	err = releasing(done, func() error {
 		return a.d.apply(ctx, a.updaterFor(c, rec.RolloutID), c, applyOptions{Version: rec.Version, Origin: "fleet:" + rec.RolloutID})
 	})
+}
+
+func (a *rolloutAgent) finish(rec agentRecord, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if cur := a.rec; cur == nil || cur.RolloutID != rec.RolloutID || cur.State != "accepted" {
@@ -267,12 +272,13 @@ func (a *rolloutAgent) run(ctx context.Context, cancel context.CancelFunc, done 
 		return
 	}
 	class := classifyApplyError(err)
-	state := "error"
 	if class == rollout.ClassCancelled {
-		state = "cancelled"
+		a.d.log.Infof("fleet: rollout %s update to %s: %v", rec.RolloutID, rec.Version, err)
+		a.set(rec, "cancelled", string(class), err.Error())
+		return
 	}
 	a.d.log.Errorf("fleet: rollout %s update to %s: %v", rec.RolloutID, rec.Version, err)
-	a.set(rec, state, string(class), err.Error())
+	a.set(rec, "error", string(class), err.Error())
 }
 
 func (a *rolloutAgent) cancelOffer(id string) {

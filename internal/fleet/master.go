@@ -109,12 +109,39 @@ func (m *Master) Handler() http.Handler {
 
 func recovered(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tw := &trackedWriter{ResponseWriter: w}
 		defer safego.Catch("fleet:listener", func(any) {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			if !tw.wrote {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+			}
 		})
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(tw, r)
 	})
 }
+
+type trackedWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (w *trackedWriter) WriteHeader(code int) {
+	w.wrote = true
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *trackedWriter) Write(b []byte) (int, error) {
+	w.wrote = true
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *trackedWriter) Flush() {
+	w.wrote = true
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *trackedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (m *Master) routes() http.Handler {
 	mux := http.NewServeMux()

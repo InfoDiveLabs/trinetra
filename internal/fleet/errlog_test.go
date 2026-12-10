@@ -8,6 +8,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -146,5 +147,27 @@ func TestRunLoopWaitsForRunningLoop(t *testing.T) {
 	case <-waited:
 	case <-time.After(time.Second):
 		t.Fatal("wait did not return after the loop finished")
+	}
+}
+
+func TestMasterPanicAfterWriteHeaderRecordedOnce(t *testing.T) {
+	j := withFleetJournal(t)
+	rec := httptest.NewRecorder()
+	recovered(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		panic("mid-stream boom")
+	})).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want the 200 already sent", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "internal error") {
+		t.Fatalf("500 body written after the header: %q", rec.Body.String())
+	}
+	j.Flush(2 * time.Second)
+	n := 0
+	_ = errlog.Scan(j.Dir(), func(errlog.Record) bool { n++; return true })
+	if n != 1 {
+		t.Fatalf("records = %d, want 1", n)
 	}
 }
