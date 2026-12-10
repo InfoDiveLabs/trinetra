@@ -876,7 +876,7 @@ func cmdDaemon(args []string) int {
 		deliverReport: func(a Alert) {
 			enqueueReport(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()))
 		},
-		logf:        func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) },
+		log:         errlog.For("plugins"),
 		now:         time.Now,
 		coreVersion: version.String(),
 	}

@@ -26,28 +26,19 @@ var exempt = map[string]allow{
 	"internal/trinetra/exec_kill.go":                        {"afterfunc under safego.Catch", 1},
 	"internal/trinetra/logfollow.go":                        {"afterfunc under safego.Catch", 2},
 	"internal/plugin/plugintest/testdata/e2eplugin/main.go": {"cli", 1},
+	"internal/pluginhost/jobs.go":                           {"afterfunc under safego.Catch", 1},
+	"internal/pluginsandbox/landlock_linux.go":              {"launcher", 1},
+	"internal/pluginsandbox/spawn_linux.go":                 {"launcher", 1},
+	"internal/trinetra/plugin_cmd_runtime.go":               {"cli", 1},
 }
 
 var pending = map[string]allow{
-	"cmd/trinetra-web/main.go":                   {"task10", 1},
-	"internal/control/plugin_host.go":            {"task9", 2},
-	"internal/pluginhost/brokererr.go":           {"task9", 1},
-	"internal/pluginhost/caller.go":              {"task9", 2},
-	"internal/pluginhost/host.go":                {"task9", 1},
-	"internal/pluginhost/jobs.go":                {"task9", 3},
-	"internal/pluginhost/ping.go":                {"task9", 1},
-	"internal/pluginhost/service.go":             {"task9", 1},
-	"internal/pluginsandbox/landlock_linux.go":   {"task9", 1},
-	"internal/pluginsandbox/spawn_linux.go":      {"task9", 1},
-	"internal/trinetra/plugin_cmd_runtime.go":    {"task9", 1},
-	"internal/trinetra/plugin_runtime_proc.go":   {"task9", 2},
-	"internal/trinetra/plugins_wire_hostapi.go":  {"task9", 1},
-	"internal/trinetra/plugins_wire_registry.go": {"task9", 1},
-	"internal/web/enroll_tokens.go":              {"task10", 1},
-	"internal/web/plugin_render.go":              {"task10", 1},
-	"internal/web/serving.go":                    {"task10", 4},
-	"internal/web/session.go":                    {"task10", 1},
-	"internal/web/statuspage_targets.go":         {"task10", 1},
+	"cmd/trinetra-web/main.go":           {"task10", 1},
+	"internal/web/enroll_tokens.go":      {"task10", 1},
+	"internal/web/plugin_render.go":      {"task10", 1},
+	"internal/web/serving.go":            {"task10", 4},
+	"internal/web/session.go":            {"task10", 1},
+	"internal/web/statuspage_targets.go": {"task10", 1},
 }
 
 func starts(fset *token.FileSet, f *ast.File) []int {
