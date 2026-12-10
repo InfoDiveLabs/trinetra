@@ -63,6 +63,10 @@ type HostDeps struct {
 	ContainerExec    func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error)
 
 	DockerPrune func(ctx context.Context, what string, out io.Writer) error
+
+	ComposeProject func(ctx context.Context, name string) (ComposeProject, error)
+	ComposeCheck   func(p ComposeProject) error
+	ComposeRun     func(ctx context.Context, p ComposeProject, step string, out io.Writer) error
 }
 
 // ContainerDetail is what one fixed docker inspect reports about a container.

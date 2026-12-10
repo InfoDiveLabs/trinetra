@@ -273,7 +273,7 @@ func parseBinarySize(s string) (float64, bool) {
 	return 0, false
 }
 
-const dockerDetailFormat = "{{.Id}}\t{{.Name}}\t{{.Config.Image}}\t{{.Image}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{json .Config.Labels}}"
+const dockerDetailFormat = "{{.Id}}\t{{.Name}}\t{{.Config.Image}}\t{{.Image}}\t{{with index .State \"Health\"}}{{.Status}}{{end}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{json .Config.Labels}}"
 
 // details reports each container's image, health, restarts, start time and labels through one fixed inspect template.
 func (a dockerAccess) details(x Exec) ([]pluginhost.ContainerDetail, error) {

@@ -440,6 +440,13 @@ func (p *Plugin) ContainerAction(r protocol.ContainerActionRequest) (protocol.Co
 	return out, err
 }
 
+// ComposeUpdate asks the host to pull and recreate the Compose project named project, with the compose files its own labels name, and returns the job id; it needs docker.update and host_api ^1.3.
+func (p *Plugin) ComposeUpdate(project, ticket string) (protocol.ComposeUpdateResponse, error) {
+	var out protocol.ComposeUpdateResponse
+	err := p.hostCall(protocol.MethodComposeUpdate, protocol.ComposeUpdateRequest{Project: project, Ticket: ticket}, &out)
+	return out, err
+}
+
 // DockerPrune asks the host to prune dangling images, the build cache, or images no container uses that were created more than 24 hours ago, and returns the job id; it needs docker.prune and host_api ^1.3.
 func (p *Plugin) DockerPrune(what, ticket string) (protocol.DockerPruneResponse, error) {
 	var out protocol.DockerPruneResponse

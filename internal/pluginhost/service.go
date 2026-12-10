@@ -56,6 +56,9 @@ type ServiceDeps struct {
 	ContainerResolve func(ctx context.Context, name string) (ContainerFacts, string, bool, error)
 	ContainerExec    func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error)
 	DockerPrune      func(ctx context.Context, what string, out io.Writer) error
+	ComposeProject   func(ctx context.Context, name string) (ComposeProject, error)
+	ComposeCheck     func(p ComposeProject) error
+	ComposeRun       func(ctx context.Context, p ComposeProject, step string, out io.Writer) error
 }
 
 // Service bundles the host pieces and implements plugin.HostRegistry.
@@ -133,6 +136,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerPrefix: d.DockerPrefix,
 		ContainerDetails: d.ContainerDetails, Logf: d.Logf,
 		ContainerResolve: d.ContainerResolve, ContainerExec: d.ContainerExec, DockerPrune: d.DockerPrune,
+		ComposeProject: d.ComposeProject, ComposeCheck: d.ComposeCheck, ComposeRun: d.ComposeRun,
 	})
 	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg, actions, d.NodeName), Caller: caller, Registrar: reg, Alerts: book,
 		Series: series, Logs: logs, Actions: actions, Jobs: jobs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}

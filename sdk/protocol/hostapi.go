@@ -36,6 +36,7 @@ const (
 
 	MethodContainerAction = "Plugin.ContainerAction"
 	MethodDockerPrune     = "Plugin.DockerPrune"
+	MethodComposeUpdate   = "Plugin.ComposeUpdate"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -62,6 +63,7 @@ var MethodPermissions = map[string][]manifest.Permission{
 
 	MethodContainerAction: {manifest.PermDockerControl},
 	MethodDockerPrune:     {manifest.PermDockerPrune},
+	MethodComposeUpdate:   {manifest.PermDockerUpdate},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -366,6 +368,17 @@ type DockerPruneRequest struct {
 
 // DockerPruneResponse carries the id of the prune job.
 type DockerPruneResponse struct {
+	Job string `json:"job"`
+}
+
+// ComposeUpdateRequest asks the host to pull and recreate the Compose project named Project; Ticket is the admin's click, empty for unattended use.
+type ComposeUpdateRequest struct {
+	Project string `json:"project"`
+	Ticket  string `json:"ticket,omitempty"`
+}
+
+// ComposeUpdateResponse carries the id of the update job.
+type ComposeUpdateResponse struct {
 	Job string `json:"job"`
 }
 

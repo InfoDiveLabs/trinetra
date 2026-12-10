@@ -33,4 +33,5 @@ type Host interface {
 	JobStatus(id string, r protocol.JobStatusRequest) (protocol.JobStatus, error)
 	ContainerAction(id string, r protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error)
 	DockerPrune(id string, r protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error)
+	ComposeUpdate(id string, r protocol.ComposeUpdateRequest) (protocol.ComposeUpdateResponse, error)
 }

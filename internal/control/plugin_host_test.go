@@ -264,3 +264,24 @@ func TestDockerPruneDispatch(t *testing.T) {
 		t.Fatalf("docker.control reached DockerPrune: %+v", r)
 	}
 }
+
+func (h *fakeHost) ComposeUpdate(id string, r protocol.ComposeUpdateRequest) (protocol.ComposeUpdateResponse, error) {
+	return protocol.ComposeUpdateResponse{Job: id + "/" + r.Project + "/" + r.Ticket}, nil
+}
+
+func TestComposeUpdateDispatch(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerUpdate})})
+	tk.Set("ctl", Grant{PluginID: "beta", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerControl, manifest.PermDockerPrune, manifest.PermDockerRead})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	r := env.call(t, 1, protocol.MethodComposeUpdate, protocol.ComposeUpdateRequest{Project: "shop", Ticket: "tk"}, "")
+	var out protocol.ComposeUpdateResponse
+	if !r.OK || json.Unmarshal(r.Result, &out) != nil || out.Job != "alpha/shop/tk" {
+		t.Fatalf("%+v", r)
+	}
+	ctl, _ := dialAuth(t, &fakeAPI{}, h, tk, "ctl")
+	if r := ctl.call(t, 1, protocol.MethodComposeUpdate, protocol.ComposeUpdateRequest{Project: "shop"}, ""); r.OK {
+		t.Fatalf("docker.control and docker.prune reached ComposeUpdate: %+v", r)
+	}
+}

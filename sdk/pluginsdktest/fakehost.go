@@ -85,6 +85,7 @@ type FakeHost struct {
 	contActFn func(protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error)
 	contActs  []protocol.ContainerActionRequest
 	pruneFn   func(protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error)
+	updateFn  func(protocol.ComposeUpdateRequest) (protocol.ComposeUpdateResponse, error)
 	cancel    context.CancelFunc
 	done      chan struct{}
 }
@@ -832,6 +833,17 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 			return fn(r)
 		}
 		return protocol.DockerPruneResponse{}, nil
+	case protocol.MethodComposeUpdate:
+		var r protocol.ComposeUpdateRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if fn := h.updateFn; fn != nil {
+			h.mu.Unlock()
+			defer h.mu.Lock()
+			return fn(r)
+		}
+		return protocol.ComposeUpdateResponse{}, nil
 	case protocol.MethodProbe:
 		var r protocol.ProbeRequest
 		if err := decode(req, &r); err != nil {
@@ -1125,7 +1137,19 @@ var brokerCalls = map[string]func(params json.RawMessage) (perm manifest.Permiss
 		}
 		return manifest.PermDockerPrune, r.What, "host", nil
 	},
+	protocol.MethodComposeUpdate: func(params json.RawMessage) (manifest.Permission, string, string, error) {
+		var r protocol.ComposeUpdateRequest
+		if err := json.Unmarshal(params, &r); err != nil {
+			return manifest.PermDockerUpdate, "", "", err
+		}
+		if !composeProjectRE.MatchString(r.Project) {
+			return manifest.PermDockerUpdate, "update", r.Project, fmt.Errorf("%w: no Compose project named %.40q", protocol.ErrPermissionDenied, r.Project)
+		}
+		return manifest.PermDockerUpdate, "update", r.Project, nil
+	},
 }
+
+var composeProjectRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 var containerNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
@@ -1212,6 +1236,13 @@ func (h *FakeHost) SetContainerAction(fn func(protocol.ContainerActionRequest) (
 func (h *FakeHost) SetDockerPrune(fn func(protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error)) {
 	h.mu.Lock()
 	h.pruneFn = fn
+	h.mu.Unlock()
+}
+
+// SetComposeUpdate sets what Plugin.ComposeUpdate returns once the call passes the broker's checks.
+func (h *FakeHost) SetComposeUpdate(fn func(protocol.ComposeUpdateRequest) (protocol.ComposeUpdateResponse, error)) {
+	h.mu.Lock()
+	h.updateFn = fn
 	h.mu.Unlock()
 }
 
