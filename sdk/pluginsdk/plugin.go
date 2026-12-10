@@ -432,3 +432,10 @@ func (p *Plugin) Probe(name, instance string) (protocol.ProbeResponse, error) {
 	err := p.hostCall(protocol.MethodProbe, protocol.ProbeRequest{Name: name, Instance: instance}, &out)
 	return out, err
 }
+
+// ContainerAction asks the host to start, stop, restart, pause, unpause or kill a container; it needs docker.control and host_api ^1.3.
+func (p *Plugin) ContainerAction(r protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error) {
+	var out protocol.ContainerActionResponse
+	err := p.hostCall(protocol.MethodContainerAction, r, &out)
+	return out, err
+}

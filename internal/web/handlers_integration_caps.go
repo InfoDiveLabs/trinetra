@@ -192,6 +192,9 @@ func buildPlanCards(plan plugin.InstallPlan) []planCard {
 			}
 			for j := range c.Perms {
 				if c.Perms[j].Name == name {
+					if v, ok := strings.CutPrefix(detail, "verbs: "); ok {
+						c.Perms[j].Desc = manifest.DescribeVerbs(manifest.Permission(name), strings.Split(v, ", "))
+					}
 					c.Perms[j].Details = append(c.Perms[j].Details, detail)
 				}
 			}

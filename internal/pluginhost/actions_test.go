@@ -708,3 +708,33 @@ func TestBeginPassesHostnamePath(t *testing.T) {
 	}
 	e.begin(e.ticketed("web")).End(nil)
 }
+
+func TestRunDoEndsOnce(t *testing.T) {
+	e := newActEnv(t)
+	r := e.begin(e.ticketed("web"))
+	n := len(e.lines)
+	if err := r.Do(func() error { return errors.New("nope") }); err == nil || err.Error() != "nope" {
+		t.Fatalf("%v", err)
+	}
+	r.End(nil)
+	if len(e.lines) != n+1 || !strings.HasSuffix(e.lines[n].Detail, "restart web: failed: nope (0ms)") || e.a.inflight["p"] != 0 {
+		t.Fatalf("%+v inflight %d", e.lines[n:], e.a.inflight["p"])
+	}
+}
+
+func TestRunDoPanicEndsAndRepanics(t *testing.T) {
+	e := newActEnv(t)
+	r := e.begin(e.ticketed("web"))
+	n := len(e.lines)
+	func() {
+		defer func() {
+			if v := recover(); v != "boom" {
+				t.Fatalf("recovered %v", v)
+			}
+		}()
+		_ = r.Do(func() error { panic("boom") })
+	}()
+	if len(e.lines) != n+1 || !strings.Contains(e.lines[n].Detail, "failed: panicked") || len(e.events) != 0 || e.a.busy["container\x00web"] {
+		t.Fatalf("%+v %v", e.lines[n:], e.events)
+	}
+}

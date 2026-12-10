@@ -222,3 +222,24 @@ func TestCallCapabilityEndsWhenTheConsumerHangsUp(t *testing.T) {
 func (h *fakeHost) JobStatus(id string, r protocol.JobStatusRequest) (protocol.JobStatus, error) {
 	return protocol.JobStatus{ID: r.ID, State: protocol.JobOK}, nil
 }
+
+func (h *fakeHost) ContainerAction(id string, r protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error) {
+	return protocol.ContainerActionResponse{Job: id + "/" + r.Verb + "/" + r.Name + "/" + r.Ticket}, nil
+}
+
+func TestContainerActionDispatch(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerControl})})
+	tk.Set("ro", Grant{PluginID: "beta", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerRead})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	r := env.call(t, 1, protocol.MethodContainerAction, protocol.ContainerActionRequest{Name: "web", Verb: "stop", Ticket: "tk"}, "")
+	var out protocol.ContainerActionResponse
+	if !r.OK || json.Unmarshal(r.Result, &out) != nil || out.Job != "alpha/stop/web/tk" {
+		t.Fatalf("%+v", r)
+	}
+	ro, _ := dialAuth(t, &fakeAPI{}, h, tk, "ro")
+	if r := ro.call(t, 1, protocol.MethodContainerAction, protocol.ContainerActionRequest{Name: "web", Verb: "stop"}, ""); r.OK {
+		t.Fatalf("docker.read reached ContainerAction: %+v", r)
+	}
+}

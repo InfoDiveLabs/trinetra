@@ -30,11 +30,12 @@ const (
 	ModeRegistry
 )
 
-// Finding is one rule violation.
+// Finding is one rule violation; a Note is advice that fails no mode.
 type Finding struct {
 	Rule string
 	Msg  string
 	Warn bool
+	Note bool
 }
 
 func (f Finding) String() string { return f.Rule + ": " + f.Msg }
@@ -43,7 +44,7 @@ func (f Finding) String() string { return f.Rule + ": " + f.Msg }
 func Errors(fs []Finding, mode Mode) []Finding {
 	var out []Finding
 	for _, f := range fs {
-		if !f.Warn || mode == ModeRegistry {
+		if !f.Note && (!f.Warn || mode == ModeRegistry) {
 			out = append(out, f)
 		}
 	}
@@ -88,6 +89,7 @@ func Manifest(m manifest.Manifest, mode Mode) []Finding {
 	}
 	if mode != ModeHost {
 		fs = append(fs, scopeFindings(m)...)
+		fs = append(fs, providerUnattended(m)...)
 	}
 	if mode != ModeRegistry {
 		return fs
@@ -176,4 +178,29 @@ func Lint(dir string, mode Mode, o Options) ([]Finding, error) {
 		fs = append(fs, rf...)
 	}
 	return fs, nil
+}
+
+func providerUnattended(m manifest.Manifest) []Finding {
+	if len(m.Provides) == 0 {
+		return nil
+	}
+	var fs []Finding
+	for _, p := range m.Permissions {
+		if ps, ok := m.PermScopes[p]; ok && ps.Unattended && manifest.InfoOf(p).Ticketed() {
+			fs = append(fs, Finding{Rule: "provider-unattended", Warn: true, Note: true,
+				Msg: fmt.Sprintf("provides %s and holds %s unattended: a plugin that uses %s can make this plugin act without an admin's click", strings.Join(m.Provides, ", "), p, strings.Join(m.Provides, " or "))})
+		}
+	}
+	return fs
+}
+
+func splitNotes(fs []Finding) (kept []Finding, notes []string) {
+	for _, f := range fs {
+		if f.Note {
+			notes = append(notes, f.String())
+		} else {
+			kept = append(kept, f)
+		}
+	}
+	return kept, notes
 }

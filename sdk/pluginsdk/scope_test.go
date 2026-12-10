@@ -54,8 +54,8 @@ func ticketHost(t *testing.T, granted []manifest.Permission, scope manifest.Scop
 }
 
 func brokerCall(p *pluginsdk.Plugin, ticket, verb, target string) error {
-	return pluginsdk.HostCall(p, protocol.MethodNotify, map[string]string{"title": "t", "body": "b", "severity": "info",
-		"ticket": ticket, "permission": "docker.control", "verb": verb, "target": target}, nil)
+	_, err := p.ContainerAction(protocol.ContainerActionRequest{Name: target, Verb: verb, Ticket: ticket})
+	return err
 }
 
 var grantAll = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
@@ -149,7 +149,7 @@ func TestFakeTicketlessNeedsUnattendedGrant(t *testing.T) {
 	if !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "needs an admin's click; this plugin was not granted unattended use") {
 		t.Fatalf("%v", err)
 	}
-	_, p = ticketHost(t, dockerCtl, manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}, Unattended: true}}})
+	_, p = ticketHost(t, dockerCtl, manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"web"}, Unattended: true}}})
 	if err := brokerCall(p, "", "restart", "web"); err != nil {
 		t.Fatal(err)
 	}

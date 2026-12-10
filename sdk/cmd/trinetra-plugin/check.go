@@ -216,6 +216,9 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "%s: %s: %s\n", id, safeID(f.Rule), f.Msg)
 			failed = true
 		}
+		for _, n := range res.Notes {
+			fmt.Fprintf(stderr, "note: %s: %s\n", id, n)
+		}
 		for _, s := range res.Skipped {
 			if root != "" {
 				fmt.Fprintf(stdout, "%s: skipped: %s\n", id, s)

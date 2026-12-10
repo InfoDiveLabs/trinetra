@@ -41,6 +41,8 @@ var sdkMethods = map[string]string{
 	"JobStatus":     protocol.MethodJobStatus,
 	"Probe":         protocol.MethodProbe,
 
+	"ContainerAction": protocol.MethodContainerAction,
+
 	"LogFiles":          protocol.MethodLogFiles,
 	"ReadLogFile":       protocol.MethodReadLogFile,
 	"FollowLogFile":     protocol.MethodReadLogFile,

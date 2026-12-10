@@ -3,6 +3,7 @@ package manifest
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // Permission is one grantable plugin ability.
@@ -57,7 +58,7 @@ const (
 // Permissions is the grantable vocabulary.
 var Permissions = []Permission{PermMetricsRead, PermMetricsPublish, PermAlertsRead, PermAlertsRaise,
 	PermDockerRead, PermLogsRead, PermFleetRead, PermNetOutbound, PermNetListen, PermHWGPU, PermAlertsDeliver, PermNotifySend,
-	PermLogsFiles, PermNetICMP, PermResourcesRaise}
+	PermLogsFiles, PermNetICMP, PermResourcesRaise, PermDockerControl}
 
 // RefusedPermissions are names no plugin may hold, with the reason shown to the author.
 var RefusedPermissions = map[Permission]string{
@@ -99,14 +100,26 @@ var permDescriptions = map[Permission]string{
 	PermLogsFiles:      "can read these log files on this host, which may contain secrets",
 	PermNetICMP:        "can send ping (ICMP echo) requests to any address and look up host names",
 	PermResourcesRaise: "can use more memory, CPU or tasks than the default plugin limits",
+	PermDockerControl:  "can {verbs} these Docker containers when an admin asks",
 }
 
-// Describe returns the plain-language consent line for p.
-func Describe(p Permission) string {
-	if d, ok := permDescriptions[p]; ok {
-		return d
+// Describe returns the plain-language consent line for p, naming every verb p has.
+func Describe(p Permission) string { return DescribeVerbs(p, nil) }
+
+// DescribeVerbs returns the consent line for p naming verbs, or every verb p has when verbs is empty.
+func DescribeVerbs(p Permission, verbs []string) string {
+	d, ok := permDescriptions[p]
+	if !ok {
+		return "unknown permission"
 	}
-	return "unknown permission"
+	if len(verbs) == 0 {
+		verbs = InfoOf(p).Verbs
+	}
+	list := strings.Join(verbs, ", ")
+	if n := len(verbs); n > 1 {
+		list = strings.Join(verbs[:n-1], ", ") + " and " + verbs[n-1]
+	}
+	return strings.ReplaceAll(d, "{verbs}", list)
 }
 
 // Missing returns requested minus granted, deduplicated and sorted.

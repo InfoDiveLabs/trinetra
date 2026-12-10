@@ -54,6 +54,10 @@ func gatedCalls(r *hostRig) map[string]func() error {
 			_, err := r.h.JobStatus(id, protocol.JobStatusRequest{ID: "x"})
 			return err
 		},
+		protocol.MethodContainerAction: func() error {
+			_, err := r.h.ContainerAction(id, protocol.ContainerActionRequest{Name: "c", Verb: "start"})
+			return err
+		},
 		protocol.MethodActiveAlerts: func() error { _, err := r.h.ActiveAlerts(id); return err },
 		protocol.MethodContainers:   func() error { _, err := r.h.Containers(id); return err },
 		protocol.MethodContainerLogs: func() error {
