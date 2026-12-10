@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -25,46 +26,57 @@ func panickingUpdater(t *testing.T) updater {
 		launchGuard: func() error { return nil }, src: panickingSource{}}
 }
 
-func waitSlotFree(t *testing.T, s *updateSlot) {
+func waitPanicReleased(t *testing.T, j *errlog.Journal, component string, s *updateSlot) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if done, err := s.begin(); err == nil {
-			done(nil)
-			return
-		}
+	for !hasPanicRecord(t, j, component) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("update slot still claimed after the apply panicked")
+	if busy, _ := s.progress(); busy {
+		t.Fatal("update slot still claimed after the apply panicked")
+	}
+	done, err := s.begin()
+	if err != nil {
+		t.Fatalf("claim after the panic: %v", err)
+	}
+	done(nil)
+}
+
+func hasPanicRecord(t *testing.T, j *errlog.Journal, component string) bool {
+	for _, r := range flushedRecords(t, j) {
+		if r.Component == component && r.Stack != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func TestUpdateApplyPanicReleasesSlot(t *testing.T) {
 	initTestSafego()
-	withJournal(t)
+	_, j := withJournal(t)
 	slot := &updateSlot{}
 	api := &inprocAPI{getCfg: func() *config.Config { return config.Default() }, updates: slot,
 		newUpdaterFn: func(*config.Config) updater { return panickingUpdater(t) }}
 	if err := api.UpdateApply(context.Background(), "9.9.9"); err != nil {
 		t.Fatal(err)
 	}
-	waitSlotFree(t, slot)
+	waitPanicReleased(t, j, "update:apply", slot)
 }
 
 func TestMasterRolloutApplyPanicReleasesSlot(t *testing.T) {
 	initTestSafego()
-	withJournal(t)
+	_, j := withJournal(t)
 	slot := &updateSlot{}
 	if err := startSelfApply(slot, panickingUpdater(t), config.Default(), applyOptions{Version: "9.9.9"}, funcLog(t.Logf)); err != nil {
 		t.Fatal(err)
 	}
-	waitSlotFree(t, slot)
+	waitPanicReleased(t, j, "rollout:apply", slot)
 }
 
 func TestRolloutAgentApplyPanicReleasesSlot(t *testing.T) {
 	initTestSafego()
-	withJournal(t)
+	_, j := withJournal(t)
 	f := newAgentFixture(t)
 	f.onApply = func(context.Context) { panic("agent boom") }
 	f.offer("r1", "0.6.0", f.now.Add(time.Hour).Unix())
-	waitSlotFree(t, f.slot)
+	waitPanicReleased(t, j, "rollout:agent", f.slot)
 }

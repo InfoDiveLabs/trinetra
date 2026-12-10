@@ -50,11 +50,14 @@ func TestMasterTickPanicReleasesLock(t *testing.T) {
 
 func TestRolloutAgentApplyPanicMarksError(t *testing.T) {
 	initTestSafego()
-	withJournal(t)
+	_, j := withJournal(t)
 	f := newAgentFixture(t)
 	f.onApply = func(context.Context) { panic("agent boom") }
 	f.offer("r1", "0.6.0", f.future())
-	if r := f.waitState("error"); r.Error == "" {
+	for !hasPanicRecord(t, j, "rollout:agent") {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r := f.a.Report(); r == nil || r.State != "error" || r.Error == "" {
 		t.Fatalf("report = %+v", r)
 	}
 }
