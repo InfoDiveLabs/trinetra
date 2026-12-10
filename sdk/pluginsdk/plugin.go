@@ -44,6 +44,9 @@ type Plugin struct {
 	cfg      Config
 	host     *hostConn
 	reports  chan struct{}
+	rl       reportLimit
+
+	reportClock func() time.Time
 }
 
 // New returns a Plugin.

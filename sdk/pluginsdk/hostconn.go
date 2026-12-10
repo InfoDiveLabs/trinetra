@@ -38,11 +38,7 @@ func handshake(ctx context.Context, path, token string) (net.Conn, *bufio.Reader
 	if err != nil {
 		return nil, nil, err
 	}
-	dl := time.Now().Add(hostCallTimeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
-		dl = d
-	}
-	_ = conn.SetDeadline(dl)
+	_ = conn.SetDeadline(callDeadline(ctx))
 	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: protocol.ControlHelloMagic, Version: protocol.ControlProtocolVersion, Token: token}); err != nil {
 		conn.Close()
 		return nil, nil, err
@@ -126,7 +122,7 @@ func (h *hostConn) oneShot(ctx context.Context, method string, params, result an
 	defer cancel()
 	conn, r, err := handshake(hctx, h.path, h.token)
 	if err != nil {
-		return err
+		return ctxOr(hctx, err)
 	}
 	defer conn.Close()
 	stop := make(chan struct{})
@@ -138,7 +134,7 @@ func (h *hostConn) oneShot(ctx context.Context, method string, params, result an
 		case <-stop:
 		}
 	}()
-	_ = conn.SetDeadline(time.Now().Add(hostCallTimeout))
+	_ = conn.SetDeadline(callDeadline(hctx))
 	if err := protocol.WriteFrame(conn, protocol.Request{ID: 1, Method: method, Params: raw}); err != nil {
 		return ctxOr(hctx, err)
 	}
@@ -158,9 +154,20 @@ func (h *hostConn) oneShot(ctx context.Context, method string, params, result an
 	return nil
 }
 
+func callDeadline(ctx context.Context) time.Time {
+	dl := time.Now().Add(hostCallTimeout)
+	if cd, ok := ctx.Deadline(); ok && cd.Before(dl) {
+		dl = cd
+	}
+	return dl
+}
+
 func ctxOr(ctx context.Context, err error) error {
 	if cerr := ctx.Err(); cerr != nil {
 		return cerr
+	}
+	if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+		return context.DeadlineExceeded
 	}
 	return err
 }

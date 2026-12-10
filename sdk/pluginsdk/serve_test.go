@@ -206,6 +206,25 @@ func TestReportErrorSendsMessageAndFields(t *testing.T) {
 	}
 }
 
+func TestReportErrorCopiesFields(t *testing.T) {
+	h, p := startPlugin(t)
+	f := map[string]string{}
+	for i := range 20 {
+		f["i"] = fmt.Sprint(i)
+		p.ReportError(errors.New("x"), f)
+		f["i"] = "changed"
+		waitReports(t, h, i+1)
+	}
+	r := waitReports(t, h, 20)
+	seen := map[string]bool{}
+	for _, x := range r {
+		seen[x.Fields["i"]] = true
+	}
+	if seen["changed"] || len(seen) != 20 {
+		t.Fatalf("%v", seen)
+	}
+}
+
 func TestErrorsNeedsPermission(t *testing.T) {
 	h, p := startPlugin(t)
 	h.SetJournalErrors(protocol.ErrorsResponse{Groups: []protocol.ErrorGroup{{ErrID: "e1"}}}, map[string]protocol.ErrorDetail{"e1": {}})
@@ -221,21 +240,21 @@ func TestErrorsAndErrorRoundTrip(t *testing.T) {
 	h, p := startPlugin(t, manifest.PermErrorsRead)
 	groups := make([]protocol.ErrorGroup, protocol.MaxErrorGroups+5)
 	for i := range groups {
-		groups[i] = protocol.ErrorGroup{ErrID: fmt.Sprintf("e%d", i), Component: "daemon", Count: 1}
+		groups[i] = protocol.ErrorGroup{ErrID: fmt.Sprintf("%012x", i), Component: "daemon", Count: 1}
 	}
 	env := protocol.ErrorEnv{Version: "0.8.0", OS: "linux", Arch: "amd64", Isolation: "namespace"}
 	det := protocol.ErrorDetail{ErrorGroup: groups[0], Stack: "goroutine 1", Occurrences: []protocol.ErrorOccurrence{{Time: 5, Host: "h", Count: 1}}}
-	h.SetJournalErrors(protocol.ErrorsResponse{Groups: groups, Env: env}, map[string]protocol.ErrorDetail{"e0": det})
+	h.SetJournalErrors(protocol.ErrorsResponse{Groups: groups, Env: env}, map[string]protocol.ErrorDetail{"000000000000": det})
 	got, err := p.JournalErrors(protocol.ErrorsQuery{Limit: 3})
-	if err != nil || len(got.Groups) != 3 || !got.Truncated || got.Env != env || got.Groups[0].ErrID != "e0" {
+	if err != nil || len(got.Groups) != 3 || !got.Truncated || got.Env != env || got.Groups[0].ErrID != "000000000000" {
 		t.Fatalf("%+v %v", got, err)
 	}
 	got, err = p.JournalErrors(protocol.ErrorsQuery{Limit: 1000})
 	if err != nil || len(got.Groups) != protocol.MaxErrorGroups || !got.Truncated {
 		t.Fatalf("%d %v %v", len(got.Groups), got.Truncated, err)
 	}
-	d, err := p.JournalError("e0")
-	if err != nil || d.Stack != "goroutine 1" || d.ErrID != "e0" || len(d.Occurrences) != 1 {
+	d, err := p.JournalError("000000000000")
+	if err != nil || d.Stack != "goroutine 1" || d.ErrID != "000000000000" || len(d.Occurrences) != 1 {
 		t.Fatalf("%+v %v", d, err)
 	}
 }
@@ -243,7 +262,12 @@ func TestErrorsAndErrorRoundTrip(t *testing.T) {
 func TestErrorUnknownID(t *testing.T) {
 	h, p := startPlugin(t, manifest.PermErrorsRead)
 	h.SetJournalErrors(protocol.ErrorsResponse{}, nil)
-	if _, err := p.JournalError("nope"); err == nil || err.Error() != "no error with id nope" {
+	if _, err := p.JournalError("0123456789ab"); err == nil || err.Error() != "no error with id 0123456789ab" {
 		t.Fatalf("%v", err)
+	}
+	for _, id := range []string{"", "nope", "../x", "0123456789a", "0123456789abc", "0123456789AB"} {
+		if _, err := p.JournalError(id); err == nil || !strings.HasPrefix(err.Error(), "invalid error id") {
+			t.Errorf("%q: %v", id, err)
+		}
 	}
 }

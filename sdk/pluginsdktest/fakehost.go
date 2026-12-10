@@ -960,6 +960,9 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 		if err := h.needErrorsRead(); err != nil {
 			return nil, err
 		}
+		if !errIDRE.MatchString(r.ErrID) {
+			return nil, fmt.Errorf("invalid error id %.40q", r.ErrID)
+		}
 		d, ok := h.errDetail[r.ErrID]
 		if !ok {
 			return nil, fmt.Errorf("no error with id %s", r.ErrID)
@@ -1202,6 +1205,8 @@ var brokerCalls = map[string]func(params json.RawMessage) (perm manifest.Permiss
 	},
 }
 
+var errIDRE = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
 var composeProjectRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 var containerNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -1382,7 +1387,7 @@ func (h *FakeHost) ErrorReports() []protocol.ErrorReport {
 	return slices.Clone(h.reports)
 }
 
-// SetJournalErrors sets the groups Plugin.Errors filters by Since, Component and Limit, and the details Plugin.Error returns by err_id.
+// SetJournalErrors sets the groups Plugin.Errors filters by Since, Component and Limit, and the details Plugin.Error returns by err_id; the fake has no read rate limit.
 func (h *FakeHost) SetJournalErrors(resp protocol.ErrorsResponse, details map[string]protocol.ErrorDetail) {
 	h.mu.Lock()
 	h.errResp, h.errDetail = resp, details
@@ -1444,7 +1449,7 @@ func checkLinkURL(raw string) error {
 	if len(raw) > protocol.MaxLinkURL {
 		return fmt.Errorf("a link URL must be at most %d bytes", protocol.MaxLinkURL)
 	}
-	if strings.IndexFunc(raw, func(r rune) bool { return r == ' ' || unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return errors.New("a link URL may not hold a space or control character")
 	}
 	u, err := url.Parse(raw)

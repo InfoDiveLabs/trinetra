@@ -3,9 +3,12 @@ package pluginsdk
 import (
 	"context"
 	"fmt"
+	"maps"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -29,7 +32,16 @@ func (p *Plugin) ReportError(err error, fields map[string]string) {
 	if err == nil {
 		return
 	}
-	p.sendReport(protocol.ErrorReport{Message: err.Error(), Fields: fields})
+	p.sendReport(protocol.ErrorReport{Message: errorMessage(err), Fields: maps.Clone(fields)})
+}
+
+func errorMessage(err error) (msg string) {
+	defer func() {
+		if recover() != nil {
+			msg = fmt.Sprintf("%T: Error panicked", err)
+		}
+	}()
+	return err.Error()
 }
 
 // JournalErrors returns the newest error groups in the host's error journal; it needs errors.read and host_api ^1.4.
@@ -64,6 +76,11 @@ func (p *Plugin) sendReport(r protocol.ErrorReport) {
 	select {
 	case p.reports <- struct{}{}:
 	default:
+		p.dropReport()
+		return
+	}
+	if !p.admitReport(&r) {
+		<-p.reports
 		return
 	}
 	go func() {
@@ -75,6 +92,44 @@ func (p *Plugin) sendReport(r protocol.ErrorReport) {
 		defer cancel()
 		_ = h.oneShot(ctx, protocol.MethodReportError, r, nil)
 	}()
+}
+
+func (p *Plugin) admitReport(r *protocol.ErrorReport) bool {
+	now := time.Now()
+	if p.reportClock != nil {
+		now = p.reportClock()
+	}
+	p.rl.mu.Lock()
+	defer p.rl.mu.Unlock()
+	if now.Sub(p.rl.start) >= time.Minute {
+		p.rl.start, p.rl.sent = now, 0
+	}
+	if p.rl.sent >= protocol.ErrorReportsPerMinute {
+		p.rl.dropped++
+		return false
+	}
+	p.rl.sent++
+	if p.rl.dropped > 0 {
+		if r.Fields == nil {
+			r.Fields = map[string]string{}
+		}
+		r.Fields["reports_dropped"] = strconv.Itoa(p.rl.dropped)
+		p.rl.dropped = 0
+	}
+	return true
+}
+
+func (p *Plugin) dropReport() {
+	p.rl.mu.Lock()
+	p.rl.dropped++
+	p.rl.mu.Unlock()
+}
+
+type reportLimit struct {
+	mu      sync.Mutex
+	start   time.Time
+	sent    int
+	dropped int
 }
 
 func cutStack(b []byte) string {

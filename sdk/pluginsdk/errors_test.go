@@ -109,9 +109,6 @@ func TestReportsBoundedInFlight(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("100 panics took %v", d)
 	}
-	if n := len(p.reports); n > maxReportsInFlight {
-		t.Fatalf("%d sends in flight", n)
-	}
 	time.Sleep(300 * time.Millisecond)
 	if n := accepted.Load(); n > maxReportsInFlight || n == 0 {
 		t.Fatalf("%d connections to the host, want 1 to %d", n, maxReportsInFlight)
@@ -140,5 +137,72 @@ func TestLinkBuilder(t *testing.T) {
 	if w.Kind != "link" || w.Title != "t" || w.Link == nil || w.Link.Text != "x" ||
 		len(w.Link.Links) != 1 || w.Link.Links[0].URL != "https://github.com/" {
 		t.Fatalf("%+v", w)
+	}
+}
+
+func TestReportsRateLimited(t *testing.T) {
+	p := New(Options{})
+	now := time.Unix(1000, 0)
+	p.reportClock = func() time.Time { return now }
+	for i := range protocol.ErrorReportsPerMinute {
+		var r protocol.ErrorReport
+		if !p.admitReport(&r) || r.Fields != nil {
+			t.Fatalf("report %d: %+v", i, r)
+		}
+	}
+	for range 5 {
+		if p.admitReport(&protocol.ErrorReport{}) {
+			t.Fatal("report past the per-minute cap admitted")
+		}
+	}
+	p.dropReport()
+	now = now.Add(59 * time.Second)
+	if p.admitReport(&protocol.ErrorReport{}) {
+		t.Fatal("cap reset before a minute")
+	}
+	now = now.Add(time.Second)
+	r := protocol.ErrorReport{Fields: map[string]string{"a": "b"}}
+	if !p.admitReport(&r) || r.Fields["reports_dropped"] != "7" || r.Fields["a"] != "b" {
+		t.Fatalf("%+v", r)
+	}
+	r = protocol.ErrorReport{}
+	if !p.admitReport(&r) || r.Fields != nil {
+		t.Fatalf("dropped count sent twice: %+v", r)
+	}
+}
+
+type nilErr struct{ msg string }
+
+func (e *nilErr) Error() string { return e.msg }
+
+func TestReportErrorTypedNilDoesNotPanic(t *testing.T) {
+	p, accepted := hangingHost(t)
+	var e *nilErr
+	p.ReportError(e, nil)
+	deadline := time.Now().Add(2 * time.Second)
+	for accepted.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if accepted.Load() != 1 {
+		t.Fatal("typed-nil error was not reported")
+	}
+}
+
+func TestErrorMessageOfTypedNil(t *testing.T) {
+	var e *nilErr
+	if got := errorMessage(e); got != "*pluginsdk.nilErr: Error panicked" {
+		t.Fatal(got)
+	}
+	if got := errorMessage(&nilErr{"x"}); got != "x" {
+		t.Fatal(got)
+	}
+}
+
+func TestOneShotHandshakeDeadlineIsContextError(t *testing.T) {
+	p, _ := hangingHost(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := p.host.oneShot(ctx, protocol.MethodLog, struct{}{}, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("%v", err)
 	}
 }
