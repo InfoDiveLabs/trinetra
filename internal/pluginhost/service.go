@@ -44,6 +44,8 @@ type ServiceDeps struct {
 	LogRoots    func() []string
 	ControlDeny func() []string
 	Audit       func(plugin.AuditEntry) error
+	// Own names the container Trinetra runs in; nil means it runs in one it cannot identify.
+	Own func() Own
 
 	ProbeRun     func(ctx context.Context, argv []string, max int) ([]byte, int, error)
 	ProbeRead    func(ctx context.Context, path string, max int) ([]byte, error)
@@ -92,6 +94,10 @@ func NewService(d ServiceDeps) (*Service, error) {
 	if d.Report != nil {
 		reports = NewReports(d.Report, d.Now)
 	}
+	own := d.Own
+	if own == nil {
+		own = func() Own { return Own{Unknown: true} }
+	}
 	svc := &Service{}
 	actions := NewActions(ActionDeps{
 		Scope: func(id string) (manifest.Scope, bool) {
@@ -106,7 +112,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 			return p.GrantedScope, ok
 		},
 		Deny:  d.ControlDeny,
-		Own:   func() Own { return Own{Unknown: true} },
+		Own:   own,
 		Audit: d.Audit,
 		Emit:  svc.Broadcast,
 		Now:   d.Now,

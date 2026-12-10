@@ -1,0 +1,24 @@
+254 126 0:55 / / rw,relatime master:79 - overlay overlay rw,lowerdir=/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38419/fs:/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38360/fs,upperdir=/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38420/fs,workdir=/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38420/work
+256 254 0:67 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+257 254 0:68 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+258 257 0:69 / /dev/pts rw,nosuid,noexec,relatime - devpts devpts rw,gid=5,mode=620,ptmxmode=666
+259 254 0:70 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs ro
+260 259 0:32 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw,nsdelegate
+261 257 0:65 / /dev/mqueue rw,nosuid,nodev,noexec,relatime - mqueue mqueue rw
+262 257 0:71 / /dev/shm rw,nosuid,nodev,noexec,relatime - tmpfs shm rw,size=2040832k
+263 254 0:38 /docker/containers /host-containers ro,noatime master:69 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+264 254 0:38 /docker/containers/821d16aab3c6eac310b95c6d0540c318eceb091e81c53d195a54dfee72aa9511 /peer ro,noatime master:69 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+265 254 0:38 /docker/containers/821d16aab3c6eac310b95c6d0540c318eceb091e81c53d195a54dfee72aa9511/hostname /peer-hostname ro,noatime master:69 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+266 254 0:38 /docker/containers/269f75ac0f2ee7ab3be1c1ef9a10a80a2a5463d5476d47afe1492d95ee8bc48f/hostname /etc/hostname rw,noatime - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+267 254 0:38 /docker/containers/269f75ac0f2ee7ab3be1c1ef9a10a80a2a5463d5476d47afe1492d95ee8bc48f/hosts /etc/hosts rw,noatime - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+268 254 0:38 /docker/containers/269f75ac0f2ee7ab3be1c1ef9a10a80a2a5463d5476d47afe1492d95ee8bc48f/resolv.conf /etc/resolv.conf rw,noatime - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+132 256 0:67 /bus /proc/bus ro,nosuid,nodev,noexec,relatime - proc proc rw
+168 256 0:67 /fs /proc/fs ro,nosuid,nodev,noexec,relatime - proc proc rw
+169 256 0:67 /irq /proc/irq ro,nosuid,nodev,noexec,relatime - proc proc rw
+170 256 0:67 /sys /proc/sys ro,nosuid,nodev,noexec,relatime - proc proc rw
+171 256 0:67 /sysrq-trigger /proc/sysrq-trigger ro,nosuid,nodev,noexec,relatime - proc proc rw
+172 256 0:72 / /proc/asound ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1
+173 256 0:68 /null /proc/interrupts rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+174 256 0:68 /null /proc/keys rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+175 256 0:68 /null /proc/timer_list rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+176 259 0:72 / /sys/firmware ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1

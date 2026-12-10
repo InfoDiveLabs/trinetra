@@ -56,6 +56,10 @@ func wireHost(d *pluginDeps) {
 	if d.submitSeries != nil {
 		submit = func(ts int64, ms map[string]float64) bool { return d.submitSeries(ts, MetricSet(ms)) }
 	}
+	own := detectOwnContainer()
+	if own.Unknown {
+		logf("plugins: Trinetra runs in a container it cannot identify; container control is off")
+	}
 	svc, err := pluginhost.NewService(pluginhost.ServiceDeps{
 		StateDir:  d.stateDir,
 		Inventory: func() plugin.Inventory { return d.inventory },
@@ -94,6 +98,7 @@ func wireHost(d *pluginDeps) {
 			return d.getCfg().PluginsControlDeny()
 		},
 		Audit: func(e plugin.AuditEntry) error { return pluginActionAudit(e) },
+		Own:   func() pluginhost.Own { return own },
 
 		ProbeRun: runHostProbe, ProbeRead: readHostProbeFile,
 		DockerPrefix: func() []string { return dockerPrefix(d.docker) },
