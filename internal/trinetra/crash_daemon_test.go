@@ -253,8 +253,10 @@ func TestImportBrokerErrors(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	at := func(i int) string { return base.Add(time.Duration(i) * time.Minute).Format(time.RFC3339Nano) }
 	line := func(i int) string {
-		return fmt.Sprintf(`{"time":"2026-11-0%dT10:00:00Z","plugin":"ctl","permission":"docker.control","verb":"stop","target":"web-%d","kind":"timeout","error":"stop web-%d timed out","timeout_ms":8000,"argv":["docker","stop","--","web-%d"],"exit_code":137,"elapsed_ms":9000,"kill_attempts":[{"at_ms":8000,"signal":"SIGTERM","to":"pid 4"}],"stderr_tail":"err %d","stdout_tail":""}`, i, i, i, i, i)
+		return fmt.Sprintf(`{"time":%q,"plugin":"ctl","permission":"docker.control","verb":"stop","target":"web-%d","kind":"timeout","error":"stop web-%d timed out","timeout_ms":8000,"argv":["docker","stop","--","web-%d"],"exit_code":137,"elapsed_ms":9000,"kill_attempts":[{"at_ms":8000,"signal":"SIGTERM","to":"pid 4"}],"stderr_tail":"err %d","stdout_tail":""}`, at(i), i, i, i, i)
 	}
 	files := map[string][]string{
 		"broker-errors.jsonl.2": {line(1), line(2)},
@@ -277,8 +279,8 @@ func TestImportBrokerErrors(t *testing.T) {
 	}
 	for i, r := range recs {
 		n := i + 1
-		if r.Time != fmt.Sprintf("2026-11-0%dT10:00:00Z", n) || r.Component != "broker:docker.control" || r.Level != errlog.LevelError ||
-			r.Msg != fmt.Sprintf("stop web-%d timed out", n) || r.ErrID != errlog.ErrID("broker:docker.control", "stop timeout", "") ||
+		if r.Time != at(n) || r.Component != "broker:docker.control" || r.Level != errlog.LevelError ||
+			r.Msg != fmt.Sprintf("docker.control stop web-%d failed: timeout, exit 137", n) || r.Fields["orig_time"] != "" || r.ErrID != errlog.ErrID("broker:docker.control", "stop timeout", "") ||
 			r.Fields["argv"] != fmt.Sprintf("docker stop -- web-%d", n) || r.Fields["stderr_tail"] != fmt.Sprintf("err %d", n) ||
 			r.Fields["exit_code"] != "137" || r.Fields["kill_attempts"] == "" {
 			t.Errorf("record %d: %+v", i, r)
@@ -297,5 +299,151 @@ func TestImportBrokerErrors(t *testing.T) {
 	j2.Close()
 	if _, err := os.Stat(filepath.Join(j2.Dir(), errlog.FileName)); !os.IsNotExist(err) {
 		t.Errorf("missing dir wrote a journal: %v", err)
+	}
+}
+
+func brokerLine(i int, at string) string {
+	return fmt.Sprintf(`{"time":%q,"plugin":"ctl","permission":"docker.control","verb":"start","target":"web-%d","kind":"exec","error":"boom","exit_code":1}`, at, i)
+}
+
+func writeOldBroker(t *testing.T, state, name string, lines ...string) string {
+	t.Helper()
+	dir := filepath.Join(state, "plugins")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func importStarts(t *testing.T, state string, n int) []errlog.Record {
+	t.Helper()
+	jdir := errlog.Dir(state)
+	for i := 0; i < n; i++ {
+		j := errlog.Open(errlog.Options{Dir: jdir, Stderr: io.Discard})
+		importBrokerErrors(state, j)
+		j.Close()
+	}
+	return journalRecords(t, jdir)
+}
+
+func targetsOf(recs []errlog.Record) []string {
+	var out []string
+	for _, r := range recs {
+		if r.Component == "broker:docker.control" {
+			out = append(out, r.Fields["target"])
+		}
+	}
+	return out
+}
+
+func TestImportBrokerErrorsBadEntryImportsOnce(t *testing.T) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, bad := range []string{"symlink", "fifo", "dir"} {
+		t.Run(bad, func(t *testing.T) {
+			state := t.TempDir()
+			writeOldBroker(t, state, "broker-errors.jsonl.2", brokerLine(1, now), brokerLine(2, now))
+			writeOldBroker(t, state, "broker-errors.jsonl", brokerLine(3, now))
+			badPath := filepath.Join(state, "plugins", "broker-errors.jsonl.1")
+			outside := filepath.Join(t.TempDir(), "outside.jsonl")
+			if err := os.WriteFile(outside, []byte(brokerLine(9, now)+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch bad {
+			case "symlink":
+				err = os.Symlink(outside, badPath)
+			case "fifo":
+				err = syscall.Mkfifo(badPath, 0o600)
+			case "dir":
+				err = os.MkdirAll(filepath.Join(badPath, "sub"), 0o700)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := targetsOf(importStarts(t, state, 3))
+			if strings.Join(got, ",") != "web-1,web-2,web-3" {
+				t.Fatalf("targets %v", got)
+			}
+			if _, err := os.Lstat(badPath); !os.IsNotExist(err) {
+				t.Fatalf("bad entry left: %v", err)
+			}
+			if _, err := os.Stat(outside); err != nil {
+				t.Fatalf("symlink target removed: %v", err)
+			}
+		})
+	}
+}
+
+func TestImportBrokerErrorsWriteFailureResumes(t *testing.T) {
+	state := t.TempDir()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	p := writeOldBroker(t, state, "broker-errors.jsonl", brokerLine(1, now), brokerLine(2, now), brokerLine(3, now))
+	old := importWrite
+	t.Cleanup(func() { importWrite = old })
+	n := 0
+	importWrite = func(j *errlog.Journal, r errlog.Record) error {
+		if n++; n == 2 {
+			return errors.New("disk full")
+		}
+		return old(j, r)
+	}
+	importStarts(t, state, 1)
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("file removed after a failed write: %v", err)
+	}
+	importWrite = old
+	got := targetsOf(importStarts(t, state, 2))
+	if strings.Join(got, ",") != "web-1,web-2,web-3" {
+		t.Fatalf("targets %v", got)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("file left: %v", err)
+	}
+}
+
+func TestImportBrokerErrorsLargeFileTail(t *testing.T) {
+	old := maxOldBrokerFile
+	t.Cleanup(func() { maxOldBrokerFile = old })
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	var lines []string
+	for i := 1; i <= 20; i++ {
+		lines = append(lines, brokerLine(i, now))
+	}
+	maxOldBrokerFile = int64(len(brokerLine(20, now))*3 + 10)
+	state := t.TempDir()
+	writeOldBroker(t, state, "broker-errors.jsonl", lines...)
+	recs := importStarts(t, state, 1)
+	if got := targetsOf(recs); strings.Join(got, ",") != "web-18,web-19,web-20" {
+		t.Fatalf("targets %v", got)
+	}
+	var note bool
+	for _, r := range recs {
+		note = note || r.Component == "daemon" && strings.Contains(r.Msg, "truncated")
+	}
+	if !note {
+		t.Fatalf("no truncation note: %+v", recs)
+	}
+}
+
+func TestImportBrokerErrorsClampsTimes(t *testing.T) {
+	state := t.TempDir()
+	future := time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339Nano)
+	ancient := time.Now().Add(-40 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
+	writeOldBroker(t, state, "broker-errors.jsonl", brokerLine(1, future), brokerLine(2, ancient), brokerLine(3, "garbage"))
+	before := time.Now().Add(-time.Second)
+	recs := importStarts(t, state, 1)
+	want := []string{future, ancient, "garbage"}
+	if len(recs) != 3 {
+		t.Fatalf("%+v", recs)
+	}
+	for i, r := range recs {
+		ts, err := time.Parse(time.RFC3339Nano, r.Time)
+		if err != nil || ts.Before(before) || ts.After(time.Now().Add(time.Second)) || r.Fields["orig_time"] != want[i] {
+			t.Errorf("record %d: time %q orig %q", i, r.Time, r.Fields["orig_time"])
+		}
 	}
 }

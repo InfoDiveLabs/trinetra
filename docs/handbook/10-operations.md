@@ -494,14 +494,14 @@ anything else:
 sudo trinetra doctor
 ```
 
-When a plugin's Docker action fails (a container start or stop, an image prune, a Compose update, a refused Compose check or a sudo refusal), the plugin sees a short message and the full detail goes to the error journal as a record with component `broker:<permission>`: the plugin, verb and target, the kind of failure, the Docker command, its exit code, how long it ran, any kill attempts, and the last lines of its output. Secrets in the command and output are redacted. Failures of the same verb and kind share one `err_id`. Read them with:
+When a plugin's Docker action fails (a container start or stop, an image prune, a Compose update, a refused Compose check or a sudo refusal), the plugin sees a short message and the full detail goes to the error journal as a record with component `broker:<permission>`: the plugin, verb and target, the kind of failure, the Docker command, its exit code, how long it ran, any kill attempts, and the last lines of its output. The record's message is a fixed summary (permission, verb, target, kind and exit status); Docker's own error text is kept with the output. Secrets in the command and output are redacted. Failures of the same verb and kind share one `err_id`, and repeats within a minute are counted rather than written again. Read them with:
 
 ```bash
 sudo trinetra errors --component broker
 sudo trinetra errors show <err_id>
 ```
 
-Plugins with `errors.read` see these records without the command or its output. A broker error report left by an earlier version is imported into the journal at the next daemon start and then removed.
+Plugins with `errors.read` see the summary but never the command, its output or Docker's error text. A broker error report left by an earlier version is imported into the journal at the next daemon start and then removed.
 
 `doctor` runs the same probes the daemon runs and prints what actually works on
 this host: the Docker access method it found (`socket`, `group`, `sudo`, or
@@ -591,7 +591,7 @@ then restart, since `web.*` needs a restart rather than a SIGHUP.
 
 **Plugins are installed but not started.** Run `doctor`. If `plugin isolation:` says `none`, this host cannot isolate plugins (no usable systemd, and no namespace support for the user the daemon runs as), so they are refused with "not started: this host cannot isolate plugins". The lines under it say why: for example `install systemd`, run the daemon as root, or on Ubuntu 23.10 and later run `sudo trinetra apparmor-install` so a non-root daemon may create user namespaces. Restart `trinetra` after the fix. As a last resort, `sudo trinetra config set plugins.allow_unisolated true` runs them without isolation (see [Isolation](15-plugins.md#isolation)).
 
-**A plugin's container button does nothing.** Run `doctor` and read the container lines above: own container unknown (all control off), a missing sudoers rule or a missing Compose plugin each stop it. Then look at the plugin's `plugin.action` lines in the plugin audit log: a refusal recorded there names the rule, such as a container outside the granted targets, one in `plugins.control_deny`, Trinetra's own container, or `already running on <name>`. Failed or timed-out Docker commands are also recorded in the broker error report (see below). See [Plugins: Troubleshooting](15-plugins.md#troubleshooting).
+**A plugin's container button does nothing.** Run `doctor` and read the container lines above: own container unknown (all control off), a missing sudoers rule or a missing Compose plugin each stop it. Then look at the plugin's `plugin.action` lines in the plugin audit log: a refusal recorded there names the rule, such as a container outside the granted targets, one in `plugins.control_deny`, Trinetra's own container, or `already running on <name>`. Failed or timed-out Docker commands are also recorded in the error journal under component `broker:<permission>` (see the start of Troubleshooting). See [Plugins: Troubleshooting](15-plugins.md#troubleshooting).
 
 **Docker is not being monitored.** Run `doctor`. If it reports docker
 `unavailable`, either add the service user to the `docker` group or make sure

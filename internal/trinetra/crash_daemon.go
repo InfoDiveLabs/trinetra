@@ -22,9 +22,11 @@ import (
 
 const (
 	maxConfigHash     = 1 << 20
-	maxOldBrokerFile  = 4 << 20
+	maxImportAge      = 30 * 24 * time.Hour
 	oldBrokerErrsName = "broker-errors.jsonl"
 )
+
+var maxOldBrokerFile int64 = 4 << 20
 
 var (
 	processStart     = time.Now()
@@ -118,48 +120,99 @@ func recoverMain(j *errlog.Journal) {
 	exitProcess(2)
 }
 
-// importBrokerErrors moves the old broker-errors.jsonl files into j, oldest first, and removes them once every line is written.
+// importBrokerErrors moves the old broker-errors.jsonl files into j, oldest first, removing each once its lines are written.
 func importBrokerErrors(stateDir string, j *errlog.Journal) {
 	base := filepath.Join(stateDir, "plugins", oldBrokerErrsName)
-	paths := []string{base + ".2", base + ".1", base}
-	ok := true
-	for _, p := range paths {
+	for _, p := range []string{base + ".2", base + ".1", base} {
 		if !importBrokerFile(p, j) {
-			ok = false
+			return
 		}
-	}
-	if !ok {
-		return
-	}
-	for _, p := range paths {
-		_ = os.Remove(p)
 	}
 }
 
+var importWrite = (*errlog.Journal).WriteSync
+
 func importBrokerFile(path string, j *errlog.Journal) bool {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	l := errlog.For("daemon")
+	fi, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return true
 	}
 	if err != nil {
 		return false
 	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+	if !fi.Mode().IsRegular() {
+		l.Warnf("broker error import: removed %s, which is not a regular file (%s)", path, fi.Mode().Type())
+		_ = os.RemoveAll(path)
+		return true
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
 		return false
+	}
+	defer f.Close()
+	fi, err = f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	truncated := fi.Size() > maxOldBrokerFile
+	if truncated {
+		if _, err := f.Seek(fi.Size()-maxOldBrokerFile, io.SeekStart); err != nil {
+			return false
+		}
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxOldBrokerFile))
 	if err != nil {
 		return false
 	}
-	for _, line := range bytes.Split(raw, []byte("\n")) {
+	lines := bytes.Split(raw, []byte("\n"))
+	if truncated && len(lines) > 0 {
+		lines = lines[1:]
+		_ = importWrite(j, errlog.Record{Level: errlog.LevelWarn, Component: "daemon",
+			Msg: fmt.Sprintf("broker error import: %s was over %d bytes and was truncated; only its tail was imported", path, maxOldBrokerFile)})
+	}
+	now := time.Now()
+	n := 0
+	for i, line := range lines {
 		var e pluginhost.BrokerError
 		if json.Unmarshal(line, &e) != nil || e.Kind == "dropped" || e.Permission == "" {
 			continue
 		}
-		if j.WriteSync(e.Record()) != nil {
+		r := e.Record()
+		if t, err := time.Parse(time.RFC3339Nano, e.Time); err != nil || t.After(now) || now.Sub(t) > maxImportAge {
+			r.Fields["orig_time"] = e.Time
+			r.Time = now.UTC().Format(time.RFC3339Nano)
+		}
+		if importWrite(j, r) != nil {
+			keepRest(path, lines[i:])
 			return false
 		}
+		n++
 	}
+	syncJournal(j)
+	if err := os.Remove(path); err != nil {
+		return false
+	}
+	l.Infof("broker error import: %d records from %s", n, path)
 	return true
+}
+
+func keepRest(path string, lines [][]byte) {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, bytes.Join(lines, []byte("\n")), 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+	}
+}
+
+func syncJournal(j *errlog.Journal) {
+	f, err := os.OpenFile(filepath.Join(j.Dir(), errlog.FileName), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return
+	}
+	_ = f.Sync()
+	_ = f.Close()
 }

@@ -88,7 +88,7 @@ type BrokerError struct {
 	ExecRecord
 }
 
-// Record returns e as a journal record; argv and output appear only in the argv and tail fields, redacted.
+// Record returns e as a journal record; argv, output and Docker's error text appear only in the argv and tail fields, redacted.
 func (e BrokerError) Record() errlog.Record {
 	component := "broker:" + e.Permission
 	f := map[string]string{}
@@ -122,10 +122,32 @@ func (e BrokerError) Record() errlog.Record {
 	if e.StillRunning {
 		f["still_running"] = "true"
 	}
-	put("stderr_tail", errlog.RedactSecrets(e.Stderr))
+	stderr := e.Stderr
+	if stderr == "" {
+		stderr = e.Error
+	}
+	put("stderr_tail", errlog.RedactSecrets(stderr))
 	put("stdout_tail", errlog.RedactSecrets(e.Stdout))
-	return errlog.Record{Time: e.Time, Level: errlog.LevelError, Component: component, Msg: errlog.RedactSecrets(e.Error),
+	return errlog.Record{Time: e.Time, Level: errlog.LevelError, Component: component, Msg: e.summary(),
 		ErrID: errlog.ErrID(component, e.Verb+" "+e.Kind, ""), Fields: f}
+}
+
+func (e BrokerError) summary() string {
+	var b strings.Builder
+	b.WriteString(e.Permission)
+	for _, w := range []string{e.Verb, e.Target} {
+		if w != "" {
+			b.WriteString(" " + w)
+		}
+	}
+	b.WriteString(" failed: " + e.Kind)
+	if e.ExitCode != nil {
+		b.WriteString(", exit " + strconv.Itoa(*e.ExitCode))
+	}
+	if e.Signal != "" {
+		b.WriteString(", signal " + e.Signal)
+	}
+	return errlog.RedactSecrets(b.String())
 }
 
 // ErrSudoRefused marks a Docker command sudo refused to run.

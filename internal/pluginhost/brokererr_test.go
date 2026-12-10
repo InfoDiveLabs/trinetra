@@ -41,7 +41,7 @@ func TestBrokerErrorLineOnExecFailure(t *testing.T) {
 		t.Fatalf("%v", recs)
 	}
 	rec := recs[0]
-	if rec.Level != errlog.LevelError || rec.Component != "broker:docker.control" || rec.Msg != "Error response from daemon: boom" ||
+	if rec.Level != errlog.LevelError || rec.Component != "broker:docker.control" || rec.Msg != "docker.control start web-1 failed: exec, exit 1" ||
 		rec.ErrID != errlog.ErrID("broker:docker.control", "start exec", "") {
 		t.Fatalf("%+v", rec)
 	}
@@ -95,7 +95,7 @@ func TestBrokerErrorOnComposeCheckRefusal(t *testing.T) {
 	}
 	recs := brokerRecs(r.journal)
 	if len(recs) != 1 || recs[0].Fields["kind"] != "compose-check" || recs[0].Component != "broker:docker.update" || recs[0].Fields["target"] != "shop" ||
-		!strings.Contains(recs[0].Msg, "uses include") {
+		recs[0].Msg != "docker.update update shop failed: compose-check" || !strings.Contains(recs[0].Fields["stderr_tail"], "uses include") {
 		t.Fatalf("%v", recs)
 	}
 	if k := failKind(context.Background(), fmt.Errorf("wrapped: %w", markedCheck{})); k != "compose-check" {
@@ -167,7 +167,7 @@ func TestBrokerFailWritesJournalRecord(t *testing.T) {
 		t.Fatalf("%v", recs)
 	}
 	r := recs[0]
-	if r.Level != errlog.LevelError || r.Component != "broker:docker.control" || r.Msg != "stop web-1 timed out" ||
+	if r.Level != errlog.LevelError || r.Component != "broker:docker.control" || r.Msg != "docker.control stop web-1 failed: timeout, exit 137, signal SIGKILL" ||
 		r.ErrID != errlog.ErrID("broker:docker.control", "stop timeout", "") {
 		t.Fatalf("%+v", r)
 	}
@@ -234,3 +234,29 @@ type errlogJournal struct{ *errlog.Journal }
 func (errlogJournal) Groups(errlog.Query) ([]errlog.Group, error) { return nil, nil }
 
 func (errlogJournal) Get(string) (errlog.Detail, bool, error) { return errlog.Detail{}, false, nil }
+
+func TestBrokerFailMsgCarriesNoDockerOutput(t *testing.T) {
+	m := &memJournal{}
+	h := &Host{d: HostDeps{Errors: m}}
+	c := Call{Plugin: "ctl", Perm: manifest.PermDockerControl, Verb: "start", Target: "web-1"}
+	shown := errors.New("Error response from daemon: mount /srv/private/data denied")
+	if err := h.brokerFail(context.Background(), c, 0, shown, shown, nil); err != shown {
+		t.Fatalf("shown error changed: %v", err)
+	}
+	r := m.all()[0]
+	if r.Msg != "docker.control start web-1 failed: exec" || strings.Contains(r.Msg, "/srv/private") {
+		t.Fatalf("msg %q", r.Msg)
+	}
+	if r.Fields["stderr_tail"] != shown.Error() {
+		t.Fatalf("stderr_tail %q", r.Fields["stderr_tail"])
+	}
+	p := errlog.ForPlugin(r)
+	for k, v := range p.Fields {
+		if strings.Contains(v, "/srv/private") {
+			t.Fatalf("errors.read sees %s=%q", k, v)
+		}
+	}
+	if strings.Contains(p.Msg, "/srv/private") {
+		t.Fatalf("errors.read msg %q", p.Msg)
+	}
+}
