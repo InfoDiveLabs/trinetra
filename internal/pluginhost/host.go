@@ -512,6 +512,9 @@ const (
 
 var labelPrefixes = []string{"com.docker.compose.", "trinetra.", "org.opencontainers.image."}
 
+// hostPathLabels name host paths; plugins never see them, though the cache keeps them.
+var hostPathLabels = []string{"com.docker.compose.project.config_files", "com.docker.compose.project.working_dir", "com.docker.compose.project.environment_file"}
+
 type detailCache struct {
 	mu      sync.Mutex
 	exp     time.Time
@@ -548,7 +551,7 @@ func (h *Host) containerDetails() []ContainerDetail {
 func allowedLabels(in map[string]string) map[string]string {
 	keys := make([]string, 0, len(in))
 	for k, v := range in {
-		if len(k) <= maxLabelKey && !hasControl(k) && !hasControl(v) && slices.ContainsFunc(labelPrefixes, func(p string) bool { return strings.HasPrefix(k, p) }) {
+		if len(k) <= maxLabelKey && !slices.Contains(hostPathLabels, k) && !hasControl(k) && !hasControl(v) && slices.ContainsFunc(labelPrefixes, func(p string) bool { return strings.HasPrefix(k, p) }) {
 			keys = append(keys, k)
 		}
 	}
