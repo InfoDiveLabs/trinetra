@@ -33,7 +33,7 @@ Each SDK version speaks exactly one `host_api`. `host_api` is the wire contract 
 ## Versioning
 
 - Tags are `sdk/vMAJOR.MINOR.PATCH`. The first is `sdk/v0.1.0`.
-- While the SDK is `v0`: a minor bump for any added API or any `host_api` minor bump; a patch bump for fixes. New tool flags and their `plugincheck` option fields may land in a patch; anything authors import (`pluginsdk`, `protocol`, `manifest`, `pluginsdktest`) still needs a minor.
+- While the SDK is `v0`: a minor bump for any added API or any `host_api` minor bump; a patch bump for fixes. New tool flags and their `plugincheck` option fields may land in a patch; anything authors import (`pluginsdk`, `pluginsdktest`, `protocol`, `manifest`, `capability`) still needs a minor.
 - Removing or changing exported API needs a deprecation cycle: add the new form, tag, migrate the registry, then remove in a later minor.
 - After `v1`, a `host_api` major bump is an SDK major bump (`sdk/v2` import path).
 - A Trinetra release tag is refused when `sdk/` has changed since the newest `sdk/v*` tag, so every released daemon has a tagged SDK and its `go.mod` names it.
