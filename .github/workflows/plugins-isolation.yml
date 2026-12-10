@@ -75,5 +75,24 @@ jobs:
       - name: bind filter unit tests (root)
         if: matrix.mode == 'systemd' || matrix.mode == 'ns-root'
         run: sudo env "PATH=$PATH" TRINETRA_REQUIRE_BPF=1 go test ./internal/pluginsandbox/ -run 'BindFilter|SockFilter|BPFAttr' -count=1 -v
+      - name: submount below a system dir (D2)
+        if: matrix.mode == 'ns-root' || matrix.mode == 'ns-user'
+        run: |
+          sudo touch /usr/lib/trinetra-ci-submount
+          sudo mount --bind /etc/hostname /usr/lib/trinetra-ci-submount
+          findmnt /usr/lib/trinetra-ci-submount
+      - name: jail submount tests (root)
+        if: matrix.mode == 'ns-root' || matrix.mode == 'ns-user'
+        run: sudo env "PATH=$PATH" go test ./internal/pluginsandbox/ -run 'Submount|Symlinked|Writable|CheckTree|RootTier' -count=1 -v
+      - name: jail submount tests (non-root)
+        if: matrix.mode == 'ns-user'
+        run: |
+          restrict=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)
+          [ "$restrict" = absent ] || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          rc=0
+          go test ./internal/pluginsandbox/ -run 'ProbeUserNSAsNonRoot' -count=1 -v | tee nonroot.log || rc=$?
+          [ "$restrict" = absent ] || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns="$restrict"
+          grep -q -- '--- PASS: TestProbeUserNSAsNonRoot' nonroot.log || rc=1
+          exit "$rc"
       - name: probe ${{ matrix.mode }}
         run: test/sandboxprobe/ci.sh ${{ matrix.mode }}

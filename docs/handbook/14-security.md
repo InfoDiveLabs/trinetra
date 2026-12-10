@@ -874,6 +874,15 @@ limits:
   and two older files, so it is a debugging aid. The plugin audit log is the
   durable record.
 
+In the user-namespace tier (a non-root daemon), the jail binds `/usr`,
+`/lib*`, `/bin` and `/sbin` with every mount below them, because the kernel
+refuses a plain bind there. Each of those mounts is read-only, nosuid and
+nodev, and the plugin does not start if one is not. Files and Unix sockets
+inside those mounts are still reachable read-only, and read-only does not
+stop a socket connect. Do not mount sockets, secrets or the host root below
+these four directories on a host that runs a non-root daemon. The root tiers
+bind only the directories themselves and do not show mounts below them.
+
 Container control has these further limits:
 
 - **Docker errors can name host paths.** When a `docker.control` action

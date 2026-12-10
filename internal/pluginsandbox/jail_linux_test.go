@@ -1350,33 +1350,69 @@ func TestJailUserNSWithSubmountsUnderSystemDirs(t *testing.T) {
 	}
 }
 
-func TestJailSubmountsUnderSystemDirsAreReadOnly(t *testing.T) {
+func TestJailUserNSSubmountsAreReadOnlyEitherWay(t *testing.T) {
+	needRoot(t)
+	needUserNS(t)
+	file, dir := mountSubmounts(t)
+	for _, walk := range []bool{false, true} {
+		s, _ := jailSpec(t)
+		s.UserNS = true
+		s.Env = append(s.Env, "JAIL_SUBFILE="+file)
+		if walk {
+			s.Env = append(s.Env, "JAIL_NO_SETATTR=1")
+		}
+		checkSubmounts(t, runJail(t, s), file, dir)
+	}
+}
+
+func TestJailRootTierHidesSubmounts(t *testing.T) {
 	needRoot(t)
 	file, dir := mountSubmounts(t)
-	for _, userNS := range []bool{false, true} {
-		for _, walk := range []bool{false, true} {
-			if userNS {
-				needUserNS(t)
-			}
-			s, _ := jailSpec(t)
-			s.UserNS = userNS
-			s.Env = append(s.Env, "JAIL_SUBFILE="+file)
-			if walk {
-				s.Env = append(s.Env, "JAIL_NO_SETATTR=1")
-			}
-			checkSubmounts(t, runJail(t, s), file, dir)
+	s, _ := jailSpec(t)
+	s.Env = append(s.Env, "JAIL_SUBFILE="+file)
+	got := runJail(t, s)
+	if got["subfile"] != " <nil>" {
+		t.Fatalf("root tier shows the file bound under /sbin: %q", got["subfile"])
+	}
+	for _, e := range strings.Split(got["subs"], "|") {
+		path, o, _ := strings.Cut(e, " ")
+		if path == file || path == dir {
+			t.Fatalf("root tier shows submount %s", e)
+		}
+		if opts := strings.Split(o, ","); !contains(opts, "ro") || !contains(opts, "nosuid") || !contains(opts, "nodev") {
+			t.Errorf("%s is mounted %s in the jail", path, o)
 		}
 	}
 }
 
+func TestJailUserNSSymlinkedRootStillReadOnly(t *testing.T) {
+	needRoot(t)
+	needUserNS(t)
+	file, dir := mountSubmounts(t)
+	s, base := jailSpec(t)
+	real := filepath.Join(base, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	s.RootDir = filepath.Join(base, "link", "root")
+	s.UserNS = true
+	s.Env = append(s.Env, "JAIL_SUBFILE="+file, "JAIL_NO_SETATTR=1")
+	checkSubmounts(t, runJail(t, s), file, dir)
+}
+
 func TestJailFailsWhenASubmountStaysWritable(t *testing.T) {
 	needRoot(t)
+	needUserNS(t)
 	_, dir := mountSubmounts(t)
 	if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "size=1m"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { syscall.Unmount(dir, syscall.MNT_DETACH) })
 	s, _ := jailSpec(t)
+	s.UserNS = true
 	s.Env = append(s.Env, "JAIL_NO_SETATTR=1")
 	if err := PrepareDirs(s); err != nil {
 		t.Fatal(err)
@@ -1392,6 +1428,19 @@ func TestJailFailsWhenASubmountStaysWritable(t *testing.T) {
 	}
 }
 
+func TestCheckTreeFailsClosed(t *testing.T) {
+	mi := "1 0 0:1 / /j/usr ro,nosuid,nodev - x x rw\n2 1 0:2 / /j/usr/sub ro,nosuid,nodev - x x rw\n3 1 0:3 / /j/usr/w rw,nosuid,nodev - x x rw\n"
+	if err := checkTree(mi, "/j/usr"); err == nil || !strings.Contains(err.Error(), "/j/usr/w") {
+		t.Fatalf("writable submount: %v", err)
+	}
+	if err := checkTree(strings.Split(mi, "3 1")[0], "/j/usr"); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkTree(mi, "/link/usr"); err == nil {
+		t.Fatal("no mountinfo entry for the target must fail")
+	}
+}
+
 func TestUnescapeMountinfo(t *testing.T) {
 	if got := unescapeMountinfo(`/a\040b\011c\134d`); got != "/a b\tc\\d" {
 		t.Fatalf("%q", got)
@@ -1401,6 +1450,9 @@ func TestUnescapeMountinfo(t *testing.T) {
 func TestProbeUserNSAsNonRoot(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("needs a non-root user")
+	}
+	if b, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); err == nil && strings.TrimSpace(string(b)) == "1" {
+		t.Skip("AppArmor restricts unprivileged user namespaces, and its Trinetra profile covers only /usr/local/bin/trinetra, not this test binary")
 	}
 	needUserNS(t)
 	if err := Probe(true); err != nil {

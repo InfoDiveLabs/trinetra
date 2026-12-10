@@ -233,7 +233,11 @@ func buildRoot(s Spec, tok []byte) error {
 			continue
 		}
 		if fi.IsDir() {
-			if err := bindTree(p, at(p)); err != nil {
+			bind := bindTree
+			if !s.UserNS {
+				bind = func(src, dst string) error { return bindMount(src, dst, syscall.MS_RDONLY) }
+			}
+			if err := bind(p, at(p)); err != nil {
 				return err
 			}
 		}
@@ -397,7 +401,7 @@ func bindMount(src, dst string, extra uintptr) error {
 	return remountBind(dst, syscall.MS_NOSUID|syscall.MS_NODEV|extra)
 }
 
-// bindTree bind-mounts the directory src at dst with every mount below it, since a user namespace refuses a plain bind of a tree with locked submounts, then makes each mount in the copy read-only, nosuid and nodev; a mount left without those fails the jail.
+// bindTree binds the directory src at dst with every mount below it and fails unless each of them ends up read-only, nosuid and nodev.
 func bindTree(src, dst string) error {
 	if err := ensureMountPoint(dst, true); err != nil {
 		return err
@@ -405,12 +409,16 @@ func bindTree(src, dst string) error {
 	if err := syscall.Mount(src, dst, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
 		return fmt.Errorf("bind %s: %w", src, err)
 	}
-	if setattrRecursive(dst, mountAttrRdonly|mountAttrNosuid|mountAttrNodev) != nil {
+	canon, err := filepath.EvalSymlinks(dst)
+	if err != nil {
+		return err
+	}
+	if setattrRecursive(canon, mountAttrRdonly|mountAttrNosuid|mountAttrNodev) != nil {
 		mi, err := os.ReadFile("/proc/self/mountinfo")
 		if err != nil {
 			return fmt.Errorf("read mountinfo: %w", err)
 		}
-		for _, m := range mountsUnder(string(mi), dst) {
+		for _, m := range mountsUnder(string(mi), canon) {
 			if err := remountBind(m.path, syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV); err != nil {
 				return err
 			}
@@ -420,13 +428,7 @@ func bindTree(src, dst string) error {
 	if err != nil {
 		return fmt.Errorf("read mountinfo: %w", err)
 	}
-	for _, m := range mountsUnder(string(mi), dst) {
-		opts := strings.Split(m.opts, ",")
-		if !slices.Contains(opts, "ro") || !slices.Contains(opts, "nosuid") || !slices.Contains(opts, "nodev") {
-			return fmt.Errorf("%s is mounted %s in the jail, not read-only, nosuid and nodev", m.path, m.opts)
-		}
-	}
-	return nil
+	return checkTree(string(mi), canon)
 }
 
 const (
@@ -548,3 +550,18 @@ func unescapeMountinfo(s string) string {
 }
 
 func isOctal(c byte) bool { return c >= '0' && c <= '7' }
+
+// checkTree fails unless mountinfo has a mount at dst and every mount at or below dst is read-only, nosuid and nodev.
+func checkTree(mountinfo, dst string) error {
+	ms := mountsUnder(mountinfo, dst)
+	if !slices.ContainsFunc(ms, func(m mountEntry) bool { return m.path == dst }) {
+		return fmt.Errorf("no mount at %s in mountinfo; cannot check its flags", dst)
+	}
+	for _, m := range ms {
+		opts := strings.Split(m.opts, ",")
+		if !slices.Contains(opts, "ro") || !slices.Contains(opts, "nosuid") || !slices.Contains(opts, "nodev") {
+			return fmt.Errorf("%s is mounted %s in the jail, not read-only, nosuid and nodev", m.path, m.opts)
+		}
+	}
+	return nil
+}

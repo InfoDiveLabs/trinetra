@@ -16,7 +16,7 @@ branch; stable releases are tagged on `main`.
 
 ### Fixed
 
-- A non-root daemon fell back to isolation tier `none` when a file or filesystem was mounted below `/usr`, `/lib*`, `/bin` or `/sbin`, as `docker run --init` does with `/sbin/docker-init`. The jail now binds those directories with every mount below them, makes each of those mounts read-only, nosuid and nodev, and refuses to start a plugin if any stays writable. `doctor` no longer blames user namespaces when the jail's mounts are what failed.
+- A non-root daemon fell back to isolation tier `none` when a file or filesystem was mounted below `/usr`, `/lib*`, `/bin` or `/sbin`, as `docker run --init` does with `/sbin/docker-init`. In the user-namespace tier the jail now binds those directories with every mount below them, makes each of those mounts read-only, nosuid and nodev, and refuses to start a plugin if any is not. Files and sockets inside such mounts are reachable read-only from the jail, so do not mount sockets or secrets below these directories. The root tiers are unchanged and do not show those mounts. `doctor` no longer blames user namespaces when the jail's mounts are what failed.
 - `trinetra plugin info` prints the verbs and targets granted to each permission, as the handbook said it did.
 - `trinetra plugin enable <id> --consent <digest>` takes the digest as a separate argument, before or after the id. The usage lines list `--consent`.
 - The handbook said Compose files for `docker.update` may be owned by root or the daemon's user, and that build contexts and Dockerfiles are checked. Files must be owned by root, and build contexts are not read, since `up` runs with `--no-build`. The refusal now reads `is owned by uid N, not root`.
