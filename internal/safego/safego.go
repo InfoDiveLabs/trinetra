@@ -109,9 +109,6 @@ func Once(component string, fn func(ctx context.Context)) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		if refuse(component) {
-			return
-		}
 		if p, ok, _ := call(c.Ctx, component, fn); ok {
 			report(c, p)
 		}

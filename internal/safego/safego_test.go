@@ -374,7 +374,6 @@ func TestStoppedComponentNeverRunsAgain(t *testing.T) {
 	safego.Go("control", fn)
 	safego.Wait()
 	safego.Go("control", fn)
-	safego.Once("control", fn)
 	safego.Go("control", fn)
 	safego.Wait()
 	if calls.Load() != 1 || len(r.Alerts()) != 1 || len(r.Reports()) != 1 {
@@ -382,6 +381,24 @@ func TestStoppedComponentNeverRunsAgain(t *testing.T) {
 	}
 	if n := l.Count("component control is stopped; not starting"); n != 1 {
 		t.Fatalf("not-starting records = %d, want 1", n)
+	}
+}
+
+func TestOnceRunsOnStoppedComponent(t *testing.T) {
+	r, _ := setup(t, map[string]safego.Policy{"control": safego.Stop})
+	l := captureLog(t)
+	safego.Go("control", func(context.Context) { panic("accept") })
+	safego.Wait()
+	ran := make(chan struct{})
+	safego.Once("control", func(context.Context) { close(ran) })
+	select {
+	case <-ran:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Once did not run on a stopped component")
+	}
+	safego.Wait()
+	if len(r.Alerts()) != 1 || l.Count("component control is stopped; not starting") != 0 {
+		t.Fatalf("alerts %v logged %v", r.Alerts(), l.msgs)
 	}
 }
 
