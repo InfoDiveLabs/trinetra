@@ -1,6 +1,7 @@
 package errlog
 
 import (
+	"fmt"
 	"maps"
 	"runtime/debug"
 	"strings"
@@ -39,7 +40,14 @@ func TestRedactSecretsTable(t *testing.T) {
 		{"basic", "Authorization: Basic ZGVwbG95Omh1bnRlcjI=", "Authorization: Basic [redacted]"},
 		{"authorization raw", "Authorization: s3cr3t", "Authorization: [redacted]"},
 		{"authorization json", `{"Authorization":"Bearer abc.def"}`, `{"Authorization":"Bearer [redacted]"}`},
-		{"authorization header map", `map[Authorization:[Bearer abc.def]]`, `map[Authorization:[Bearer [redacted]`},
+		{"authorization header map", `map[Authorization:[Bearer abc.def]]`, `map[Authorization:[Bearer [redacted]]]`},
+		{"authorization apikey", "Authorization: ApiKey abc123short", "Authorization: ApiKey [redacted]"},
+		{"authorization unknown scheme", "Authorization: Custom abc123short", "Authorization: [redacted]"},
+		{"authorization discord bot", "Authorization: Bot " + fakeToken("TVRrNE5qSXlORGd6TkRjeE9USTFNalE0LkNsMkZNUS5abkNqbTFYVlc3dlJ6ZTRiN0NxNHNlN2tLV3M="), "Authorization: Bot [redacted]"},
+		{"authorization json apikey", `{"Authorization": "ApiKey abc123short"}`, `{"Authorization": "ApiKey [redacted]"}`},
+		{"authorization map apikey", `map[Authorization:[ApiKey abc123short]]`, `map[Authorization:[ApiKey [redacted]]]`},
+		{"authorization map quoted", `{"Authorization":["Bearer abc123short"]}`, `{"Authorization":["Bearer [redacted]"]}`},
+		{"authorization negotiate", "Authorization: Negotiate YIIabc123", "Authorization: Negotiate [redacted]"},
 		{"bare bearer", "sent Bearer Zm9vYmFyYmF6cXV4MTIz to api", "sent Bearer [redacted] to api"},
 		{"url userinfo", "https://deploy:hunter2@registry.example.com/v2/", "https://[redacted]@registry.example.com/v2/"},
 		{"url userinfo at in password", "Get \"https://u:p@ss@host.example/x\": EOF", "Get \"https://[redacted]@host.example/x\": EOF"},
@@ -75,6 +83,53 @@ func TestRedactSecretsTable(t *testing.T) {
 		{"yaml quoted", `password: "hunter2"`, `password: "[redacted]"`},
 		{"go struct", "bad config {User:bob Password:hunter2 Port:5432}", "bad config {User:bob Password:[redacted] Port:5432}"},
 		{"go map", "map[api_key:abc password:pw]", "map[api_key:[redacted] password:[redacted]]"},
+		{"go struct last", "&{Token:0xc000123 Password:hunter2pw}", "&{Token:[redacted] Password:[redacted]}"},
+		{"go sharp v", `cfg{User:"bob", Pass:"hunter2pw"}`, `cfg{User:"bob", Pass:"[redacted]"}`},
+		{"json nested object", `{"token":{"value":"hunter2pw"}}`, `{"token":[redacted]}`},
+		{"json nested array", `{"tokens":["hunter2pw","other9pw"]}`, `{"tokens":[redacted]}`},
+		{"go slice value", "Passwords:[hunter2pw other9pw] next", "Passwords:[redacted] next"},
+		{"value with ampersand", "password=p&ssw0rd9 user=bob", "password=[redacted] user=bob"},
+		{"value with quote", `password=ab"cdef9 x`, "password=[redacted] x"},
+		{"smtp pass", "SMTP_PASS=hunter2pw", "SMTP_PASS=[redacted]"},
+		{"mysql pwd", "MYSQL_PWD=hunter2pw", "MYSQL_PWD=[redacted]"},
+		{"mssql pwd", "Server=db;User Id=sa;Pwd=hunter2pw;", "Server=db;User Id=sa;Pwd=[redacted];"},
+		{"passphrase", "BORG_PASSPHRASE=hunter2pw", "BORG_PASSPHRASE=[redacted]"},
+		{"underscore key", "ENCRYPTION_KEY=hunter2pw STRIPE_KEY=" + fakeToken("c2tfbGl2ZV80ZUMzOUhxTHlqV0Rhcmp0VDF6ZHA3ZGM="), "ENCRYPTION_KEY=[redacted] STRIPE_KEY=[redacted]"},
+		{"auth env", "REDIS_AUTH=hunter2pw", "REDIS_AUTH=[redacted]"},
+		{"env dump", "env: [PATH=/usr/bin HOME=/root DB_PASS=hunter2pw]", "env: [PATH=/usr/bin HOME=/root DB_PASS=[redacted]]"},
+		{"pg keywords", "host=db user=app password=hunter2pw dbname=x", "host=db user=app password=[redacted] dbname=x"},
+		{"query key", "GET /v1/x?key=hunter2pw&a=1", "GET /v1/x?key=[redacted]&a=1"},
+		{"query and token", "GET /v1/x?a=1&token=hunter2pw&b=2", "GET /v1/x?a=1&token=[redacted]&b=2"},
+		{"query api_key", "GET /v1/x?a=1&api_key=hunter2pw", "GET /v1/x?a=1&api_key=[redacted]"},
+		{"yaml multi-line", "password:\n  hunter2pw\nuser: bob", "password:\n  [redacted]\nuser: bob"},
+		{"yaml short password", "password: hunter2", "password: [redacted]"},
+		{"yaml letters password", "db password: correcthorse", "db password: [redacted]"},
+		{"flag password", `exec "docker login -u bob --password hunter2pw": exit 1`, `exec "docker login -u bob --password [redacted]": exit 1`},
+		{"flag pass", "cmd --pass hunter2pw --verbose", "cmd --pass [redacted] --verbose"},
+		{"flag token", "cmd --token hunter2pw", "cmd --token [redacted]"},
+		{"flag secret", "cmd --secret=hunter2pw", "cmd --secret=[redacted]"},
+		{"flag api-key", "cmd --api-key 'a b c'", "cmd --api-key '[redacted]'"},
+		{"flag short p kept", "docker login -u bob -p hunter2pw", "docker login -u bob -p hunter2pw"},
+		{"url password with hash", `parse "postgres://app:pa#ss9word@db:5432/x": invalid port ":pa" after host`, `parse "postgres://[redacted]@db:5432/x": invalid port ":pa" after host`},
+		{"url password with slash", "postgres://app:pa/ss9word@db:5432/x", "postgres://[redacted]@db:5432/x"},
+		{"url password with question", "postgres://app:pa?ss9word@db:5432/x", "postgres://[redacted]@db:5432/x"},
+		{"url token only", "clone https://a1b2c3d4e5f6g7h8@github.com/x/y.git failed", "clone https://[redacted]@github.com/x/y.git failed"},
+		{"url escaped slashes", `{"url":"https:\/\/deploy:hunter2pw@registry.example.com\/v2\/"}`, `{"url":"https:\/\/[redacted]@registry.example.com\/v2\/"}`},
+		{"url empty user", "redis://:hunter2pw@10.0.0.4:6379/0", "redis://[redacted]@10.0.0.4:6379/0"},
+		{"mongodb srv", "mongodb+srv://app:hunter2pw@c0.mongodb.net/db?retryWrites=true", "mongodb+srv://[redacted]@c0.mongodb.net/db?retryWrites=true"},
+		{"mysql dsn", "dial: user:hunter2pw@tcp(10.0.0.4:3306)/app", "dial: user:[redacted]@tcp(10.0.0.4:3306)/app"},
+		{"bare basic", "proxy said: Basic ZGVwbG95Omh1bnRlcjI= rejected", "proxy said: Basic [redacted] rejected"},
+		{"bare bearer short", "sent Bearer abc123 to api", "sent Bearer [redacted] to api"},
+		{"docker auth", `{"auths":{"ghcr.io":{"auth":"ZGVwbG95Omh1bnRlcjI="}}}`, `{"auths":[redacted]}`},
+		{"docker config auth", `{"ghcr.io":{"auth":"ZGVwbG95Omh1bnRlcjI="}}`, `{"ghcr.io":{"auth":"[redacted]"}}`},
+		{"docker pat", fakeToken("ZGNrcl9wYXRfYWJjREVGMTIzZ2hpSktMNDU2bW5vUFFSNzg5"), "[redacted]"},
+		{"vault header", "X-Vault-Token: mysecretvault", "X-Vault-Token: [redacted]"},
+		{"discord token", "login " + fakeToken("TVRrNE5qSXlORGd6TkRjeE9USTFNalE0LkNsMkZNUS5abkNqbTFYVlc3dlJ6ZTRiN0NxNHNlN2tLV3M=") + " failed", "login [redacted] failed"},
+		{"discord webhook", "post https://discord.com/api/webhooks/1234567890123456789/abcDEFghiJKLmnoPQRstuVWXyz-abc: 404", "post https://discord.com/api/webhooks/[redacted]: 404"},
+		{"slack gov webhook", "https://hooks.slack-gov.com/services/T0001/B0001/abcdEFGH1234abcdEFGH1234", "https://hooks.slack-gov.com/[redacted]"},
+		{"telegram self-hosted", `Post "http://127.0.0.1:8081/bot` + sampleTG + `/sendMessage"`, `Post "http://127.0.0.1:8081/bot[redacted]/sendMessage"`},
+		{"telegram file url", "https://api.telegram.org/file/bot" + sampleTG + "/doc.txt", "https://api.telegram.org/file/bot[redacted]/doc.txt"},
+		{"ssh2 pem", "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nAAAAB3NzaC1yc2EAAAADAQABAAABAQ\n---- END", "[redacted]"},
 		{"colon secret-looking", "token: s3cr3tvalue9", "token: [redacted]"},
 		{"two secrets", sampleXOX + " and " + sampleGHP, "[redacted] and [redacted]"},
 	}
@@ -141,6 +196,34 @@ func TestRedactKeepsWhatIsNotSecret(t *testing.T) {
 		"key not found",
 		"monkey=banana",
 		"signal=9 status=exited",
+		"\tgithub.com/InfoDiveLabs/trinetra/internal/fleet/tokens.go:88 +0x1d4",
+		"\tgithub.com/InfoDiveLabs/trinetra/internal/pluginhost/tokens.go:212 +0x90",
+		"\tgithub.com/InfoDiveLabs/trinetra/internal/web/enroll_tokens.go:41 +0x2c",
+		"github.com/InfoDiveLabs/trinetra/internal/fleet.(*tokenStore).Verify(0xc000123456, {0xc00001a0c0, 0x28})",
+		"github.com/acme/trinetra-plugin-s3/internal/aws4.(*Signer).Sign(0xc0000a2000)",
+		"\t/home/runner/go/pkg/mod/github.com/aws/aws-sdk-go-v2/service/s3@v1.53.1/api_op_PutObject.go:230 +0x1d",
+		"\t/home/runner/work/plugin-s3/plugin-s3/vendor/github.com/x/y/z.go:10 +0x1d",
+		"\t/usr/local/go/src/runtime/panic.go:770 +0x132",
+		"read /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq: no such file",
+		"open /var/lib/trinetra/plugins/s3-backup/state/checks.json: permission denied",
+		"open /var/lib/trinetra/fleet/children/web-01/state.json: no such file",
+		"stat /var/lib/docker/overlay2/l/ABCDEFGHIJKLMNOPQRSTUVWXYZ: no such file",
+		"open ./data/plugins/uptime-monitor-v2/cache/Results2026December.json: denied",
+		"open ~/trinetra/plugins/uptime-monitor-v2/cache/Results2026December.json: denied",
+		"/sys/fs/cgroup/system.slice/trinetra-plugin@disk2.service/memory.max",
+		"plugin trinetra-plugin-uptime-monitor-v2-linux-amd64 crashed",
+		"unit trinetra-plugin@uptime-monitor.service entered failed state",
+		"Get \"http://host:8080/path?email=a@b.com\": EOF",
+		"Get \"https://registry.npmjs.org:443/@scope/pkg\": EOF",
+		"pull docker://registry:5000/img@sha256:e3b0c442 failed",
+		"refresh token: expired at 2026-12-11T09:14:03Z",
+		"unexpected token: got RBRACE9 want IDENT",
+		"keyring: item not found",
+		"plugin author: acme",
+		"basic auth failed",
+		"dial tcp 10.0.0.4:5432: connect: connection refused",
+		"host ip-10-0-0-4.eu-west-1.compute.internal",
+		"fleet child web-01.prod.example.com batch 20261211T091403Z rejected",
 		"\t/home/runner/work/plugin-uptime2/plugin-uptime2/internal/check/http.go:88 +0x1d4",
 	}
 	for _, s := range keep {
@@ -285,23 +368,40 @@ func TestForPluginDoesNotMutateInput(t *testing.T) {
 func adversarial(n int) map[string]string {
 	rep := func(unit string) string { return strings.Repeat(unit, n/len(unit)) }
 	return map[string]string{
-		"a":      rep("a"),
-		"eyJ":    rep("eyJ"),
-		"eyJdot": rep("eyJa."),
-		"ghp":    rep("ghp_"),
-		"url":    rep("://a:"),
-		"urlat":  "://" + rep("a:@"),
-		"key":    rep("token"),
-		"keyeq":  rep("token=\""),
-		"esc":    `token=\"` + rep(`\\`),
-		"auth":   rep("Authorization: "),
-		"cookie": rep("Cookie:"),
-		"pem":    rep("-----BEGIN A-----"),
-		"hex":    rep("0123456789abcdef"),
-		"b64":    rep("Ab0+/"),
-		"digits": rep("1234567:"),
-		"bearer": rep("bearer "),
-		"mixed":  rep("ghp_a eyJ. xoxb- AKIA ://u:p@ token= Bearer -----BEGIN Authorization: Cookie: api.telegram.org/bot "),
+		"a":         rep("a"),
+		"eyJ":       rep("eyJ"),
+		"eyJdot":    rep("eyJa."),
+		"ghp":       rep("ghp_"),
+		"url":       rep("://a:"),
+		"urlat":     "://" + rep("a:@"),
+		"key":       rep("token"),
+		"keyeq":     rep("token=\""),
+		"esc":       `token=\"` + rep(`\\`),
+		"auth":      rep("Authorization: "),
+		"cookie":    rep("Cookie:"),
+		"pem":       rep("-----BEGIN A-----"),
+		"hex":       rep("0123456789abcdef"),
+		"b64":       rep("Ab0+/"),
+		"digits":    rep("1234567:"),
+		"bearer":    rep("bearer "),
+		"eyJ-akia":  rep("eyJ_AKIAIOSFODNN7EXAMPLE_") + "!",
+		"akia-akia": rep("AKIAa_AKIAIOSFODNN7EXAMPLE_") + "!",
+		"ghp-akia":  rep("ghp__AKIAIOSFODNN7EXAMPLE_") + "!",
+		"xox-akia":  rep("xoxb-_AKIAIOSFODNN7EXAMPLE_") + "!",
+		"eyJ-ghp":   rep("eyJ_ghp_16C7e42F292c6912E7710c838347Ae178B4a_") + "!",
+		"jwtish":    rep("eyJa.eyJb_") + "!",
+		"urls":      rep("https://u:p@h/"),
+		"schemes":   rep("a://b://c@"),
+		"dsn":       rep("u:p@tcp("),
+		"authz":     rep("Authorization: [Authorization: \""),
+		"kvnest":    rep("token={[\"token="),
+		"flags":     rep("--password --token "),
+		"bare":      rep("Bearer Basic "),
+		"runs":      rep("Ab0/") + "!",
+		"discord":   rep("MTk4NjIyNDgzNDcxOTI1MjQ4.Cl2FMQ."),
+		"tg":        rep("123456789:"),
+		"closers":   "password=" + rep(")"),
+		"mixed":     rep("ghp_a eyJ. xoxb- AKIA ://u:p@ token= Bearer -----BEGIN Authorization: Cookie: api.telegram.org/bot "),
 	}
 }
 
@@ -318,7 +418,7 @@ func raceEnabled() bool {
 
 func fastest(f func()) time.Duration {
 	best := time.Duration(1 << 62)
-	for range 3 {
+	for range 5 {
 		start := time.Now()
 		f()
 		best = min(best, time.Since(start))
@@ -327,26 +427,70 @@ func fastest(f func()) time.Duration {
 }
 
 func TestRedactIsLinear(t *testing.T) {
-	budget, race := 50*time.Millisecond, raceEnabled()
-	if race {
-		budget *= 10
+	if raceEnabled() {
+		t.Skip("timing is not meaningful under -race")
 	}
-	small, big := adversarial(16<<10), adversarial(128<<10)
+	small, big := adversarial(32<<10), adversarial(128<<10)
 	for name, in := range small {
 		d := fastest(func() { RedactSecrets(in) })
-		if d > budget {
-			t.Errorf("%s: RedactSecrets took %v on a 16 KiB input", name, d)
+		if db := fastest(func() { RedactSecrets(big[name]) }); db > 8*d+time.Millisecond {
+			t.Errorf("%s: 4x the input took %v against %v, not linear", name, db, d)
 		}
-		dp := fastest(func() { ForPlugin(Record{Msg: in, Stack: in, Fields: map[string]string{"v": in}}) })
-		if dp > 3*budget {
-			t.Errorf("%s: ForPlugin took %v on three 16 KiB strings", name, dp)
+	}
+}
+
+func TestForPluginCappedRecordIsFast(t *testing.T) {
+	if raceEnabled() {
+		t.Skip("timing is not meaningful under -race")
+	}
+	budget := 50 * time.Millisecond
+	for name := range adversarial(16) {
+		f := map[string]string{}
+		for i := range MaxFields {
+			f[fmt.Sprintf("f%02d", i)] = adversarial(MaxFieldValue)[name]
 		}
-		if race {
-			continue
+		r := Record{Msg: adversarial(MaxMsg)[name], Stack: adversarial(MaxStack)[name], Fields: f}
+		if d := fastest(func() { ForPlugin(r) }); d > budget {
+			t.Errorf("%s: ForPlugin took %v on a record at the caps", name, d)
 		}
-		if db := fastest(func() { RedactSecrets(big[name]) }); db > 32*d+2*time.Millisecond {
-			t.Errorf("%s: 8x the input took %v against %v, not linear", name, db, d)
-		}
+	}
+}
+
+func TestForPluginCapsUncleanInput(t *testing.T) {
+	big := strings.Repeat("eyJ_AKIAIOSFODNN7EXAMPLE_", 40000)
+	start := time.Now()
+	got := ForPlugin(Record{Msg: big, Stack: big, Fields: map[string]string{"v": big}})
+	if len(got.Msg) > MaxMsg || len(got.Stack) > MaxStack || len(got.Fields["v"]) > MaxFieldValue {
+		t.Fatalf("caps not applied: %d %d %d", len(got.Msg), len(got.Stack), len(got.Fields["v"]))
+	}
+	if strings.Contains(got.Msg+got.Stack+got.Fields["v"], "AKIAIOSFODNN7EXAMPLE") {
+		t.Fatal("secret survived")
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("1 MiB record took %v", d)
+	}
+}
+
+func TestForPluginGroup(t *testing.T) {
+	g := Group{ErrID: "3fa9c1d2e4b7", Component: "plugin:x", Msg: "push with " + sampleGHP, Hosts: []string{"web-1"}, Count: 2}
+	got := ForPluginGroup(g)
+	if got.Msg != "push with [redacted]" || got.ErrID != g.ErrID || got.Count != 2 || got.Hosts[0] != "web-1" {
+		t.Fatalf("group = %+v", got)
+	}
+	got.Hosts[0] = "changed"
+	if g.Hosts[0] != "web-1" || g.Msg != "push with "+sampleGHP {
+		t.Fatal("input mutated")
+	}
+}
+
+func TestForPluginDropsCommandAndOutputKeys(t *testing.T) {
+	r := Record{Fields: map[string]string{
+		"broker_argv": "a", "argv_json": "a", "args": "a", "cmd": "a", "command": "a", "cmdline": "a",
+		"tail_lines": "a", "tails": "a", " crash_tail ": "a", "pass": "a", "pwd": "a", "dsn": "a", "session": "a",
+		"detail": "kept", "verb": "kept",
+	}}
+	if got := ForPlugin(r).Fields; !maps.Equal(got, map[string]string{"detail": "kept", "verb": "kept"}) {
+		t.Fatalf("fields = %v", got)
 	}
 }
 
