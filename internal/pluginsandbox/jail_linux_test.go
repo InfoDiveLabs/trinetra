@@ -24,6 +24,9 @@ const helperEnv = "TRINETRA_JAIL_HELPER"
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "plugin-exec" {
+		if strings.Contains(os.Getenv(SpecEnv), "JAIL_NO_SETATTR=1") {
+			setattrRecursive = func(string, uint64) error { return syscall.ENOSYS }
+		}
 		var err error
 		if len(os.Args) > 2 && os.Args[2] == "--probe" {
 			err = EnterProbe()
@@ -130,6 +133,24 @@ func jailHelper() {
 		if len(p) > 5 && (p[4] == "/usr" || p[4] == "/sys" || p[4] == "/proc/sys" || p[4] == "/proc/sysrq-trigger" || p[4] == "/dev/null" || p[4] == os.Getenv("JAIL_HOSTDIR")) {
 			fmt.Printf("mnt%s=%s\n", strings.ReplaceAll(p[4], "/", "_"), p[5])
 		}
+	}
+	var subs []string
+	for _, l := range strings.Split(string(mi), "\n") {
+		p := strings.Fields(l)
+		if len(p) < 6 {
+			continue
+		}
+		for _, d := range jailSystemDirs {
+			if p[4] == d || strings.HasPrefix(p[4], d+"/") {
+				subs = append(subs, p[4]+" "+p[5])
+				break
+			}
+		}
+	}
+	fmt.Printf("subs=%s\n", strings.Join(subs, "|"))
+	if f := os.Getenv("JAIL_SUBFILE"); f != "" {
+		b, err := os.ReadFile(f)
+		fmt.Printf("subfile=%s %v\n", b, err)
 	}
 	_, err = os.Stat(os.Getenv("JAIL_SIBLING_BIN"))
 	fmt.Printf("sibbin=%v\n", err == nil)
@@ -1254,5 +1275,135 @@ func TestRemoveStaleProbeCgroups(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(parent, d)); (err == nil) != want {
 			t.Errorf("%s present=%v, want %v", d, err == nil, want)
 		}
+	}
+}
+
+func mountSubmounts(t *testing.T) (file, dir string) {
+	t.Helper()
+	sbin, err := filepath.EvalSymlinks("/sbin")
+	if err != nil {
+		t.Skipf("no /sbin: %v", err)
+	}
+	src := filepath.Join(t.TempDir(), "init")
+	if err := os.WriteFile(src, []byte("sub-ok"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file = filepath.Join(sbin, "trinetra-subtest-init")
+	if err := os.WriteFile(file, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(file) })
+	if err := syscall.Mount(src, file, "", syscall.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Unmount(file, syscall.MNT_DETACH) })
+	dir = filepath.Join("/usr/lib", "trinetra-subtest-"+filepath.Base(t.TempDir()))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(dir) })
+	if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "size=1m"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Unmount(dir, syscall.MNT_DETACH) })
+	return file, dir
+}
+
+func checkSubmounts(t *testing.T, got map[string]string, file, dir string) {
+	t.Helper()
+	if got["subfile"] != "sub-ok <nil>" {
+		t.Fatalf("file bound under /sbin not visible: %q", got["subfile"])
+	}
+	seen := map[string]bool{}
+	for _, e := range strings.Split(got["subs"], "|") {
+		path, o, _ := strings.Cut(e, " ")
+		opts := strings.Split(o, ",")
+		if !contains(opts, "ro") || !contains(opts, "nosuid") || !contains(opts, "nodev") {
+			t.Errorf("%s is mounted %s in the jail", path, o)
+		}
+		seen[path] = true
+	}
+	if !seen[file] || !seen[dir] {
+		t.Fatalf("submounts %v miss %s or %s", got["subs"], file, dir)
+	}
+}
+
+func needUserNS(t *testing.T) {
+	t.Helper()
+	cmd := exec.Command("/bin/true")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS}
+	if err := cmd.Run(); err != nil {
+		t.Skipf("user namespaces unavailable: %v", err)
+	}
+}
+
+func TestJailUserNSWithSubmountsUnderSystemDirs(t *testing.T) {
+	needRoot(t)
+	needUserNS(t)
+	file, dir := mountSubmounts(t)
+	s, _ := jailSpec(t)
+	s.UserNS = true
+	s.Env = append(s.Env, "JAIL_SUBFILE="+file)
+	checkSubmounts(t, runJail(t, s), file, dir)
+	if err := Probe(true); err != nil {
+		t.Fatalf("probe with a file bound under /sbin: %v", err)
+	}
+}
+
+func TestJailSubmountsUnderSystemDirsAreReadOnly(t *testing.T) {
+	needRoot(t)
+	file, dir := mountSubmounts(t)
+	for _, userNS := range []bool{false, true} {
+		for _, walk := range []bool{false, true} {
+			if userNS {
+				needUserNS(t)
+			}
+			s, _ := jailSpec(t)
+			s.UserNS = userNS
+			s.Env = append(s.Env, "JAIL_SUBFILE="+file)
+			if walk {
+				s.Env = append(s.Env, "JAIL_NO_SETATTR=1")
+			}
+			checkSubmounts(t, runJail(t, s), file, dir)
+		}
+	}
+}
+
+func TestJailFailsWhenASubmountStaysWritable(t *testing.T) {
+	needRoot(t)
+	_, dir := mountSubmounts(t)
+	if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "size=1m"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Unmount(dir, syscall.MNT_DETACH) })
+	s, _ := jailSpec(t)
+	s.Env = append(s.Env, "JAIL_NO_SETATTR=1")
+	if err := PrepareDirs(s); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := Command(os.Args[0], s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.CombinedOutput()
+	t.Cleanup(func() { Cleanup(s) })
+	if err == nil || !strings.Contains(string(out), "not read-only, nosuid and nodev") {
+		t.Fatalf("a shadowed writable submount must fail the jail: %v %s", err, out)
+	}
+}
+
+func TestUnescapeMountinfo(t *testing.T) {
+	if got := unescapeMountinfo(`/a\040b\011c\134d`); got != "/a b\tc\\d" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestProbeUserNSAsNonRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a non-root user")
+	}
+	needUserNS(t)
+	if err := Probe(true); err != nil {
+		t.Fatalf("a non-root daemon cannot isolate plugins: %v", err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -232,7 +233,7 @@ func buildRoot(s Spec, tok []byte) error {
 			continue
 		}
 		if fi.IsDir() {
-			if err := bindMount(p, at(p), syscall.MS_RDONLY); err != nil {
+			if err := bindTree(p, at(p)); err != nil {
 				return err
 			}
 		}
@@ -396,6 +397,75 @@ func bindMount(src, dst string, extra uintptr) error {
 	return remountBind(dst, syscall.MS_NOSUID|syscall.MS_NODEV|extra)
 }
 
+// bindTree bind-mounts the directory src at dst with every mount below it, since a user namespace refuses a plain bind of a tree with locked submounts, then makes each mount in the copy read-only, nosuid and nodev; a mount left without those fails the jail.
+func bindTree(src, dst string) error {
+	if err := ensureMountPoint(dst, true); err != nil {
+		return err
+	}
+	if err := syscall.Mount(src, dst, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
+		return fmt.Errorf("bind %s: %w", src, err)
+	}
+	if setattrRecursive(dst, mountAttrRdonly|mountAttrNosuid|mountAttrNodev) != nil {
+		mi, err := os.ReadFile("/proc/self/mountinfo")
+		if err != nil {
+			return fmt.Errorf("read mountinfo: %w", err)
+		}
+		for _, m := range mountsUnder(string(mi), dst) {
+			if err := remountBind(m.path, syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV); err != nil {
+				return err
+			}
+		}
+	}
+	mi, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return fmt.Errorf("read mountinfo: %w", err)
+	}
+	for _, m := range mountsUnder(string(mi), dst) {
+		opts := strings.Split(m.opts, ",")
+		if !slices.Contains(opts, "ro") || !slices.Contains(opts, "nosuid") || !slices.Contains(opts, "nodev") {
+			return fmt.Errorf("%s is mounted %s in the jail, not read-only, nosuid and nodev", m.path, m.opts)
+		}
+	}
+	return nil
+}
+
+const (
+	sysMountSetattr                                  = 442
+	atRecursive                                      = 0x8000
+	mountAttrRdonly, mountAttrNosuid, mountAttrNodev = 1, 2, 4
+)
+
+// setattrRecursive sets attr on path and every mount below it with mount_setattr(2), which Linux 5.12 added.
+var setattrRecursive = func(path string, attr uint64) error {
+	p, err := syscall.BytePtrFromString(path)
+	if err != nil {
+		return err
+	}
+	a := struct{ set, clr, propagation, userns uint64 }{set: attr}
+	atFDCWD := -100
+	if _, _, e := syscall.Syscall6(sysMountSetattr, uintptr(atFDCWD), uintptr(unsafe.Pointer(p)), atRecursive, uintptr(unsafe.Pointer(&a)), unsafe.Sizeof(a), 0); e != 0 {
+		return e
+	}
+	return nil
+}
+
+type mountEntry struct{ path, opts string }
+
+// mountsUnder lists the mounts in mountinfo at or below dir, with their per-mount options, parents first.
+func mountsUnder(mountinfo, dir string) []mountEntry {
+	var out []mountEntry
+	for _, l := range strings.Split(mountinfo, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 6 {
+			continue
+		}
+		if mp := unescapeMountinfo(f[4]); mp == dir || strings.HasPrefix(mp, dir+"/") {
+			out = append(out, mountEntry{mp, f[5]})
+		}
+	}
+	return out
+}
+
 // statfsMountFlags maps statfs f_flags (ST_*) to mount(2) flags (MS_*).
 func statfsMountFlags(f int64) uintptr {
 	var m uintptr
@@ -462,3 +532,19 @@ func dropBoundingSet() error {
 	}
 	return nil
 }
+
+// unescapeMountinfo undoes the octal escapes /proc/self/mountinfo uses in paths.
+func unescapeMountinfo(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) && isOctal(s[i+1]) && isOctal(s[i+2]) && isOctal(s[i+3]) {
+			b.WriteByte((s[i+1]-'0')<<6 | (s[i+2]-'0')<<3 | (s[i+3] - '0'))
+			i += 3
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isOctal(c byte) bool { return c >= '0' && c <= '7' }
