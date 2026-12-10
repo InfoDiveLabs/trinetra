@@ -312,6 +312,7 @@ func TestTicketedActionParamTargetChecked(t *testing.T) {
 		"double space":    {"restart", "a  b", false},
 		"newline":         {"restart", "a\nb", false},
 		"non-ascii":       {"restart", "dé", false},
+		"empty":           {"restart", "", false},
 		"non-ticketed ok": {"look", " a  b ", true},
 	} {
 		t.Run(name, func(t *testing.T) {
