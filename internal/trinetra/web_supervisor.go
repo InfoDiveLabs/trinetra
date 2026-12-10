@@ -25,10 +25,14 @@ type supervisedProc interface {
 
 // execProc adapts *exec.Cmd to supervisedProc.
 type execProc struct {
-	cmd *exec.Cmd
+	cmd  *exec.Cmd
+	tail *tailBuffer
 }
 
 func (p *execProc) Wait() error { return p.cmd.Wait() }
+
+// Tail returns the cleaned last output of the process, if it was captured.
+func (p *execProc) Tail() string { return p.tail.Tail() }
 
 // Kill sends an immediate kill (SIGKILL via os.Process.Kill) rather than a graceful
 // SIGTERM-then-wait. trinetra-web holds no state of its own.

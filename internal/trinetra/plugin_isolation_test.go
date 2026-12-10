@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 )
@@ -613,14 +614,17 @@ func TestRootUnisolatedSpecDropsToPluginUser(t *testing.T) {
 
 func TestPluginOutputGoesThroughTheLineLogger(t *testing.T) {
 	cmd := &exec.Cmd{}
-	flush := wirePluginOutput(cmd, "demo", testLog(t))
-	if _, ok := cmd.Stdout.(*lineLogger); !ok {
-		t.Fatalf("stdout %T", cmd.Stdout)
-	}
-	if _, ok := cmd.Stderr.(*lineLogger); !ok {
-		t.Fatalf("stderr %T", cmd.Stderr)
-	}
+	log, lines := errlogtest.New(t)
+	flush, tail := wirePluginOutput(cmd, "demo", log)
+	_, _ = cmd.Stdout.Write([]byte("out\n"))
+	_, _ = cmd.Stderr.Write([]byte("err\n"))
 	flush()
+	if got := lines(); len(got) != 2 || got[0].Msg != "plugin demo: out" || got[1].Msg != "plugin demo: err" {
+		t.Fatalf("lines %+v", got)
+	}
+	if got := tail.Tail(); got != "out\nerr" {
+		t.Fatalf("tail %q", got)
+	}
 }
 
 func TestUnknownPropertyRegexMatchesOnlySystemdUnknownForms(t *testing.T) {

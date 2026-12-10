@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -16,6 +17,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
@@ -48,12 +50,7 @@ type pluginRun struct {
 	mu       sync.Mutex
 	restarts int
 	up       bool
-}
-
-func (r *pluginRun) setUp(v bool) {
-	r.mu.Lock()
-	r.up = v
-	r.mu.Unlock()
+	last     supervisedProc
 }
 
 func (r *pluginRun) stop() {
@@ -102,7 +99,10 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 		run.mu.Lock()
 		run.restarts++
 		run.up = false
+		restarts, last := run.restarts, run.last
+		run.last = nil
 		run.mu.Unlock()
+		journalPluginExit(rec, restarts, last, cause, run.stopCh)
 		if !breaker.Crash() {
 			return true
 		}
@@ -117,7 +117,7 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 				reason = "host refused the plugin's hello: " + rf.Error()
 			}
 		}
-		log.Warnf("plugin %s: %s", id, reason)
+		log.Errorf("plugin %s: %s", id, reason)
 		if s.d != nil && s.d.deliverAlert != nil {
 			s.d.deliverAlert(Alert{Key: "plugin." + id + ".crashloop", Severity: SevInfo, Kind: "fire", Source: "plugin",
 				Title: fmt.Sprintf("Plugin %s stopped after repeated crashes; re-enable it to retry", rec.Manifest.Name),
@@ -135,9 +135,12 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 				s.d.hostReg.ResetHello(id)
 			}
 			p, err := pluginStartProc(rec, path, token)
+			run.mu.Lock()
+			run.last = nil
 			if err == nil {
-				run.setUp(true)
+				run.up, run.last = true, p
 			}
+			run.mu.Unlock()
 			return p, err
 		},
 		OnExit: func(exitErr error, _ time.Duration) bool { return crashed(exitErr) },
@@ -308,6 +311,17 @@ func (p *unitProc) Wait() error {
 	}
 }
 
+// Tail returns the cleaned last lines the unit wrote to the journal, or "" when journalctl fails.
+func (p *unitProc) Tail() string {
+	out, err := p.x.Run("journalctl", "-u", p.unit, "-n", "40", "-o", "cat", "--no-pager")
+	if err != nil {
+		return ""
+	}
+	var t tailBuffer
+	_, _ = t.Write(out)
+	return t.Tail()
+}
+
 func (p *unitProc) Kill() error {
 	_, err := p.x.Run("systemctl", "stop", p.unit)
 	return err
@@ -467,6 +481,7 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 	}
 	var cmd *exec.Cmd
 	var jail *pluginsandbox.Spec
+	var tail *tailBuffer
 	limFlush := func() {}
 	if mode != procUnisolated || pluginIsRoot() {
 		var c *exec.Cmd
@@ -492,7 +507,7 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 		if !pluginsandbox.CgroupApplied(cmd) {
 			log.Warnf("plugin %s: running without cgroup limits (rlimits only)", rec.ID)
 		}
-		limFlush = wirePluginOutput(cmd, rec.ID, log)
+		limFlush, tail = wirePluginOutput(cmd, rec.ID, log)
 	} else {
 		dataDir, err := unprivilegedPluginDataDir(tokenPath)
 		if err != nil {
@@ -503,7 +518,9 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 		}
 		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
 		setParentDeathSignal(cmd)
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		tail = &tailBuffer{}
+		cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, tail), io.MultiWriter(os.Stderr, tail)
+		cmd.WaitDelay = pluginWaitDelay
 	}
 	if err := cmd.Start(); err != nil {
 		if jail != nil {
@@ -512,22 +529,173 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 		return nil, err
 	}
 	if jail != nil {
-		return &jailProc{execProc: execProc{cmd: cmd}, spec: *jail, flush: limFlush}, nil
+		return &jailProc{execProc: execProc{cmd: cmd, tail: tail}, spec: *jail, flush: limFlush}, nil
 	}
-	return &execProc{cmd: cmd}, nil
+	return &execProc{cmd: cmd, tail: tail}, nil
 }
 
 // pluginWaitDelay bounds how long Wait waits for the output pipes after the plugin exits, since a grandchild may still hold them.
 var pluginWaitDelay = 5 * time.Second
 
-// wirePluginOutput sends the plugin's stdout and stderr through the rate-limited line logger and returns the flush to call once the process has exited.
-func wirePluginOutput(cmd *exec.Cmd, id string, log errlog.Logger) func() {
+// wirePluginOutput sends the plugin's stdout and stderr through the rate-limited line logger and a shared tail, and returns the flush to call once the process has exited.
+func wirePluginOutput(cmd *exec.Cmd, id string, log errlog.Logger) (flush func(), tail *tailBuffer) {
 	prefix := "plugin " + id + ": "
 	lim := &logLimiter{now: time.Now}
-	cmd.Stdout = &lineLogger{log: log, prefix: prefix, lim: lim}
-	cmd.Stderr = &lineLogger{log: log, prefix: prefix, lim: lim}
+	tail = &tailBuffer{}
+	cmd.Stdout = io.MultiWriter(&lineLogger{log: log, prefix: prefix, lim: lim}, tail)
+	cmd.Stderr = io.MultiWriter(&lineLogger{log: log, prefix: prefix, lim: lim}, tail)
 	cmd.WaitDelay = pluginWaitDelay
-	return func() { lim.flush(log, prefix) }
+	return func() { lim.flush(log, prefix) }, tail
+}
+
+const tailMax = 4096
+
+// pluginTailWait bounds how long a crash waits for the plugin's output tail.
+var pluginTailWait = 2 * time.Second
+
+type outputTailer interface{ Tail() string }
+
+// tailBuffer is an io.Writer that keeps the last tailMax bytes written to it.
+type tailBuffer struct {
+	mu   sync.Mutex
+	buf  [tailMax]byte
+	pos  int
+	full bool
+}
+
+func (t *tailBuffer) Write(b []byte) (int, error) {
+	n := len(b)
+	if n > tailMax {
+		b = b[n-tailMax:]
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for len(b) > 0 {
+		c := copy(t.buf[t.pos:], b)
+		b = b[c:]
+		if t.pos += c; t.pos == tailMax {
+			t.pos, t.full = 0, true
+		}
+	}
+	return n, nil
+}
+
+// Bytes returns a copy of the kept bytes, oldest first.
+func (t *tailBuffer) Bytes() []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.full {
+		return append([]byte(nil), t.buf[:t.pos]...)
+	}
+	return append(append([]byte(nil), t.buf[t.pos:]...), t.buf[:t.pos]...)
+}
+
+// Tail returns the kept output with escape sequences and control characters removed and secrets redacted.
+func (t *tailBuffer) Tail() string {
+	if t == nil {
+		return ""
+	}
+	lines := strings.Split(stripEscapes(string(t.Bytes())), "\n")
+	for i, l := range lines {
+		lines[i] = sanitizeLogLine([]byte(l))
+	}
+	return errlog.RedactSecrets(strings.TrimRight(strings.Join(lines, "\n"), "\n"))
+}
+
+func stripEscapes(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == 0x9b:
+			i = skipCSI(s, i+n)
+		case r == 0x9d:
+			i = skipOSC(s, i+n)
+		case r == 0x1b && i+1 < len(s) && s[i+1] == '[':
+			i = skipCSI(s, i+2)
+		case r == 0x1b && i+1 < len(s) && s[i+1] == ']':
+			i = skipOSC(s, i+2)
+		case r == 0x1b && i+1 < len(s) && s[i+1] >= 0x20 && s[i+1] < 0x30:
+			i += 2
+			if i < len(s) && s[i] >= 0x30 && s[i] < 0x7f {
+				i++
+			}
+		case r == 0x1b:
+			i += n
+			if i < len(s) && s[i] >= 0x30 && s[i] < 0x7f {
+				i++
+			}
+		default:
+			b.WriteString(s[i : i+n])
+			i += n
+		}
+	}
+	return b.String()
+}
+
+func skipCSI(s string, i int) int {
+	for i < len(s) && s[i] >= 0x20 {
+		c := s[i]
+		i++
+		if c >= 0x40 && c <= 0x7e {
+			break
+		}
+	}
+	return i
+}
+
+func skipOSC(s string, i int) int {
+	for i < len(s) && s[i] != '\n' {
+		if s[i] == 0x07 {
+			return i + 1
+		}
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+			return i + 2
+		}
+		i++
+	}
+	return i
+}
+
+// collectTail returns p's output tail, giving up after pluginTailWait or when stop closes.
+func collectTail(p supervisedProc, stop <-chan struct{}) string {
+	t, ok := p.(outputTailer)
+	if !ok || p == nil {
+		return ""
+	}
+	ch := make(chan string, 1)
+	safego.Once("plugins:tail", func(context.Context) { ch <- t.Tail() })
+	timer := time.NewTimer(pluginTailWait)
+	defer timer.Stop()
+	select {
+	case s := <-ch:
+		return s
+	case <-timer.C:
+	case <-stop:
+	}
+	return ""
+}
+
+// journalPluginExit records an exit the daemon did not ask for, with the plugin's last output.
+func journalPluginExit(rec plugin.Installed, restarts int, last supervisedProc, cause error, stop <-chan struct{}) {
+	j := daemonJournal
+	if j == nil {
+		return
+	}
+	why := "exit status 0"
+	if cause != nil {
+		why = cause.Error()
+	}
+	ver := rec.Version
+	if ver == "" {
+		ver = rec.Manifest.Version
+	}
+	f := map[string]string{"restarts": strconv.Itoa(restarts), "plugin_version": ver}
+	if t := collectTail(last, stop); t != "" {
+		f["stderr_tail"] = t
+	}
+	c := "plugin:" + rec.ID
+	j.Write(errlog.Record{Level: errlog.LevelError, Component: c, Msg: errlog.RedactSecrets("plugin exited: " + why), Fields: f, ErrID: errlog.ErrID(c, "plugin exited", "")})
 }
 
 // pluginUserIDs is the uid and gid of the shared trinetra-plugin user.
