@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -108,13 +109,13 @@ var permDescriptions = map[Permission]string{
 // Describe returns the plain-language consent line for p, naming every verb p has.
 func Describe(p Permission) string { return DescribeVerbs(p, nil) }
 
-// DescribeVerbs returns the consent line for p naming verbs, or every verb p has when verbs is empty.
+// DescribeVerbs returns the consent line for p naming those of verbs that p has, or every verb p has when none of verbs is one.
 func DescribeVerbs(p Permission, verbs []string) string {
 	d, ok := permDescriptions[p]
 	if !ok {
 		return "unknown permission"
 	}
-	if len(verbs) == 0 {
+	if verbs = known(verbs, InfoOf(p).Verbs); len(verbs) == 0 {
 		verbs = InfoOf(p).Verbs
 	}
 	list := strings.Join(verbs, ", ")
@@ -152,4 +153,15 @@ func RiskWarningOn(name, version, publisher, where string) string {
 		"It was not reviewed or signed by the Trinetra registry. It will run on %s\n"+
 		"with the permissions you grant below. Only continue if you trust its publisher\n"+
 		"(%s).", name, version, where, publisher)
+}
+
+// known returns the entries of got that are in vocab, without duplicates, in got's order.
+func known(got, vocab []string) []string {
+	var out []string
+	for _, v := range got {
+		if slices.Contains(vocab, v) && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
