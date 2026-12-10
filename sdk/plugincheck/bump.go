@@ -17,13 +17,21 @@ type BumpFinding struct{ ID, BaseVersion, HeadVersion, Reason string }
 
 // BumpCheck compares the named plugins of two roots and reports those needing a version bump.
 func BumpCheck(baseRoot, headRoot string, ids []string) ([]BumpFinding, error) {
-	baseGo, err := readGoVersion(baseRoot)
-	if err != nil {
-		return nil, err
-	}
 	headGo, err := readGoVersion(headRoot)
 	if err != nil {
 		return nil, err
+	}
+	var baseGo string
+	baseGoVersion := func() (string, error) {
+		if baseGo != "" {
+			return baseGo, nil
+		}
+		v, err := readGoVersion(baseRoot)
+		if err != nil {
+			return "", err
+		}
+		baseGo = v
+		return v, nil
 	}
 	var out []BumpFinding
 	for _, id := range ids {
@@ -64,7 +72,11 @@ func BumpCheck(baseRoot, headRoot string, ids []string) ([]BumpFinding, error) {
 		if cmp > 0 {
 			continue
 		}
-		bd, err := SourceDigest(baseDir, baseGo)
+		bgo, err := baseGoVersion()
+		if err != nil {
+			return nil, err
+		}
+		bd, err := SourceDigest(baseDir, bgo)
 		if err != nil {
 			return nil, err
 		}
