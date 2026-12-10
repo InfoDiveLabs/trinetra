@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -137,5 +138,31 @@ func TestAuditRotationFailureIsAnError(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "the audit log could not be written") || called {
 		t.Fatalf("Begin = %v, seam called = %v", err, called)
+	}
+}
+
+func TestAuditAppendWaitsForOtherProcessesLock(t *testing.T) {
+	s, state, _ := newStore(t)
+	if err := s.AppendAudit(entry(0)); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(state, "plugins", auditLockName), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.AppendAudit(entry(1)) }()
+	select {
+	case err := <-done:
+		t.Fatalf("appended while another holder had the lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

@@ -834,7 +834,11 @@ host, never around it:
   Compose updates are off. No probe returns a container's environment
   variables (no probe row runs `docker inspect`). `docker.update` checks
   every file Compose will read against the ownership rule and refuses a path
-  it cannot resolve ahead of time. See
+  it cannot resolve ahead of time. Where the daemon reaches Docker through
+  sudo, the sudoers rules it needs are close to root (`docker compose *` is
+  root-equivalent); never add them where plugins run unisolated under a
+  non-root daemon. Such plugins start with `no_new_privs`, so sudo refuses
+  them on Linux. See
   [Plugins: Container control](15-plugins.md#container-control).
 - **Shared providers.** A plugin that provides a capability and holds
   unattended use of a ticketed permission can be driven, with no click, by
@@ -884,9 +888,11 @@ rather than crash-looping. See
   incident acks): the fleet audit log, shown at `/fleet/audit`.
 - **Updates** (apply and rollback starts, guard commits and rollbacks):
   `/var/lib/trinetra/update/audit.jsonl`, or the fleet audit log on a master.
-- **Plugins** (install, consent, settings, every action allowed or refused):
+- **Plugins** (install, consent, settings, every action run, and refusals by
+  the grant, ticket, protected set and limits):
   `/var/lib/trinetra/plugins/audit.jsonl`, rotated at 8 MiB with three old
-  files kept. A failed write or rotation refuses the action.
+  files kept, under a file lock shared by every writer. A failed write or
+  rotation refuses the action.
 
 ### A small, stdlib-only core
 

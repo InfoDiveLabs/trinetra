@@ -19,6 +19,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -832,8 +833,27 @@ func cmdDoctor(args []string) int {
 		defer store.Close()
 	}
 
+	if rep, ok := doctorDaemonReportFn(); ok {
+		renderDoctorReport(stdout, rep)
+		return 0
+	}
 	renderDoctorReport(stdout, buildDoctorReport(x, fs, c, store))
 	return 0
+}
+
+// doctorDaemonReportFn asks the running daemon for its own report, so the probes run as the daemon's user and see its isolation.
+var doctorDaemonReportFn = func() (core.DoctorReport, bool) {
+	tok, err := os.ReadFile(controlTokenPath())
+	if err != nil {
+		return core.DoctorReport{}, false
+	}
+	c, err := control.Dial(controlSocketPath(), strings.TrimSpace(string(tok)))
+	if err != nil {
+		return core.DoctorReport{}, false
+	}
+	defer c.Close()
+	rep, err := c.Doctor()
+	return rep, err == nil
 }
 
 // buildDoctorReport runs the same probes `trinetra doctor` has always run inline.
@@ -851,8 +871,16 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 	zones, _ := fs.Glob("/sys/class/thermal/thermal_zone*/temp")
 	targets := Discover(x, fs)
 
+	user := doctorDaemonUser(x)
+	if user != "" {
+		da = probeDockerAs(x, user)
+	}
+	access := fmt.Sprintf("available=%v method=%s", da.available, da.method)
+	if user != "" {
+		access += " (as " + user + ")"
+	}
 	rep := core.DoctorReport{
-		DockerAccess:      fmt.Sprintf("available=%v method=%s", da.available, da.method),
+		DockerAccess:      access,
 		SmartctlAvailable: smartOK,
 		ZpoolAvailable:    zpoolInstalled(),
 		ZFSCollect:        zfsMode,
@@ -867,10 +895,15 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 	rep.Isolation, rep.IsolationNotes = doctorIsolationFn(x, c)
 	rep.PluginPing = doctorPingFn()
 	rep.PluginLogRoots = doctorLogRoots(c, rep.Isolation)
-	rep.PluginControl = pluginControlLines(c, doctorPluginsFn(), os.Geteuid() == 0)
+	recs := doctorPluginsFn()
+	daemonRoot := doctorEuid() == 0 && user == ""
+	rep.PluginControl = pluginControlLines(c, recs, daemonRoot)
 	rep.OwnContainer, rep.OwnContainerNote = ownContainerLine(detectOwnContainer())
-	rep.PluginDocker = pluginDockerLines(x, da)
-	rep.ComposePlugin = composePluginLine(x, da)
+	if c.Plugins.AllowUnisolated {
+		rep.PluginDockerSudo = dockerSudoWarning(da, daemonRoot, rep.Isolation, recs)
+	}
+	rep.PluginDocker = pluginDockerLines(x, da, user)
+	rep.ComposePlugin = composePluginLine(x, da, user)
 	rep.PluginAuditLog = auditLogLine(filepath.Join(stateDir, "plugins"))
 
 	if store == nil {
@@ -938,6 +971,9 @@ func renderDoctorReport(w io.Writer, rep core.DoctorReport) {
 	}
 	if rep.OwnContainerNote != "" {
 		fmt.Fprintf(w, "  %s\n", rep.OwnContainerNote)
+	}
+	if rep.PluginDockerSudo != "" {
+		fmt.Fprintf(w, "plugin docker sudo: %s\n", rep.PluginDockerSudo)
 	}
 	for _, l := range rep.PluginDocker {
 		fmt.Fprintf(w, "plugin docker %s\n", l)
@@ -1024,11 +1060,13 @@ func (r *argvRecorder) Run(name string, args ...string) ([]byte, error) {
 	return nil, errors.New("recorded")
 }
 
-// dockerBrokerCommands records, from the brokers' own code, the docker argv each container broker runs through sudo -n.
-func dockerBrokerCommands() []struct {
+type brokerGroup struct {
 	name string
 	cmds []brokerCmd
-} {
+}
+
+// dockerBrokerCommands records, from the brokers' own code, the docker argv each plugin-facing Docker path runs through sudo -n.
+func dockerBrokerCommands() []brokerGroup {
 	da := dockerAccess{available: true, sudo: true}
 	id := strings.Repeat("0", 64)
 	rec := func(outs []string, run func(Exec)) []string {
@@ -1038,6 +1076,11 @@ func dockerBrokerCommands() []struct {
 			return nil
 		}
 		return r.calls[len(r.calls)-1][2:]
+	}
+	read := []brokerCmd{
+		{"ps", rec(nil, func(x Exec) { _, _ = da.details(x) })},
+		{"inspect", rec([]string{id + "\n"}, func(x Exec) { _, _ = da.details(x) })},
+		{"system df", []string{"docker", "system", "df", "--format", "json"}},
 	}
 	control := []brokerCmd{{"inspect", rec(nil, func(x Exec) { _, _, _, _ = da.resolve(x, "x") })}}
 	for _, v := range []string{"start", "stop", "restart", "pause", "unpause", "kill"} {
@@ -1062,20 +1105,75 @@ func dockerBrokerCommands() []struct {
 		{"inspect", rec([]string{id + "\n"}, func(x Exec) { _, _ = da.composeProject(x, "x") })},
 		{"compose", rec(nil, func(x Exec) { _ = da.composeRun(x, p, "pull", io.Discard) })},
 		{"compose", rec(nil, func(x Exec) { _ = da.composeRun(x, p, "up", io.Discard) })},
+		{"compose", composeVersionArgv()},
 	}
-	return []struct {
-		name string
-		cmds []brokerCmd
-	}{{"control", control}, {"prune", prune}, {"compose", compose}}
+	return []brokerGroup{{"read", read}, {"control", control}, {"prune", prune}, {"compose", compose}}
 }
 
-func sudoAllows(x Exec, argv []string) bool {
-	_, err := x.Run("sudo", append([]string{"-n", "-l"}, argv...)...)
+// composeVersionArgv is the argv composeAvailable runs; once it has succeeded in this process it runs nothing, so the same argv is given by hand.
+func composeVersionArgv() []string {
+	r := &argvRecorder{}
+	_ = dockerAccess{available: true, sudo: true}.composeAvailable(r)
+	if len(r.calls) == 1 && len(r.calls[0]) > 2 {
+		return r.calls[0][2:]
+	}
+	return []string{"docker", "compose", "version"}
+}
+
+func sudoAllows(x Exec, user string, argv []string) bool {
+	args := []string{"-n", "-l"}
+	if user != "" {
+		args = append(args, "-U", user)
+	}
+	_, err := x.Run("sudo", append(args, argv...)...)
 	return err == nil
 }
 
-// pluginDockerLines says per container broker whether its docker commands may run; under sudo it asks sudo -n -l and runs no docker command.
-func pluginDockerLines(x Exec, da dockerAccess) []string {
+// doctorEuid is the doctor's effective uid.
+var doctorEuid = os.Geteuid
+
+// doctorDaemonUser is the daemon's user when the doctor runs as root and the unit runs the daemon as someone else; otherwise empty.
+func doctorDaemonUser(x Exec) string {
+	if doctorEuid() != 0 {
+		return ""
+	}
+	out, err := x.Run("systemctl", "show", "-p", "User", "--value", "trinetra")
+	u := strings.TrimSpace(string(out))
+	if err != nil || u == "root" || !validUnixUser(u) {
+		return ""
+	}
+	return u
+}
+
+func validUnixUser(u string) bool {
+	if u == "" || len(u) > 32 || u[0] == '-' {
+		return false
+	}
+	return strings.Trim(u, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") == ""
+}
+
+// probeDockerAs finds how user reaches Docker without running docker: socket write access, else a sudoers rule for docker ps.
+func probeDockerAs(x Exec, user string) dockerAccess {
+	if _, err := x.Run("sudo", "-n", "-u", user, "test", "-w", "/var/run/docker.sock"); err == nil {
+		return dockerAccess{method: "group", available: true}
+	}
+	if sudoAllows(x, user, []string{"docker", "ps", "-a", "--format", dockerPSFormat}) {
+		return dockerAccess{method: "sudo", sudo: true, available: true}
+	}
+	return dockerAccess{}
+}
+
+// dockerSudoWarning warns when a docker sudoers rule would be reachable by plugins that run unisolated under the daemon's own user.
+func dockerSudoWarning(da dockerAccess, daemonRoot bool, isolation string, recs []plugin.Installed) string {
+	if !da.sudo || daemonRoot || !strings.HasPrefix(isolation, string(pluginrt.TierNone)) ||
+		!slices.ContainsFunc(recs, func(r plugin.Installed) bool { return r.State == plugin.StateEnabled }) {
+		return ""
+	}
+	return "WARNING plugins run unisolated under the daemon's user; a docker sudoers rule gives them root. Do not add the rules below on this host."
+}
+
+// pluginDockerLines says per Docker path whether its commands may run as the daemon's user; under sudo it asks sudo -n -l and runs no docker command.
+func pluginDockerLines(x Exec, da dockerAccess, user string) []string {
 	var out []string
 	for _, b := range dockerBrokerCommands() {
 		switch {
@@ -1088,7 +1186,7 @@ func pluginDockerLines(x Exec, da dockerAccess) []string {
 		}
 		var missing []string
 		for _, c := range b.cmds {
-			if (len(c.argv) == 0 || !sudoAllows(x, c.argv)) && !slices.Contains(missing, c.word) {
+			if (len(c.argv) == 0 || !sudoAllows(x, user, c.argv)) && !slices.Contains(missing, c.word) {
 				missing = append(missing, c.word)
 			}
 		}
@@ -1101,16 +1199,20 @@ func pluginDockerLines(x Exec, da dockerAccess) []string {
 	return out
 }
 
-// composePluginLine says whether docker compose is installed.
-func composePluginLine(x Exec, da dockerAccess) string {
+// composePluginLine runs docker compose version, as the daemon's user, to say whether the Compose plugin is installed.
+func composePluginLine(x Exec, da dockerAccess, user string) string {
 	if !da.available {
 		return "Docker is not available"
 	}
-	if da.sudo && !sudoAllows(x, []string{"docker", "compose", "version"}) {
+	argv := composeVersionArgv()
+	if da.sudo && !sudoAllows(x, user, argv) {
 		return "unknown: the sudoers rule does not allow docker compose"
 	}
 	pre := dockerPrefix(da)
-	b, err := x.Run(pre[0], append(slices.Clone(pre[1:]), "compose", "version")...)
+	if user != "" && !da.sudo {
+		pre = []string{"sudo", "-n", "-u", user, "docker"}
+	}
+	b, err := x.Run(pre[0], append(slices.Clone(pre[1:]), argv[1:]...)...)
 	switch err := da.composeError("compose version", b, err); {
 	case err == nil:
 		return "available"

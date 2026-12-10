@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"syscall"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
@@ -276,6 +277,14 @@ func (s *Store) AppendAudit(e plugin.AuditEntry) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	lk, err := os.OpenFile(filepath.Join(s.root(), auditLockName), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lk.Close()
+	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
 	p := filepath.Join(s.root(), plugin.AuditFileName)
 	fi, err := os.Stat(p)
 	switch {
@@ -296,6 +305,8 @@ func (s *Store) AppendAudit(e plugin.AuditEntry) error {
 	}
 	return werr
 }
+
+const auditLockName = "audit.lock"
 
 func rotateAudit(p string) error {
 	for i := plugin.AuditKeep - 1; i >= 1; i-- {

@@ -56,7 +56,7 @@ func detectOwn(fs FileSource, exists func(string) bool) (pluginhost.Own, string)
 		for cid := range cids {
 			if cid != id {
 				return unknown, "Trinetra uses the hostname file of container " + id[:12] + " but its cgroup names container " + cid[:12] +
-					": it shares the network of container " + id[:12] + " and the host's cgroup namespace, so it cannot tell which container it is" + ownOff
+					": most likely it shares the network of container " + id[:12] + " and the host's cgroup namespace, so it cannot tell which container it is" + ownOff
 			}
 		}
 		return pluginhost.Own{ContainerID: id}, "Trinetra uses the hostname file of container " + id + " (its own, or the owner of the network it joined)"

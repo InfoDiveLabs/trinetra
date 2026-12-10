@@ -173,6 +173,9 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 	prevPing := doctorPingFn
 	doctorPingFn = func() string { return "" }
 	t.Cleanup(func() { doctorPingFn = prevPing })
+	prevReport := doctorDaemonReportFn
+	doctorDaemonReportFn = func() (core.DoctorReport, bool) { return core.DoctorReport{}, false }
+	t.Cleanup(func() { doctorDaemonReportFn = prevReport })
 	prevOwn := detectOwnContainer
 	detectOwnContainer = func() (pluginhost.Own, string) { return pluginhost.Own{}, "Trinetra is not in a container" }
 	t.Cleanup(func() { detectOwnContainer = prevOwn })
@@ -187,8 +190,8 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 	}
 	got := out.String()
 	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
-	if len(lines) != 14 {
-		t.Fatalf("doctor printed %d lines, want 14; got:\n%s", len(lines), got)
+	if len(lines) != 15 {
+		t.Fatalf("doctor printed %d lines, want 15; got:\n%s", len(lines), got)
 	}
 	wantPrefixes := []string{
 		"docker: available=",
@@ -199,6 +202,7 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 		"collectors: container_stats=",
 		"plugin control: ",
 		"Trinetra's own container: not in a container",
+		"plugin docker read: ",
 		"plugin docker control: ",
 		"plugin docker prune: ",
 		"plugin docker compose: ",
@@ -357,7 +361,7 @@ func TestDoctorPluginControlLine(t *testing.T) {
 }
 
 func TestDoctorDockerControlLine(t *testing.T) {
-	all := []string{"control: ", "prune: ", "compose: "}
+	all := []string{"read: ", "control: ", "prune: ", "compose: "}
 	with := func(s string) []string {
 		var out []string
 		for _, p := range all {
@@ -369,30 +373,35 @@ func TestDoctorDockerControlLine(t *testing.T) {
 		t.Fatalf("ran %s %q", name, args)
 		return nil, nil
 	}}
-	if got := pluginDockerLines(noCall, dockerAccess{available: true, method: "socket"}); !slices.Equal(got, with("available")) {
+	if got := pluginDockerLines(noCall, dockerAccess{available: true, method: "socket"}, ""); !slices.Equal(got, with("available")) {
 		t.Fatalf("socket: %q", got)
 	}
-	if got := pluginDockerLines(noCall, dockerAccess{}); !slices.Equal(got, with("Docker is not available")) {
+	if got := pluginDockerLines(noCall, dockerAccess{}, ""); !slices.Equal(got, with("Docker is not available")) {
 		t.Fatalf("no docker: %q", got)
 	}
 
 	var probed [][]string
-	refuse := func(allow func([]string) bool) fakeExec {
+	refuse := func(user string, allow func([]string) bool) fakeExec {
 		probed = nil
+		pre := []string{"-n", "-l"}
+		if user != "" {
+			pre = append(pre, "-U", user)
+		}
 		return fakeExec{fn: func(name string, args ...string) ([]byte, error) {
-			if name != "sudo" || len(args) < 3 || args[0] != "-n" || args[1] != "-l" || args[2] != "docker" {
-				t.Fatalf("not a sudo -n -l probe: %s %q", name, args)
+			if name != "sudo" || len(args) <= len(pre) || !slices.Equal(args[:len(pre)], pre) || args[len(pre)] != "docker" {
+				t.Fatalf("not a sudo %q probe: %s %q", pre, name, args)
 			}
-			probed = append(probed, args[2:])
-			if allow(args[2:]) {
+			probed = append(probed, args[len(pre):])
+			if allow(args[len(pre):]) {
 				return []byte("/usr/bin/docker\n"), nil
 			}
 			return nil, errors.New("exit status 1")
 		}}
 	}
 	sudo := dockerAccess{available: true, method: "sudo", sudo: true}
-	got := pluginDockerLines(refuse(func([]string) bool { return false }), sudo)
+	got := pluginDockerLines(refuse("", func([]string) bool { return false }), sudo, "")
 	want := []string{
+		"read: needs a sudoers rule for docker ps, inspect, system df",
 		"control: needs a sudoers rule for docker inspect, start, stop, restart, pause, unpause, kill",
 		"prune: needs a sudoers rule for docker image prune, builder prune",
 		"compose: needs a sudoers rule for docker ps, inspect, compose",
@@ -402,20 +411,23 @@ func TestDoctorDockerControlLine(t *testing.T) {
 	}
 	id := strings.Repeat("0", 64)
 	for _, argv := range [][]string{
+		{"docker", "inspect", "--type", "container", "--format", dockerDetailFormat, id},
+		{"docker", "system", "df", "--format", "json"},
 		{"docker", "restart", "-t", "10", "--", id},
 		{"docker", "kill", "-s", "KILL", "--", id},
 		{"docker", "image", "prune", "-a", "-f", "--filter", "until=24h"},
 		{"docker", "builder", "prune", "-f"},
 		{"docker", "inspect", "--type", "container", "--format", dockerResolveFormat, "--", "x"},
 		{"docker", "compose", "-p", "x", "--project-directory", "/srv/x", "-f", "/srv/x/compose.yaml", "up", "-d", "--no-build"},
+		{"docker", "compose", "version"},
 	} {
 		if !slices.ContainsFunc(probed, func(p []string) bool { return slices.Equal(p, argv) }) {
 			t.Errorf("never probed %q", argv)
 		}
 	}
 
-	got = pluginDockerLines(refuse(func(a []string) bool { return a[1] != "compose" && a[1] != "kill" }), sudo)
-	want = []string{"control: needs a sudoers rule for docker kill", "prune: available", "compose: needs a sudoers rule for docker compose"}
+	got = pluginDockerLines(refuse("trinetra", func(a []string) bool { return a[1] != "compose" && a[1] != "kill" && a[1] != "system" }), sudo, "trinetra")
+	want = []string{"read: needs a sudoers rule for docker system df", "control: needs a sudoers rule for docker kill", "prune: available", "compose: needs a sudoers rule for docker compose"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
@@ -432,25 +444,129 @@ func TestDoctorDockerControlLine(t *testing.T) {
 func TestDoctorComposePluginLine(t *testing.T) {
 	answer := func(out string, err error) fakeExec {
 		return fakeExec{fn: func(name string, args ...string) ([]byte, error) {
-			if !slices.Equal(args[len(args)-2:], []string{"compose", "version"}) && !slices.Contains(args, "-l") {
+			if !slices.Equal(args[len(args)-2:], []string{"compose", "version"}) {
 				t.Fatalf("ran %s %q", name, args)
 			}
 			return []byte(out), err
 		}}
 	}
 	sock := dockerAccess{available: true, method: "socket"}
-	if got := composePluginLine(answer("Docker Compose version v2.29.1\n", nil), sock); got != "available" {
+	if got := composePluginLine(answer("Docker Compose version v2.29.1\n", nil), sock, ""); got != "available" {
 		t.Fatal(got)
 	}
-	if got := composePluginLine(answer("docker: 'compose' is not a docker command.\n", errors.New("exit status 1")), sock); got != "not installed" {
+	if got := composePluginLine(answer("docker: 'compose' is not a docker command.\n", errors.New("exit status 1")), sock, ""); got != "not installed" {
 		t.Fatal(got)
 	}
-	if got := composePluginLine(answer("", nil), dockerAccess{}); got != "Docker is not available" {
+	if got := composePluginLine(answer("", nil), dockerAccess{}, ""); got != "Docker is not available" {
 		t.Fatal(got)
 	}
 	sudo := dockerAccess{available: true, method: "sudo", sudo: true}
-	if got := composePluginLine(answer("", errors.New("exit status 1")), sudo); !strings.Contains(got, "sudoers rule does not allow docker compose") {
+	if got := composePluginLine(answer("", errors.New("exit status 1")), sudo, ""); !strings.Contains(got, "sudoers rule does not allow docker compose") {
 		t.Fatal(got)
+	}
+	var ran [][]string
+	rec := fakeExec{fn: func(name string, args ...string) ([]byte, error) {
+		ran = append(ran, append([]string{name}, args...))
+		return []byte("Docker Compose version v2\n"), nil
+	}}
+	if got := composePluginLine(rec, sock, "trinetra"); got != "available" ||
+		!slices.Equal(ran[len(ran)-1], []string{"sudo", "-n", "-u", "trinetra", "docker", "compose", "version"}) {
+		t.Fatalf("%q %q", got, ran)
+	}
+}
+
+func TestDoctorWarnsSudoWithUnisolatedPlugins(t *testing.T) {
+	sudo := dockerAccess{available: true, method: "sudo", sudo: true}
+	on := []plugin.Installed{{ID: "a", State: plugin.StateEnabled}}
+	off := []plugin.Installed{{ID: "a", State: plugin.StateInstalled}}
+	none := string(pluginrt.TierNone) + " (opted in: plugins run unisolated)"
+	const want = "WARNING plugins run unisolated under the daemon's user; a docker sudoers rule gives them root. Do not add the rules below on this host."
+	if got := dockerSudoWarning(sudo, false, none, on); got != want {
+		t.Fatalf("%q", got)
+	}
+	for name, got := range map[string]string{
+		"no sudo":         dockerSudoWarning(dockerAccess{available: true, method: "group"}, false, none, on),
+		"root daemon":     dockerSudoWarning(sudo, true, none, on),
+		"isolated":        dockerSudoWarning(sudo, false, string(pluginrt.TierSystemd), on),
+		"nothing enabled": dockerSudoWarning(sudo, false, none, off),
+	} {
+		if got != "" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", PluginDockerSudo: want, PluginDocker: []string{"read: available"}})
+	if !strings.Contains(buf.String(), "plugin docker sudo: "+want+"\nplugin docker read: available\n") {
+		t.Fatalf("%s", buf.String())
+	}
+}
+
+func TestDoctorAsRootProbesTheDaemonUser(t *testing.T) {
+	prevEuid := doctorEuid
+	doctorEuid = func() int { return 0 }
+	t.Cleanup(func() { doctorEuid = prevEuid })
+	var ran [][]string
+	x := fakeExec{fn: func(name string, args ...string) ([]byte, error) {
+		ran = append(ran, append([]string{name}, args...))
+		switch {
+		case name == "systemctl":
+			return []byte("trinetra\n"), nil
+		case name == "sudo" && len(args) > 5 && slices.Equal(args[:3], []string{"-n", "-l", "-U"}) && args[3] == "trinetra" && args[5] == "ps":
+			return []byte("/usr/bin/docker\n"), nil
+		}
+		return nil, errors.New("exit status 1")
+	}}
+	if u := doctorDaemonUser(x); u != "trinetra" {
+		t.Fatalf("daemon user %q", u)
+	}
+	da := probeDockerAs(x, "trinetra")
+	if !da.available || !da.sudo || da.method != "sudo" {
+		t.Fatalf("%+v", da)
+	}
+	if !slices.ContainsFunc(ran, func(a []string) bool {
+		return slices.Equal(a, []string{"sudo", "-n", "-u", "trinetra", "test", "-w", "/var/run/docker.sock"})
+	}) {
+		t.Fatalf("socket access not probed as the daemon user: %q", ran)
+	}
+	for _, a := range ran {
+		if a[0] == "docker" || (a[0] == "sudo" && slices.Contains(a, "docker") && !slices.Contains(a, "-l")) {
+			t.Fatalf("ran docker: %q", a)
+		}
+	}
+
+	ran = nil
+	rep := buildDoctorReport(x, fakeFS{}, config.Default(), nil)
+	if rep.DockerAccess != "available=true method=sudo (as trinetra)" || !strings.Contains(rep.PluginControl[0], "daemon does not run as root") {
+		t.Fatalf("%q %q", rep.DockerAccess, rep.PluginControl)
+	}
+	if !slices.Contains(rep.PluginDocker, "control: needs a sudoers rule for docker inspect, start, stop, restart, pause, unpause, kill") {
+		t.Fatalf("%q", rep.PluginDocker)
+	}
+
+	doctorEuid = func() int { return 1000 }
+	if u := doctorDaemonUser(x); u != "" {
+		t.Fatalf("not root: %q", u)
+	}
+	doctorEuid = func() int { return 0 }
+	root := fakeExec{fn: func(name string, args ...string) ([]byte, error) { return []byte("root\n"), nil }}
+	if u := doctorDaemonUser(root); u != "" {
+		t.Fatalf("root daemon: %q", u)
+	}
+}
+
+func TestDoctorPrefersTheRunningDaemonsReport(t *testing.T) {
+	prev := doctorDaemonReportFn
+	t.Cleanup(func() { doctorDaemonReportFn = prev })
+	doctorDaemonReportFn = func() (core.DoctorReport, bool) {
+		return core.DoctorReport{DockerAccess: "available=true method=sudo", StoreStats: "from the daemon"}, true
+	}
+	var out bytes.Buffer
+	stdout = &out
+	if code := Main([]string{"doctor"}); code != 0 {
+		t.Fatalf("doctor exit=%d", code)
+	}
+	if !strings.Contains(out.String(), "time-series: from the daemon\n") {
+		t.Fatalf("%s", out.String())
 	}
 }
 
@@ -479,7 +595,7 @@ func TestDoctorOwnContainerLine(t *testing.T) {
 	own, reason := detectOwn(ownFixture{dir}, func(p string) bool { return p == "/.dockerenv" })
 	line, note := ownContainerLine(own, reason)
 	if line != "in a container it cannot identify: container control is off" ||
-		!strings.Contains(note, "shares the network of container 52f590e3c468") || !strings.Contains(note, "host's cgroup namespace") {
+		!strings.Contains(note, "most likely it shares the network of container 52f590e3c468") || !strings.Contains(note, "host's cgroup namespace") {
 		t.Fatalf("netpeer with the host's cgroup namespace: %q / %q", line, note)
 	}
 

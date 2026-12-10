@@ -18,6 +18,9 @@ import (
 // TestMain zeroes groupWait/groupInterval for this package's ENTIRE test binary run: every
 // engine/daemon test that predates incident grouping fires an alert.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "plugin-exec" {
+		os.Exit(cmdPluginExec(os.Args[2:]))
+	}
 	groupWait, groupInterval = 0, 0
 	os.Exit(m.Run())
 }
