@@ -73,3 +73,22 @@ func TestCLIInstallPrintsConsentDigestWhenScoped(t *testing.T) {
 		t.Fatalf("%d %q", code, out)
 	}
 }
+
+func TestCLIConsentTakesSpacedValueAnywhere(t *testing.T) {
+	f := &fakePluginMgr{status: scopedCLIStatus()}
+	digest := plugin.ConsentDigest(f.status.Manifest, f.status.Manifest.Permissions, f.status.PackageSHA256)
+	for _, args := range [][]string{
+		{"demo", "--accept=logs.files", "--consent", digest},
+		{"--accept=logs.files", "--consent", digest, "demo"},
+	} {
+		f.enabled = nil
+		if code, _, errOut := runPluginCmd(t, f, "", "enable", args...); code != 0 || len(f.enabled) != 1 || f.enabled[0].ConsentDigest != digest {
+			t.Fatalf("%q: %d %q %+v", args, code, errOut, f.enabled)
+		}
+	}
+	code, out, errOut := runPluginCmd(t, f, "", "enable", "demo", "extra")
+	errOut += out
+	if code == 0 || !strings.Contains(errOut, "--consent") {
+		t.Fatalf("usage omits --consent: %q", errOut)
+	}
+}

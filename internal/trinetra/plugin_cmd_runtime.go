@@ -135,7 +135,7 @@ func splitFlags(args []string) (pos []string, flags map[string]string) {
 			continue
 		}
 		k, v, hasV := strings.Cut(strings.TrimPrefix(a, "--"), "=")
-		if !hasV && (k == "sha256" || k == "bin" || k == "catalog" || k == "plugins" || k == "confirm-id" || slices.Contains(targetKinds, k)) && i+1 < len(args) {
+		if !hasV && (k == "sha256" || k == "bin" || k == "catalog" || k == "plugins" || k == "confirm-id" || k == "consent" || slices.Contains(targetKinds, k)) && i+1 < len(args) {
 			i++
 			v = args[i]
 		}
@@ -257,7 +257,7 @@ func installProviders(m plugin.Manager, ref string, flags map[string]string) (pi
 func pluginEnable(args []string) error {
 	pos, flags := splitFlags(args)
 	if len(pos) != 1 {
-		return usageError{"want a plugin id", "trinetra plugin enable <id> [--accept=perm1,perm2] [--i-understand-the-risk] [--containers a,b ...] [--confirm-id <id>]"}
+		return usageError{"want a plugin id", "trinetra plugin enable <id> [--accept=perm1,perm2] [--consent <digest>] [--i-understand-the-risk] [--containers a,b ...] [--confirm-id <id>]"}
 	}
 	id := pos[0]
 	in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
