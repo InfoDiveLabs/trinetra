@@ -67,7 +67,7 @@ type widgetView struct {
 	Range     string
 	Unit      string
 	Stat      *protocol.StatWidget
-	Table     *protocol.TableWidget
+	Table     *tableView
 	KV        []protocol.KV
 	LogText   string
 	Form      *formView
@@ -75,6 +75,17 @@ type widgetView struct {
 	TextHTML  template.HTML
 	TextPlain string
 	Items     []statusItemView
+}
+
+type tableRowView struct {
+	Cells   []string
+	Actions []ActionView
+}
+
+type tableView struct {
+	Columns []string
+	Rows    []tableRowView
+	Actions bool
 }
 
 type slotView struct {
@@ -252,7 +263,7 @@ func newActionView(st plugin.Status, id string, params map[string]string, c widg
 		if c.Role != manifest.RoleAdmin {
 			av.Denied = true
 		} else {
-			av.Nonce = actionNonces.mint(c.CSRF)
+			av.Nonce = actionNonces.mint(nonceBind{CSRF: c.CSRF, Plugin: st.ID, Action: id, Node: c.Node, Container: c.Container, Target: params["target"]})
 		}
 	}
 	keys := make([]string, 0, len(params))
@@ -264,6 +275,34 @@ func newActionView(st plugin.Status, id string, params map[string]string, c widg
 		av.Params = append(av.Params, kvPair{k, params[k]})
 	}
 	return av
+}
+
+// mayRun reports whether role may run the declared action.
+func mayRun(decl manifest.ActionDecl, role manifest.Role) bool {
+	if manifest.RoleRank(role) < manifest.RoleRank(decl.MinRole) {
+		return false
+	}
+	return decl.Permission == "" || !manifest.InfoOf(decl.Permission).Ticketed() || role == manifest.RoleAdmin
+}
+
+// buildTableView gives each row the actions the viewer may run, each bound to the row's target and not to the slot's container.
+func buildTableView(st plugin.Status, t *protocol.TableWidget, c widgetCtx) *tableView {
+	tv := &tableView{Columns: t.Columns}
+	rc := c
+	rc.Container = ""
+	for i, cells := range t.Rows {
+		row := tableRowView{Cells: cells}
+		if i < len(t.RowActions) && i < len(t.RowTargets) {
+			for _, id := range t.RowActions[i] {
+				if decl, ok := st.Manifest.ActionDecl(id); ok && mayRun(decl, c.Role) {
+					row.Actions = append(row.Actions, newActionView(st, id, map[string]string{"target": t.RowTargets[i]}, rc))
+					tv.Actions = true
+				}
+			}
+		}
+		tv.Rows = append(tv.Rows, row)
+	}
+	return tv
 }
 
 func buildWidgetView(st plugin.Status, w protocol.Widget, c widgetCtx, idx int) widgetView {
@@ -289,7 +328,7 @@ func buildWidgetView(st plugin.Status, w protocol.Widget, c widgetCtx, idx int) 
 	case protocol.WidgetStat:
 		v.Stat = w.Stat
 	case protocol.WidgetTable:
-		v.Table = w.Table
+		v.Table = buildTableView(st, w.Table, c)
 	case protocol.WidgetKV:
 		v.KV = w.KV.Items
 	case protocol.WidgetLog:
@@ -309,9 +348,6 @@ func buildWidgetView(st plugin.Status, w protocol.Widget, c widgetCtx, idx int) 
 				fld.Checked = fl.Value == "true"
 			}
 			fv.Fields = append(fv.Fields, fld)
-			if fl.Name == "target" && c.Container == "" {
-				fv.Target = ""
-			}
 		}
 		v.Form = fv
 	case protocol.WidgetAction:

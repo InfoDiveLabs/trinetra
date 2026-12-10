@@ -93,6 +93,7 @@ func validateWidget(w protocol.Widget, st plugin.Status) error {
 				return err
 			}
 		}
+		return validateRowActions(t, st)
 	case protocol.WidgetKV:
 		for _, kv := range w.KV.Items {
 			if err := checkStrings(kv.Key, kv.Value); err != nil {
@@ -112,7 +113,12 @@ func validateWidget(w protocol.Widget, st plugin.Status) error {
 		if err := checkStrings(f.Action, f.Submit); err != nil {
 			return err
 		}
+		decl, _ := st.Manifest.ActionDecl(f.Action)
+		ticketed := decl.Permission != "" && manifest.InfoOf(decl.Permission).Ticketed()
 		for _, fl := range f.Fields {
+			if ticketed && fl.Name == "target" {
+				return fmt.Errorf("form for ticketed action %q has a target field", f.Action)
+			}
 			if err := checkStrings(append([]string{fl.Name, fl.Label, fl.Type, fl.Value}, fl.Options...)...); err != nil {
 				return err
 			}
@@ -144,6 +150,45 @@ func validateWidget(w protocol.Widget, st plugin.Status) error {
 		}
 	}
 	return nil
+}
+
+func validateRowActions(t *protocol.TableWidget, st plugin.Status) error {
+	if len(t.RowActions) == 0 && len(t.RowTargets) == 0 {
+		return nil
+	}
+	if len(t.RowActions) != len(t.Rows) || len(t.RowTargets) != len(t.Rows) {
+		return fmt.Errorf("row actions and targets must match the %d rows", len(t.Rows))
+	}
+	if len(t.Rows) > protocol.MaxActionRows {
+		return fmt.Errorf("more than %d rows with actions", protocol.MaxActionRows)
+	}
+	for i, ids := range t.RowActions {
+		if len(ids) > protocol.MaxRowActions {
+			return fmt.Errorf("row %d: more than %d actions", i, protocol.MaxRowActions)
+		}
+		for _, id := range ids {
+			if _, ok := st.Manifest.ActionDecl(id); !ok {
+				return fmt.Errorf("row %d: action %q is not declared", i, id)
+			}
+		}
+		if !validRowTarget(t.RowTargets[i]) {
+			return fmt.Errorf("row %d: bad target", i)
+		}
+	}
+	return nil
+}
+
+// validRowTarget reports whether s is 1 to 200 bytes of printable ASCII.
+func validRowTarget(s string) bool {
+	if len(s) == 0 || len(s) > 200 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func allowedMetric(metric string, st plugin.Status) error {

@@ -139,7 +139,7 @@ func TestTypedHostErrorReprompts(t *testing.T) {
 	}
 	a := e.as(RoleAdmin)
 	n := nonceFrom(t, a.get(slotURL))
-	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}, "typed_host": {"nope"}})
+	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}, "typed_host": {"nope"}, "container": {"web-1"}})
 	body := rr.Body.String()
 	mustContain(t, body, "type the host name", `name="typed_host"`, `data-reauth`)
 	if m.actions[0].TypedHost != "nope" {
@@ -165,14 +165,17 @@ func TestNonAuthErrorStaysGeneric(t *testing.T) {
 	}
 	a := e.as(RoleAdmin)
 	n := nonceFrom(t, a.get(slotURL))
-	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}})
+	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}, "container": {"web-1"}})
+	if len(m.actions) != 1 {
+		t.Fatalf("action not sent: %d", rr.Code)
+	}
 	mustNotContain(t, rr.Body.String(), "LEAKY")
 }
 
 func formSlotEnv(t *testing.T) *pluginEnv {
 	e, m := actionSlotEnv(t, manifest.PermDockerControl, "restart")
 	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
-		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetForm, Form: &protocol.FormWidget{Action: "act", Fields: []protocol.FormField{{Name: "target", Type: "text", Value: "cache"}}}}}}, nil
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetForm, Form: &protocol.FormWidget{Action: "act", Fields: []protocol.FormField{{Name: "reason", Type: "text", Value: "cache"}}}}}}, nil
 	}
 	return e
 }
@@ -180,7 +183,9 @@ func formSlotEnv(t *testing.T) *pluginEnv {
 func TestFormInContainerSlotConfirmsContainer(t *testing.T) {
 	e := formSlotEnv(t)
 	mustContain(t, e.get(RoleAdmin, "/plugins/slot?slot=container.section&plugin=demo&slot_id=sec&container=db").Body.String(), "on <b>db</b>")
-	mustContain(t, e.get(RoleAdmin, "/plugins/slot?slot=container.section&plugin=demo&slot_id=sec").Body.String(), "the target you enter")
+	body := e.get(RoleAdmin, "/plugins/slot?slot=container.section&plugin=demo&slot_id=sec").Body.String()
+	mustContain(t, body, "on <b>host</b>")
+	mustNotContain(t, body, "the target you enter")
 }
 
 func TestRepromptNamesNodeFromRoster(t *testing.T) {
@@ -196,8 +201,8 @@ func TestRepromptNamesNodeFromRoster(t *testing.T) {
 	d.Plugins = func() plugin.Manager { return m }
 	e := &pluginEnv{t: t, d: d, h: newHandler(d), m: m, users: newUserStore(d.StateDir), sessions: newSessionStore(d.StateDir)}
 	a := e.as(RoleAdmin)
-	n := nonceFrom(t, a.get(slotURL))
-	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}, "node": {"n-7f"}})
+	n := nonceFrom(t, a.get("/n/n-7f"+slotURL))
+	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {n}, "node": {"n-7f"}, "container": {"web-1"}})
 	mustContain(t, rr.Body.String(), "web seven")
 	mustNotContain(t, rr.Body.String(), "node <b>n-7f</b>")
 }
@@ -205,11 +210,11 @@ func TestRepromptNamesNodeFromRoster(t *testing.T) {
 func TestTicketedAuditRecordsOutcome(t *testing.T) {
 	e, m := actionSlotEnv(t, manifest.PermDockerControl, "restart")
 	a := e.as(RoleAdmin)
-	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}})
+	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}, "container": {"web-1"}})
 	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
 		return protocol.ActionResult{}, protocol.ErrBusy
 	}
-	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}})
+	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}, "container": {"web-1"}})
 	au := readAuditActions(t, e.d.StateDir)
 	mustContain(t, au, "[sent]", "[refused]")
 }

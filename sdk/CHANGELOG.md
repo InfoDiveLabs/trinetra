@@ -1,5 +1,10 @@
 # SDK changelog
 
+## v0.2.0
+
+- `TableWidget.RowActions` and `TableWidget.RowTargets` give each table row up to `MaxRowActions` (4) action buttons and the target they act on, for at most `MaxActionRows` (200) rows. Each target is 1 to 200 bytes of printable ASCII; the host shows it next to every ticketed button.
+- A form whose action is ticketed may not have a field named `target`: the host refuses the view.
+
 ## v0.1.1
 
 - host_api 1.3

@@ -1,12 +1,16 @@
 package web
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,54 +24,75 @@ const (
 	nonceMax = 4096
 )
 
-type nonceEntry struct {
-	csrf string
-	at   time.Time
+// nonceBind is what an action nonce is bound to: the session's CSRF token and the form's plugin, action, node, container and param.target.
+type nonceBind struct {
+	CSRF, Plugin, Action, Node, Container, Target string
 }
 
+// nonceSet mints stateless action nonces and remembers only the spent ones, until they would have expired.
 type nonceSet struct {
-	mu sync.Mutex
-	m  map[string]nonceEntry
+	key   [32]byte
+	now   func() time.Time
+	mu    sync.Mutex
+	spent map[string]time.Time
 }
 
-// actionNonces holds the one-use tokens carried by the forms of ticketed actions, so a posted action cannot be replayed.
-var actionNonces = &nonceSet{m: map[string]nonceEntry{}}
-
-func (s *nonceSet) mint(csrf string) string {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return ""
-	}
-	n, now := hex.EncodeToString(b), time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.m) >= nonceMax {
-		oldest, ot := "", now
-		for k, e := range s.m {
-			if now.Sub(e.at) > nonceTTL {
-				delete(s.m, k)
-			} else if e.at.Before(ot) {
-				oldest, ot = k, e.at
-			}
-		}
-		if len(s.m) >= nonceMax {
-			delete(s.m, oldest)
-		}
-	}
-	s.m[n] = nonceEntry{csrf: csrf, at: now}
-	return n
+func newNonceSet() *nonceSet {
+	s := &nonceSet{now: time.Now, spent: map[string]time.Time{}}
+	_, _ = rand.Read(s.key[:])
+	return s
 }
 
-// take spends n if it was minted for the session holding csrf and is still fresh.
-func (s *nonceSet) take(n, csrf string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e, ok := s.m[n]
-	if !ok {
+// actionNonces holds the key and the spent set of the one-use tokens carried by the forms of ticketed actions.
+var actionNonces = newNonceSet()
+
+func (s *nonceSet) sign(sec int64, salt string, b nonceBind) string {
+	ts := strconv.FormatInt(sec, 10)
+	m := hmac.New(sha256.New, s.key[:])
+	for _, f := range []string{ts, salt, b.CSRF, b.Plugin, b.Action, b.Node, b.Container, b.Target} {
+		var l [8]byte
+		binary.BigEndian.PutUint64(l[:], uint64(len(f)))
+		m.Write(l[:])
+		m.Write([]byte(f))
+	}
+	return ts + "." + salt + "." + hex.EncodeToString(m.Sum(nil))
+}
+
+func (s *nonceSet) mint(b nonceBind) string {
+	salt := make([]byte, 16)
+	_, _ = rand.Read(salt)
+	return s.sign(s.now().Unix(), hex.EncodeToString(salt), b)
+}
+
+// take accepts n once if it was minted for b and is still fresh; with the spent set full it refuses.
+func (s *nonceSet) take(n string, b nonceBind) bool {
+	ts, rest, ok := strings.Cut(n, ".")
+	salt, _, ok2 := strings.Cut(rest, ".")
+	sec, err := strconv.ParseInt(ts, 10, 64)
+	if !ok || !ok2 || err != nil || len(salt) != 32 || !hmac.Equal([]byte(s.sign(sec, salt, b)), []byte(n)) {
 		return false
 	}
-	delete(s.m, n)
-	return e.csrf == csrf && time.Since(e.at) <= nonceTTL
+	now, at := s.now(), time.Unix(sec, 0)
+	if at.After(now) || now.Sub(at) > nonceTTL {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, dup := s.spent[n]; dup {
+		return false
+	}
+	if len(s.spent) >= nonceMax {
+		for k, exp := range s.spent {
+			if now.After(exp) {
+				delete(s.spent, k)
+			}
+		}
+		if len(s.spent) >= nonceMax {
+			return false
+		}
+	}
+	s.spent[n] = at.Add(nonceTTL)
+	return true
 }
 
 type reauthCeremony struct {
