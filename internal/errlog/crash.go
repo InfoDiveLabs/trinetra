@@ -26,7 +26,8 @@ const (
 	crashLayout     = "20060102T150405.000Z"
 	maxCrashFile    = 8 << 20
 	maxNameAttempts = 1000
-	runtimeHeader   = "fatal error: (the runtime wrote its message to stderr only)\n"
+	runtimeHeader   = "runtime crash output; its first line went only to the daemon's stderr (journald)\n"
+	futureSlack     = time.Hour
 )
 
 // CrashReport is one crash of the daemon or trinetra-web.
@@ -199,7 +200,14 @@ func pruneCrashes(dir string) {
 	if err != nil {
 		return
 	}
-	for _, n := range names[min(len(names), MaxCrashReports):] {
+	limit := time.Now().Add(futureSlack)
+	var ours []string
+	for _, n := range names {
+		if t, err := time.Parse(crashLayout, strings.TrimSuffix(strings.TrimPrefix(n, "crash-"), ".json")); err == nil && !t.After(limit) {
+			ours = append(ours, n)
+		}
+	}
+	for _, n := range ours[min(len(ours), MaxCrashReports):] {
 		_ = os.Remove(filepath.Join(dir, n))
 	}
 }
@@ -328,7 +336,7 @@ func AdoptCrashOutput(dir, process string, j *Journal, version string) (bool, er
 		return false, nil
 	}
 	content := string(b)
-	if !strings.HasPrefix(content, "panic: ") && !strings.HasPrefix(content, "fatal error: ") {
+	if strings.HasPrefix(content, "\n") {
 		content = runtimeHeader + content
 	}
 	r := Record{
@@ -342,6 +350,8 @@ func AdoptCrashOutput(dir, process string, j *Journal, version string) (bool, er
 	r = redactCrashRecord(r)
 	_, werr := WriteCrash(dir, CrashReport{Time: r.Time, Process: process, Source: "runtime", Record: r, Stacks: content, Version: version})
 	jerr := j.WriteSync(r)
-	terr := f.Truncate(0)
-	return true, errors.Join(werr, jerr, terr)
+	if werr != nil && (j == nil || jerr != nil) {
+		return true, errors.Join(werr, jerr)
+	}
+	return true, errors.Join(werr, jerr, f.Truncate(0))
 }

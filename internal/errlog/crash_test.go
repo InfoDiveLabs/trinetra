@@ -3,11 +3,13 @@ package errlog
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -498,7 +500,7 @@ func TestCrashesNewestFirst(t *testing.T) {
 	}
 }
 
-func runCrashHelper(t *testing.T, test, mode, want string) CrashReport {
+func runCrashHelperWith(t *testing.T, test, mode, want string, before func(dir string)) CrashReport {
 	t.Helper()
 	dir := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$", "-test.timeout=0")
@@ -510,6 +512,9 @@ func runCrashHelper(t *testing.T, test, mode, want string) CrashReport {
 	}
 	if !strings.Contains(string(out), want) {
 		t.Fatalf("helper output: %s", out)
+	}
+	if before != nil {
+		before(dir)
 	}
 	ok, err := AdoptCrashOutput(dir, "trinetra", nil, "v1")
 	if err != nil || !ok {
@@ -526,12 +531,20 @@ func runCrashHelper(t *testing.T, test, mode, want string) CrashReport {
 	return c
 }
 
+func runCrashHelper(t *testing.T, test, mode, want string) CrashReport {
+	t.Helper()
+	return runCrashHelperWith(t, test, mode, want, nil)
+}
+
 func crashHelper(mode string) {
 	if os.Getenv("ERRLOG_CRASH_HELPER") != mode {
 		return
 	}
 	if err := ArmCrashOutput(os.Getenv("ERRLOG_CRASH_DIR"), "trinetra"); err != nil {
 		os.Exit(3)
+	}
+	if mode == "quit" {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGQUIT)
 	}
 	if mode == "panic" {
 		done := make(chan struct{})
@@ -543,9 +556,30 @@ func crashHelper(mode string) {
 
 func TestRuntimeFatalIsKept(t *testing.T) {
 	crashHelper("fatal")
-	c := runCrashHelper(t, "TestRuntimeFatalIsKept", "fatal", "all goroutines are asleep")
-	if !strings.HasPrefix(c.Stacks, "fatal error") {
+	var raw string
+	c := runCrashHelperWith(t, "TestRuntimeFatalIsKept", "fatal", "fatal error: all goroutines are asleep", func(dir string) {
+		b, err := os.ReadFile(filepath.Join(dir, "crash-output-trinetra.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = string(b)
+	})
+	if !strings.HasPrefix(raw, "\ngoroutine ") || strings.Contains(raw, "fatal error") {
+		t.Fatalf("runtime file changed shape: %q", raw)
+	}
+	if c.Stacks != runtimeHeader+raw {
 		t.Fatalf("%q", c.Stacks)
+	}
+	if strings.Contains(c.Stacks, "fatal error") {
+		t.Fatal("report claims a kind it cannot see")
+	}
+}
+
+func TestRuntimeSignalKeepsItsLine(t *testing.T) {
+	crashHelper("quit")
+	c := runCrashHelperWith(t, "TestRuntimeSignalKeepsItsLine", "quit", "SIGQUIT", nil)
+	if !strings.HasPrefix(c.Stacks, "SIGQUIT") {
+		t.Fatalf("%q", c.Stacks[:min(len(c.Stacks), 200)])
 	}
 }
 
@@ -597,5 +631,69 @@ func TestAdoptRedactsSecrets(t *testing.T) {
 		if strings.Contains(string(b), "SuperSecretValue123") {
 			t.Fatalf("%s keeps the secret", e.Name())
 		}
+	}
+}
+
+func TestPruneIgnoresFutureNames(t *testing.T) {
+	dir := t.TempDir()
+	planted := []string{"crash-99990.json", "crash-99991.json"}
+	for y := 2090; y < 2100; y++ {
+		planted = append(planted, crashName(time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC)))
+	}
+	for _, n := range planted {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var real []string
+	for i := 0; i < MaxCrashReports+3; i++ {
+		name, err := WriteCrash(dir, CrashReport{Process: "trinetra"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		real = append(real, name)
+	}
+	for _, n := range real[3:] {
+		if _, err := os.Lstat(filepath.Join(dir, n)); err != nil {
+			t.Fatalf("real report %s pushed out: %v", n, err)
+		}
+	}
+	for _, n := range real[:3] {
+		if _, err := os.Lstat(filepath.Join(dir, n)); err == nil {
+			t.Fatalf("old report %s kept beyond the cap", n)
+		}
+	}
+}
+
+func TestAdoptKeepsFileWhenBothWritesFail(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := t.TempDir()
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j := Open(Options{Dir: filepath.Join(blocker, "errors"), Stderr: io.Discard})
+	defer j.Close()
+	out := filepath.Join(dir, "crash-output-trinetra.txt")
+	if err := os.WriteFile(out, []byte("panic: x\n\ngoroutine 1 [running]:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	crashBeforeRename = func(string) { _ = os.Chmod(dir, 0o500) }
+	defer func() { crashBeforeRename = nil; _ = os.Chmod(dir, 0o700) }()
+	if ok, err := AdoptCrashOutput(dir, "trinetra", j, ""); !ok || err == nil {
+		t.Fatalf("%v %v", ok, err)
+	}
+	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
+		t.Fatalf("only copy truncated: %v", err)
+	}
+	crashBeforeRename = nil
+	_ = os.Chmod(dir, 0o700)
+	if ok, err := AdoptCrashOutput(dir, "trinetra", nil, ""); !ok || err != nil {
+		t.Fatalf("retry %v %v", ok, err)
+	}
+	if fi, _ := os.Stat(out); fi.Size() != 0 {
+		t.Fatal("not truncated after the report was kept")
 	}
 }

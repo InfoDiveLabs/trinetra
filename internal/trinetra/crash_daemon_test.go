@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 )
@@ -23,9 +25,10 @@ func crashFixture(t *testing.T) (string, *errlog.Journal) {
 	if err := os.WriteFile(cfg, []byte(crashCfgText), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oldState, oldCfg := stateDir, cfgPath
+	oldState, oldCfg, oldExit := stateDir, cfgPath, exitProcess
 	stateDir, cfgPath = state, cfg
-	t.Cleanup(func() { stateDir, cfgPath = oldState, oldCfg })
+	exitProcess = func(int) {}
+	t.Cleanup(func() { stateDir, cfgPath, exitProcess = oldState, oldCfg, oldExit })
 	j := errlog.Open(errlog.Options{Dir: errlog.Dir(state)})
 	t.Cleanup(j.Close)
 	return errlog.Dir(state), j
@@ -152,5 +155,92 @@ func TestRecoverMainWritesPanicReport(t *testing.T) {
 	recs := journalRecords(t, dir)
 	if len(recs) != 1 || recs[0].Level != errlog.LevelError || recs[0].Component != "daemon" || recs[0].Stack == "" {
 		t.Fatalf("journal %+v", recs)
+	}
+}
+
+func TestFatalExitPrintsFirstAndSurvivesFailedWrite(t *testing.T) {
+	state := t.TempDir()
+	blocker := filepath.Join(state, "errors")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldState, oldErr, oldExit := stateDir, stderr, exitProcess
+	var buf bytes.Buffer
+	stateDir, stderr = state, &buf
+	exitProcess = func(int) {}
+	defer func() { stateDir, stderr, exitProcess = oldState, oldErr, oldExit }()
+	if code := fatalExit(nil, "daemon", errors.New("bind failed")); code != 1 {
+		t.Fatalf("code %d", code)
+	}
+	if !strings.HasPrefix(buf.String(), "bind failed\n") {
+		t.Fatalf("stderr %q", buf.String())
+	}
+}
+
+func TestFatalExitNilError(t *testing.T) {
+	crashFixture(t)
+	old := stderr
+	stderr = &bytes.Buffer{}
+	defer func() { stderr = old }()
+	if code := fatalExit(nil, "daemon", nil); code != 1 {
+		t.Fatalf("code %d", code)
+	}
+}
+
+func TestFatalPathExitsWhenWriteHangs(t *testing.T) {
+	if mode := os.Getenv("TRINETRA_HANG_HELPER"); mode != "" {
+		stateDir = t.TempDir()
+		crashDeadline = 300 * time.Millisecond
+		writeCrashReport = func(string, errlog.CrashReport) (string, error) { select {} }
+		if mode == "panic" {
+			defer recoverMain(nil)
+			panic("hang boom")
+		}
+		code := fatalExit(nil, "daemon", errors.New("hang fatal"))
+		os.Exit(code + 40)
+	}
+	for _, tc := range []struct {
+		mode, want string
+		code       int
+	}{{"fatal", "hang fatal", 1}, {"panic", "hang boom", 2}} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestFatalPathExitsWhenWriteHangs$")
+		cmd.Env = append(os.Environ(), "TRINETRA_HANG_HELPER="+tc.mode)
+		start := time.Now()
+		out, err := cmd.CombinedOutput()
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != tc.code {
+			t.Fatalf("%s: %v\n%s", tc.mode, err, out)
+		}
+		if time.Since(start) > 10*time.Second || !strings.Contains(string(out), tc.want) {
+			t.Fatalf("%s: %v\n%s", tc.mode, time.Since(start), out)
+		}
+	}
+}
+
+func TestConfigHashRefusesFifoAndHuge(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() { done <- configHash(fifo) }()
+	select {
+	case h := <-done:
+		if h != "" {
+			t.Fatalf("fifo hash %q", h)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("configHash blocked on a fifo")
+	}
+	big := filepath.Join(dir, "big.json")
+	if err := os.WriteFile(big, make([]byte, maxConfigHash+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if h := configHash(big); h != "" {
+		t.Fatalf("huge hash %q", h)
+	}
+	if h := configHash(dir); h != "" {
+		t.Fatalf("dir hash %q", h)
 	}
 }

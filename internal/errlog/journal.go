@@ -24,6 +24,7 @@ const (
 	maxCount        = 1_000_000
 	sweepEvery      = 10 * time.Second
 	closeWait       = 5 * time.Second
+	syncWait        = 2 * time.Second
 )
 
 // Options configures a Journal.
@@ -128,7 +129,7 @@ func (j *Journal) Write(r Record) {
 	j.mu.RUnlock()
 }
 
-// WriteSync writes r at once, unfolded, and returns the write error.
+// WriteSync writes r at once, unfolded, and returns the write error; it gives up when the file stays busy for syncWait.
 func (j *Journal) WriteSync(r Record) error {
 	if j == nil {
 		return nil
@@ -136,7 +137,13 @@ func (j *Journal) WriteSync(r Record) error {
 	if r.Time == "" {
 		r.Time = j.o.Now().UTC().Format(time.RFC3339Nano)
 	}
-	j.wmu.Lock()
+	deadline := time.Now().Add(syncWait)
+	for !j.wmu.TryLock() {
+		if time.Now().After(deadline) {
+			return errors.New("journal busy")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	defer j.wmu.Unlock()
 	return j.writeLine(j.prep(r))
 }
@@ -340,9 +347,7 @@ func (j *Journal) prep(r Record) Record {
 }
 
 func (j *Journal) emitLogged(r Record, notify bool) {
-	j.wmu.Lock()
-	err := j.writeLine(r)
-	j.wmu.Unlock()
+	err := j.lockedWrite(r)
 	if err != nil {
 		if j.logged.CompareAndSwap(false, true) {
 			fmt.Fprintf(j.o.Stderr, "journal: %s not written: %v\n", j.path, err)
@@ -352,6 +357,12 @@ func (j *Journal) emitLogged(r Record, notify bool) {
 	if notify && j.o.OnWrite != nil {
 		j.o.OnWrite(r)
 	}
+}
+
+func (j *Journal) lockedWrite(r Record) error {
+	j.wmu.Lock()
+	defer j.wmu.Unlock()
+	return j.writeLine(r)
 }
 
 func (j *Journal) writeLine(r Record) error {

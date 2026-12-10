@@ -592,3 +592,18 @@ func closedNow(j *Journal) bool {
 	defer j.mu.RUnlock()
 	return j.closed
 }
+
+func TestWriteSyncBoundedWhenBusy(t *testing.T) {
+	j := Open(Options{Dir: t.TempDir()})
+	defer j.Close()
+	j.wmu.Lock()
+	start := time.Now()
+	err := j.WriteSync(Record{Msg: "x"})
+	j.wmu.Unlock()
+	if err == nil || time.Since(start) > syncWait+time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+	if err := j.WriteSync(Record{Msg: "y"}); err != nil {
+		t.Fatal(err)
+	}
+}

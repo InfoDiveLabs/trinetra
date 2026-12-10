@@ -3,27 +3,40 @@ package trinetra
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
 	"runtime/debug"
+	"syscall"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
 
-var processStart = time.Now()
+const maxConfigHash = 1 << 20
+
+var (
+	processStart     = time.Now()
+	crashDeadline    = 5 * time.Second
+	exitProcess      = os.Exit
+	writeCrashReport = errlog.WriteCrash
+)
 
 func configHash(path string) string {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() || fi.Size() > maxConfigHash {
+		return ""
+	}
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	n, err := io.Copy(h, io.LimitReader(f, maxConfigHash+1))
+	if err != nil || n > maxConfigHash {
 		return ""
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -40,6 +53,11 @@ func allStacks() string {
 	}
 }
 
+func armExitWatchdog(code int) {
+	exit := exitProcess
+	time.AfterFunc(crashDeadline, func() { exit(code) })
+}
+
 func recordCrash(j *errlog.Journal, source, component, msg string, stack []byte) {
 	dir := j.Dir()
 	if dir == "" {
@@ -53,7 +71,7 @@ func recordCrash(j *errlog.Journal, source, component, msg string, stack []byte)
 		Stack:     errlog.RedactSecrets(string(stack)),
 		Version:   version.String(),
 	}
-	if _, err := errlog.WriteCrash(dir, errlog.CrashReport{
+	if _, err := writeCrashReport(dir, errlog.CrashReport{
 		Time:       r.Time,
 		Process:    "trinetra",
 		Source:     source,
@@ -69,8 +87,12 @@ func recordCrash(j *errlog.Journal, source, component, msg string, stack []byte)
 }
 
 func fatalExit(j *errlog.Journal, component string, err error) int {
-	recordCrash(j, "fatal", component, err.Error(), debug.Stack())
+	if err == nil {
+		err = errors.New("fatal error without a cause")
+	}
 	fmt.Fprintln(stderr, err)
+	armExitWatchdog(1)
+	recordCrash(j, "fatal", component, err.Error(), debug.Stack())
 	return 1
 }
 
@@ -81,8 +103,9 @@ func recoverMain(j *errlog.Journal) {
 	}
 	stack := debug.Stack()
 	msg := fmt.Sprintf("panic: %v", v)
-	recordCrash(j, "panic", "daemon", msg, stack)
 	fmt.Fprintf(stderr, "%s\n\n%s", msg, stack)
+	armExitWatchdog(2)
+	recordCrash(j, "panic", "daemon", msg, stack)
 	j.Close()
-	os.Exit(2)
+	exitProcess(2)
 }
