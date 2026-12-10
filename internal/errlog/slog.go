@@ -159,7 +159,11 @@ func RecordFrom(r slog.Record, attrs []slog.Attr) (Record, bool) {
 
 // Setup makes the handler the slog default and routes the standard log package through it.
 func Setup(stderr io.Writer, j *Journal) {
-	h := NewHandler(stderr, j)
+	Install(NewHandler(stderr, j))
+}
+
+// Install makes h the slog default and routes the standard log package through it as stamped stdlog lines.
+func Install(h slog.Handler) {
 	slog.SetDefault(slog.New(h))
 	slog.SetLogLoggerLevel(slog.LevelWarn)
 	log.SetOutput(stdWriter{h.WithAttrs([]slog.Attr{slog.String(keyComponent, "stdlog"), slog.Bool(keyStamp, true)})})
@@ -200,6 +204,22 @@ func (l Logger) Stamped() Logger {
 func (l Logger) With(key, value string) Logger {
 	l.fields = append(l.fields[:len(l.fields):len(l.fields)], slog.String(key, value))
 	return l
+}
+
+// Handler returns the handler l logs through, carrying l's component, stamp and fields.
+func (l Logger) Handler() slog.Handler {
+	h := l.h
+	if h == nil {
+		h = slog.Default().Handler()
+	}
+	var attrs []slog.Attr
+	if l.component != "" {
+		attrs = append(attrs, slog.String(keyComponent, l.component))
+	}
+	if l.stamp {
+		attrs = append(attrs, slog.Bool(keyStamp, true))
+	}
+	return h.WithAttrs(append(attrs, l.fields...))
 }
 
 // Infof logs to stderr only.

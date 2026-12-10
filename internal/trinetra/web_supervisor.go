@@ -10,6 +10,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/safego"
+	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
 
 // This file implements the web supervisor: the goroutine IN the core trinetra daemon that
@@ -90,9 +91,19 @@ func startWeb(socketPath, token string) (stop func()) {
 			"SERVERWATCH_CONTROL_SOCKET="+socketPath,
 			"SERVERWATCH_CONTROL_TOKEN="+token,
 		),
-		Start: func(path string, env []string) (supervisedProc, error) { return startWebProc(path, env) },
-		Log:   supervisorLog,
+		Start:  func(path string, env []string) (supervisedProc, error) { return startWebProc(path, env) },
+		OnExit: func(error, time.Duration) bool { adoptWebCrash(daemonJournal); return true },
+		Log:    supervisorLog,
 	})
+}
+
+func adoptWebCrash(j *errlog.Journal) {
+	if j == nil {
+		return
+	}
+	if _, err := errlog.AdoptCrashOutput(j.Dir(), "trinetra-web", j, version.String()); err != nil {
+		supervisorLog.Warnf("web: crash output: adopt failed: %v", err)
+	}
 }
 
 // nextBackoff doubles d, capped at webBackoffMax.

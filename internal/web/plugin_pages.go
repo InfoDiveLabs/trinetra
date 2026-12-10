@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html"
 	"html/template"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -36,7 +35,7 @@ func slotOffers(r *http.Request, d Deps, slot manifest.Slot) []plugin.SlotOffer 
 	}
 	offers, err := m.Slots(pluginNodeID(r), slot)
 	if err != nil {
-		log.Printf("web: plugin slots %s: %v", slot, err)
+		webLog.Warnf("web: plugin slots %s: %v", slot, err)
 		return nil
 	}
 	rank := manifest.RoleRank(manifest.Role(currentRole(r)))
@@ -88,7 +87,7 @@ func pluginPageHandler(d Deps) http.HandlerFunc {
 			}
 			data := PluginPageData{PageData: newPageData(r, d, o.Title, o.PluginName), Slot: slotRefFor(r, o, "")}
 			if err := renderIntegrationsPageStatus(w, "plugin_page.html", data, http.StatusOK); err != nil {
-				log.Printf("web: render plugin page: %v", err)
+				webLog.Errorf("web: render plugin page: %v", err)
 			}
 			return
 		}
@@ -252,7 +251,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			logAudit(d, r, "plugin.action", pid+"/"+aid, "", target)
 		}
 		if err != nil {
-			log.Printf("web: plugin %s action %s: %v", pid, aid, err)
+			webLog.Warnf("web: plugin %s action %s: %v", pid, aid, err)
 			data.Message = "The action failed. Details are in the plugin's log."
 			if msg, shown := actionRefusal(err); shown {
 				data.Message = msg
@@ -272,7 +271,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			}
 		}
 		if err := renderIntegrationsPageStatus(w, "plugin_action.html", data, http.StatusOK); err != nil {
-			log.Printf("web: render plugin action: %v", err)
+			webLog.Errorf("web: render plugin action: %v", err)
 		}
 	}
 }

@@ -2,7 +2,6 @@ package web
 
 import (
 	"html/template"
-	"log"
 	"net/http"
 )
 
@@ -45,7 +44,7 @@ func buildMonitoringPageData(r *http.Request, d Deps) MonitoringPageData {
 	if api := apiFor(r, d); api != nil {
 		v, err := api.Monitoring()
 		if err != nil {
-			log.Printf("web: monitoring API.Monitoring: %v", err)
+			webLog.Warnf("web: monitoring API.Monitoring: %v", err)
 		} else {
 			view = v
 		}

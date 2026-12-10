@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -103,10 +105,10 @@ func statusTargetInventory(r *http.Request, d Deps, picked map[string]bool) []ta
 	var wg sync.WaitGroup
 	for i, s := range srcs {
 		wg.Add(1)
-		go func(i int, s inventorySource) {
+		safego.Once("web", func(context.Context) {
 			defer wg.Done()
 			out[i] = inventoryNode(s, picked)
-		}(i, s)
+		})
 	}
 	wg.Wait()
 	return out

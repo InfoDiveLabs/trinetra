@@ -175,6 +175,8 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 			result, callErr = dispatchFleet(api, req.Method, req.Params)
 		case strings.HasPrefix(req.Method, "StatusPage."):
 			result, callErr = dispatchStatusPage(api, req.Method, req.Params)
+		case strings.HasPrefix(req.Method, "Errors."):
+			result, callErr = dispatchErrors(api, req.Method, req.Params)
 		default:
 			target, err := resolveNode(api, req.Node)
 			if err != nil {

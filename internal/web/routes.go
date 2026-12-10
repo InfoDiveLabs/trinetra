@@ -207,7 +207,7 @@ func newHandler(d Deps) http.Handler {
 	users := newUserStore(d.StateDir)
 	// gzipMiddleware is the outermost wrap: it compresses large responses (history/series
 	// JSON) for congested uplinks, gated on Accept-Encoding: gzip and a 1KB minimum.
-	return gzipMiddleware(securityHeaders(sessionMiddleware(sessions, userMiddleware(users, withFleetMemo(withNodeRouter(d, mux))))))
+	return recoverHandler(gzipMiddleware(securityHeaders(sessionMiddleware(sessions, userMiddleware(users, withFleetMemo(withNodeRouter(d, mux)))))))
 }
 
 // assetHandler wraps http.FileServer to force a deterministic Content-Type for the

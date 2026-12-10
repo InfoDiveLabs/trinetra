@@ -32,14 +32,7 @@ var exempt = map[string]allow{
 	"internal/trinetra/plugin_cmd_runtime.go":               {"cli", 1},
 }
 
-var pending = map[string]allow{
-	"cmd/trinetra-web/main.go":           {"task10", 1},
-	"internal/web/enroll_tokens.go":      {"task10", 1},
-	"internal/web/plugin_render.go":      {"task10", 1},
-	"internal/web/serving.go":            {"task10", 4},
-	"internal/web/session.go":            {"task10", 1},
-	"internal/web/statuspage_targets.go": {"task10", 1},
-}
+var pending = map[string]allow{}
 
 func starts(fset *token.FileSet, f *ast.File) []int {
 	var lines []int
@@ -180,7 +173,6 @@ func TestProblemsCountsPerFile(t *testing.T) {
 }
 
 func TestPendingIsEmpty(t *testing.T) {
-	t.Skip("Task 21 unskips this once Tasks 7 to 10 have converted every pending file")
 	if len(pending) != 0 {
 		t.Fatalf("%d files still pending", len(pending))
 	}

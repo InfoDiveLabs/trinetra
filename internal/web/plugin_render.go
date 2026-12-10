@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -114,16 +114,18 @@ func widgetTemplates() (*template.Template, error) {
 func execWidgetTemplate(name string, data any) template.HTML {
 	t, err := widgetTemplates()
 	if err != nil {
-		log.Printf("web: plugin widget templates: %v", err)
+		webLog.Errorf("web: plugin widget templates: %v", err)
 		return ""
 	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, name, data); err != nil {
-		log.Printf("web: plugin widget template %s: %v", name, err)
+		webLog.Errorf("web: plugin widget template %s: %v", name, err)
 		return ""
 	}
 	return template.HTML(buf.String())
 }
+
+var errRenderPanicked = errors.New("render panicked")
 
 func errorCard(name, class string) template.HTML {
 	return execWidgetTemplate("pw-error", errorCardView{Name: name, Class: class})
@@ -145,7 +147,7 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 	}
 	st, err := mgr.Get(req.PluginID)
 	if err != nil {
-		log.Printf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, err)
+		webLog.Warnf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, err)
 		return errorCard(name, "is not running")
 	}
 	if st.Manifest.Name != "" {
@@ -167,19 +169,20 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 		err error
 	}
 	ch := make(chan result, 1)
-	go func() {
-		res, err := mgr.RenderSlot(req)
-		ch <- result{res, err}
-	}()
+	safego.Once("web", func(context.Context) {
+		out := result{err: errRenderPanicked}
+		defer func() { ch <- out }()
+		out.res, out.err = mgr.RenderSlot(req)
+	})
 	var out result
 	select {
 	case out = <-ch:
 	case <-ctx.Done():
-		log.Printf("web: plugin %s slot %s: web deadline exceeded", req.PluginID, req.Request.SlotID)
+		webLog.Warnf("web: plugin %s slot %s: web deadline exceeded", req.PluginID, req.Request.SlotID)
 		return errorCard(name, "timed out")
 	}
 	if out.err != nil {
-		log.Printf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, out.err)
+		webLog.Warnf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, out.err)
 		switch {
 		case errors.Is(out.err, protocol.ErrDeadline) || errors.Is(out.err, context.DeadlineExceeded):
 			return errorCard(name, "timed out")
@@ -189,7 +192,7 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 		return errorCard(name, "failed")
 	}
 	if err := validateRender(out.res, st); err != nil {
-		log.Printf("web: plugin %s slot %s: invalid view: %v", req.PluginID, req.Request.SlotID, err)
+		webLog.Warnf("web: plugin %s slot %s: invalid view: %v", req.PluginID, req.Request.SlotID, err)
 		return errorCard(name, "returned an invalid view")
 	}
 	csrf := ""

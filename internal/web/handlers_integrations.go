@@ -3,7 +3,6 @@ package web
 import (
 	"errors"
 	"html/template"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -106,7 +105,7 @@ func buildIntegrationsPageData(r *http.Request, d Deps) IntegrationsPageData {
 	}
 	list, err := m.List()
 	if err != nil {
-		log.Printf("web: plugin list: %v", err)
+		webLog.Warnf("web: plugin list: %v", err)
 	}
 	installed := map[string]bool{}
 	for _, st := range list {
@@ -118,7 +117,7 @@ func buildIntegrationsPageData(r *http.Request, d Deps) IntegrationsPageData {
 	case errors.Is(err, protocol.ErrNoRegistryKeys):
 		data.NotConfigured = true
 	case err != nil:
-		log.Printf("web: plugin catalog: %v", err)
+		webLog.Warnf("web: plugin catalog: %v", err)
 		data.CatalogNote = "The catalog could not be loaded."
 	default:
 		data.CatalogStale = cat.Stale
@@ -185,7 +184,7 @@ func integrationsInstallHandler(d Deps) http.HandlerFunc {
 		}
 		plan, err := m.Plan(ref)
 		if err != nil {
-			log.Printf("web: plugin plan %q: %v", ref, err)
+			webLog.Warnf("web: plugin plan %q: %v", ref, err)
 			redirectIntegrations(w, r, "/integrations", planErrFlash(err))
 			return
 		}
@@ -199,7 +198,7 @@ func integrationsInstallHandler(d Deps) http.HandlerFunc {
 		}
 		res, err := m.Install(plugin.InstallRequest{Ref: ref, Actor: auditUser(r), Via: "web", ExpectSHA256: pin, TypedID: r.FormValue("typed_id")})
 		if err != nil {
-			log.Printf("web: plugin install %q: %v", ref, err)
+			webLog.Errorf("web: plugin install %q: %v", ref, err)
 			redirectIntegrations(w, r, "/integrations", planErrFlash(err))
 			return
 		}
@@ -216,7 +215,7 @@ func integrationsRefreshHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		if _, err := m.Catalog(true); err != nil && !errors.Is(err, protocol.ErrNoRegistryKeys) {
-			log.Printf("web: plugin catalog refresh: %v", err)
+			webLog.Warnf("web: plugin catalog refresh: %v", err)
 			redirectIntegrations(w, r, "/integrations", "refresh-error")
 			return
 		}
@@ -234,7 +233,7 @@ func integrationsUpdateHandler(d Deps) http.HandlerFunc {
 		}
 		res, err := m.Update(plugin.UpdateRequest{ID: id, Actor: auditUser(r), Via: "web"})
 		if err != nil {
-			log.Printf("web: plugin update %q: %v", id, err)
+			webLog.Errorf("web: plugin update %q: %v", id, err)
 			redirectIntegrations(w, r, "/integrations", "update-error")
 			return
 		}

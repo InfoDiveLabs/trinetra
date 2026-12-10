@@ -884,7 +884,7 @@ func cmdDaemon(args []string) int {
 	stopPlugins = sync.OnceFunc(stopPlugins)
 	onTerm.add(stopPlugins)
 	defer stopPlugins()
-	stopControl, socketPath, token, ok := startControl(&fleetAwareAPI{API: controlAPI, fleetProvider: fleetRT.provider, status: statusRT, plugins: pluginMgr})
+	stopControl, socketPath, token, ok := startControl(&fleetAwareAPI{API: controlAPI, fleetProvider: fleetRT.provider, status: statusRT, plugins: pluginMgr, errors: daemonErrorsAPI(j)})
 	if ok {
 		defer stopControl()
 		// web UI: when enabled, supervise the trinetra-web plugin as a verified child process (it

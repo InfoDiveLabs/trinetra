@@ -18,7 +18,9 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/web"
 )
 
@@ -159,7 +161,7 @@ func buildDeps(client *control.Client, cc connConfig) web.Deps {
 				return nil, err
 			}
 			out := make(chan web.LiveEvent)
-			go func() {
+			safego.Once("web", func(context.Context) {
 				defer close(out)
 				for ev := range ch {
 					select {
@@ -168,13 +170,14 @@ func buildDeps(client *control.Client, cc connConfig) web.Deps {
 						return
 					}
 				}
-			}()
+			})
 			return out, nil
 		},
 		// Fleet/NodeAPI: client.Fleet is always unrouted (Fleet.* calls run against the master
 		// regardless of node scope, see internal/control's Client.Fleet doc).
 		Fleet:      client.Fleet,
 		StatusPage: client.StatusPage,
+		Errors:     client.Errors,
 		NodeAPI: func(id string) core.API {
 			return client.ForNode(id)
 		},
@@ -211,6 +214,20 @@ func lastGoodConfig(fetch func() (*config.Config, error)) func() *config.Config 
 	}
 }
 
+var initSafego sync.Once
+
+// startLogging makes stderr plus the daemon's journal the log destination and puts goroutines under safego.
+func startLogging(stderr io.Writer, report func([]core.ErrorRecord) error) *web.Forwarder {
+	fwd := web.NewForwarder(report)
+	errlog.Install(web.NewForwardHandler(stderr, fwd))
+	initSafego.Do(func() {
+		safego.Init(safego.Config{Report: func(p safego.Panic) {
+			errlog.For("web").Panic(p.Value, p.Stack, p.Frame)
+		}})
+	})
+	return fwd
+}
+
 func run(args []string, getenv func(string) string, stderr *os.File) int {
 	return runTo(args, getenv, os.Stdout, stderr)
 }
@@ -230,6 +247,8 @@ func runTo(args []string, getenv func(string) string, stdout io.Writer, stderr *
 		return 2
 	}
 
+	armErr := errlog.ArmCrashOutput(errlog.Dir(cc.stateDir), "trinetra-web")
+
 	token := func() (string, error) {
 		again, err := resolveConnConfig(args, getenv)
 		return again.token, err
@@ -243,6 +262,12 @@ func runTo(args []string, getenv func(string) string, stdout io.Writer, stderr *
 	}
 	defer client.Close()
 	client.SetTokenSource(token)
+
+	fwd := startLogging(stderr, client.Errors().Report)
+	defer fwd.Close()
+	if armErr != nil {
+		errlog.For("web").Warnf("web: crash output: arm failed: %v", armErr)
+	}
 
 	deps := buildDeps(client, cc)
 	stop, err := web.Start(deps)

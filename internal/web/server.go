@@ -58,6 +58,8 @@ type Deps struct {
 	StatusPage func() core.StatusPageAPI
 	// NodeAPI returns a core.API view routed to fleet node id.
 	NodeAPI func(id string) core.API
+	// Errors is the daemon's error journal API.
+	Errors func() core.ErrorsAPI
 }
 
 // Start is the web server's entry point: given Deps, it binds and serves.

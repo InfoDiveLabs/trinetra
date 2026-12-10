@@ -3,7 +3,6 @@ package web
 import (
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -72,7 +71,7 @@ func buildCapsView(m plugin.Manager, st plugin.Status) capsView {
 	if len(st.Requires) > 0 {
 		list, err := m.List()
 		if err != nil {
-			log.Printf("web: plugin list: %v", err)
+			webLog.Warnf("web: plugin list: %v", err)
 		}
 		for _, o := range list {
 			if o.ID != st.ID && o.State == plugin.StateEnabled {
@@ -147,7 +146,7 @@ func integrationBindHandler(d Deps) http.HandlerFunc {
 		}
 		err = m.Bind(plugin.BindRequest{Consumer: id, Capability: ref.Key(), Provider: provider, Actor: auditUser(r), Via: "web"})
 		if err != nil {
-			log.Printf("web: plugin bind %q %s -> %q: %v", id, ref.Key(), provider, err)
+			webLog.Errorf("web: plugin bind %q %s -> %q: %v", id, ref.Key(), provider, err)
 			redirectIntegrations(w, r, "/integrations/"+url.PathEscape(id), "bind-error")
 			return
 		}
@@ -262,7 +261,7 @@ func renderInstallPlan(w http.ResponseWriter, r *http.Request, d Deps, ref strin
 		Digest:   plugin.DepsDigest(plan.Steps),
 	}
 	if err := renderIntegrationsPageStatus(w, "plugin_plan.html", data, http.StatusOK); err != nil {
-		log.Printf("web: render plan: %v", err)
+		webLog.Errorf("web: render plan: %v", err)
 	}
 }
 
@@ -288,7 +287,7 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 		}
 		plan, err := m.Plan(ref)
 		if err != nil {
-			log.Printf("web: plugin plan %q: %v", ref, err)
+			webLog.Warnf("web: plugin plan %q: %v", ref, err)
 			redirectIntegrations(w, r, "/integrations", planErrFlash(err))
 			return
 		}
@@ -310,7 +309,7 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 				http.Error(w, s.ID+" "+err.Error(), http.StatusConflict)
 				return
 			case err != nil:
-				log.Printf("web: plugin plan step %q: %v", s.ID, err)
+				webLog.Warnf("web: plugin plan step %q: %v", s.ID, err)
 				redirectIntegrations(w, r, "/integrations", "install-error")
 				return
 			case redirect != "":
@@ -321,7 +320,7 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 		root := plan.Steps[last]
 		res, err := m.Install(plugin.InstallRequest{Ref: ref, Actor: auditUser(r), Via: "web", ExpectSHA256: root.SHA256, TypedID: r.FormValue("typed_id")})
 		if err != nil {
-			log.Printf("web: plugin install %q: %v", ref, err)
+			webLog.Errorf("web: plugin install %q: %v", ref, err)
 			redirectIntegrations(w, r, "/integrations", planErrFlash(err))
 			return
 		}
@@ -340,7 +339,7 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 					http.Error(w, res.ID+" "+err.Error(), http.StatusConflict)
 					return
 				}
-				log.Printf("web: plugin enable %q: %v", res.ID, err)
+				webLog.Errorf("web: plugin enable %q: %v", res.ID, err)
 				renderEnableFailure(w, r, d, res.ID, err)
 				return
 			}

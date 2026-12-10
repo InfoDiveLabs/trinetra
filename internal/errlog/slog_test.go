@@ -214,3 +214,14 @@ func TestRecordFromSlogCall(t *testing.T) {
 		t.Fatal("info record went to the journal")
 	}
 }
+
+func TestLoggerHandlerCarriesComponentAndStamp(t *testing.T) {
+	buf, _, read := logTo(t)
+	slog.NewLogLogger(For("web").Stamped().Handler(), slog.LevelWarn).Printf("http: accept error %d", 3)
+	if !regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d http: accept error 3\n$`).MatchString(buf.String()) {
+		t.Fatalf("stderr %q", buf.String())
+	}
+	if recs := read(); len(recs) != 1 || recs[0].Component != "web" || recs[0].Msg != "http: accept error 3" {
+		t.Fatalf("records %+v", recs)
+	}
+}

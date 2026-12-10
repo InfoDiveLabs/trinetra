@@ -25,6 +25,8 @@ var statusPageMethods = []string{
 	"StatusPage.EditUpdate", "StatusPage.EditIncident", "StatusPage.DeleteIncident", "StatusPage.Public",
 }
 
+var errorsMethods = []string{"Errors.Groups", "Errors.Get", "Errors.Crashes", "Errors.Crash", "Errors.Report"}
+
 // PluginsMethods is every Plugins.* method.
 var PluginsMethods = []string{"Plugins.List", "Plugins.Get", "Plugins.Install", "Plugins.Enable", "Plugins.SetTargets", "Plugins.Disable",
 	"Plugins.Remove", "Plugins.Update", "Plugins.SetConfig", "Plugins.Config", "Plugins.File", "Plugins.PackageFile",
