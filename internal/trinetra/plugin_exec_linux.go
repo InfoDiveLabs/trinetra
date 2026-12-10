@@ -29,6 +29,14 @@ func runPluginExec(mode execMode) int {
 
 const unisolatedNoNewPrivs = true
 
+// makeNotDumpable stops processes of the daemon's own user, such as unisolated plugins, from ptracing the daemon.
+func makeNotDumpable() error {
+	if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, 4, 0, 0, 0, 0, 0); e != 0 {
+		return fmt.Errorf("PR_SET_DUMPABLE: %w", e)
+	}
+	return nil
+}
+
 // execNoNewPrivs sets no_new_privs, so setuid programs such as sudo cannot raise the plugin's privileges, and execs bin.
 func execNoNewPrivs(bin string) error {
 	runtime.LockOSThread()

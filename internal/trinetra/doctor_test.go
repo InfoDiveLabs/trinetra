@@ -339,7 +339,7 @@ func TestDoctorLogRootsLine(t *testing.T) {
 
 func TestDoctorPluginControlLine(t *testing.T) {
 	c := config.Default()
-	got := pluginControlLines(c, nil, true)
+	got := pluginControlLines(c, nil, "runs as root")
 	want := []string{"unverified plugins up to high; pushed control refused; deny list: none; daemon runs as root"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q want %q", got, want)
@@ -350,7 +350,7 @@ func TestDoctorPluginControlLine(t *testing.T) {
 	got = pluginControlLines(c, []plugin.Installed{
 		{ID: "ok", Trust: plugin.TrustVerified, Granted: []manifest.Permission{manifest.PermDockerControl}},
 		{ID: "wide", Trust: plugin.TrustUnverified, Granted: []manifest.Permission{manifest.PermMetricsRead, manifest.PermDockerControl}},
-	}, false)
+	}, "does not run as root")
 	want = []string{
 		"unverified plugins up to medium; pushed control accepted; deny list: db, web-*; daemon does not run as root",
 		"wide holds docker.control (high), above the unverified cap (medium)",
@@ -388,6 +388,9 @@ func TestDoctorDockerControlLine(t *testing.T) {
 			pre = append(pre, "-U", user)
 		}
 		return fakeExec{fn: func(name string, args ...string) ([]byte, error) {
+			if name == "sudo" && slices.Equal(args, pre) {
+				return nil, errors.New("exit status 1")
+			}
 			if name != "sudo" || len(args) <= len(pre) || !slices.Equal(args[:len(pre)], pre) || args[len(pre)] != "docker" {
 				t.Fatalf("not a sudo %q probe: %s %q", pre, name, args)
 			}
@@ -475,59 +478,161 @@ func TestDoctorComposePluginLine(t *testing.T) {
 	}
 }
 
-func TestDoctorWarnsSudoWithUnisolatedPlugins(t *testing.T) {
+func TestDoctorUnisolatedLine(t *testing.T) {
 	sudo := dockerAccess{available: true, method: "sudo", sudo: true}
+	sock := dockerAccess{available: true, method: "group"}
 	on := []plugin.Installed{{ID: "a", State: plugin.StateEnabled}}
 	off := []plugin.Installed{{ID: "a", State: plugin.StateInstalled}}
-	none := string(pluginrt.TierNone) + " (opted in: plugins run unisolated)"
-	const want = "WARNING plugins run unisolated under the daemon's user without no_new_privs; a docker sudoers rule gives them root"
-	if got := dockerSudoWarning(sudo, false, none, on, false); got != want {
-		t.Fatalf("%q", got)
-	}
-	if got := dockerSudoWarning(sudo, false, none, on, true); got != "unisolated plugins cannot use sudo (no_new_privs)" {
-		t.Fatalf("%q", got)
-	}
-	for name, got := range map[string]string{
-		"no sudo":         dockerSudoWarning(dockerAccess{available: true, method: "group"}, false, none, on, false),
-		"root daemon":     dockerSudoWarning(sudo, true, none, on, false),
-		"isolated":        dockerSudoWarning(sudo, false, string(pluginrt.TierSystemd), on, false),
-		"nothing enabled": dockerSudoWarning(sudo, false, none, off, false),
+	const base = "WARNING plugins run unisolated as the daemon's user and are not a security boundary: they can use what that user can reach, such as the control token, the state directory and plugin grants"
+	for name, c := range map[string]struct {
+		state    unisolatedState
+		recs     []plugin.Installed
+		da       dockerAccess
+		nnp      bool
+		contains []string
+	}{
+		"sudo":            {unisolatedYes, on, sudo, true, []string{base, ", and Docker through sudo, which gives them root", "no_new_privs and the non-dumpable daemon only block sudo and ptrace"}},
+		"socket":          {unisolatedYes, on, sock, true, []string{base, ", and Docker through its socket, which gives them root"}},
+		"no docker":       {unisolatedYes, on, dockerAccess{}, true, []string{base}},
+		"no nnp":          {unisolatedYes, on, sudo, false, []string{"nothing blocks sudo or ptrace on this platform"}},
+		"isolated":        {unisolatedNo, on, sudo, true, nil},
+		"nothing enabled": {unisolatedYes, off, sudo, true, nil},
+		"unknown":         {unisolatedUnknown, on, sudo, true, []string{"unknown: plugins.allow_unisolated is set"}},
 	} {
-		if got != "" {
+		got := unisolatedLine(c.state, c.recs, c.da, c.nnp)
+		if len(c.contains) == 0 && got != "" {
+			t.Errorf("%s: %q", name, got)
+		}
+		for _, w := range c.contains {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: %q lacks %q", name, got, w)
+			}
+		}
+		if name == "no docker" && strings.Contains(got, "Docker") {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
 	var buf bytes.Buffer
-	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", PluginDockerSudo: want, PluginDocker: []string{"read: available"}})
-	if !strings.Contains(buf.String(), "plugin docker sudo: "+want+"\nplugin docker read: available\n") {
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", PluginUnisolated: "x", PluginDocker: []string{"read: available"}})
+	if !strings.Contains(buf.String(), "plugin unisolated: x\nplugin docker read: available\n") {
 		t.Fatalf("%s", buf.String())
 	}
 }
 
+func TestDoctorUnisolatedState(t *testing.T) {
+	none := string(pluginrt.TierNone)
+	for name, c := range map[string]struct {
+		allow    bool
+		who      daemonIdentity
+		inDaemon bool
+		iso      string
+		want     unisolatedState
+	}{
+		"not allowed":       {false, daemonIdentity{known: true}, false, none, unisolatedNo},
+		"root daemon":       {true, daemonIdentity{known: true, root: true}, false, none, unisolatedNo},
+		"daemon says none":  {true, daemonIdentity{known: true}, true, none, unisolatedYes},
+		"daemon isolates":   {true, daemonIdentity{known: true}, true, string(pluginrt.TierNSUser), unisolatedNo},
+		"same user probe":   {true, daemonIdentity{known: true}, false, none, unisolatedYes},
+		"root doctor, down": {true, daemonIdentity{known: true, name: "trinetra"}, false, none, unisolatedUnknown},
+		"unknown user":      {true, daemonIdentity{}, false, none, unisolatedUnknown},
+	} {
+		if got := unisolatedStateOf(c.allow, c.who, c.inDaemon, c.iso); got != c.want {
+			t.Errorf("%s: %v want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestSudoListNopasswd(t *testing.T) {
+	list := `Matching Defaults entries for trinetra on host:
+    env_reset, secure_path=/usr/sbin\:/usr/bin
+
+User trinetra may run the following commands on host:
+    (root) NOPASSWD: /usr/bin/docker ps *, /usr/bin/docker inspect *
+    (root) /usr/bin/docker kill *, NOPASSWD: /usr/bin/docker start *
+    (root) PASSWD: /usr/bin/docker stop *
+`
+	e := parseSudoList(list)
+	for _, c := range []struct {
+		argv            []string
+		matched, nopass bool
+	}{
+		{[]string{"docker", "ps", "-a"}, true, true},
+		{[]string{"docker", "inspect", "--type", "container", "--format", "{{.Id}}\t{{.Name}}", "--", "x"}, true, true},
+		{[]string{"docker", "kill", "-s", "KILL", "--", "x"}, true, false},
+		{[]string{"docker", "start", "--", "x"}, true, true},
+		{[]string{"docker", "stop", "-t", "10", "--", "x"}, true, false},
+		{[]string{"docker", "restart", "-t", "10", "--", "x"}, false, false},
+	} {
+		m, n := sudoNopass(e, c.argv)
+		if m != c.matched || n != c.nopass {
+			t.Errorf("%q: matched=%v nopass=%v", c.argv, m, n)
+		}
+	}
+	all := parseSudoList("User u may run the following commands on h:\n    (ALL : ALL) NOPASSWD: ALL\n")
+	if m, n := sudoNopass(all, []string{"docker", "ps"}); !m || !n {
+		t.Fatal("ALL")
+	}
+	bare := parseSudoList("User u may run the following commands on h:\n    (root) /usr/bin/docker\n")
+	if m, n := sudoNopass(bare, []string{"docker", "ps"}); !m || n {
+		t.Fatal("bare path allows any args, with a password")
+	}
+
+	sudo := dockerAccess{available: true, method: "sudo", sudo: true}
+	x := fakeExec{fn: func(name string, args ...string) ([]byte, error) {
+		if slices.Equal(args, []string{"-n", "-l", "-U", "trinetra"}) {
+			return []byte(list), nil
+		}
+		return []byte("/usr/bin/docker\n"), nil
+	}}
+	got := pluginDockerLines(x, sudo, "trinetra")
+	if got[1] != "control: needs a NOPASSWD rule for docker stop, kill" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestDockerSocketPath(t *testing.T) {
+	for host, want := range map[string]string{
+		"":                                  "/var/run/docker.sock",
+		"unix:///srv/docker.sock":           "/srv/docker.sock",
+		"unix:///run/user/1000/docker.sock": "",
+		"tcp://127.0.0.1:2375":              "",
+		"ssh://box":                         "",
+		"unix://relative":                   "",
+	} {
+		got, ok := dockerSocketPath(host)
+		if got != want || ok != (want != "") {
+			t.Errorf("%q: %q %v", host, got, ok)
+		}
+	}
+}
+
 func TestDoctorAsRootProbesTheDaemonUser(t *testing.T) {
-	prevEuid := doctorEuid
+	prevEuid, prevIn := doctorEuid, doctorInDaemon
 	doctorEuid = func() int { return 0 }
-	t.Cleanup(func() { doctorEuid = prevEuid })
+	doctorInDaemon = func() bool { return false }
+	t.Cleanup(func() { doctorEuid, doctorInDaemon = prevEuid, prevIn })
+	show := "LoadState=loaded\nUser=trinetra\nEnvironment=FOO=1 DOCKER_HOST=unix:///srv/docker.sock\n"
 	var ran [][]string
 	x := fakeExec{fn: func(name string, args ...string) ([]byte, error) {
 		ran = append(ran, append([]string{name}, args...))
 		switch {
 		case name == "systemctl":
-			return []byte("trinetra\n"), nil
+			return []byte(show), nil
 		case name == "sudo" && len(args) > 5 && slices.Equal(args[:3], []string{"-n", "-l", "-U"}) && args[3] == "trinetra" && args[5] == "ps":
 			return []byte("/usr/bin/docker\n"), nil
 		}
 		return nil, errors.New("exit status 1")
 	}}
-	if u := doctorDaemonUser(x); u != "trinetra" {
-		t.Fatalf("daemon user %q", u)
+	who := doctorDaemonUser(x)
+	if who != (daemonIdentity{known: true, name: "trinetra", dockerHost: "unix:///srv/docker.sock"}) {
+		t.Fatalf("daemon user %+v", who)
 	}
-	da := probeDockerAs(x, "trinetra")
+	da := probeDockerAs(x, who)
 	if !da.available || !da.sudo || da.method != "sudo" {
 		t.Fatalf("%+v", da)
 	}
 	if !slices.ContainsFunc(ran, func(a []string) bool {
-		return slices.Equal(a, []string{"sudo", "-n", "-u", "trinetra", "test", "-w", "/var/run/docker.sock"})
+		return slices.Equal(a, []string{"sudo", "-n", "-u", "trinetra", "test", "-w", "/srv/docker.sock"})
 	}) {
 		t.Fatalf("socket access not probed as the daemon user: %q", ran)
 	}
@@ -537,7 +642,6 @@ func TestDoctorAsRootProbesTheDaemonUser(t *testing.T) {
 		}
 	}
 
-	ran = nil
 	rep := buildDoctorReport(x, fakeFS{}, config.Default(), nil)
 	if rep.DockerAccess != "available=true method=sudo (as trinetra)" || !strings.Contains(rep.PluginControl[0], "daemon does not run as root") {
 		t.Fatalf("%q %q", rep.DockerAccess, rep.PluginControl)
@@ -545,15 +649,34 @@ func TestDoctorAsRootProbesTheDaemonUser(t *testing.T) {
 	if !slices.Contains(rep.PluginDocker, "control: needs a sudoers rule for docker inspect, start, stop, restart, pause, unpause, kill") {
 		t.Fatalf("%q", rep.PluginDocker)
 	}
+	if da := probeDockerAs(x, daemonIdentity{known: true, name: "trinetra", dockerHost: "tcp://h:2375"}); da.method != "unknown" || da.available {
+		t.Fatalf("tcp: %+v", da)
+	}
+
+	for out, want := range map[string]daemonIdentity{
+		"LoadState=loaded\nUser=\n":     {known: true, root: true},
+		"LoadState=loaded\nUser=root\n": {known: true, root: true},
+		"LoadState=loaded\nUser=0\n":    {known: true, root: true},
+		"LoadState=not-found\nUser=\n":  {},
+		"LoadState=loaded\nUser=-bad\n": {},
+	} {
+		got := doctorDaemonUser(fakeExec{fn: func(string, ...string) ([]byte, error) { return []byte(out), nil }})
+		if got != want {
+			t.Errorf("%q: %+v want %+v", out, got, want)
+		}
+	}
+	if got := doctorDaemonUser(fakeExec{fn: func(string, ...string) ([]byte, error) { return nil, errors.New("no systemd") }}); got != (daemonIdentity{}) {
+		t.Fatalf("no systemctl: %+v", got)
+	}
+	unknown := fakeExec{fn: func(name string, args ...string) ([]byte, error) { return nil, errors.New("no systemd") }}
+	rep = buildDoctorReport(unknown, fakeFS{}, config.Default(), nil)
+	if !strings.Contains(rep.PluginControl[0], "daemon user unknown") || !strings.Contains(rep.DockerAccess, "the daemon's user is unknown") {
+		t.Fatalf("%q %q", rep.PluginControl, rep.DockerAccess)
+	}
 
 	doctorEuid = func() int { return 1000 }
-	if u := doctorDaemonUser(x); u != "" {
-		t.Fatalf("not root: %q", u)
-	}
-	doctorEuid = func() int { return 0 }
-	root := fakeExec{fn: func(name string, args ...string) ([]byte, error) { return []byte("root\n"), nil }}
-	if u := doctorDaemonUser(root); u != "" {
-		t.Fatalf("root daemon: %q", u)
+	if got := doctorDaemonUser(x); got != (daemonIdentity{known: true}) {
+		t.Fatalf("not root: %+v", got)
 	}
 }
 

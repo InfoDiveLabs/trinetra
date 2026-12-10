@@ -836,9 +836,13 @@ host, never around it:
   every file Compose will read against the ownership rule and refuses a path
   it cannot resolve ahead of time. Where the daemon reaches Docker through
   sudo, the sudoers rules it needs are close to root (`docker compose *` is
-  root-equivalent). They are safe with isolated plugins and with unisolated
-  plugins on Linux, which start with `no_new_privs` so sudo refuses them;
-  anywhere else an unisolated plugin could use them. See
+  root-equivalent). Give Docker sudoers rules or Docker socket access to the
+  daemon's user only when no plugin runs unisolated: an unisolated plugin
+  runs as the daemon's user and is not a security boundary. It can use
+  anything that user can reach, including Docker, the control token, the
+  state directory and the plugin grants. `no_new_privs` and the
+  non-dumpable daemon only block sudo and ptrace. `trinetra plugin dev` is
+  not sandboxed and has no `no_new_privs`. See
   [Plugins: Container control](15-plugins.md#container-control).
 - **Shared providers.** A plugin that provides a capability and holds
   unattended use of a ticketed permission can be driven, with no click, by

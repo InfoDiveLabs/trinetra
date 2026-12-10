@@ -46,7 +46,7 @@ The tier is checked by a real trial launch, not assumed, and it never drops sile
 sudo trinetra config set plugins.allow_unisolated true
 ```
 
-This is weak mode: a root daemon drops each plugin to the shared `trinetra-plugin` user with rlimits and `no_new_privs`, a non-root daemon runs it as itself, and there is no filesystem, network or system call sandbox. Every start is written to the audit log, and the Integrations page and `doctor` show a standing warning. It is off by default.
+This is weak mode: a root daemon drops each plugin to the shared `trinetra-plugin` user with rlimits and `no_new_privs`, a non-root daemon runs it as itself with `no_new_privs` (on Linux) and makes itself non-dumpable, and there is no filesystem, network or system call sandbox. An unisolated plugin runs as the daemon's user and is not a security boundary: it can use anything that user can reach, including the Docker socket or Docker sudo rules, the control token, the state directory and the plugin grants (so it can grant itself more). `no_new_privs` and the non-dumpable daemon only block sudo and ptrace. Every start is written to the audit log, and the Integrations page and `doctor` show a standing warning (`plugin unisolated: WARNING ...`). It is off by default.
 
 `trinetra doctor` prints the isolation tier and what it found. On a host where plugins do not start it adds the reasons, for example:
 
@@ -152,7 +152,7 @@ sudo trinetra plugin scope <id> --containers none
 
 `plugin info` lists each permission with its tier, scope and targets. `plugin scope` changes the targets of an enabled plugin; `none` clears them. `--confirm-id` is the typed plugin id for an unverified plugin with a high permission.
 
-`trinetra doctor` prints a `plugin control:` line with the unverified cap, whether pushed control is accepted, the deny list and whether the daemon runs as root. A second line names any unverified plugin granted above the cap. For containers it also prints `Trinetra's own container:`, one `plugin docker` line per Docker path plugins use (read, control, prune, compose), `docker compose plugin:`, and a `plugin docker sudo:` warning when a sudoers rule would reach unisolated plugins (see [Container control](#container-control)).
+`trinetra doctor` prints a `plugin control:` line with the unverified cap, whether pushed control is accepted, the deny list and whether the daemon runs as root. A second line names any unverified plugin granted above the cap. For containers it also prints `Trinetra's own container:`, one `plugin docker` line per Docker path plugins use (read, control, prune, compose), `docker compose plugin:`, and a `plugin unisolated:` warning when plugins run unisolated as the daemon's user (see [Container control](#container-control)).
 
 **Shared providers.** A plugin that provides a capability (see [Plugins that use other plugins](#plugins-that-use-other-plugins)) and holds unattended use of a ticketed permission can be made to act by any plugin that uses that capability, with no admin click. Its consent shows one more detail line, `shared: other plugins that use this plugin's capabilities can make it act`. Nothing is refused: grant it only if you trust every plugin you bind to it.
 
@@ -186,7 +186,7 @@ sudo trinetra plugin scope containers --containers label   # containers labelled
 
 ### Docker through sudo
 
-When Trinetra reaches Docker through `sudo` (`trinetra doctor` shows `docker: available=true method=sudo`), each Docker path plugins use needs its own sudoers rule, and runs `sudo -n`, so a missing rule fails at once. `trinetra doctor` asks `sudo -n -l` for the exact commands each path runs, without running them (the one command it does run is `docker compose version`). When the daemon is running, `sudo trinetra doctor` prints the daemon's own report, so the checks are made as the daemon's user; when it is not, a root doctor asks for the unit's user with `sudo -n -l -U <user>` and checks that user's access to the Docker socket. It prints for example:
+When Trinetra reaches Docker through `sudo` (`trinetra doctor` shows `docker: available=true method=sudo`), each Docker path plugins use needs its own sudoers rule, and runs `sudo -n`, so a missing rule fails at once. `trinetra doctor` asks `sudo -n -l` for the exact commands each path runs, without running them (the one command it does run is `docker compose version`). A rule that needs a password is reported as `needs a NOPASSWD rule for docker ...`. When the daemon is running, `sudo trinetra doctor` prints the daemon's own report, so the checks are made as the daemon's user; when it is not, a root doctor asks for the unit's user with `sudo -n -l -U <user>` and checks that user's access to the Docker socket (from the unit's `DOCKER_HOST` when it is `unix://`; `unknown` for TCP or rootless Docker). It prints for example:
 
 ```text
 plugin docker read: needs a sudoers rule for docker inspect, system df
@@ -196,7 +196,7 @@ plugin docker compose: needs a sudoers rule for docker inspect, compose
 docker compose plugin: unknown: the sudoers rule does not allow docker compose
 ```
 
-**Only add these rules where plugins cannot use them.** They are safe with isolated plugins, and with unisolated plugins on Linux, which Trinetra starts with `no_new_privs` so that sudo refuses them (`trinetra doctor` prints `plugin docker sudo: unisolated plugins cannot use sudo (no_new_privs)`). They are unsafe anywhere else: an unisolated plugin without `no_new_privs` runs as the daemon's own user, and a docker sudoers rule would let it run Docker as root itself, past every check Trinetra makes. `trinetra doctor` prints `plugin docker sudo: WARNING plugins run unisolated under the daemon's user without no_new_privs; a docker sudoers rule gives them root` in that case.
+**Give Docker sudoers rules or Docker socket access to the daemon's user only when no plugin runs unisolated.** An unisolated plugin runs as the daemon's user and is not a security boundary: it can use anything that user can reach, including the Docker socket or Docker sudo rules, the control token, the state directory and the plugin grants (so it can grant itself more). `no_new_privs` and the non-dumpable daemon only block sudo and ptrace. Docker access for that user is root for its plugins too, past every check Trinetra makes. `trinetra doctor` prints `plugin unisolated: WARNING ...` whenever plugins run unisolated, naming Docker when the daemon's user reaches it by sudo or through the socket, and `unknown` when it cannot tell (a root doctor with the daemon stopped).
 
 These rules let the daemon's user run those Docker commands as root with any arguments. `docker compose *` **is** root-equivalent: a compose file can mount `/` and run anything. `docker inspect *` prints every container's environment variables. Grant them only to a daemon user you would trust with root; Trinetra's checks limit what plugins can ask the daemon to run, not what the daemon's user can run itself.
 
@@ -298,7 +298,7 @@ sudo trinetra plugin dev ./plugins/<id>            # binary at bin/<os>-<arch>/t
 sudo trinetra plugin dev ./plugins/<id> --bin PATH
 ```
 
-Plugin authors normally reach it through `trinetra-plugin run`, which builds the plugin first. Dev mode asks you to allow each permission in the directory's `plugin.json`, with the same lines as the consent screen; answering no to any aborts, and the plugin gets only what you allowed. It needs an interactive terminal, runs the plugin unsigned and **not sandboxed**, and prints `DEV MODE: <id> is unsigned and NOT sandboxed. Do not use on production hosts.` The session ends when you stop the command. It is refused when a plugin with the same id is installed or `plugins.allow_unverified` is `false`; while it runs, the plugin shows trust `dev` in `trinetra plugin list`, and attaching it is written to the plugin audit log.
+Plugin authors normally reach it through `trinetra-plugin run`, which builds the plugin first. Dev mode asks you to allow each permission in the directory's `plugin.json`, with the same lines as the consent screen; answering no to any aborts, and the plugin gets only what you allowed. It needs an interactive terminal, runs the plugin unsigned and **not sandboxed**, with no `no_new_privs`, as the user who started it, and prints `DEV MODE: <id> is unsigned and NOT sandboxed. Do not use on production hosts.` The session ends when you stop the command. It is refused when a plugin with the same id is installed or `plugins.allow_unverified` is `false`; while it runs, the plugin shows trust `dev` in `trinetra plugin list`, and attaching it is written to the plugin audit log.
 
 Checking a plugin before it is published is not a daemon command: run `trinetra-plugin check` from the developer CLI (`go install github.com/InfoDiveLabs/trinetra/sdk/cmd/trinetra-plugin@latest`). See the [plugin author handbook](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/README.md).
 

@@ -172,8 +172,8 @@ type DoctorReport struct {
 	// OwnContainer is the container the daemon runs in, as plugin container control sees it; OwnContainerNote is why it is unknown.
 	OwnContainer     string `json:"own_container,omitempty"`
 	OwnContainerNote string `json:"own_container_note,omitempty"`
-	// PluginDockerSudo warns that a docker sudoers rule would reach plugins running unisolated under the daemon's user.
-	PluginDockerSudo string `json:"plugin_docker_sudo,omitempty"`
+	// PluginUnisolated warns that plugins run unisolated as the daemon's user, and what that user reaches.
+	PluginUnisolated string `json:"plugin_unisolated,omitempty"`
 	// PluginDocker says, per plugin Docker path (read, control, prune, compose), whether its Docker commands may run.
 	PluginDocker []string `json:"plugin_docker,omitempty"`
 	// ComposePlugin is whether the Docker Compose plugin is installed.
