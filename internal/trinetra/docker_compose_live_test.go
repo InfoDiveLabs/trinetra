@@ -52,7 +52,9 @@ func TestComposeUpdateLive(t *testing.T) {
 	}
 	write(file, body, 0o644)
 	write(filepath.Join(dir, ".env"), "A=1\n", 0o644)
-	t.Cleanup(func() { _ = exec.Command("docker", "compose", "-p", name, "-f", file, "down", "-t", "1").Run() })
+	t.Cleanup(func() {
+		_ = exec.Command("docker", "compose", "-p", name, "-f", file, "down", "-t", "1", "--remove-orphans").Run()
+	})
 	liveDocker(t, "compose", "-p", name, "-f", file, "up", "-d")
 
 	var audit []string
@@ -82,6 +84,11 @@ func TestComposeUpdateLive(t *testing.T) {
 		return waitLiveJob(t, svc, "live", res.Job), nil
 	}
 
+	refused := func(want string) bool {
+		_, err := update()
+		return err != nil && !strings.Contains(err.Error(), "/") && len(audit) > 0 && strings.Contains(audit[len(audit)-1], want)
+	}
+
 	before := liveDocker(t, "compose", "-p", name, "-f", file, "ps", "-q")
 	st, err := update()
 	if err != nil || st.State != protocol.JobOK {
@@ -94,25 +101,33 @@ func TestComposeUpdateLive(t *testing.T) {
 
 	time.Sleep(50 * time.Millisecond)
 	write(file, body, 0o664)
-	if _, err := update(); err == nil || !strings.Contains(err.Error(), file+" is writable by group or others") {
-		t.Fatalf("group-writable compose file: %v", err)
+	if !refused(file + " is writable by group or others") {
+		t.Fatalf("group-writable compose file: %v", audit)
 	}
 	write(file, body, 0o644)
 
 	inc := filepath.Join(dir, "extra.yaml")
-	write(inc, "services:\n  extra:\n    image: "+image+"\n", 0o666)
+	write(inc, "services:\n  extra:\n    image: "+image+"\n    command: [\"sleep\", \"600\"]\n", 0o644)
 	write(file, "include:\n  - extra.yaml\n"+body, 0o644)
-	if _, err := update(); err == nil || !strings.Contains(err.Error(), file+" uses include") {
-		t.Fatalf("non-compliant include: %v", err)
+	if st, err := update(); err != nil || st.State != protocol.JobOK {
+		t.Fatalf("compliant include: %v %+v", err, st)
 	}
+	if after := liveDocker(t, "compose", "-p", name, "-f", file, "ps", "-q"); len(strings.Fields(after)) != 3 {
+		t.Fatalf("containers after include %q", after)
+	}
+	write(inc, "services:\n  extra:\n    image: "+image+"\n", 0o664)
+	if !refused(inc + " is writable by group or others") {
+		t.Fatalf("group-writable include: %v", audit)
+	}
+	write(filepath.Join(dir, "app.env"), "B=2\n", 0o664)
 	write(file, strings.Replace(body, "  worker:", "    env_file: app.env\n  worker:", 1), 0o644)
-	if _, err := update(); err == nil || !strings.Contains(err.Error(), file+" uses env_file") {
-		t.Fatalf("env_file: %v", err)
+	if !refused(filepath.Join(dir, "app.env") + " is writable by group or others") {
+		t.Fatalf("group-writable env_file: %v", audit)
 	}
 	write(file, body, 0o644)
 	write(filepath.Join(dir, ".env"), "A=1\n", 0o646)
-	if _, err := update(); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, ".env")+" is writable by group or others") {
-		t.Fatalf("writable .env: %v", err)
+	if !refused(filepath.Join(dir, ".env") + " is writable by group or others") {
+		t.Fatalf("writable .env: %v", audit)
 	}
 	write(filepath.Join(dir, ".env"), "A=1\n", 0o644)
 	for rule, extra := range map[string]string{
@@ -120,8 +135,8 @@ func TestComposeUpdateLive(t *testing.T) {
 		"uses a YAML tag": "    !!binary ZW52X2ZpbGU=: ./app.env\n",
 	} {
 		write(file, strings.Replace(body, "  worker:", extra+"  worker:", 1), 0o644)
-		if _, err := update(); err == nil || !strings.Contains(err.Error(), file+" "+rule) {
-			t.Fatalf("%s: %v", rule, err)
+		if !refused(file + " " + rule) {
+			t.Fatalf("%s: %v", rule, audit)
 		}
 	}
 	write(file, body, 0o644)

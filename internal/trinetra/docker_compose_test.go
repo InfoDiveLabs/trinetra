@@ -222,6 +222,11 @@ func TestComposeProjectFromInspect(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	_, _, lerr := run(composeInspectLine(id1, "a", withLabel(shopLabels("/srv/shop/compose.yaml", "/srv/shop"), "com.docker.compose.project.environment_file", "/srv/shop/prod.env"), "bridge")+"\n", id1+"\n")
+	var ce *ComposeCheckError
+	if !errors.As(lerr, &ce) || ce.Path != "/srv/shop/prod.env" || ce.Key != "label com.docker.compose.project.environment_file" {
+		t.Errorf("env file label: %#v", lerr)
+	}
 	runs := 0
 	x := fakeExec{fn: func(string, ...string) ([]byte, error) { runs++; return nil, nil }}
 	for _, name := range []string{"-f", "../x", "A", "", "a b"} {
@@ -234,51 +239,53 @@ func TestComposeProjectFromInspect(t *testing.T) {
 	}
 }
 
-// TestComposeRefusalProbes holds the review's probe files; only interp and other name no file for Compose to read.
+// composeProbes holds the review's probe files: 'r' rows are refused before any file is followed, 'p' rows name no file, and 'f' rows name app.env or x, which the walk follows.
+var composeProbes = []struct {
+	name, doc string
+	want      byte
+}{
+	{"aliaskey", "x-k: &k env_file\nservices:\n  a:\n    image: busybox\n    *k : ./app.env\n", 'r'},
+	{"anchorkey", "services:\n  a:\n    image: busybox\n    &z env_file: ./app.env\n", 'f'},
+	{"binbuild", "services:\n  a:\n    image: busybox\n    !!binary YnVpbGQ=: .\n", 'r'},
+	{"binextends", "services:\n  a:\n    image: busybox\n    !!binary ZXh0ZW5kcw==: {!!binary ZmlsZQ== : ./other.yaml, service: inc}\n", 'r'},
+	{"binflow", "services: {a: {image: busybox, !!binary ZW52X2ZpbGU= : ./app.env}}\n", 'r'},
+	{"bininc", "services:\n  a:\n    image: busybox\n!!binary aW5jbHVkZQ==:\n  - ./other.yaml\n", 'r'},
+	{"binkey", "services:\n  a:\n    image: busybox\n    !!binary ZW52X2ZpbGU=: ./app.env\n", 'r'},
+	{"binmerge", "x-e: &e {!!binary ZW52X2ZpbGU= : ./app.env}\nservices:\n  a:\n    image: busybox\n    <<: *e\n", 'r'},
+	{"flow", "services: {a: {image: busybox,env_file: ./app.env}}\n", 'f'},
+	{"flowq", "services: {a: {image: busybox,\"env_file\": ./app.env}}\n", 'f'},
+	{"indentinc", "  services:\n    a:\n      image: busybox\n  !!binary aW5jbHVkZQ==:\n    - ./other.yaml\n", 'r'},
+	{"interp", "services:\n  a:\n    image: ${IMG:-busybox}\n    volumes:\n      - ${HOSTP:-/tmp}:/x\n", 'p'},
+	{"merge", "x-e: &e\n  env_file: ./app.env\nservices:\n  a:\n    image: busybox\n    <<: *e\n", 'f'},
+	{"multidoc", "services:\n  a:\n    image: busybox\n---\nservices:\n  a:\n    env_file: ./app.env\n", 'f'},
+	{"other", "services:\n  inc:\n    image: busybox\n    privileged: true\n    command: [injected]\n    volumes: [\"/:/host\"]\n", 'p'},
+	{"qtab", "services:\n  a:\n    image: busybox\n    \"env_file\"\t: ./app.env\n", 'f'},
+	{"seccomp", "services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp=./nope.json\n", 'r'},
+	{"seccomp2", "services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp:./nope.json\n", 'r'},
+	{"strtag", "services:\n  a:\n    image: busybox\n    !!str env_file: ./app.env\n", 'r'},
+	{"r2/blockkey", "services:\n  a:\n    image: busybox\n    ? |\n      env_file\n    : ./app.env\n", 'r'},
+	{"r2/bomindent", "\ufeff  services:\n    a:\n      image: busybox\n", 'r'},
+	{"r2/crlf", "services:\r\n  a:\r\n    image: busybox\n    env_file: x\r\n", 'f'},
+	{"r2/cronly", "services:\r  a:\r    image: busybox\rapiVersion: v1\r", 'r'},
+	{"r2/dashindent", "services: {}\n---\n  apiVersion: v1\n", 'r'},
+	{"r2/directive", "%YAML 1.2\n---\nservices: {}\n", 'r'},
+	{"r2/sc1", "services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp:./x\n", 'r'},
+	{"r2/sc2", "services:\n  a:\n    image: busybox\n    security_opt:\n      - \"seccomp=./x\"\n", 'r'},
+	{"r2/sc3", "services:\n  a:\n    image: busybox\n    security_opt: [no-new-privileges:true, 'seccomp=./x']\n", 'r'},
+	{"r2/sc4", "services:\n  a:\n    image: busybox\n    security_opt: [\"seccomp:x.json\"]\n", 'r'},
+	{"r2/sc_comma", "services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp=unconfined,./x\n", 'r'},
+	{"r2/sc_interp1", "services:\n  a:\n    image: busybox\n    command: sleep 600\n    security_opt:\n      - ${Z:-seccomp=./nope.json}\n", 'r'},
+	{"r2/sc_interp2", "services:\n  a:\n    image: busybox\n    command: sleep 600\n    security_opt:\n      - sec${Z:-}comp=./nope.json\n", 'r'},
+	{"r2/sc_ok", "services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp=unconfined\n      - apparmor=docker-default\n      - no-new-privileges:true\n", 'p'},
+	{"r2/tabroot", "\tservices: {}\n", 'r'},
+	{"r2/tagcomma", "services:\n  a:\n    image: busybox\n    x: [a,!!binary ZW52X2ZpbGU=]\n", 'r'},
+	{"r2/tagdir", "%TAG !e! tag:yaml.org,2002:\n---\nservices: {}\n", 'r'},
+}
+
 func TestComposeRefusalProbes(t *testing.T) {
-	for _, c := range []struct {
-		name, doc string
-		refuse    bool
-	}{
-		{"aliaskey", "x-k: &k env_file\nservices:\n  a:\n    image: busybox\n    *k : ./app.env\n", true},
-		{"anchorkey", "services:\n  a:\n    image: busybox\n    &z env_file: ./app.env\n", true},
-		{"binbuild", "services:\n  a:\n    image: busybox\n    !!binary YnVpbGQ=: .\n", true},
-		{"binextends", "services:\n  a:\n    image: busybox\n    !!binary ZXh0ZW5kcw==: {!!binary ZmlsZQ== : ./other.yaml, service: inc}\n", true},
-		{"binflow", "services: {a: {image: busybox, !!binary ZW52X2ZpbGU= : ./app.env}}\n", true},
-		{"bininc", "services:\n  a:\n    image: busybox\n!!binary aW5jbHVkZQ==:\n  - ./other.yaml\n", true},
-		{"binkey", "services:\n  a:\n    image: busybox\n    !!binary ZW52X2ZpbGU=: ./app.env\n", true},
-		{"binmerge", "x-e: &e {!!binary ZW52X2ZpbGU= : ./app.env}\nservices:\n  a:\n    image: busybox\n    <<: *e\n", true},
-		{"flow", "services: {a: {image: busybox,env_file: ./app.env}}\n", true},
-		{"flowq", "services: {a: {image: busybox,\"env_file\": ./app.env}}\n", true},
-		{"indentinc", "  services:\n    a:\n      image: busybox\n  !!binary aW5jbHVkZQ==:\n    - ./other.yaml\n", true},
-		{"interp", "services:\n  a:\n    image: ${IMG:-busybox}\n    volumes:\n      - ${HOSTP:-/tmp}:/x\n", false},
-		{"merge", "x-e: &e\n  env_file: ./app.env\nservices:\n  a:\n    image: busybox\n    <<: *e\n", true},
-		{"multidoc", "services:\n  a:\n    image: busybox\n---\nservices:\n  a:\n    env_file: ./app.env\n", true},
-		{"other", "services:\n  inc:\n    image: busybox\n    privileged: true\n    command: [injected]\n    volumes: [\"/:/host\"]\n", false},
-		{"qtab", "services:\n  a:\n    image: busybox\n    \"env_file\"\t: ./app.env\n", true},
-		{"seccomp", "services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp=./nope.json\n", true},
-		{"seccomp2", "services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp:./nope.json\n", true},
-		{"strtag", "services:\n  a:\n    image: busybox\n    !!str env_file: ./app.env\n", true},
-		{"r2/blockkey", "services:\n  a:\n    image: busybox\n    ? |\n      env_file\n    : ./app.env\n", true},
-		{"r2/bomindent", "\ufeff  services:\n    a:\n      image: busybox\n", true},
-		{"r2/crlf", "services:\r\n  a:\r\n    image: busybox\n    env_file: x\r\n", true},
-		{"r2/cronly", "services:\r  a:\r    image: busybox\rapiVersion: v1\r", true},
-		{"r2/dashindent", "services: {}\n---\n  apiVersion: v1\n", true},
-		{"r2/directive", "%YAML 1.2\n---\nservices: {}\n", true},
-		{"r2/sc1", "services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp:./x\n", true},
-		{"r2/sc2", "services:\n  a:\n    image: busybox\n    security_opt:\n      - \"seccomp=./x\"\n", true},
-		{"r2/sc3", "services:\n  a:\n    image: busybox\n    security_opt: [no-new-privileges:true, 'seccomp=./x']\n", true},
-		{"r2/sc4", "services:\n  a:\n    image: busybox\n    security_opt: [\"seccomp:x.json\"]\n", true},
-		{"r2/sc_comma", "services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp=unconfined,./x\n", true},
-		{"r2/sc_interp1", "services:\n  a:\n    image: busybox\n    command: sleep 600\n    security_opt:\n      - ${Z:-seccomp=./nope.json}\n", true},
-		{"r2/sc_interp2", "services:\n  a:\n    image: busybox\n    command: sleep 600\n    security_opt:\n      - sec${Z:-}comp=./nope.json\n", true},
-		{"r2/sc_ok", "services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp=unconfined\n      - apparmor=docker-default\n      - no-new-privileges:true\n", false},
-		{"r2/tabroot", "\tservices: {}\n", true},
-		{"r2/tagcomma", "services:\n  a:\n    image: busybox\n    x: [a,!!binary ZW52X2ZpbGU=]\n", true},
-		{"r2/tagdir", "%TAG !e! tag:yaml.org,2002:\n---\nservices: {}\n", true},
-	} {
-		if rule := composeRefusal([]byte(c.doc)); (rule != "") != c.refuse {
-			t.Errorf("%s: refuse %v, got %q", c.name, c.refuse, rule)
+	for _, c := range composeProbes {
+		if _, _, rule := composeParse([]byte(c.doc)); (rule != "") != (c.want == 'r') {
+			t.Errorf("%s: want %c, got %q", c.name, c.want, rule)
 		}
 	}
 }
@@ -291,27 +298,30 @@ func TestComposeRefusalScan(t *testing.T) {
 		"\ufeffservices:\n  web:\n    image: nginx\n",
 		"services:\n  a:\n    security_opt: [no-new-privileges:true]\n    image: ${IMG:-busybox}\n  b:\n    security_opt:\n      - seccomp=unconfined\n    environment:\n      - P=$HOME\n",
 		"services:\n  a:\n    image: busybox\n    security_opt:\n      - seccomp=unconfined\n      - \"seccomp:unconfined\"\n      - apparmor=docker-default\n      - label=disable\n      - label:type:svirt_apache_t\n      - no-new-privileges:true\n",
+		"include:\n  - other.yaml\n",
+		"\ufeffinclude:\n  - other.yaml\n",
+		"services:\n  web:\n    extends: base\n",
+		"services:\n  web:\n    env_file: a.env\n",
+		"services:\n  web:\n    env_file : a.env\n",
+		"services:\n  web:\n    \"env_file\": a.env\n",
+		"services:\n  web:\n    'label_file': l\n",
+		"services: {web: {image: x, env_file: a.env}}\n",
+		"services:\n  web:\n    build: .\n",
+		"services:\n  web:\n    image: x\nsecrets:\n  s:\n    file: ./s\n",
+		"configs:\n  c:\n    \"file\":\t/etc/c\n",
 	}
 	for _, doc := range ok {
-		if rule := composeRefusal([]byte(doc)); rule != "" {
+		if _, _, rule := composeParse([]byte(doc)); rule != "" {
 			t.Errorf("%q refused: %s", doc, rule)
 		}
 	}
 	for doc, want := range map[string]string{
-		"include:\n  - other.yaml\n":                                                                     "uses include",
-		"\ufeffinclude:\n  - other.yaml\n":                                                               "uses include",
-		"services:\n  web:\n    extends: base\n":                                                         "uses extends",
-		"services:\n  web:\n    env_file: a.env\n":                                                       "uses env_file",
-		"services:\n  web:\n    env_file : a.env\n":                                                      "uses env_file",
-		"services:\n  web:\n    \"env_file\": a.env\n":                                                   "uses env_file",
-		"services:\n  web:\n    'label_file': l\n":                                                       "uses label_file",
-		"services: {web: {image: x, env_file: a.env}}\n":                                                 "uses env_file",
-		"services:\n  web:\n    x: [env_file: a]\n":                                                      "uses env_file",
-		"services:\n  web:\n    build: .\n":                                                              "uses build",
-		"services:\n  web:\n    image: x\nsecrets:\n  s:\n    file: ./s\n":                               "uses file",
-		"configs:\n  c:\n    \"file\":\t/etc/c\n":                                                        "uses file",
-		"services:\n  web:\n    image: x\n\u2028    env_file: a.env\n":                                   "uses env_file",
-		"services:\n  web:\n    image: x\u0085env_file: a.env\n":                                         "uses env_file",
+		"services:\n  web:\n    x: [env_file: a]\n":                                                      "YAML this check does not read",
+		"services:\n  web:\n    image: x\n\u2028    env_file: a.env\n":                                   "line break",
+		"services:\n  web:\n    image: x\u0085env_file: a.env\n":                                         "line break",
+		"services:\n  web:\n    image: x\n  \ufeffenv_file: a.env\n":                                     "line break",
+		"services:\n  web:\n    image: \"x\x00\"\n":                                                      "control character",
+		"services:\n  web:\n    image: \xff\n":                                                           "control character",
 		"x-k: &k env_file\nservices:\n  web:\n    *k : a.env\n":                                          "alias as a key",
 		"x-k: &k env_file\nservices:\n  web:\n    *k: a.env\n":                                           "alias as a key",
 		"services:\n  web:\n    ? env_file # c\n    : a.env\n":                                           "explicit YAML key",
@@ -330,7 +340,8 @@ func TestComposeRefusalScan(t *testing.T) {
 		"  services:\n    a:\n      image: busybox\n":                                                    "indented",
 		"# c\n\n  services:\n    a:\n      image: busybox\n":                                             "indented",
 		"services:\n  a:\n    image: busybox\n---\n  services:\n    a: {}\n":                             "indented",
-		"services:\n  a:\n    image: busybox\n---\n  include:\n    - ./other.yaml\n":                     "uses include",
+		"services:\n  a:\n    image: busybox\n---\n  include:\n    - ./other.yaml\n":                     "indented",
+		"%YAML 1.2\n---\nservices: {}\n":                                                                 "directive",
 		"services:\n  a:\n    image: x\n    security_opt:\n      - ${Z:-seccomp=./x}\n":                  "security_opt",
 		"services:\n  a:\n    image: x\n    security_opt:\n      - sec${Z:-}comp=./x\n":                  "security_opt",
 		"services:\n  a:\n    image: x\n    security_opt: [\"${Z:-seccomp=./x}\"]\n":                     "security_opt",
@@ -345,9 +356,132 @@ func TestComposeRefusalScan(t *testing.T) {
 		"apiVersion: v1\nclusters: []\n":                                                                 "top-level key",
 		"{\"services\": {}}\n":                                                                           "top-level key",
 		"services:\n  web:\n    image: x\nimage: y\n":                                                    "top-level key",
+		"jobs:\n  j:\n    env_file: a.env\n":                                                             "top-level key",
 	} {
-		if rule := composeRefusal([]byte(doc)); !strings.Contains(rule, want) {
+		if _, _, rule := composeParse([]byte(doc)); !strings.Contains(rule, want) {
 			t.Errorf("%q: got %q, want %q", doc, rule, want)
+		}
+	}
+}
+
+func dumpYAML(n *yNode) string {
+	switch n.kind {
+	case 'm':
+		var b []string
+		for i, k := range n.keys {
+			b = append(b, k+":"+dumpYAML(n.vals[i]))
+		}
+		return "{" + strings.Join(b, ",") + "}"
+	case 'l':
+		var b []string
+		for _, it := range n.items {
+			b = append(b, dumpYAML(it))
+		}
+		return "[" + strings.Join(b, ",") + "]"
+	case 'b':
+		return "|" + n.s + "|"
+	}
+	if n.s == "" {
+		return "~"
+	}
+	return n.s
+}
+
+func TestComposeYAML(t *testing.T) {
+	for doc, want := range map[string]string{
+		"a: 1\nb:\n  c: d # note\n  e: 'f # g'\n# x\nh: \"i\\tj\"\n":   "{a:1,b:{c:d,e:f # g},h:i\tj}",
+		"a:\n- x\n- y: 1\n  z: 2\n-   - p\n    - q\nb: ''\n":           "{a:[x,{y:1,z:2},[p,q]],b:~}",
+		"a:\n  - x\n  -\n    y: 1\n  - # c\n    z\n":                   "{a:[x,{y:1},z]}",
+		"a: [x, 'y', \"z\" , [1,2], {k: v, m: [n]}, ]\nb: {}\nc: []\n": "{a:[x,y,z,[1,2],{k:v,m:[n]}],b:{},c:[]}",
+		"a: &x\n  k: v\nb: *x\nc: &y s\nd: [*y, *x]\n":                 "{a:{k:v},b:{k:v},c:s,d:[s,{k:v}]}",
+		"a: &x {k: v}\nb:\n  <<: *x\n  j: 1\n":                         "{a:{k:v},b:{<<:{k:v},j:1}}",
+		"&a k: v\nb: *a\n":                                             "{k:v,b:k}",
+		"a: |\n  one\n   two\n\n  three\nb: >-\n    x\nc: 1\n":         "{a:|one\n two\n\nthree|,b:|x|,c:1}",
+		"a: x:y\nb: -1\nc: a#b\n":                                      "{a:x:y,b:-1,c:a#b}",
+		"\"a b\"\t: 1\n'c''d': 2\nk:\t3\n":                             "{a b:1,c'd:2,k:3}",
+		"a:\n  [x, y]\nb:\n  plain\n":                                  "{a:[x,y],b:plain}",
+		"a: 1\n---\nb: 2\n...\n---\n# only\n":                          "{a:1}|{b:2}",
+		"a:\n  b: 1\n  c:\n  - x\nd: 2\n":                              "{a:{b:1,c:[x]},d:2}",
+	} {
+		docs, err := parseYAML(doc)
+		if err != nil {
+			t.Errorf("%q: %v", doc, err)
+			continue
+		}
+		var got []string
+		for _, d := range docs {
+			got = append(got, dumpYAML(d))
+		}
+		if strings.Join(got, "|") != want {
+			t.Errorf("%q: got %s, want %s", doc, strings.Join(got, "|"), want)
+		}
+	}
+	for _, doc := range []string{
+		"a: b\n  c\n",
+		"a: \"b\n  c\"\n",
+		"a: [b,\n  c]\n",
+		"a: 1\na: 2\n",
+		"a: {k: 1, k: 2}\n",
+		"a: *nope\n",
+		"a: &x [*x]\n",
+		"a:\n\t b: 1\n",
+		"a:\n  b: 1\n \tc: 2\n",
+		"a: [k: v]\n",
+		"a: {k:v}\n",
+		"a: {\"k\":v}\n",
+		"a: {k}\n",
+		"a: b: c\n",
+		"a: |2\n  x\n",
+		"a: \"\\q\"\n",
+		"a: \"\\N\"\n",
+		"a: &x b: c\n",
+		"a: &x\n  b: &x 1\nc: *x\n",
+		"&x a: &x 1\n",
+		"- a\n",
+		"a: 1\n- b\n",
+		"a:\n  - x\n  b: 1\n",
+		"a:\n- x\n  y\n",
+		"a: 1\n b: 2\n",
+		"a: 'x' y\n",
+		"a: [x] y\n",
+		"a: &x 1\nb: *x y\n",
+		"d: \"k\": 1\n",
+		"a: 1\n--- b: 2\n",
+		"[a]: 1\n",
+		"a: @x\n",
+		"a: `x\n",
+		"a: [x, &y z]\n",
+		"a: { : x}\n",
+		"a: [ , x]\n",
+		"a: - x\n",
+		"? a\n: b\n",
+		"a: !!str x\n",
+		"a: %x\n",
+		"a: |\n  x\n b: 1\n",
+	} {
+		if docs, err := parseYAML(doc); err == nil {
+			var got []string
+			for _, d := range docs {
+				got = append(got, dumpYAML(d))
+			}
+			t.Errorf("%q read as %s", doc, strings.Join(got, "|"))
+		}
+	}
+}
+
+func TestComposeCheckErrorText(t *testing.T) {
+	for _, c := range []struct {
+		e    ComposeCheckError
+		want string
+	}{
+		{ComposeCheckError{Key: "compose file", Path: "/w/c.yaml", Rule: "is writable by group or others"}, "compose file /w/c.yaml is writable by group or others"},
+		{ComposeCheckError{File: "/w/c.yaml", Key: "services.web.env_file[1]", Path: "/w/b.env", Rule: "was not found"}, "compose file /w/c.yaml: services.web.env_file[1] /w/b.env was not found"},
+		{ComposeCheckError{File: "/w/c.yaml", Rule: "uses a YAML tag"}, "compose file /w/c.yaml uses a YAML tag"},
+		{ComposeCheckError{File: "/w/c.yaml", Key: "line 3", Rule: "uses YAML this check does not read"}, "compose file /w/c.yaml: line 3 uses YAML this check does not read"},
+		{ComposeCheckError{File: "/w/c d.yaml", Key: "services.a b.env_file", Path: "/w/\n", Rule: "was not found"}, "compose file \"/w/c d.yaml\": services.a b.env_file \"/w/\\n\" was not found"},
+	} {
+		if got := c.e.Error(); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
 		}
 	}
 }
