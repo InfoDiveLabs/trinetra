@@ -800,3 +800,46 @@ func TestErrorsSpoolFailuresCountedApart(t *testing.T) {
 		t.Fatalf("log %+v", ls)
 	}
 }
+
+func TestFleetBudgetProtectsMasterRecords(t *testing.T) {
+	j := masterJournal(t)
+	j.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", ErrID: "0123456789ab", Msg: "master own"})
+	j.Flush(5 * time.Second)
+	lim := newNodeLimiter("master-1")
+	reg := fakeNamer{}
+	var nodes []string
+	for i := 0; i < 40; i++ {
+		id := fmt.Sprintf("%032x", i+1)
+		reg[id] = fmt.Sprintf("web-%d", i)
+		nodes = append(nodes, id)
+	}
+	busy := 0
+	for _, id := range nodes {
+		for _, d := range batches(0, 128, 16, maxRecord) {
+			if err := ingestChildErrors(j, reg, lim, id, d, masterNow); errors.Is(err, fleet.ErrBusy) {
+				busy++
+			}
+		}
+		j.Flush(5 * time.Second)
+	}
+	if _, ok, _ := errlog.Get(j.Dir(), "0123456789ab"); !ok {
+		t.Fatal("master's own record rotated out")
+	}
+	total := 0
+	for _, rec := range stored(t, j) {
+		if rec.Fields["node_id"] != "" {
+			b, _ := json.Marshal(rec)
+			total += len(b)
+		}
+	}
+	if total > 2<<20 || busy == 0 {
+		t.Fatalf("stored %d bytes, %d busy", total, busy)
+	}
+	last := nodes[len(nodes)-1]
+	if err := ingestChildErrors(j, reg, lim, last, batch(0, 16, maxRecord), masterNow); !errors.Is(err, fleet.ErrBusy) {
+		t.Fatalf("over the fleet budget: %v", err)
+	}
+	if err := ingestChildErrors(j, reg, lim, last, batch(0, 16, maxRecord), masterNow.Add(time.Minute)); err != nil {
+		t.Fatalf("after a minute: %v", err)
+	}
+}

@@ -35,6 +35,8 @@ const (
 
 	ingestBytesPerMinute = 256 << 10
 	ingestBytesBurst     = 1 << 20
+	fleetBytesPerMinute  = 512 << 10
+	fleetBytesBurst      = 2 << 20
 	ingestMaxAge         = 7 * 24 * time.Hour
 	ingestMaxComponents  = 64
 
@@ -215,9 +217,11 @@ type nodeNamer interface {
 }
 
 type nodeLimiter struct {
-	self  string
-	mu    sync.Mutex
-	nodes map[string]*nodeBudget
+	self    string
+	mu      sync.Mutex
+	nodes   map[string]*nodeBudget
+	bytes   float64
+	bytesAt time.Time
 }
 
 type nodeBudget struct {
@@ -233,7 +237,31 @@ type nodeBudget struct {
 }
 
 func newNodeLimiter(self string) *nodeLimiter {
-	return &nodeLimiter{self: self, nodes: map[string]*nodeBudget{}}
+	return &nodeLimiter{self: self, nodes: map[string]*nodeBudget{}, bytes: fleetBytesBurst}
+}
+
+// reserve takes n bytes from the fleet-wide budget, or reports that it cannot.
+func (l *nodeLimiter) reserve(n int, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.bytesAt.IsZero() {
+		l.bytesAt = now
+	}
+	if dt := now.Sub(l.bytesAt); dt > 0 {
+		l.bytes = min(fleetBytesBurst, l.bytes+dt.Minutes()*fleetBytesPerMinute)
+		l.bytesAt = now
+	}
+	if l.bytes < float64(n) {
+		return false
+	}
+	l.bytes -= float64(n)
+	return true
+}
+
+func (l *nodeLimiter) refund(n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.bytes = min(fleetBytesBurst, l.bytes+float64(n))
 }
 
 func (l *nodeLimiter) budget(nodeID string, now time.Time) *nodeBudget {
@@ -333,9 +361,10 @@ func ingestChildErrors(j *errlog.Journal, reg nodeNamer, limit *nodeLimiter, nod
 		size += it.size
 		items = append(items, it)
 	}
-	if len(items) > 0 && (j.Busy() || b.bytes < float64(size)) {
+	if len(items) > 0 && (j.Busy() || b.bytes < float64(size) || !limit.reserve(size, now)) {
 		return fleet.ErrBusy
 	}
+	unused := size
 	if len(items) > 0 || len(recs) == 0 {
 		b.refused = min(b.refused+refused, ingestMaxCount)
 		b.reported = min(b.reported+max(0, min(d.Dropped, ingestMaxCount)), ingestMaxCount)
@@ -347,10 +376,14 @@ func ingestChildErrors(j *errlog.Journal, reg nodeNamer, limit *nodeLimiter, nod
 		}
 		b.tokens--
 		b.bytes -= float64(it.size)
+		unused -= it.size
 		if !it.key.IsZero() {
 			b.remember(it.r.ErrID, it.key)
 		}
 		j.Write(it.r)
+	}
+	if unused > 0 {
+		limit.refund(unused)
 	}
 	if (b.refused > 0 || b.reported > 0) && now.Sub(b.warned) >= ingestWarnEvery {
 		if b.refused > 0 {

@@ -529,9 +529,12 @@ the count travels with the next batch. A child with nothing to report sends
 nothing.
 
 Batches go through their own small spool, `/var/lib/trinetra/outbox-errors/`
-(4 MiB at most; the oldest batches are dropped past that), never through the
-outbox that carries metrics and alerts, so error records can never hold up or
-cost you monitoring data.
+(4 MiB at most; the oldest batches are dropped past that, with a warning),
+never through the outbox that carries metrics and alerts, so error records can
+never hold up or cost you monitoring data. The child sends them on its own lane
+of the fleet link. When the master answers "busy", the child keeps the batch and
+tries again later, so error records are delayed rather than lost. A batch the
+master refuses outright is dropped and counted in the child's log.
 
 **What the master does with them.** The master treats a child's records as
 untrusted input:
@@ -541,14 +544,25 @@ untrusted input:
   a `node_id` field is added. A child cannot write records under another host.
 - The `err_id` is recomputed from the node and the child's id, so a child's
   error is its own group and can never change how a master group or another
-  node's group is shown. The same error on two nodes is two groups.
-- Each record is checked and capped again: an unknown component shape becomes
-  `unknown`, times more than 5 minutes in the future become the arrival time,
-  counts are capped, and secrets, tails and command lines are stripped again.
-- Each node may send 200 records a minute, with a burst of 2,000, and its
-  records never take more than half of the master's journal queue, so the
-  master's own records always get through. What is refused is counted in one
-  `fleet: N error records from <node> dropped` warning a minute per node.
+  node's group is shown. The same error on two nodes is two groups. The child's
+  own id is kept in an `origin_err_id` field, shown as "origin id" on the error
+  page. Use it to find the same bug across nodes, or with
+  `sudo trinetra errors show <origin id>` on the child.
+- Each record is checked and capped again, the same way the child does it: an
+  unknown component shape becomes `unknown`, a node can use at most 64
+  components, times are kept within 7 days in the past and 5 minutes in the
+  future, counts are capped, secrets, tails and command lines are stripped
+  again, the stack is cut to 4 KiB, and the record to 8 KiB.
+- Each node may send 200 records a minute, with a burst of 2,000. What is
+  refused there is counted in one `fleet: N error records from <node> dropped`
+  warning a minute per node. Drops the child reports itself are logged
+  separately, as `fleet: <node> reports N error records dropped on the node`.
+- Bytes are limited as well: 256 KiB a minute per node (1 MiB burst), 512 KiB a
+  minute for all children together (2 MiB burst), and child records never take
+  more than half of the master's journal queue. When any of these is reached,
+  the master answers "busy" (HTTP 429) and the child retries later. One child,
+  or the whole fleet at once, cannot push the master's own records out of its
+  journal.
 - A batch the master has already applied is not applied twice.
 
 Plugins on the master with `errors.read` see the children's records only

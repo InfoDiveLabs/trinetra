@@ -518,3 +518,14 @@ func TestFieldKeyRulesMatchErrlog(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginCannotStampFleetFields(t *testing.T) {
+	j := &memJournal{}
+	r := newErrRig(t, j)
+	r.register(t, "demo", "^1.4", true)
+	_ = r.h.ReportError("demo", protocol.ErrorReport{Message: "x", Fields: map[string]string{"node_id": "n", "Origin_Err_ID": "0123456789ab", "a": "b"}})
+	recs := j.all()
+	if len(recs) != 1 || len(recs[0].Fields) != 2 || recs[0].Fields["a"] != "b" {
+		t.Fatalf("records %+v", recs)
+	}
+}

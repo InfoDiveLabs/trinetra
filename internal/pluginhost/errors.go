@@ -264,7 +264,7 @@ func pluginFields(in map[string]string) map[string]string {
 
 func reservedKey(k string) bool {
 	l := strings.ToLower(k)
-	return l == versionField || strings.HasSuffix(l, "_tail") || strings.Contains(l, "argv")
+	return l == versionField || l == "node_id" || l == "origin_err_id" || strings.HasSuffix(l, "_tail") || strings.Contains(l, "argv")
 }
 
 func stripControls(s string) string {
