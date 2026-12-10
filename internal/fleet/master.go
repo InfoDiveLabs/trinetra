@@ -442,6 +442,11 @@ func (m *Master) handleBackfill(w http.ResponseWriter, r *http.Request, id strin
 	l.Lock()
 	defer l.Unlock()
 	if err := m.cfg.Sink.Backfill(id, recs); err != nil {
+		if errors.Is(err, ErrBusy) {
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "busy", http.StatusTooManyRequests)
+			return
+		}
 		m.cfg.Log.Errorf("fleet: backfill for %s failed: %v", id, err)
 		http.Error(w, "backfill failed", http.StatusServiceUnavailable)
 		return

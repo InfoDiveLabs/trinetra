@@ -401,3 +401,25 @@ func TestErrorDetailAndCrashOnOldDaemon(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorDetailShowsOriginID(t *testing.T) {
+	api := sampleErrors()
+	d := api.details["bbbbbbbbbbbb"]
+	d.Latest.Fields = map[string]string{"node_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "origin_err_id": "0123456789ab"}
+	api.details["bbbbbbbbbbbb"] = d
+	h, users, sessions := errorsTestServer(t, api)
+	body := getAs(t, h, users, sessions, RoleAdmin, "/errors/bbbbbbbbbbbb").Body.String()
+	if !strings.Contains(body, `origin id <span class="mono">0123456789ab</span>`) {
+		t.Errorf("no origin id:\n%s", body)
+	}
+	d.Latest.Fields = map[string]string{"origin_err_id": "<b>x</b>"}
+	api.details["bbbbbbbbbbbb"] = d
+	if body := getAs(t, h, users, sessions, RoleAdmin, "/errors/bbbbbbbbbbbb").Body.String(); strings.Contains(body, "origin id <") {
+		t.Errorf("invalid origin id shown")
+	}
+	api = sampleErrors()
+	h, users, sessions = errorsTestServer(t, api)
+	if body := getAs(t, h, users, sessions, RoleAdmin, "/errors/bbbbbbbbbbbb").Body.String(); strings.Contains(body, "origin id") {
+		t.Errorf("origin id shown without one")
+	}
+}

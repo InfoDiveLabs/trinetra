@@ -165,7 +165,7 @@ func TestErrorsReadIsGrantableMediumRead(t *testing.T) {
 	if i.Tier != TierMedium || i.Tier.String() != "medium" || i.Mode != ModeRead || i.Ticketed() {
 		t.Fatalf("%+v", i)
 	}
-	if got := Describe(PermErrorsRead); got != "can read Trinetra's error reports from all components, which may include host names and file paths; secrets are redacted on a best-effort basis" {
+	if got := Describe(PermErrorsRead); got != "can read Trinetra's error reports from all components and fleet nodes, which may include host names and file paths; secrets are redacted on a best-effort basis" {
 		t.Fatalf("%q", got)
 	}
 }

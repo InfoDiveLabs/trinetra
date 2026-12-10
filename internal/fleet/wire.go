@@ -136,6 +136,9 @@ type RollupPoint struct {
 	Max float64 `json:"max"`
 }
 
+// ErrBusy is returned by a Sink that cannot take a backfill now; the master answers 429.
+var ErrBusy = errors.New("fleet: busy, retry later")
+
 // ErrorsData is the payload of a KindErrors record: a child's journal records for the master.
 type ErrorsData struct {
 	Records []json.RawMessage `json:"records"`

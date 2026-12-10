@@ -92,6 +92,7 @@ type ErrorDetailData struct {
 	Unavailable string
 	Group       ErrorGroupRow
 	FullMsg     string
+	OriginID    string
 	Latest      ErrorRecordView
 	Recent      []ErrorRecordView
 	Crash       *CrashDetailView
@@ -385,6 +386,9 @@ func errorDetailHandler(d Deps) http.HandlerFunc {
 		data.Group = newErrorGroupRow(det.Group)
 		data.FullMsg = det.Msg
 		data.Latest = newErrorRecordView(det.Latest)
+		if o := det.Latest.Fields["origin_err_id"]; errIDRE.MatchString(o) {
+			data.OriginID = o
+		}
 		if data.Latest.Msg == det.Msg {
 			data.Latest.Msg = ""
 		}

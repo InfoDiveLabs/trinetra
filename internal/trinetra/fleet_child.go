@@ -24,25 +24,29 @@ type outboxTee struct {
 	log      errlog.Logger
 	failures atomic.Int64
 	lastLog  atomic.Int64
+	errFails atomic.Int64
+	errLog   atomic.Int64
 }
 
 func newOutboxTee(ob *fleet.Outbox, log errlog.Logger) *outboxTee {
 	return &outboxTee{ob: ob, log: log}
 }
 
-func (t *outboxTee) put(kind string, ts int64, v any) { t.putTo(t.ob, kind, ts, v) }
+func (t *outboxTee) put(kind string, ts int64, v any) {
+	t.putTo(t.ob, kind, ts, v, &t.failures, &t.lastLog, "outbox")
+}
 
-func (t *outboxTee) putTo(ob *fleet.Outbox, kind string, ts int64, v any) {
+func (t *outboxTee) putTo(ob *fleet.Outbox, kind string, ts int64, v any, failures, lastLog *atomic.Int64, name string) {
 	b, err := json.Marshal(v)
 	if err == nil {
 		_, err = ob.Append(kind, ts, b)
 	}
 	if err != nil {
-		t.failures.Add(1)
+		n := failures.Add(1)
 		now := time.Now().Unix()
-		if now-t.lastLog.Load() >= 60 {
-			t.lastLog.Store(now)
-			t.log.Errorf("fleet: outbox append failed (%d so far): %v", t.failures.Load(), err)
+		if now-lastLog.Load() >= 60 {
+			lastLog.Store(now)
+			t.log.Errorf("fleet: %s append failed (%d so far): %v", name, n, err)
 		}
 	}
 }
@@ -59,11 +63,13 @@ func (t *outboxTee) Alert(ev AlertEvent) { t.put(fleet.KindAlert, ev.Time, ev) }
 
 func (t *outboxTee) Errors(ts int64, d fleet.ErrorsData) {
 	if t.errs != nil {
-		t.putTo(t.errs, fleet.KindErrors, ts, d)
+		t.putTo(t.errs, fleet.KindErrors, ts, d, &t.errFails, &t.errLog, "errors outbox")
 	}
 }
 
 func (t *outboxTee) Failures() int64 { return t.failures.Load() }
+
+func (t *outboxTee) ErrorFailures() int64 { return t.errFails.Load() }
 
 type metricLister interface {
 	Metrics(res Resolution) ([]string, error)

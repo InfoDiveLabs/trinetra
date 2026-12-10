@@ -781,8 +781,9 @@ func TestUnknownKindIgnoredByOldApply(t *testing.T) {
 func TestReplicaPassesErrorsToIngest(t *testing.T) {
 	r := newReplicaSink(t.TempDir(), StoreOptions{}, nil)
 	var got []string
-	r.onErrors = func(nodeID string, d fleet.ErrorsData) {
+	r.onErrors = func(nodeID string, d fleet.ErrorsData) error {
 		got = append(got, fmt.Sprintf("%s:%d:%d", nodeID, len(d.Records), d.Dropped))
+		return nil
 	}
 	b, _ := json.Marshal(fleet.ErrorsData{Records: []json.RawMessage{json.RawMessage(`{}`), json.RawMessage(`{}`)}, Dropped: 4})
 	recs := []fleet.Record{{Seq: 1, Kind: fleet.KindErrors, TS: 100, Data: b}, {Seq: 2, Kind: fleet.KindErrors, TS: 101, Data: json.RawMessage(`"bad"`)}}
@@ -794,6 +795,26 @@ func TestReplicaPassesErrorsToIngest(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != testNodeID+":2:4" || got[1] != got[0] {
 		t.Fatalf("ingested %v", got)
+	}
+	if seq, _ := r.AppliedSeq(testNodeID); seq != 2 {
+		t.Fatalf("applied seq = %d", seq)
+	}
+}
+
+func TestReplicaErrorsBusyIsRetryableOnBackfillOnly(t *testing.T) {
+	r := newReplicaSink(t.TempDir(), StoreOptions{}, nil)
+	r.onErrors = func(string, fleet.ErrorsData) error { return fleet.ErrBusy }
+	b, _ := json.Marshal(fleet.ErrorsData{Records: []json.RawMessage{json.RawMessage(`{}`)}})
+	recs := []fleet.Record{alertRec(1, 100, "cpu"), {Seq: 2, Kind: fleet.KindErrors, TS: 100, Data: b}}
+	if err := r.Backfill(testNodeID, recs); !errors.Is(err, fleet.ErrBusy) {
+		t.Fatalf("backfill err = %v", err)
+	}
+	n, _ := r.node(testNodeID)
+	if lines := tailLines(filepath.Join(n.dir, "alertlog.jsonl")); len(lines) != 1 {
+		t.Fatalf("alert not kept before the busy answer: %d", len(lines))
+	}
+	if err := r.Apply(testNodeID, recs); err != nil {
+		t.Fatalf("apply err = %v", err)
 	}
 	if seq, _ := r.AppliedSeq(testNodeID); seq != 2 {
 		t.Fatalf("applied seq = %d", seq)

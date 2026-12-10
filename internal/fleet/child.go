@@ -300,6 +300,10 @@ type Shipper struct {
 	// backoff computes the data-loop retry delay; tests shorten it.
 	backoff func(attempt int) time.Duration
 
+	errWait    time.Time
+	errFails   int
+	errDropped int
+
 	// gapFailSeq/gapFailN count consecutive GapFiller.Fill failures for the gap being repaired
 	// (keyed by FirstSeq), reset when the oldest gap changes or Fill succeeds.
 	gapFailSeq uint64
@@ -398,6 +402,13 @@ type retryAfterError struct {
 }
 
 func (e *retryAfterError) Error() string { return e.msg }
+
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
 
 // Run ships until ctx is done or the node is revoked.
 func (s *Shipper) Run(ctx context.Context) {
@@ -780,23 +791,54 @@ func batchSize(recs []Record) int {
 	return n
 }
 
-// shipErrors sends one batch from the errors spool; a failure is retried on the next pass.
+// errorsPerPost is how many KindErrors records one errors-lane POST carries.
+const errorsPerPost = 16
+
+// shipErrors sends one POST from the errors spool, backing off on failure and dropping a batch the master refuses.
 func (s *Shipper) shipErrors(ctx context.Context) bool {
 	ob := s.cfg.Errors
 	if ob == nil {
 		return false
 	}
-	for _, g := range ob.Gaps() {
-		_ = ob.ResolveGap(g.FirstSeq)
+	now := s.cfg.Now()
+	if now.Before(s.errWait) {
+		return false
 	}
-	recs, err := ob.Read(ob.Acked(), MaxBatchBytes, 16)
+	if gaps := ob.Gaps(); len(gaps) > 0 {
+		var n uint64
+		for _, g := range gaps {
+			n += g.LastSeq - g.FirstSeq + 1
+			_ = ob.ResolveGap(g.FirstSeq)
+		}
+		s.cfg.Log.Warnf("fleet: errors spool full, %d error batches dropped", n)
+	}
+	recs, err := ob.Read(ob.Acked(), MaxBatchBytes, errorsPerPost)
 	if err != nil || len(recs) == 0 {
 		return false
 	}
+	last := recs[len(recs)-1].Seq
 	if _, err := s.post(ctx, PathBackfill, recs); err != nil {
+		var se *statusError
+		if errors.As(err, &se) && se.code/100 == 4 {
+			s.errDropped += len(recs)
+			s.cfg.Log.Warnf("fleet: master refused %d error batches (%d), dropped (%d so far)", len(recs), se.code, s.errDropped)
+			s.errFails, s.errWait = 0, time.Time{}
+			return ob.Ack(last) == nil
+		}
+		wait := s.backoff(s.errFails)
+		var ra *retryAfterError
+		if errors.As(err, &ra) && ra.wait > wait {
+			wait = ra.wait
+		}
+		if s.errFails == 0 {
+			s.cfg.Log.Warnf("fleet: error records not sent, retrying: %v", err)
+		}
+		s.errFails++
+		s.errWait = now.Add(wait)
 		return false
 	}
-	return ob.Ack(recs[len(recs)-1].Seq) == nil
+	s.errFails, s.errWait = 0, time.Time{}
+	return ob.Ack(last) == nil
 }
 
 func (s *Shipper) post(ctx context.Context, path string, recs []Record) ([]byte, error) {
@@ -828,7 +870,7 @@ func (s *Shipper) do(req *http.Request) ([]byte, error) {
 		secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
 		return nil, &retryAfterError{wait: time.Duration(secs) * time.Second, msg: fmt.Sprintf("fleet: master busy (%d)", resp.StatusCode)}
 	case resp.StatusCode/100 != 2:
-		return nil, fmt.Errorf("fleet: master returned %d: %s", resp.StatusCode, bytes.TrimSpace(body))
+		return nil, &statusError{code: resp.StatusCode, msg: fmt.Sprintf("fleet: master returned %d: %s", resp.StatusCode, bytes.TrimSpace(body))}
 	}
 	return body, nil
 }

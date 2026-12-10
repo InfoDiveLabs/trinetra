@@ -56,7 +56,7 @@
     <div class="count{{if .Panic}} bad{{end}}"><div class="n">{{.Count}}</div><div class="lb">Occurrences</div></div>
     <div class="count"><div class="n err-n">{{.LastAgo}}</div><div class="lb">Last seen, {{.LastText}}</div></div>
     <div class="count"><div class="n err-n">{{.Component}}</div><div class="lb">Component</div></div>
-    <div class="count"><div class="n err-n">{{.ErrID}}</div><div class="lb">First seen {{.FirstText}}{{if .HostList}}, on {{range $i, $h := .HostList}}{{if $i}}, {{end}}<span class="nowrap">{{$h}}</span>{{end}}{{end}}</div></div>
+    <div class="count"><div class="n err-n">{{.ErrID}}</div><div class="lb">First seen {{.FirstText}}{{if .HostList}}, on {{range $i, $h := .HostList}}{{if $i}}, {{end}}<span class="nowrap">{{$h}}</span>{{end}}{{end}}{{if $.OriginID}}, origin id <span class="mono">{{$.OriginID}}</span>{{end}}</div></div>
   </div>
   {{end}}
   {{if .Latest.Stack}}

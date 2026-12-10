@@ -2,7 +2,9 @@ package trinetra
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -145,7 +147,7 @@ func TestMasterSanitizesRecord(t *testing.T) {
 		t.Fatalf("stored %+v", rs)
 	}
 	r := rs[0]
-	if r.Component != "unknown" || r.Level != errlog.LevelWarn || r.Count != 1 || len(r.Stack) != errlog.MaxStack || len(r.Version) > 64 {
+	if r.Component != "unknown" || r.Level != errlog.LevelWarn || r.Count != 1 || len(r.Stack) > 4<<10 || len(r.Stack) < 2<<10 || len(r.Version) > 64 {
 		t.Errorf("record %+v", r)
 	}
 	if r.ErrID != nodeErrID(nodeA, "unknown", "", r.Msg) || len(r.ErrID) != 12 {
@@ -175,15 +177,56 @@ func TestMasterCapsBatchAt200(t *testing.T) {
 	}
 }
 
+func replicaFor(t *testing.T, j *errlog.Journal, reg nodeNamer, lim *nodeLimiter, now *time.Time) *replicaSink {
+	t.Helper()
+	r := newReplicaSink(t.TempDir(), StoreOptions{}, nil)
+	r.onErrors = func(nodeID string, d fleet.ErrorsData) error { return ingestChildErrors(j, reg, lim, nodeID, d, *now) }
+	return r
+}
+
+func postLikeShipper(t *testing.T, r *replicaSink, j *errlog.Journal, node string, ds []fleet.ErrorsData, now *time.Time, wait time.Duration) int {
+	t.Helper()
+	var recs []fleet.Record
+	for i, d := range ds {
+		b, _ := json.Marshal(d)
+		recs = append(recs, fleet.Record{Seq: uint64(i + 1), Kind: fleet.KindErrors, TS: now.Unix(), Data: b})
+	}
+	busy := 0
+	for len(recs) > 0 {
+		n := min(16, len(recs))
+		for tries := 0; ; tries++ {
+			err := r.Backfill(node, recs[:n])
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, fleet.ErrBusy) || tries > 500 {
+				t.Fatalf("backfill: %v after %d tries", err, tries)
+			}
+			busy++
+			*now = now.Add(wait)
+			j.Flush(5 * time.Second)
+		}
+		recs = recs[n:]
+	}
+	return busy
+}
+
+func batches(from, n, size int, mod func(*errlog.Record)) []fleet.ErrorsData {
+	var out []fleet.ErrorsData
+	for i := from; i < from+n; i += size {
+		out = append(out, batch(i, min(size, from+n-i), mod))
+	}
+	return out
+}
+
 func TestMasterRateLimitsNode(t *testing.T) {
 	j := masterJournal(t)
 	lim := newNodeLimiter("m")
 	reg := fakeNamer{nodeA: "web-1", nodeB: "web-2"}
-	for i := 0; i < 3000; i += 200 {
-		ingestChildErrors(j, reg, lim, nodeA, batch(i, 200, nil), masterNow)
-		j.Flush(5 * time.Second)
-	}
-	ingestChildErrors(j, reg, lim, nodeB, batch(0, 200, nil), masterNow)
+	now := masterNow
+	r := replicaFor(t, j, reg, lim, &now)
+	postLikeShipper(t, r, j, nodeA, batches(0, 3000, 200, nil), &now, 0)
+	postLikeShipper(t, r, j, nodeB, batches(0, 200, 200, nil), &now, 0)
 	rs := stored(t, j)
 	if got := len(byHost(rs, "web-1")); got != 2000 {
 		t.Errorf("node A stored %d", got)
@@ -194,13 +237,179 @@ func TestMasterRateLimitsNode(t *testing.T) {
 	if ws := dropWarnings(rs); len(ws) != 1 || !strings.Contains(ws[0].Msg, "from web-1 dropped") {
 		t.Fatalf("warnings %+v", ws)
 	}
-	ingestChildErrors(j, reg, lim, nodeA, batch(5000, 200, nil), masterNow.Add(2*time.Minute))
+	now = masterNow.Add(2 * time.Minute)
+	postLikeShipper(t, r, j, nodeA, batches(5000, 200, 200, nil), &now, 0)
 	rs = stored(t, j)
 	if ws := dropWarnings(rs); len(ws) != 2 || !strings.Contains(ws[1].Msg, "fleet: 800 error records from web-1 dropped") {
 		t.Fatalf("warnings after a minute %+v", ws)
 	}
 	if got := len(byHost(rs, "web-1")); got != 2000+200 {
 		t.Errorf("node A after refill stored %d", got)
+	}
+}
+
+func TestHonestBacklogFullyStored(t *testing.T) {
+	j := masterJournal(t)
+	now := masterNow
+	r := replicaFor(t, j, fakeNamer{nodeA: "web-1"}, newNodeLimiter("m"), &now)
+	postLikeShipper(t, r, j, nodeA, batches(0, 2000, 200, nil), &now, 0)
+	rs := stored(t, j)
+	if got := len(byHost(rs, "web-1")); got != 2000 {
+		t.Fatalf("stored %d of 2000", got)
+	}
+	if ws := dropWarnings(rs); len(ws) != 0 {
+		t.Fatalf("warnings %+v", ws)
+	}
+}
+
+func maxRecord(r *errlog.Record) {
+	r.Msg = strings.Repeat("<m>", 700)
+	r.Stack = strings.Repeat("s", 8<<10)
+	r.Fields = map[string]string{}
+	for i := 0; i < 30; i++ {
+		r.Fields[fmt.Sprintf("f%02d", i)] = "v"
+	}
+	r.Fields["big"] = strings.Repeat("v", 5000)
+}
+
+func TestMasterCutsRecordTo8KiB(t *testing.T) {
+	j := masterJournal(t)
+	ingestChildErrors(j, fakeNamer{nodeA: "web-1"}, newNodeLimiter("m"), nodeA, batch(1, 1, maxRecord), masterNow)
+	rs := byHost(stored(t, j), "web-1")
+	if len(rs) != 1 {
+		t.Fatalf("stored %d", len(rs))
+	}
+	b, _ := json.Marshal(rs[0])
+	if len(b) > 8<<10 || rs[0].Fields["node_id"] != nodeA || rs[0].Fields["origin_err_id"] != fmt.Sprintf("%012x", 1) || rs[0].Msg == "" {
+		t.Fatalf("record of %d bytes: %.300s", len(b), b)
+	}
+	if w := wireRecord(localRec(1, maxRecord)); len(w) == 0 || len(w) > 8<<10 {
+		t.Fatalf("child cut %d", len(w))
+	}
+}
+
+func TestChildBurstCannotRotateMasterRecords(t *testing.T) {
+	j := masterJournal(t)
+	j.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", ErrID: "0123456789ab", Msg: "master own"})
+	j.Flush(5 * time.Second)
+	now := masterNow
+	r := replicaFor(t, j, fakeNamer{nodeA: "web-1"}, newNodeLimiter("m"), &now)
+	postLikeShipper(t, r, j, nodeA, batches(0, 2000, 200, maxRecord), &now, time.Minute)
+	j.Flush(5 * time.Second)
+	if _, ok, err := errlog.Get(j.Dir(), "0123456789ab"); !ok || err != nil {
+		t.Fatalf("master's own record gone: %v", err)
+	}
+	elapsed := now.Sub(masterNow)
+	var total int
+	for _, rec := range byHost(stored(t, j), "web-1") {
+		b, _ := json.Marshal(rec)
+		total += len(b)
+	}
+	if limit := (1 << 20) + int(elapsed.Minutes()*float64(256<<10)) + 8<<10; total > limit {
+		t.Fatalf("stored %d bytes in %v, limit %d", total, elapsed, limit)
+	}
+}
+
+func TestOriginErrIDKeptAcrossNodes(t *testing.T) {
+	j := masterJournal(t)
+	lim := newNodeLimiter("m")
+	reg := fakeNamer{nodeA: "web-1", nodeB: "web-2"}
+	same := func(r *errlog.Record) {
+		r.ErrID, r.Msg = "abcdefabcdef", "disk full"
+		r.Fields = map[string]string{"origin_err_id": "ffffffffffff"}
+	}
+	ingestChildErrors(j, reg, lim, nodeA, batch(1, 1, same), masterNow)
+	ingestChildErrors(j, reg, lim, nodeB, batch(1, 1, same), masterNow)
+	bad := func(r *errlog.Record) { r.ErrID = "zz" }
+	ingestChildErrors(j, reg, lim, nodeB, batch(9, 1, bad), masterNow)
+	j.Flush(5 * time.Second)
+	gs, err := daemonErrorsAPI(j).Groups(core.ErrorQuery{Component: "collector"})
+	if err != nil || len(gs) != 3 {
+		t.Fatalf("groups %+v %v", gs, err)
+	}
+	origins := map[string]int{}
+	for _, g := range gs {
+		d, err := daemonErrorsAPI(j).Get(g.ErrID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		origins[d.Latest.Fields["origin_err_id"]]++
+		if p := errlog.ForPlugin(d.Latest); p.Fields["origin_err_id"] != d.Latest.Fields["origin_err_id"] {
+			t.Errorf("plugin view lost origin_err_id: %v", p.Fields)
+		}
+	}
+	if origins["abcdefabcdef"] != 2 || origins[""] != 1 || origins["ffffffffffff"] != 0 {
+		t.Fatalf("origins %v", origins)
+	}
+}
+
+func TestMasterTimeAndComponentLimits(t *testing.T) {
+	j := masterJournal(t)
+	lim := newNodeLimiter("m")
+	reg := fakeNamer{nodeA: "web-1"}
+	future := func(id, count int) json.RawMessage {
+		return childRec(id, func(r *errlog.Record) {
+			r.ErrID, r.Time, r.Count = "aaaaaaaaaaaa", masterNow.Add(time.Hour+time.Duration(count)*time.Second).Format(time.RFC3339Nano), count
+		})
+	}
+	ingestChildErrors(j, reg, lim, nodeA, fleet.ErrorsData{Records: []json.RawMessage{future(1, 1), future(2, 7)}}, masterNow)
+	old := func(r *errlog.Record) { r.ErrID, r.Time = "bbbbbbbbbbbb", "2001-01-01T00:00:00Z" }
+	ingestChildErrors(j, reg, lim, nodeA, batch(3, 1, old), masterNow)
+	comps := func(i int) func(*errlog.Record) {
+		return func(r *errlog.Record) { r.Component = fmt.Sprintf("c%03d", i) }
+	}
+	var d fleet.ErrorsData
+	for i := 0; i < 80; i++ {
+		d.Records = append(d.Records, childRec(100+i, comps(i)))
+	}
+	ingestChildErrors(j, reg, lim, nodeA, d, masterNow)
+	count, seen := 0, map[string]bool{}
+	for _, r := range byHost(stored(t, j), "web-1") {
+		if r.Fields["origin_err_id"] == "aaaaaaaaaaaa" {
+			count += r.Count
+		}
+		if r.Fields["origin_err_id"] == "bbbbbbbbbbbb" {
+			if tm, _ := time.Parse(time.RFC3339Nano, r.Time); tm.Before(masterNow.Add(-8 * 24 * time.Hour)) {
+				t.Errorf("backdated time kept: %s", r.Time)
+			}
+		}
+		seen[r.Component] = true
+	}
+	if count != 8 {
+		t.Errorf("folded count %d", count)
+	}
+	if len(seen) > 64+1 || !seen["unknown"] {
+		t.Errorf("%d components", len(seen))
+	}
+}
+
+func TestChildFieldKeysRestricted(t *testing.T) {
+	j := masterJournal(t)
+	odd := func(r *errlog.Record) {
+		r.Fields = map[string]string{"nоde_id": "x", "ghp_abcdefghijklmnopqrstuvwxyz0123456789": "v", "password": "p", "ok.key-1_x": "fine"}
+	}
+	ingestChildErrors(j, fakeNamer{nodeA: "web-1"}, newNodeLimiter("m"), nodeA, batch(1, 1, odd), masterNow)
+	rs := byHost(stored(t, j), "web-1")
+	if len(rs) != 1 {
+		t.Fatalf("stored %+v", rs)
+	}
+	f := rs[0].Fields
+	if len(f) != 4 || f["ok.key-1_x"] != "fine" || f["password"] != "[redacted]" || f["node_id"] != nodeA || f["origin_err_id"] == "" {
+		t.Fatalf("fields %v", f)
+	}
+	if w := string(wireRecord(localRec(1, odd))); strings.Contains(w, "ghp_") || strings.Contains(w, "о") {
+		t.Fatalf("child sent %s", w)
+	}
+}
+
+func TestNodeReportedDropsWordedApart(t *testing.T) {
+	j := masterJournal(t)
+	d := batch(1, 1, nil)
+	d.Dropped = 42
+	ingestChildErrors(j, fakeNamer{nodeA: "web-1"}, newNodeLimiter("m"), nodeA, d, masterNow)
+	ws := dropWarnings(stored(t, j))
+	if len(ws) != 1 || ws[0].Msg != "fleet: web-1 reports 42 error records dropped on the node" {
+		t.Fatalf("warnings %+v", ws)
 	}
 }
 
@@ -566,5 +775,28 @@ func TestErrorsAPIGroupsPerNodeAndError(t *testing.T) {
 	}
 	if hosts["web-1"] != 2 || hosts["web-2"] != 1 {
 		t.Fatalf("groups by host %v", hosts)
+	}
+}
+
+func TestErrorsSpoolFailuresCountedApart(t *testing.T) {
+	ob, _ := fleet.OpenOutbox(t.TempDir(), 64<<20)
+	defer ob.Close()
+	dir := t.TempDir()
+	errs, _ := fleet.OpenOutboxSegmented(dir, 1<<20, 64)
+	errs.Close()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	log, lines := errlogtest.New(t)
+	tee := newOutboxTee(ob, log)
+	tee.errs = errs
+	tee.Errors(1, batch(1, 1, nil))
+	tee.Errors(2, batch(2, 1, nil))
+	if tee.Failures() != 0 || tee.ErrorFailures() != 2 {
+		t.Fatalf("failures %d errors %d", tee.Failures(), tee.ErrorFailures())
+	}
+	ls := lines()
+	if len(ls) != 1 || !strings.Contains(ls[0].Msg, "fleet: errors outbox append failed (1 so far)") {
+		t.Fatalf("log %+v", ls)
 	}
 }

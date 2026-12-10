@@ -659,8 +659,8 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 	sink.onAckSync = engine.HandleChildAckSync
 	selfHost, _ := os.Hostname()
 	errLimit := newNodeLimiter(selfHost)
-	sink.onErrors = func(nodeID string, ed fleet.ErrorsData) {
-		ingestChildErrors(daemonJournal, reg, errLimit, nodeID, ed, time.Now())
+	sink.onErrors = func(nodeID string, ed fleet.ErrorsData) error {
+		return ingestChildErrors(daemonJournal, reg, errLimit, nodeID, ed, time.Now())
 	}
 	// rpcReg is the master's pending-RPC registry for remote calls (currently just
 	// container_logs) over the master-to-child stream: wired into both the hub.
@@ -788,7 +788,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 		return fmt.Errorf("open outbox: %w", err)
 	}
 	tee := newOutboxTee(ob, d.log)
-	errOB, err := fleet.OpenOutbox(fleetErrorsOutboxDir(d.stateDir), errorsOutboxBytes)
+	errOB, err := fleet.OpenOutboxSegmented(fleetErrorsOutboxDir(d.stateDir), errorsOutboxBytes, errorsOutboxSegment)
 	if err != nil {
 		d.log.Warnf("fleet: errors outbox not opened, journal records stay local: %v", err)
 		errOB = nil

@@ -106,7 +106,7 @@ var permDescriptions = map[Permission]string{
 	PermDockerControl:  "can {verbs} these Docker containers when an admin asks",
 	PermDockerPrune:    "can delete unused Docker images and build cache to free disk space",
 	PermDockerUpdate:   "can download new images and recreate these Docker Compose projects",
-	PermErrorsRead:     "can read Trinetra's error reports from all components, which may include host names and file paths; secrets are redacted on a best-effort basis",
+	PermErrorsRead:     "can read Trinetra's error reports from all components and fleet nodes, which may include host names and file paths; secrets are redacted on a best-effort basis",
 }
 
 // Describe returns the plain-language consent line for p, naming every verb p has.

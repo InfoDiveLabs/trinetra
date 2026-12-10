@@ -923,8 +923,9 @@ id.
 
 **`errors.read`.** A plugin that holds `errors.read` (tier medium, read,
 host_api 1.4) can call `Plugin.Errors` and `Plugin.Error`. Its consent line
-is: "can read Trinetra's error reports from all components, which may include
-host names and file paths; secrets are redacted on a best-effort basis". It
+is: "can read Trinetra's error reports from all components and fleet nodes,
+which may include host names and file paths; secrets are redacted on a
+best-effort basis". It
 reads every component's records, other plugins' and the fleet's children's
 included, because a plugin that files bug reports needs them.
 
