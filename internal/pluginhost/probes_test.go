@@ -428,17 +428,19 @@ func checkProbeRow(p Probe) error {
 	if p.Docker && !slices.ContainsFunc(probeDockerOK, func(a []string) bool { return slices.Equal(p.Argv[:min(len(a), len(p.Argv))], a) }) {
 		return fmt.Errorf("docker argv %q is not on the read-only list", p.Argv)
 	}
-	if p.Docker && slices.Equal(p.Argv[:min(2, len(p.Argv))], []string{"system", "df"}) && slices.ContainsFunc(p.Argv, func(a string) bool { return a == "-v" || a == "--verbose" }) {
+	if p.Docker && slices.Equal(p.Argv[:min(2, len(p.Argv))], []string{"system", "df"}) && slices.ContainsFunc(p.Argv, func(a string) bool {
+		return a == "-v" || a == "--verbose" || strings.HasPrefix(a, "-v=") || strings.HasPrefix(a, "--verbose=")
+	}) {
 		return fmt.Errorf("docker argv %q lists objects", p.Argv)
 	}
-	if p.Docker && isContainerListing(p.Argv) && jsonFormat(p.Argv) {
-		return fmt.Errorf("docker argv %q prints per-container JSON", p.Argv)
+	if p.Docker && isObjectListing(p.Argv) && jsonFormat(p.Argv) {
+		return fmt.Errorf("docker argv %q prints per-object JSON", p.Argv)
 	}
 	return nil
 }
 
-func isContainerListing(argv []string) bool {
-	return argv[0] == "ps" || len(argv) > 1 && argv[0] == "container" && (argv[1] == "ls" || argv[1] == "list")
+func isObjectListing(argv []string) bool {
+	return argv[0] == "ps" || len(argv) > 1 && (argv[0] == "container" && (argv[1] == "ls" || argv[1] == "list") || argv[0] == "volume" && argv[1] == "ls")
 }
 
 func jsonFormat(argv []string) bool {
@@ -527,6 +529,7 @@ func TestDockerRowsEmitNoPerObjectDetail(t *testing.T) {
 	ok := Probe{Name: "docker.x", Docker: true, Timeout: time.Second}
 	for _, argv := range [][]string{
 		{"system", "df", "-v"}, {"system", "df", "--verbose", "--format", "json"}, {"system", "df", "--format", "json", "-v"},
+		{"system", "df", "-v=true", "--format", "json"}, {"system", "df", "--verbose=true"}, {"volume", "ls", "--format", "json"}, {"volume", "ls", "--format=json"},
 		{"ps", "--format", "json"}, {"ps", "-a", "--format=json"}, {"container", "ls", "--format", "json"}, {"container", "list", "--format", "json"},
 	} {
 		p := ok
