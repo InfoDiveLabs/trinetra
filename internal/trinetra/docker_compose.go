@@ -196,18 +196,22 @@ var (
 	composeExplicitRE = regexp.MustCompile(`(?:^|[\s{,\[\x{85}\x{2028}\x{2029}])\?(?:\s|$)`)
 	composeEscapeRE   = regexp.MustCompile(`\\([xuU]|\r?\n)`)
 	composeTagRE      = regexp.MustCompile(`(?:^|[\s{,:\[\x{85}\x{2028}\x{2029}])!`)
-	composeSecOptRE   = regexp.MustCompile(`(?:^|[\s"'{,\[])(seccomp|apparmor|label|credentialspec)\s*[=:]\s*([^\s"',\]}]*)`)
+	composeSecOptRE   = regexp.MustCompile(`(?:^|[\s"'{,\[])(seccomp|apparmor|label|credentialspec)(\s*[=:]\s*)([^\s"'\]}]*)`)
+	composeSecKeyRE   = regexp.MustCompile(`(?:^|[\s{,\[])["']?security_opt["']?\s*:`)
 	composeTopKeys    = []string{"version", "name", "services", "networks", "volumes", "secrets", "configs", "models"}
 )
 
 // composeRefusal names what in a compose file could make Compose read a file the check has not seen, or hide such a key from this scan; it errs towards refusing.
 func composeRefusal(b []byte) string {
-	s := strings.TrimPrefix(string(b), "\ufeff")
+	s := strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(string(b), "\ufeff"), "\r\n", "\n"), "\r", "\n")
 	if composeTagRE.MatchString(s) {
 		return "uses a YAML tag"
 	}
+	if securityOptInterpolated(s) {
+		return "uses $ or an alias in security_opt, which interpolation can turn into a file reference"
+	}
 	for _, m := range composeSecOptRE.FindAllStringSubmatch(s, -1) {
-		if v := m[2]; m[1] == "seccomp" && v != "unconfined" || m[1] != "seccomp" && (strings.ContainsAny(v, "/$~") || strings.HasPrefix(v, ".")) {
+		if v := m[3]; m[1] == "seccomp" && (v != "unconfined" || m[2] != "=" && m[2] != ":") || m[1] != "seccomp" && (strings.ContainsAny(v, "/$~") || strings.HasPrefix(v, ".")) {
 			return "uses " + m[1] + " " + qpath(v) + " in security_opt, which can make Docker read a file this check has not seen"
 		}
 	}
@@ -223,7 +227,6 @@ func composeRefusal(b []byte) string {
 	}
 	root := true
 	for _, l := range strings.Split(s, "\n") {
-		l = strings.TrimRight(l, "\r")
 		switch t := strings.TrimLeft(l, " \t"); {
 		case t == "" || t[0] == '#' || l == "...":
 			continue
@@ -241,6 +244,27 @@ func composeRefusal(b []byte) string {
 		}
 	}
 	return ""
+}
+
+func securityOptInterpolated(s string) bool {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		loc := composeSecKeyRE.FindStringIndex(l)
+		if loc == nil {
+			continue
+		}
+		in, block := len(l)-len(strings.TrimLeft(l, " \t")), l[loc[1]:]
+		for _, n := range lines[i+1:] {
+			if t := strings.TrimLeft(n, " \t"); t != "" && t[0] != '#' && (len(n)-len(t) < in || len(n)-len(t) == in && t[0] != '-') {
+				break
+			}
+			block += "\n" + n
+		}
+		if strings.ContainsAny(block, "$*") {
+			return true
+		}
+	}
+	return false
 }
 
 // checkOwned applies the ownership rule to p and every ancestor; only an ancestor that is a sticky directory may be writable by others.
