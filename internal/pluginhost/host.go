@@ -98,7 +98,7 @@ type Host struct {
 	probes    probeState
 	details   detailCache
 	errs      *errorSink
-	errReads  readLimiter
+	jreads    journalReads
 }
 
 var _ plugin.Host = (*Host)(nil)

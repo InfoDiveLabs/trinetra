@@ -101,7 +101,7 @@ func TestPlanUpdateNewPermissions(t *testing.T) {
 func TestErrorsReadConsentLine(t *testing.T) {
 	rec := recWith(plugin.TrustVerified, manifest.PermErrorsRead)
 	ls := plugin.ConsentLines(rec.Manifest, rec.Manifest.Permissions)
-	want := "can read Trinetra's error journal, including messages and stack traces from the daemon and other plugins"
+	want := "can read Trinetra's error reports from all components, which may include host names and file paths; secrets are redacted on a best-effort basis"
 	if len(ls) != 1 || ls[0].Name != "errors.read" || ls[0].Tier != "medium" || ls[0].Desc != want {
 		t.Fatalf("%+v", ls)
 	}

@@ -1,6 +1,7 @@
 package pluginhost
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +21,15 @@ func (h *Host) Errors(id string, q protocol.ErrorsQuery) (protocol.ErrorsRespons
 	if err := h.readGate(id, protocol.MethodErrors); err != nil {
 		return protocol.ErrorsResponse{}, err
 	}
-	all, err := h.d.Errors.Groups(errlog.Query{})
+	jq := errlog.Query{}
+	if q.Since != 0 || q.Component != "" {
+		jq = errlog.Query{Since: time.Unix(q.Since, 0), Component: q.Component, Limit: protocol.MaxErrorGroups + 1}
+	}
+	var all []errlog.Group
+	err := h.jreads.scan(func() (err error) {
+		all, err = h.d.Errors.Groups(jq)
+		return err
+	})
 	if err != nil {
 		return protocol.ErrorsResponse{}, journalReadErr(err)
 	}
@@ -61,66 +70,174 @@ func (h *Host) Error(id string, r protocol.ErrorRequest) (protocol.ErrorDetail, 
 	if h.d.Errors == nil {
 		return protocol.ErrorDetail{}, protocol.ErrUnavailable
 	}
-	d, ok, err := h.d.Errors.Get(r.ErrID)
-	if err != nil {
-		return protocol.ErrorDetail{}, journalReadErr(err)
-	}
+	c, ok := h.jreads.cached(r.ErrID, h.d.Now())
 	if !ok {
+		err := h.jreads.scan(func() error {
+			if c, ok = h.jreads.cached(r.ErrID, h.d.Now()); ok {
+				return nil
+			}
+			d, found, err := h.d.Errors.Get(r.ErrID)
+			if err != nil {
+				return err
+			}
+			c = cachedDetail{found: found}
+			if found {
+				c.d = pluginErrorDetail(d)
+			}
+			h.jreads.store(r.ErrID, c, h.d.Now())
+			return nil
+		})
+		if err != nil {
+			return protocol.ErrorDetail{}, journalReadErr(err)
+		}
+	}
+	if !c.found {
 		return protocol.ErrorDetail{}, fmt.Errorf("no error with id %s", r.ErrID)
 	}
+	return c.d, nil
+}
+
+func pluginErrorDetail(d errlog.Detail) protocol.ErrorDetail {
 	latest := errlog.ForPlugin(d.Latest)
-	out := protocol.ErrorDetail{ErrorGroup: pluginErrorGroup(d.Group), Stack: cutTo(latest.Stack, protocol.MaxErrorStack), Version: latest.Version,
-		PluginVersion: latest.Fields[versionField], Occurrences: []protocol.ErrorOccurrence{}}
+	out := protocol.ErrorDetail{ErrorGroup: pluginErrorGroup(d.Group), Stack: cutTo(latest.Stack, protocol.MaxErrorStack), Version: errlog.RedactSecrets(latest.Version),
+		PluginVersion: errlog.RedactSecrets(latest.Fields[versionField]), Occurrences: []protocol.ErrorOccurrence{}}
 	for _, rec := range d.Recent[:min(len(d.Recent), protocol.MaxErrorOccurrences)] {
 		rec = errlog.ForPlugin(rec)
 		var at int64
 		if t, err := time.Parse(time.RFC3339Nano, rec.Time); err == nil {
 			at = t.Unix()
 		}
-		out.Occurrences = append(out.Occurrences, protocol.ErrorOccurrence{Time: at, Host: rec.Host, Count: rec.Count, Fields: rec.Fields})
+		out.Occurrences = append(out.Occurrences, protocol.ErrorOccurrence{Time: at, Host: errlog.RedactSecrets(rec.Host), Count: rec.Count, Fields: dropFreeText(rec.Fields)})
 	}
-	return fitDetail(out), nil
+	return fitDetail(out)
 }
 
-const errorReplyBudget = protocol.MaxMessageBytes - 64<<10
+const (
+	errorReplyBudget = protocol.MaxMessageBytes - 64<<10
+	detailCacheFor   = 30 * time.Second
+	maxDetailCache   = 32
+	journalScanWait  = 3 * time.Second
+)
 
 var errIDShape = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
-type readLimiter struct {
-	mu  sync.Mutex
-	win map[string]*errWindow
-}
+var freeTextKeys = []string{"error", "err", "out", "body", "response", "raw"}
 
-func (l *readLimiter) allow(id string, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.win == nil {
-		l.win = map[string]*errWindow{}
-	}
-	if len(l.win) > 64 {
-		for k, w := range l.win {
-			if now.Sub(w.start) >= errorWindow || now.Before(w.start) {
-				delete(l.win, k)
+func dropFreeText(fields map[string]string) map[string]string {
+	for k := range fields {
+		l := strings.ToLower(k)
+		for _, f := range freeTextKeys {
+			if l == f || strings.HasSuffix(l, "_"+f) {
+				delete(fields, k)
+				break
 			}
 		}
 	}
-	w := l.win[id]
-	if w == nil || now.Sub(w.start) >= errorWindow || now.Before(w.start) {
-		w = &errWindow{start: now}
-		l.win[id] = w
+	return fields
+}
+
+type cachedDetail struct {
+	at    time.Time
+	d     protocol.ErrorDetail
+	found bool
+}
+
+type journalReads struct {
+	mu    sync.Mutex
+	calls map[string][]time.Time
+	cache map[string]cachedDetail
+	once  sync.Once
+	sem   chan struct{}
+	wait  time.Duration
+}
+
+func (r *journalReads) allow(id string, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.calls == nil {
+		r.calls = map[string][]time.Time{}
 	}
-	if w.n >= protocol.ErrorReadsPerMinute {
+	if len(r.calls) > 64 {
+		for k, ts := range r.calls {
+			if len(recentCalls(ts, now)) == 0 {
+				delete(r.calls, k)
+			}
+		}
+	}
+	ts := recentCalls(r.calls[id], now)
+	if len(ts) >= protocol.ErrorReadsPerMinute {
+		r.calls[id] = ts
 		return false
 	}
-	w.n++
+	r.calls[id] = append(ts, now)
 	return true
+}
+
+func recentCalls(ts []time.Time, now time.Time) []time.Time {
+	i := 0
+	for i < len(ts) && (now.Sub(ts[i]) >= errorWindow || now.Before(ts[i])) {
+		i++
+	}
+	return ts[i:]
+}
+
+func (r *journalReads) scan(fn func() error) error {
+	r.once.Do(func() { r.sem = make(chan struct{}, 1) })
+	t := time.NewTimer(cmp.Or(r.wait, journalScanWait))
+	defer t.Stop()
+	select {
+	case r.sem <- struct{}{}:
+	case <-t.C:
+		return fmt.Errorf("%w: the error journal is busy; try again", protocol.ErrRateLimited)
+	}
+	defer func() { <-r.sem }()
+	return fn()
+}
+
+func (r *journalReads) cached(id string, now time.Time) (cachedDetail, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.cache[id]
+	if !ok || now.Sub(c.at) >= detailCacheFor || now.Before(c.at) {
+		return cachedDetail{}, false
+	}
+	return c, true
+}
+
+func (r *journalReads) store(id string, c cachedDetail, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cache == nil {
+		r.cache = map[string]cachedDetail{}
+	}
+	if len(r.cache) >= maxDetailCache {
+		oldest := ""
+		for k, e := range r.cache {
+			if now.Sub(e.at) >= detailCacheFor || now.Before(e.at) {
+				delete(r.cache, k)
+			} else if oldest == "" || e.at.Before(r.cache[oldest].at) {
+				oldest = k
+			}
+		}
+		if len(r.cache) >= maxDetailCache {
+			delete(r.cache, oldest)
+		}
+	}
+	c.at = now
+	r.cache[id] = c
+}
+
+func (r *journalReads) cacheLen() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.cache)
 }
 
 func (h *Host) readGate(id, method string) error {
 	if err := h.need(id, method, manifest.PermErrorsRead); err != nil {
 		return err
 	}
-	if !h.errReads.allow(id, h.d.Now()) {
+	if !h.jreads.allow(id, h.d.Now()) {
 		return fmt.Errorf("%w: at most %d error journal reads a minute", protocol.ErrRateLimited, protocol.ErrorReadsPerMinute)
 	}
 	if h.d.Errors == nil && method == protocol.MethodErrors {
@@ -130,8 +247,8 @@ func (h *Host) readGate(id, method string) error {
 }
 
 func journalReadErr(err error) error {
-	if errors.Is(err, protocol.ErrUnavailable) {
-		return protocol.ErrUnavailable
+	if errors.Is(err, protocol.ErrUnavailable) || errors.Is(err, protocol.ErrRateLimited) {
+		return err
 	}
 	return fmt.Errorf("%w: the error journal could not be read", protocol.ErrUnavailable)
 }
@@ -150,7 +267,10 @@ func matchComponent(c, want string) bool {
 
 func pluginErrorGroup(g errlog.Group) protocol.ErrorGroup {
 	g = errlog.ForPluginGroup(g)
-	return protocol.ErrorGroup{ErrID: g.ErrID, Component: g.Component, Level: g.Level, Message: cutTo(g.Msg, protocol.MaxErrorMessage),
+	for i, host := range g.Hosts {
+		g.Hosts[i] = errlog.RedactSecrets(host)
+	}
+	return protocol.ErrorGroup{ErrID: g.ErrID, Component: errlog.RedactSecrets(g.Component), Level: g.Level, Message: cutTo(g.Msg, protocol.MaxErrorMessage),
 		Hosts: g.Hosts, Count: g.Count, First: g.First.Unix(), Last: g.Last.Unix(), Panic: g.Panic}
 }
 

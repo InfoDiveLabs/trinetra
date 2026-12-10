@@ -3,7 +3,7 @@
 ## v0.3.0
 
 - host_api 1.4
-- `errors.read` is grantable (host_api 1.4, tier medium, read): "can read Trinetra's error journal, including messages and stack traces from the daemon and other plugins".
+- `errors.read` is grantable (host_api 1.4, tier medium, read): "can read Trinetra's error reports from all components, which may include host names and file paths; secrets are redacted on a best-effort basis".
 - `Plugin.ReportError` (`protocol.MethodReportError`, `protocol.ErrorReport`) sends an error or panic to the host's error journal. It needs no permission.
 - `Plugin.Errors` (`protocol.MethodErrors`, `protocol.ErrorsQuery`, `protocol.ErrorsResponse`, `protocol.ErrorGroup`, `protocol.ErrorEnv`) returns at most `protocol.MaxErrorGroups` (100) error groups without stacks, and the host's Trinetra version, OS, architecture and isolation tier. It needs `errors.read`.
 - `Plugin.Error` (`protocol.MethodError`, `protocol.ErrorRequest`, `protocol.ErrorDetail`, `protocol.ErrorOccurrence`) returns one error group with its stack (at most `protocol.MaxErrorStack`, 16 KiB) and up to `protocol.MaxErrorOccurrences` (5) recent occurrences. It needs `errors.read`.
