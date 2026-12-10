@@ -32,6 +32,7 @@ func startErrorJournal(stateDir string, onWrite func(errlog.Record)) *errlog.Jou
 	if err := errlog.ArmCrashOutput(dir, "trinetra"); err != nil {
 		l.Warnf("crash output: arm failed: %v", err)
 	}
+	importBrokerErrors(stateDir, j)
 	return j
 }
 

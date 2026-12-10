@@ -1,35 +1,25 @@
 package pluginhost
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
-func readBrokerErrors(t *testing.T, path string) []map[string]any {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	var out []map[string]any
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		var m map[string]any
-		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
-			t.Fatalf("%q: %v", sc.Text(), err)
+func brokerRecs(m *memJournal) []errlog.Record {
+	var out []errlog.Record
+	for _, r := range m.all() {
+		if strings.HasPrefix(r.Component, "broker:") {
+			out = append(out, r)
 		}
-		out = append(out, m)
 	}
 	return out
 }
@@ -46,35 +36,29 @@ func TestBrokerErrorLineOnExecFailure(t *testing.T) {
 	if _, err := r.do("start", "web-1", 0, ""); err == nil {
 		t.Fatal("want error")
 	}
-	r.s.Host.d.BrokerErrors.flush()
-	path := BrokerErrorsPath(r.state)
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
+	recs := brokerRecs(r.journal)
+	if len(recs) != 1 {
+		t.Fatalf("%v", recs)
 	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v", fi.Mode())
+	rec := recs[0]
+	if rec.Level != errlog.LevelError || rec.Component != "broker:docker.control" || rec.Msg != "Error response from daemon: boom" ||
+		rec.ErrID != errlog.ErrID("broker:docker.control", "start exec", "") {
+		t.Fatalf("%+v", rec)
 	}
-	lines := readBrokerErrors(t, path)
-	if len(lines) != 1 {
-		t.Fatalf("%v", lines)
-	}
-	l := lines[0]
-	want := map[string]any{"plugin": "ctl", "permission": "docker.control", "verb": "start", "target": "web-1", "exit_code": 1.0,
-		"timeout_ms": 8000.0, "elapsed_ms": 12.0, "stderr_tail": "Error response from daemon: boom", "stdout_tail": "partial", "kind": "exec"}
+	want := map[string]string{"plugin": "ctl", "verb": "start", "target": "web-1", "exit_code": "1", "timeout_ms": "8000", "elapsed_ms": "12",
+		"stderr_tail": "Error response from daemon: boom", "stdout_tail": "partial", "kind": "exec", "argv": "sudo -n docker start -- [redacted]"}
 	for k, v := range want {
-		if l[k] != v {
-			t.Errorf("%s = %v, want %v", k, l[k], v)
+		if rec.Fields[k] != v {
+			t.Errorf("%s = %q, want %q", k, rec.Fields[k], v)
 		}
 	}
-	if argv, _ := json.Marshal(l["argv"]); string(argv) != `["sudo","-n","docker","start","--","`+cid("web-1")+`"]` {
-		t.Errorf("argv %s", argv)
+	if !strings.Contains(rec.Fields["kill_attempts"], `"errno":"EPERM"`) {
+		t.Errorf("kills %s", rec.Fields["kill_attempts"])
 	}
-	if k, _ := json.Marshal(l["kill_attempts"]); !strings.Contains(string(k), `"errno":"EPERM"`) {
-		t.Errorf("kills %s", k)
-	}
-	if _, err := time.Parse(time.RFC3339Nano, l["time"].(string)); err != nil {
-		t.Error(err)
+	for _, k := range []string{"signal", "linger_ms", "still_running"} {
+		if _, ok := rec.Fields[k]; ok {
+			t.Errorf("empty %s kept", k)
+		}
 	}
 }
 
@@ -97,10 +81,9 @@ func TestBrokerErrorKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.waitJob(res.Job)
-	r.s.Host.d.BrokerErrors.flush()
-	lines := readBrokerErrors(t, BrokerErrorsPath(r.state))
-	if len(lines) != 2 || lines[0]["kind"] != "sudo" || lines[0]["verb"] != "start" || lines[1]["kind"] != "timeout" || lines[1]["timeout_ms"] != 20.0 {
-		t.Fatalf("%v", lines)
+	recs := brokerRecs(r.journal)
+	if len(recs) != 2 || recs[0].Fields["kind"] != "sudo" || recs[0].Fields["verb"] != "start" || recs[1].Fields["kind"] != "timeout" || recs[1].Fields["timeout_ms"] != "20" {
+		t.Fatalf("%v", recs)
 	}
 }
 
@@ -110,11 +93,10 @@ func TestBrokerErrorOnComposeCheckRefusal(t *testing.T) {
 	if _, err := r.update("shop", ""); err == nil {
 		t.Fatal("want refusal")
 	}
-	r.s.Host.d.BrokerErrors.flush()
-	lines := readBrokerErrors(t, BrokerErrorsPath(r.state))
-	if len(lines) != 1 || lines[0]["kind"] != "compose-check" || lines[0]["permission"] != "docker.update" || lines[0]["target"] != "shop" ||
-		!strings.Contains(lines[0]["error"].(string), "uses include") {
-		t.Fatalf("%v", lines)
+	recs := brokerRecs(r.journal)
+	if len(recs) != 1 || recs[0].Fields["kind"] != "compose-check" || recs[0].Component != "broker:docker.update" || recs[0].Fields["target"] != "shop" ||
+		!strings.Contains(recs[0].Msg, "uses include") {
+		t.Fatalf("%v", recs)
 	}
 	if k := failKind(context.Background(), fmt.Errorf("wrapped: %w", markedCheck{})); k != "compose-check" {
 		t.Fatalf("a ComposeCheckFailed error from any seam is a compose-check failure: %s", k)
@@ -142,42 +124,6 @@ func TestBrokerErrorStillRunningIsNamed(t *testing.T) {
 	}
 }
 
-func TestBrokerErrorsAfterCloseWriteDirectly(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "plugins", "broker-errors.jsonl")
-	b := NewBrokerErrors(path, nil, time.Now)
-	b.Close()
-	b.Report(BrokerError{Plugin: "late"})
-	if l := readBrokerErrors(t, path); len(l) != 1 || l[0]["plugin"] != "late" {
-		t.Fatalf("%v", l)
-	}
-}
-
-func TestBrokerErrorsCountDrops(t *testing.T) {
-	old := brokerErrQueue
-	brokerErrQueue = 2
-	t.Cleanup(func() { brokerErrQueue = old })
-	path := filepath.Join(t.TempDir(), "plugins", "broker-errors.jsonl")
-	b := NewBrokerErrors(path, nil, time.Now)
-	b.wmu.Lock()
-	for i := 0; i < 10; i++ {
-		b.Report(BrokerError{Plugin: fmt.Sprint(i)})
-		if i == 0 {
-			for !b.queueEmpty() {
-				time.Sleep(time.Millisecond)
-			}
-		}
-	}
-	b.wmu.Unlock()
-	b.Close()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw), `{"kind":"dropped","n":7}`) || len(readBrokerErrors(t, path)) != 4 {
-		t.Fatalf("%s", raw)
-	}
-}
-
 func TestForgetIsCancelledNotTimeout(t *testing.T) {
 	j := NewJobs(time.Now, func(string, string, any) {})
 	got := make(chan string, 1)
@@ -195,65 +141,96 @@ func TestForgetIsCancelledNotTimeout(t *testing.T) {
 	}
 }
 
-func TestBrokerErrorsRotate(t *testing.T) {
-	old := brokerErrMax
-	brokerErrMax = 400
-	t.Cleanup(func() { brokerErrMax = old })
-	path := filepath.Join(t.TempDir(), "plugins", "broker-errors.jsonl")
-	b := NewBrokerErrors(path, nil, time.Now)
-	for i := 0; i < 20; i++ {
-		b.Report(BrokerError{Plugin: "p", Verb: "start", Target: fmt.Sprint(i), Error: strings.Repeat("x", 100)})
-		b.flush()
+func timedOutStop(t *testing.T) (context.Context, *ExecTrace) {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(context.Background(), time.Unix(1, 0))
+	t.Cleanup(cancel)
+	ctx, tr := WithExecTrace(ctx)
+	code := 137
+	tr.Set(ExecRecord{Argv: []string{"sudo", "-n", "docker", "stop", "--time", "10", "--", "abc"}, ExitCode: &code, Signal: "SIGKILL", ElapsedMS: 20000,
+		Kills:  []KillAttempt{{AtMS: 18000, Signal: "SIGTERM", To: "pgid 9"}, {AtMS: 19000, Signal: "SIGKILL", To: "pgid 9", Errno: "ESRCH"}},
+		Stderr: "stopping abc\npassword=hunter2hunter2", Stdout: "abc"})
+	return ctx, tr
+}
+
+func TestBrokerFailWritesJournalRecord(t *testing.T) {
+	m := &memJournal{}
+	h := &Host{d: HostDeps{Errors: m}}
+	ctx, tr := timedOutStop(t)
+	c := Call{Plugin: "ctl", Perm: manifest.PermDockerControl, Verb: "stop", Target: "web-1"}
+	shown := errors.New("stop web-1 timed out")
+	if err := h.brokerFail(ctx, c, 20*time.Second, errors.New("signal: killed"), shown, tr); err != shown {
+		t.Fatalf("shown error changed: %v", err)
 	}
-	b.Close()
-	for _, p := range []string{path, path + ".1", path + ".2"} {
-		fi, err := os.Stat(p)
-		if err != nil || fi.Size() > 400 || fi.Mode().Perm() != 0o600 {
-			t.Fatalf("%s: %v %v", p, fi, err)
+	recs := m.all()
+	if len(recs) != 1 {
+		t.Fatalf("%v", recs)
+	}
+	r := recs[0]
+	if r.Level != errlog.LevelError || r.Component != "broker:docker.control" || r.Msg != "stop web-1 timed out" ||
+		r.ErrID != errlog.ErrID("broker:docker.control", "stop timeout", "") {
+		t.Fatalf("%+v", r)
+	}
+	want := map[string]string{"plugin": "ctl", "verb": "stop", "target": "web-1", "kind": "timeout", "timeout_ms": "20000",
+		"argv": "sudo -n docker stop --time 10 -- abc", "exit_code": "137", "signal": "SIGKILL", "elapsed_ms": "20000", "stdout_tail": "abc"}
+	for k, v := range want {
+		if r.Fields[k] != v {
+			t.Errorf("%s = %q, want %q", k, r.Fields[k], v)
 		}
 	}
-	if _, err := os.Stat(path + ".3"); !os.IsNotExist(err) {
-		t.Fatalf(".3: %v", err)
+	if !strings.HasPrefix(r.Fields["stderr_tail"], "stopping abc\n") || strings.Contains(r.Fields["stderr_tail"], "hunter2") {
+		t.Errorf("stderr_tail %q", r.Fields["stderr_tail"])
 	}
-	if l := readBrokerErrors(t, path); l[len(l)-1]["target"] != "19" {
-		t.Fatalf("%v", l)
+	var kills []KillAttempt
+	if err := json.Unmarshal([]byte(r.Fields["kill_attempts"]), &kills); err != nil || len(kills) != 2 || kills[1].Errno != "ESRCH" {
+		t.Errorf("kill_attempts %q %v", r.Fields["kill_attempts"], err)
+	}
+	for _, k := range []string{"linger_ms", "still_running"} {
+		if _, ok := r.Fields[k]; ok {
+			t.Errorf("empty %s kept", k)
+		}
+	}
+	for _, s := range []string{r.Msg, r.Fields["plugin"], r.Fields["target"]} {
+		if strings.Contains(s, "docker stop") || strings.Contains(s, "stopping abc") {
+			t.Errorf("argv or output outside its keys: %q", s)
+		}
 	}
 }
 
-func TestBrokerErrorsNeverBlockAndLogOnce(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "plugins"), nil, 0o600); err != nil {
-		t.Fatal(err)
+func TestBrokerFailSameVerbAndKindShareErrID(t *testing.T) {
+	m := &memJournal{}
+	h := &Host{d: HostDeps{Errors: m}}
+	for _, target := range []string{"web-1", "db"} {
+		ctx, tr := timedOutStop(t)
+		c := Call{Plugin: "ctl", Perm: manifest.PermDockerControl, Verb: "stop", Target: target}
+		_ = h.brokerFail(ctx, c, time.Second, errors.New("signal: killed"), fmt.Errorf("stop %s timed out", target), tr)
 	}
-	var mu sync.Mutex
-	var logs []string
-	b := NewBrokerErrors(filepath.Join(dir, "plugins", "broker-errors.jsonl"), func(f string, a ...any) {
-		mu.Lock()
-		logs = append(logs, fmt.Sprintf(f, a...))
-		mu.Unlock()
-	}, time.Now)
-	start := time.Now()
-	for i := 0; i < 10000; i++ {
-		b.Report(BrokerError{Plugin: "p"})
+	recs := m.all()
+	if len(recs) != 2 || recs[0].ErrID != recs[1].ErrID || recs[0].Fields["target"] == recs[1].Fields["target"] {
+		t.Fatalf("%v", recs)
 	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("Report blocked: %v", d)
-	}
-	b.flush()
-	b.Report(BrokerError{Plugin: "p"})
-	b.Close()
-	mu.Lock()
-	defer mu.Unlock()
-	if len(logs) != 1 || !strings.Contains(logs[0], "broker error report") {
-		t.Fatalf("%q", logs)
-	}
-	var nb *BrokerErrors
-	nb.Report(BrokerError{})
-	nb.Close()
 }
 
-func TestBrokerErrorPathIsUnderPlugins(t *testing.T) {
-	if p := BrokerErrorsPath("/var/lib/trinetra"); p != "/var/lib/trinetra/plugins/broker-errors.jsonl" {
-		t.Fatal(p)
+func TestBrokerFailNeverBlocks(t *testing.T) {
+	hold := make(chan struct{})
+	j := errlog.Open(errlog.Options{Dir: t.TempDir(), Queue: 2, Stderr: io.Discard, OnWrite: func(errlog.Record) { <-hold }})
+	t.Cleanup(j.Close)
+	t.Cleanup(func() { close(hold) })
+	h := &Host{d: HostDeps{Errors: errlogJournal{j}}}
+	c := Call{Plugin: "ctl", Perm: manifest.PermDockerControl, Verb: "start", Target: "web-1"}
+	for i := 0; i < 50; i++ {
+		start := time.Now()
+		_ = h.brokerFail(context.Background(), c, 0, errors.New("boom"), nil, nil)
+		if d := time.Since(start); d > 10*time.Millisecond {
+			t.Fatalf("brokerFail %d blocked %v", i, d)
+		}
 	}
+	var nilHost = &Host{}
+	_ = nilHost.brokerFail(context.Background(), c, 0, errors.New("boom"), nil, nil)
 }
+
+type errlogJournal struct{ *errlog.Journal }
+
+func (errlogJournal) Groups(errlog.Query) ([]errlog.Group, error) { return nil, nil }
+
+func (errlogJournal) Get(string) (errlog.Detail, bool, error) { return errlog.Detail{}, false, nil }

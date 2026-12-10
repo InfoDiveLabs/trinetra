@@ -47,6 +47,7 @@ type ctlRig struct {
 	facts    func(ContainerFacts) ContainerFacts
 	state    string
 	logs     func() []errlogtest.Line
+	journal  *memJournal
 }
 
 var ctlNames = []string{"web-1", "web-2", "db", "lab", "unl"}
@@ -62,7 +63,7 @@ var allVerbs = []string{"start", "stop", "restart", "pause", "unpause", "kill"}
 func newCtlRig(t *testing.T, scope manifest.Scope) *ctlRig {
 	t.Helper()
 	r := &ctlRig{t: t, inv: newFakeInv(), events: map[string][]protocol.EventNotice{}, labelled: map[string]bool{"lab": true},
-		ids: map[string]string{}, canon: map[string]string{}}
+		ids: map[string]string{}, canon: map[string]string{}, journal: &memJournal{}}
 	r.core = &fakeCore{}
 	for _, n := range ctlNames {
 		r.core.mon.Containers = append(r.core.mon.Containers, core.MonitoringContainerView{Name: n, State: "running"})
@@ -75,6 +76,7 @@ func newCtlRig(t *testing.T, scope manifest.Scope) *ctlRig {
 		StateDir: r.state, Inventory: func() plugin.Inventory { return r.inv }, Core: r.core, NodeID: "n1", CoreVersion: "v1",
 		Now:         func() time.Time { return now },
 		Log:         log,
+		Errors:      r.journal,
 		Own:         func() Own { r.mu.Lock(); defer r.mu.Unlock(); return r.own },
 		ControlDeny: func() []string { r.mu.Lock(); defer r.mu.Unlock(); return r.deny },
 		Audit: func(e plugin.AuditEntry) error {

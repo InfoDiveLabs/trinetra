@@ -77,8 +77,6 @@ type Service struct {
 	Logs      *LogSink
 	Actions   *Actions
 	Jobs      *Jobs
-	// BrokerErrors is the broker error report; nil without a state dir.
-	BrokerErrors *BrokerErrors
 
 	notice func(id string, n protocol.EventNotice)
 	now    func() time.Time
@@ -133,10 +131,6 @@ func NewService(d ServiceDeps) (*Service, error) {
 		Emit:  svc.Broadcast,
 		Now:   d.Now,
 	})
-	var brokerErrs *BrokerErrors
-	if d.StateDir != "" {
-		brokerErrs = NewBrokerErrors(BrokerErrorsPath(d.StateDir), d.Log.Errorf, d.Now)
-	}
 	jobs := NewJobs(d.Now, func(id, kind string, payload any) { svc.notifyOne(id, kind, payload) })
 	host := NewHost(HostDeps{
 		Actions: actions, Jobs: jobs,
@@ -147,11 +141,11 @@ func NewService(d ServiceDeps) (*Service, error) {
 		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerPrefix: d.DockerPrefix,
 		ContainerDetails: d.ContainerDetails, Log: d.Log,
 		ContainerResolve: d.ContainerResolve, ContainerExec: d.ContainerExec, DockerPrune: d.DockerPrune,
-		ContainerVerify: d.ContainerVerify, BrokerErrors: brokerErrs, Errors: d.Errors,
+		ContainerVerify: d.ContainerVerify, Errors: d.Errors,
 		ComposeProject: d.ComposeProject, ComposeCheck: d.ComposeCheck, ComposeRun: d.ComposeRun,
 	})
 	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg, actions, d.NodeName), Caller: caller, Registrar: reg, Alerts: book,
-		Series: series, Logs: logs, Actions: actions, Jobs: jobs, BrokerErrors: brokerErrs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
+		Series: series, Logs: logs, Actions: actions, Jobs: jobs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
 	return svc, nil
 }
 
@@ -204,7 +198,6 @@ func (s *Service) Close() error {
 	if s.Jobs != nil {
 		s.Jobs.StopAll()
 	}
-	s.BrokerErrors.Close()
 	s.mu.Lock()
 	ln, sock := s.ln, s.sock
 	s.ln = nil

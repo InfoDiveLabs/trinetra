@@ -5,26 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/safego"
-)
-
-// BrokerErrorsPath is the broker error report under stateDir.
-func BrokerErrorsPath(stateDir string) string {
-	return filepath.Join(stateDir, "plugins", "broker-errors.jsonl")
-}
-
-var (
-	brokerErrMax   int64 = 1 << 20
-	brokerErrKeep        = 2
-	brokerErrQueue       = 256
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 )
 
 // KillAttempt is one signal sent to a timed-out command, with the errno it gave.
@@ -89,7 +75,7 @@ func (t *ExecTrace) Last() ExecRecord {
 	return t.rec
 }
 
-// BrokerError is one line of the broker error report.
+// BrokerError is one broker failure as the journal records it.
 type BrokerError struct {
 	Time       string `json:"time"`
 	Plugin     string `json:"plugin"`
@@ -102,154 +88,44 @@ type BrokerError struct {
 	ExecRecord
 }
 
-// BrokerErrors appends broker Docker failures to a rotated JSONL file without ever blocking the caller; once closed, reports are written directly.
-type BrokerErrors struct {
-	path    string
-	logf    func(string, ...any)
-	now     func() time.Time
-	mu      sync.Mutex
-	wmu     sync.Mutex
-	queue   []BrokerError
-	dropped int
-	running bool
-	closed  bool
-	logged  bool
-	wg      sync.WaitGroup
-}
-
-// NewBrokerErrors returns a report writing to path.
-func NewBrokerErrors(path string, logf func(string, ...any), now func() time.Time) *BrokerErrors {
-	if now == nil {
-		now = time.Now
-	}
-	return &BrokerErrors{path: path, logf: logf, now: now}
-}
-
-// Report queues e; when the queue is full e is counted as dropped.
-func (b *BrokerErrors) Report(e BrokerError) {
-	if b == nil {
-		return
-	}
-	if e.Time == "" {
-		e.Time = b.now().UTC().Format(time.RFC3339Nano)
-	}
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		b.writeLogged(e)
-		return
-	}
-	defer b.mu.Unlock()
-	if len(b.queue) >= brokerErrQueue {
-		b.dropped++
-		return
-	}
-	b.queue = append(b.queue, e)
-	if !b.running {
-		b.running = true
-		b.wg.Add(1)
-		safego.Once("plugins:brokererr", func(context.Context) { b.drain() })
-	}
-}
-
-// Close writes what is queued; later reports are written synchronously.
-func (b *BrokerErrors) Close() {
-	if b == nil {
-		return
-	}
-	b.mu.Lock()
-	b.closed = true
-	b.mu.Unlock()
-	b.wg.Wait()
-}
-
-func (b *BrokerErrors) flush() {
-	if b != nil {
-		b.wg.Wait()
-	}
-}
-
-func (b *BrokerErrors) queueEmpty() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.queue) == 0
-}
-
-type droppedLine struct {
-	Kind string `json:"kind"`
-	N    int    `json:"n"`
-}
-
-func (b *BrokerErrors) drain() {
-	defer b.wg.Done()
-	for {
-		b.mu.Lock()
-		q, n := b.queue, b.dropped
-		b.queue, b.dropped = nil, 0
-		if len(q) == 0 && n == 0 {
-			b.running = false
-			b.mu.Unlock()
-			return
-		}
-		b.mu.Unlock()
-		if n > 0 {
-			b.writeLogged(droppedLine{"dropped", n})
-		}
-		for _, e := range q {
-			b.writeLogged(e)
+// Record returns e as a journal record; argv and output appear only in the argv and tail fields, redacted.
+func (e BrokerError) Record() errlog.Record {
+	component := "broker:" + e.Permission
+	f := map[string]string{}
+	put := func(k, v string) {
+		if v != "" {
+			f[k] = v
 		}
 	}
-}
-
-func (b *BrokerErrors) writeLogged(v any) {
-	b.wmu.Lock()
-	err := b.write(v)
-	b.wmu.Unlock()
-	b.mu.Lock()
-	first := err != nil && !b.logged
-	if err != nil {
-		b.logged = true
-	}
-	b.mu.Unlock()
-	if first && b.logf != nil {
-		b.logf("plugins: broker error report %s not written: %v", b.path, err)
-	}
-}
-
-func (b *BrokerErrors) write(v any) error {
-	line, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-	if err := os.MkdirAll(filepath.Dir(b.path), 0o700); err != nil {
-		return err
-	}
-	if fi, err := os.Lstat(b.path); err == nil && fi.Size()+int64(len(line)) > brokerErrMax {
-		rotate(b.path, brokerErrKeep)
-	}
-	f, err := os.OpenFile(b.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return errors.New("not a regular file")
-	} else if fi.Mode().Perm() != 0o600 {
-		if err := f.Chmod(0o600); err != nil {
-			return err
+	num := func(k string, n int64) {
+		if n != 0 {
+			f[k] = strconv.FormatInt(n, 10)
 		}
 	}
-	_, err = f.Write(line)
-	return err
-}
-
-func rotate(path string, keep int) {
-	_ = os.Remove(path + "." + strconv.Itoa(keep))
-	for i := keep - 1; i >= 1; i-- {
-		_ = os.Rename(path+"."+strconv.Itoa(i), path+"."+strconv.Itoa(i+1))
+	put("plugin", e.Plugin)
+	put("verb", e.Verb)
+	put("target", e.Target)
+	put("kind", e.Kind)
+	num("timeout_ms", e.TimeoutMS)
+	put("argv", errlog.RedactSecrets(strings.Join(e.Argv, " ")))
+	if e.ExitCode != nil {
+		f["exit_code"] = strconv.Itoa(*e.ExitCode)
 	}
-	_ = os.Rename(path, path+".1")
+	put("signal", e.Signal)
+	num("elapsed_ms", e.ElapsedMS)
+	if len(e.Kills) > 0 {
+		if b, err := json.Marshal(e.Kills); err == nil {
+			f["kill_attempts"] = string(b)
+		}
+	}
+	num("linger_ms", e.LingerMS)
+	if e.StillRunning {
+		f["still_running"] = "true"
+	}
+	put("stderr_tail", errlog.RedactSecrets(e.Stderr))
+	put("stdout_tail", errlog.RedactSecrets(e.Stdout))
+	return errlog.Record{Time: e.Time, Level: errlog.LevelError, Component: component, Msg: errlog.RedactSecrets(e.Error),
+		ErrID: errlog.ErrID(component, e.Verb+" "+e.Kind, ""), Fields: f}
 }
 
 // ErrSudoRefused marks a Docker command sudo refused to run.
@@ -286,7 +162,7 @@ func failKind(ctx context.Context, raw error) string {
 	return "cancelled"
 }
 
-// brokerFail reports a broker Docker failure and returns the error to show, naming a command that outlived the wait.
+// brokerFail journals a broker Docker failure and returns the error to show, naming a command that outlived the wait.
 func (h *Host) brokerFail(ctx context.Context, c Call, timeout time.Duration, raw, shown error, tr *ExecTrace) error {
 	if raw == nil {
 		return shown
@@ -300,7 +176,9 @@ func (h *Host) brokerFail(ctx context.Context, c Call, timeout time.Duration, ra
 		shown = fmt.Errorf("%w; the Docker command was still running when Trinetra stopped waiting", shown)
 	}
 	kind := failKind(ctx, raw)
-	h.d.BrokerErrors.Report(BrokerError{Plugin: c.Plugin, Permission: string(c.Perm), Verb: c.Verb, Target: c.Target, Kind: kind,
-		Error: shown.Error(), TimeoutMS: timeout.Milliseconds(), ExecRecord: rec})
+	if h.d.Errors != nil {
+		h.d.Errors.Write(BrokerError{Plugin: c.Plugin, Permission: string(c.Perm), Verb: c.Verb, Target: c.Target, Kind: kind,
+			Error: shown.Error(), TimeoutMS: timeout.Milliseconds(), ExecRecord: rec}.Record())
+	}
 	return shown
 }

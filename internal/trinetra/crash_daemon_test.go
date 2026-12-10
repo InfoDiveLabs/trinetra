@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -242,5 +244,58 @@ func TestConfigHashRefusesFifoAndHuge(t *testing.T) {
 	}
 	if h := configHash(dir); h != "" {
 		t.Fatalf("dir hash %q", h)
+	}
+}
+
+func TestImportBrokerErrors(t *testing.T) {
+	state := t.TempDir()
+	dir := filepath.Join(state, "plugins")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := func(i int) string {
+		return fmt.Sprintf(`{"time":"2026-11-0%dT10:00:00Z","plugin":"ctl","permission":"docker.control","verb":"stop","target":"web-%d","kind":"timeout","error":"stop web-%d timed out","timeout_ms":8000,"argv":["docker","stop","--","web-%d"],"exit_code":137,"elapsed_ms":9000,"kill_attempts":[{"at_ms":8000,"signal":"SIGTERM","to":"pid 4"}],"stderr_tail":"err %d","stdout_tail":""}`, i, i, i, i, i)
+	}
+	files := map[string][]string{
+		"broker-errors.jsonl.2": {line(1), line(2)},
+		"broker-errors.jsonl.1": {`{"kind":"dropped","n":3}`, line(3)},
+		"broker-errors.jsonl":   {line(4), line(5), line(6)},
+	}
+	for name, ls := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Join(ls, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jdir := errlog.Dir(state)
+	j := errlog.Open(errlog.Options{Dir: jdir, Stderr: io.Discard})
+	importBrokerErrors(state, j)
+	importBrokerErrors(state, j)
+	j.Close()
+	recs := journalRecords(t, jdir)
+	if len(recs) != 6 {
+		t.Fatalf("%d records: %+v", len(recs), recs)
+	}
+	for i, r := range recs {
+		n := i + 1
+		if r.Time != fmt.Sprintf("2026-11-0%dT10:00:00Z", n) || r.Component != "broker:docker.control" || r.Level != errlog.LevelError ||
+			r.Msg != fmt.Sprintf("stop web-%d timed out", n) || r.ErrID != errlog.ErrID("broker:docker.control", "stop timeout", "") ||
+			r.Fields["argv"] != fmt.Sprintf("docker stop -- web-%d", n) || r.Fields["stderr_tail"] != fmt.Sprintf("err %d", n) ||
+			r.Fields["exit_code"] != "137" || r.Fields["kill_attempts"] == "" {
+			t.Errorf("record %d: %+v", i, r)
+		}
+		if _, ok := r.Fields["stdout_tail"]; ok {
+			t.Errorf("record %d kept an empty stdout_tail", i)
+		}
+	}
+	for name := range files {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s not removed: %v", name, err)
+		}
+	}
+	j2 := errlog.Open(errlog.Options{Dir: errlog.Dir(t.TempDir()), Stderr: io.Discard})
+	importBrokerErrors(filepath.Join(t.TempDir(), "missing"), j2)
+	j2.Close()
+	if _, err := os.Stat(filepath.Join(j2.Dir(), errlog.FileName)); !os.IsNotExist(err) {
+		t.Errorf("missing dir wrote a journal: %v", err)
 	}
 }

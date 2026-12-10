@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -61,7 +62,7 @@ func TestContainerControlLive(t *testing.T) {
 	liveDocker(t, "run", "-d", "--name", boxID, image, "sleep", "600")
 	errBox := fmt.Sprintf("trinetra-err-%d", os.Getpid())
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", errBox).Run() })
-	errID := liveDocker(t, "run", "-d", "--name", errBox, image, "sleep", "600")
+	liveDocker(t, "run", "-d", "--name", errBox, image, "sleep", "600")
 	liveDocker(t, "run", "-d", "--name", peer, "--network", "container:"+own.ContainerID, image, "sleep", "600")
 	liveDocker(t, "run", "-d", "--name", pidPeer, "--pid", "container:"+own.ContainerID, image, "sleep", "600")
 	ownName := strings.TrimPrefix(liveDocker(t, "inspect", "--format", "{{.Name}}", own.ContainerID), "/")
@@ -84,6 +85,11 @@ func TestContainerControlLive(t *testing.T) {
 	perms := []manifest.Permission{manifest.PermDockerControl, manifest.PermDockerRead}
 	m := manifest.Manifest{ID: "live", Version: "1.0.0", HostAPI: "^1.3", Permissions: perms}
 	stateDir := t.TempDir()
+	j := errlog.Open(errlog.Options{Dir: errlog.Dir(stateDir)})
+	t.Cleanup(j.Close)
+	oldJ := daemonJournal
+	daemonJournal = j
+	t.Cleanup(func() { daemonJournal = oldJ })
 	d := &pluginDeps{stateDir: stateDir, self: liveCore{names: names}, docker: da,
 		inventory: newHostTestInventory(plugin.Installed{ID: "live", Version: "1.0.0", State: plugin.StateEnabled, Granted: perms, GrantedScope: scope, Manifest: m})}
 	wireHost(d)
@@ -155,10 +161,14 @@ func TestContainerControlLive(t *testing.T) {
 	if err := act("unpause", errBox, 0); err == nil {
 		t.Fatal("unpause of a running container succeeded")
 	}
-	svc.BrokerErrors.Close()
-	b, err := os.ReadFile(pluginhost.BrokerErrorsPath(stateDir))
-	if err != nil || !strings.Contains(string(b), `"verb":"unpause"`) || !strings.Contains(string(b), `"argv":["docker","unpause","--","`+errID+`"]`) {
-		t.Fatalf("broker error report: %v %s", err, b)
+	j.Flush(5 * time.Second)
+	var found bool
+	err = errlog.Scan(errlog.Dir(stateDir), func(r errlog.Record) bool {
+		found = found || r.Component == "broker:docker.control" && r.Fields["verb"] == "unpause" && r.Fields["argv"] == "docker unpause -- [redacted]"
+		return true
+	})
+	if err != nil || !found {
+		t.Fatalf("broker error record: %v", err)
 	}
 	if err := da.verify(cancelExec{context.Background()}, boxID, box); err != nil {
 		t.Fatal(err)

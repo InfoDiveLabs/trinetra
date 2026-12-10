@@ -869,9 +869,13 @@ limits:
 - **A container named like a removed container's id** is refused by a fresh
   inspect just before each action. A window of about 10 to 30 ms remains
   between that inspect and the action.
-- **The broker error report rotates.** Each Docker failure behind a plugin
-  action is written to `<state>/plugins/broker-errors.jsonl`. It keeps 1 MiB
-  and two older files, so it is a debugging aid. The plugin audit log is the
+- **Broker failures are in the error journal, which rotates.** Each Docker
+  failure behind a plugin action is a journal record with component
+  `broker:<permission>`, read with `trinetra errors --component broker` and
+  `trinetra errors show <err_id>`. The command and its output are redacted
+  and kept only in the `argv`, `stderr_tail` and `stdout_tail` fields;
+  plugins with `errors.read` never see the command or its output. The
+  journal rotates, so it is a debugging aid. The plugin audit log is the
   durable record.
 
 ### Control socket

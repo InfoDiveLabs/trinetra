@@ -1,22 +1,30 @@
 package trinetra
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"syscall"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
 
-const maxConfigHash = 1 << 20
+const (
+	maxConfigHash     = 1 << 20
+	maxOldBrokerFile  = 4 << 20
+	oldBrokerErrsName = "broker-errors.jsonl"
+)
 
 var (
 	processStart     = time.Now()
@@ -108,4 +116,50 @@ func recoverMain(j *errlog.Journal) {
 	recordCrash(j, "panic", "daemon", msg, stack)
 	j.Close()
 	exitProcess(2)
+}
+
+// importBrokerErrors moves the old broker-errors.jsonl files into j, oldest first, and removes them once every line is written.
+func importBrokerErrors(stateDir string, j *errlog.Journal) {
+	base := filepath.Join(stateDir, "plugins", oldBrokerErrsName)
+	paths := []string{base + ".2", base + ".1", base}
+	ok := true
+	for _, p := range paths {
+		if !importBrokerFile(p, j) {
+			ok = false
+		}
+	}
+	if !ok {
+		return
+	}
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
+}
+
+func importBrokerFile(path string, j *errlog.Journal) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxOldBrokerFile))
+	if err != nil {
+		return false
+	}
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		var e pluginhost.BrokerError
+		if json.Unmarshal(line, &e) != nil || e.Kind == "dropped" || e.Permission == "" {
+			continue
+		}
+		if j.WriteSync(e.Record()) != nil {
+			return false
+		}
+	}
+	return true
 }
