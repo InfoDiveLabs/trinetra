@@ -732,14 +732,13 @@ func cmdDaemon(args []string) int {
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM, syscall.SIGINT)
 	safego.Once("shutdown", func(context.Context) {
-		<-term
-		markShuttingDown()
-		_ = writeCleanStop(st.CleanStopPath(), clock.Now())
-		daemonCancel()
-		runStops(&fleetStop)
-		onTerm.run(10 * time.Second)
-		j.Flush(2 * time.Second)
-		os.Exit(0)
+		shutdownOnSignal(term, j, func() {
+			markShuttingDown()
+			_ = writeCleanStop(st.CleanStopPath(), clock.Now())
+			daemonCancel()
+			runStops(&fleetStop)
+			onTerm.run(10 * time.Second)
+		})
 	})
 	getCfg := func() *config.Config { mu.RLock(); defer mu.RUnlock(); return cfg }
 	// managedRef holds this child's managedChild once startFleet/startChild has built one (nil

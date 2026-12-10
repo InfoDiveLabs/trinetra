@@ -2,6 +2,7 @@ package trinetra
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -60,4 +61,19 @@ func alertDetail(s string) string {
 		return s
 	}
 	return strings.ToValidUTF8(s[:alertDetailMax], "") + "…"
+}
+
+// shutdownOnSignal runs stop after the first signal on term and exits 0, or exits through fatalExit when stop panics.
+func shutdownOnSignal(term <-chan os.Signal, j *errlog.Journal, stop func()) {
+	defer func() {
+		if v := recover(); v != nil {
+			code := fatalExit(j, "shutdown", fmt.Errorf("panic during shutdown: %v", v))
+			j.Close()
+			exitProcess(code)
+		}
+	}()
+	<-term
+	stop()
+	j.Flush(2 * time.Second)
+	exitProcess(0)
 }

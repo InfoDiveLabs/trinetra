@@ -4,6 +4,7 @@ import (
 	"context"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/safego"
@@ -96,14 +97,29 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 	}
 }
 
-// startCompanion runs superviseCompanion in a goroutine and returns a blocking stop func that is safe to call more than once.
+// startCompanion supervises spec under safego with restarts and returns a stop func that blocks until supervision has ended; safe to call more than once.
 func startCompanion(spec companionSpec) (stop func()) {
 	stopCh := make(chan struct{})
 	done := make(chan struct{})
-	safego.Once("companion:"+spec.Name, func(context.Context) { superviseCompanion(spec, stopCh, done) })
+	var running atomic.Bool
+	safego.Go("companion:"+spec.Name, func(context.Context) {
+		running.Store(true)
+		defer running.Store(false)
+		superviseCompanion(spec, stopCh, make(chan struct{}))
+		close(done)
+	})
 	var once sync.Once
 	return func() {
 		once.Do(func() { close(stopCh) })
-		<-done
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(50 * time.Millisecond):
+				if !running.Load() {
+					return
+				}
+			}
+		}
 	}
 }

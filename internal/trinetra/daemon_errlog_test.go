@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -158,6 +161,8 @@ func TestWarnLinesReachJournal(t *testing.T) {
 	}
 }
 
+var stoppedAlertRun atomic.Int32
+
 func TestComponentStoppedAlert(t *testing.T) {
 	withJournal(t)
 	initTestSafego()
@@ -167,8 +172,9 @@ func TestComponentStoppedAlert(t *testing.T) {
 	daemonAlerts.Store(&sink)
 	t.Cleanup(func() { daemonAlerts.Store(nil) })
 
+	component := fmt.Sprintf("collector-%d", stoppedAlertRun.Add(1))
 	var runs atomic.Int32
-	safego.Go("collector", func(context.Context) {
+	safego.Go(component, func(context.Context) {
 		runs.Add(1)
 		panic("collector boom")
 	})
@@ -186,7 +192,7 @@ func TestComponentStoppedAlert(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("alerts = %+v, want exactly one", evs)
 	}
-	if evs[0].Key != "component.collector.stopped" || evs[0].Severity != SevWarning.String() || evs[0].Source != "daemon" {
+	if evs[0].Key != "component."+component+".stopped" || evs[0].Severity != SevWarning.String() || evs[0].Source != "daemon" {
 		t.Fatalf("alert = %+v", evs[0])
 	}
 	if n := runs.Load(); n != 5 {
@@ -264,5 +270,108 @@ func TestStartErrorJournalWarnsOnCrashOutputFailure(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(state, "elsewhere")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("symlink target was created: %v", err)
+	}
+}
+
+func TestShutdownPanicExitsThroughFatal(t *testing.T) {
+	if os.Getenv("TRINETRA_SHUTDOWN_HELPER") == "1" {
+		stateDir = os.Getenv("TRINETRA_SHUTDOWN_STATE")
+		cfgPath = filepath.Join(stateDir, "config.json")
+		j := errlog.Open(errlog.Options{Dir: errlog.Dir(stateDir)})
+		term := make(chan os.Signal, 1)
+		term <- os.Interrupt
+		var stops atomic.Pointer[func()]
+		boom := func() { panic("stop hook boom") }
+		stops.Store(&boom)
+		shutdownOnSignal(term, j, func() { runStops(&stops) })
+		os.Exit(0)
+	}
+	state := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestShutdownPanicExitsThroughFatal$")
+	cmd.Env = append(os.Environ(), "TRINETRA_SHUTDOWN_HELPER=1", "TRINETRA_SHUTDOWN_STATE="+state)
+	out, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() == 0 {
+		t.Fatalf("helper did not exit non-zero: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "stop hook boom") {
+		t.Fatalf("stderr %s", out)
+	}
+	c, _ := onlyCrash(t, errlog.Dir(state))
+	if c.Source != "fatal" || c.Record.Component != "shutdown" || !strings.Contains(c.Record.Msg, "stop hook boom") {
+		t.Fatalf("report %+v", c)
+	}
+}
+
+func TestShutdownCleanExitsZero(t *testing.T) {
+	if os.Getenv("TRINETRA_SHUTDOWN_CLEAN_HELPER") == "1" {
+		j := errlog.Open(errlog.Options{Dir: errlog.Dir(os.Getenv("TRINETRA_SHUTDOWN_STATE"))})
+		term := make(chan os.Signal, 1)
+		term <- os.Interrupt
+		shutdownOnSignal(term, j, func() {})
+		os.Exit(3)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestShutdownCleanExitsZero$")
+	cmd.Env = append(os.Environ(), "TRINETRA_SHUTDOWN_CLEAN_HELPER=1", "TRINETRA_SHUTDOWN_STATE="+t.TempDir())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("clean shutdown: %v\n%s", err, out)
+	}
+}
+
+var companionRun atomic.Int32
+
+func TestCompanionSupervisorRestartsAfterPanic(t *testing.T) {
+	withJournal(t)
+	initTestSafego()
+	fastSupervisor(t)
+	var resolves atomic.Int32
+	spec := companionSpec{
+		Name: fmt.Sprintf("panicky-%d", companionRun.Add(1)),
+		Resolve: func() (string, error) {
+			if resolves.Add(1) == 1 {
+				panic("resolve boom")
+			}
+			return "", errors.New("gone")
+		},
+		OnStartFail: func(error) bool { return false },
+	}
+	stop := startCompanion(spec)
+	deadline := time.Now().Add(5 * time.Second)
+	for resolves.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := resolves.Load(); n != 2 {
+		t.Fatalf("resolves = %d, want 2 (restart after the panic)", n)
+	}
+	stopped := make(chan struct{})
+	go func() { stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stop did not return")
+	}
+}
+
+func TestCompanionStopReturnsWhenSupervisorStopped(t *testing.T) {
+	withJournal(t)
+	initTestSafego()
+	fastSupervisor(t)
+	spec := companionSpec{
+		Name:    fmt.Sprintf("dead-%d", companionRun.Add(1)),
+		Resolve: func() (string, error) { panic("always") },
+	}
+	stop := startCompanion(spec)
+	stopped := make(chan struct{})
+	go func() {
+		for !slices.Contains(safego.Stopped(), "companion:"+spec.Name) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop did not return after the supervisor was stopped")
 	}
 }
