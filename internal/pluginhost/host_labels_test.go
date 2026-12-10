@@ -1,6 +1,9 @@
 package pluginhost
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestComposePathLabelsHiddenFromPlugins(t *testing.T) {
 	r := newDetailRig(t)
@@ -33,5 +36,27 @@ func TestComposePathLabelsHiddenFromPlugins(t *testing.T) {
 	}
 	if !r.h.composeListed("shop") {
 		t.Error("compose project no longer listed from the cache")
+	}
+}
+
+func TestControlLabelSurvivesTheCap(t *testing.T) {
+	r := newDetailRig(t)
+	r.ret[0].Labels = map[string]string{"trinetra.control": "true"}
+	for i := range 40 {
+		r.ret[0].Labels[fmt.Sprintf("org.opencontainers.image.k%02d", i)] = "x"
+	}
+	cs, err := r.h.Containers("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := cs[0].Labels
+	if len(l) != maxLabels || l["trinetra.control"] != "true" {
+		t.Fatalf("%d labels, control=%q", len(l), l["trinetra.control"])
+	}
+	if _, ok := l["org.opencontainers.image.k30"]; !ok {
+		t.Errorf("want the first 31 others in sorted order: %v", l)
+	}
+	if _, ok := l["org.opencontainers.image.k31"]; ok {
+		t.Errorf("more than 31 others kept: %v", l)
 	}
 }

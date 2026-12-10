@@ -512,6 +512,8 @@ const (
 
 var labelPrefixes = []string{"com.docker.compose.", "trinetra.", "org.opencontainers.image."}
 
+const controlLabel = "trinetra.control"
+
 // hostPathLabels name host paths; plugins never see them, though the cache keeps them.
 var hostPathLabels = []string{"com.docker.compose.project.config_files", "com.docker.compose.project.working_dir", "com.docker.compose.project.environment_file"}
 
@@ -558,7 +560,15 @@ func allowedLabels(in map[string]string) map[string]string {
 	if len(keys) == 0 {
 		return nil
 	}
-	slices.Sort(keys)
+	slices.SortFunc(keys, func(a, b string) int {
+		if (a == controlLabel) != (b == controlLabel) {
+			if a == controlLabel {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
 	out := make(map[string]string, min(len(keys), maxLabels))
 	for _, k := range keys[:min(len(keys), maxLabels)] {
 		v := in[k]
