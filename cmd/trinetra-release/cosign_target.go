@@ -268,9 +268,20 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 const buildInfoLabel = "built from (reported by CI, unsigned): "
 
 type buildInfo struct {
+	Schema int    `json:"schema"`
+	SDK    string `json:"sdk"`
+	Origin string `json:"origin"`
 	Ref    string `json:"trinetra_ref"`
 	Commit string `json:"trinetra_commit"`
 	Go     string `json:"go"`
+}
+
+// ciOr is cleanCI(v), or absent when CI left v empty.
+func ciOr(v, absent string) string {
+	if v == "" {
+		return absent
+	}
+	return cleanCI(v)
 }
 
 // cleanCI caps a CI-supplied value at 64 bytes and replaces anything outside [A-Za-z0-9._+-] with '?'.
@@ -308,6 +319,14 @@ func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) s
 	var bi buildInfo
 	if err := json.Unmarshal(b, &bi); err != nil {
 		return buildInfoLabel + "unavailable (not valid JSON)"
+	}
+	switch bi.Schema {
+	case 0, 1:
+	case 2:
+		return fmt.Sprintf("%ssdk %s, %s, origin %s; signing tool trinetra %s (%s)", buildInfoLabel,
+			ciOr(bi.SDK, "absent"), ciOr(bi.Go, "go absent"), ciOr(bi.Origin, "absent"), ciOr(bi.Ref, "absent"), ciOr(bi.Commit, "commit absent"))
+	default:
+		return fmt.Sprintf("%sunavailable (unsupported schema %d)", buildInfoLabel, bi.Schema)
 	}
 	if bi.Ref == "" || bi.Commit == "" {
 		return buildInfoLabel + "not recorded (fields missing)"

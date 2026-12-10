@@ -76,13 +76,6 @@ func (q *sweepQueue) flush(out io.Writer) error {
 	return errors.Join(errs...)
 }
 
-// queueRegistryAfterRelease asks for a registry run after a production release is co-signed.
-func queueRegistryAfterRelease(o cosignOpts) {
-	if !o.testkeys && o.repo == defaultReleaseRepo {
-		o.sweeps.add(defaultPluginRepo, "", false)
-	}
-}
-
 var shellSafe = regexp.MustCompile(`^[A-Za-z0-9._/=:@+-]+$`)
 
 func shellQuote(s string) string {

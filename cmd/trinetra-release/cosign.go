@@ -91,11 +91,7 @@ func cosignOne(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySessi
 		}
 		return cosignPlugin(o, tg, prod, sess, out)
 	}
-	if err := cosignReleaseFn(o, tg.tag, prod, sess); err != nil {
-		return err
-	}
-	queueRegistryAfterRelease(o)
-	return nil
+	return cosignReleaseFn(o, tg.tag, prod, sess)
 }
 
 var cosignReleaseFn = cosignRelease
