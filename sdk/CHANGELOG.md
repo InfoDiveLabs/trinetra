@@ -9,6 +9,7 @@
 - `check` inside a registry rejects the placeholder maintainer `your-github-login`.
 - The bump rule reads the base `.go-version` only when it compares digests, so a new plugin or a base without the file passes.
 - `plugincheck.SDKRequire` refuses `go.mod` text it cannot read exactly.
+- `check` reports `module-require` for any `go.mod` that `SDKRequire` refuses, such as a quoted module path, so `build-info` never refuses a plugin that passed `check`.
 - `check` prints registry entry names with non-printable characters replaced by `?`.
 
 ## v0.1.0
