@@ -480,15 +480,18 @@ func TestDoctorWarnsSudoWithUnisolatedPlugins(t *testing.T) {
 	on := []plugin.Installed{{ID: "a", State: plugin.StateEnabled}}
 	off := []plugin.Installed{{ID: "a", State: plugin.StateInstalled}}
 	none := string(pluginrt.TierNone) + " (opted in: plugins run unisolated)"
-	const want = "WARNING plugins run unisolated under the daemon's user; a docker sudoers rule gives them root. Do not add the rules below on this host."
-	if got := dockerSudoWarning(sudo, false, none, on); got != want {
+	const want = "WARNING plugins run unisolated under the daemon's user without no_new_privs; a docker sudoers rule gives them root"
+	if got := dockerSudoWarning(sudo, false, none, on, false); got != want {
+		t.Fatalf("%q", got)
+	}
+	if got := dockerSudoWarning(sudo, false, none, on, true); got != "unisolated plugins cannot use sudo (no_new_privs)" {
 		t.Fatalf("%q", got)
 	}
 	for name, got := range map[string]string{
-		"no sudo":         dockerSudoWarning(dockerAccess{available: true, method: "group"}, false, none, on),
-		"root daemon":     dockerSudoWarning(sudo, true, none, on),
-		"isolated":        dockerSudoWarning(sudo, false, string(pluginrt.TierSystemd), on),
-		"nothing enabled": dockerSudoWarning(sudo, false, none, off),
+		"no sudo":         dockerSudoWarning(dockerAccess{available: true, method: "group"}, false, none, on, false),
+		"root daemon":     dockerSudoWarning(sudo, true, none, on, false),
+		"isolated":        dockerSudoWarning(sudo, false, string(pluginrt.TierSystemd), on, false),
+		"nothing enabled": dockerSudoWarning(sudo, false, none, off, false),
 	} {
 		if got != "" {
 			t.Errorf("%s: %q", name, got)

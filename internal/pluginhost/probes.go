@@ -37,6 +37,15 @@ var probeTable = []Probe{
 
 var probeIsRoot = func() bool { return os.Geteuid() == 0 }
 
+// DockerDfArgv is the docker argv of the docker.df probe, without the docker prefix.
+func DockerDfArgv() []string {
+	i := slices.IndexFunc(probeTable, func(p Probe) bool { return p.Name == "docker.df" })
+	if i < 0 {
+		return nil
+	}
+	return slices.Clone(probeTable[i].Argv)
+}
+
 var (
 	probeNameRE     = regexp.MustCompile(`^[a-z][a-z0-9.-]{2,40}$`)
 	probeInstanceRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,127}$`)

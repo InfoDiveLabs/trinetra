@@ -900,7 +900,7 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 	rep.PluginControl = pluginControlLines(c, recs, daemonRoot)
 	rep.OwnContainer, rep.OwnContainerNote = ownContainerLine(detectOwnContainer())
 	if c.Plugins.AllowUnisolated {
-		rep.PluginDockerSudo = dockerSudoWarning(da, daemonRoot, rep.Isolation, recs)
+		rep.PluginDockerSudo = dockerSudoWarning(da, daemonRoot, rep.Isolation, recs, unisolatedNoNewPrivs)
 	}
 	rep.PluginDocker = pluginDockerLines(x, da, user)
 	rep.ComposePlugin = composePluginLine(x, da, user)
@@ -1080,7 +1080,7 @@ func dockerBrokerCommands() []brokerGroup {
 	read := []brokerCmd{
 		{"ps", rec(nil, func(x Exec) { _, _ = da.details(x) })},
 		{"inspect", rec([]string{id + "\n"}, func(x Exec) { _, _ = da.details(x) })},
-		{"system df", []string{"docker", "system", "df", "--format", "json"}},
+		{"system df", append([]string{"docker"}, pluginhost.DockerDfArgv()...)},
 	}
 	control := []brokerCmd{{"inspect", rec(nil, func(x Exec) { _, _, _, _ = da.resolve(x, "x") })}}
 	for _, v := range []string{"start", "stop", "restart", "pause", "unpause", "kill"} {
@@ -1163,13 +1163,16 @@ func probeDockerAs(x Exec, user string) dockerAccess {
 	return dockerAccess{}
 }
 
-// dockerSudoWarning warns when a docker sudoers rule would be reachable by plugins that run unisolated under the daemon's own user.
-func dockerSudoWarning(da dockerAccess, daemonRoot bool, isolation string, recs []plugin.Installed) string {
+// dockerSudoWarning says whether a docker sudoers rule is reachable by plugins that run unisolated under the daemon's own user.
+func dockerSudoWarning(da dockerAccess, daemonRoot bool, isolation string, recs []plugin.Installed, nnp bool) string {
 	if !da.sudo || daemonRoot || !strings.HasPrefix(isolation, string(pluginrt.TierNone)) ||
 		!slices.ContainsFunc(recs, func(r plugin.Installed) bool { return r.State == plugin.StateEnabled }) {
 		return ""
 	}
-	return "WARNING plugins run unisolated under the daemon's user; a docker sudoers rule gives them root. Do not add the rules below on this host."
+	if nnp {
+		return "unisolated plugins cannot use sudo (no_new_privs)"
+	}
+	return "WARNING plugins run unisolated under the daemon's user without no_new_privs; a docker sudoers rule gives them root"
 }
 
 // pluginDockerLines says per Docker path whether its commands may run as the daemon's user; under sudo it asks sudo -n -l and runs no docker command.

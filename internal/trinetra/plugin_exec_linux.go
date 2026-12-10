@@ -27,6 +27,8 @@ func runPluginExec(mode execMode) int {
 	return 0
 }
 
+const unisolatedNoNewPrivs = true
+
 // execNoNewPrivs sets no_new_privs, so setuid programs such as sudo cannot raise the plugin's privileges, and execs bin.
 func execNoNewPrivs(bin string) error {
 	runtime.LockOSThread()

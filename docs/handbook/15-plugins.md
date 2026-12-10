@@ -196,7 +196,7 @@ plugin docker compose: needs a sudoers rule for docker inspect, compose
 docker compose plugin: unknown: the sudoers rule does not allow docker compose
 ```
 
-**Do not add these rules on a host where plugins run unisolated under a non-root daemon** (`plugins.allow_unisolated` with `plugin isolation: none`). There a plugin runs as the daemon's own user, and a docker sudoers rule would let it run Docker as root itself, past every check Trinetra makes. `trinetra doctor` prints `plugin docker sudo: WARNING ...` in that case. Trinetra starts such plugins with `no_new_privs`, which makes sudo refuse them on Linux, but do not rely on that alone.
+**Only add these rules where plugins cannot use them.** They are safe with isolated plugins, and with unisolated plugins on Linux, which Trinetra starts with `no_new_privs` so that sudo refuses them (`trinetra doctor` prints `plugin docker sudo: unisolated plugins cannot use sudo (no_new_privs)`). They are unsafe anywhere else: an unisolated plugin without `no_new_privs` runs as the daemon's own user, and a docker sudoers rule would let it run Docker as root itself, past every check Trinetra makes. `trinetra doctor` prints `plugin docker sudo: WARNING plugins run unisolated under the daemon's user without no_new_privs; a docker sudoers rule gives them root` in that case.
 
 These rules let the daemon's user run those Docker commands as root with any arguments. `docker compose *` **is** root-equivalent: a compose file can mount `/` and run anything. `docker inspect *` prints every container's environment variables. Grant them only to a daemon user you would trust with root; Trinetra's checks limit what plugins can ask the daemon to run, not what the daemon's user can run itself.
 

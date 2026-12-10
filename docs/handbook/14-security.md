@@ -836,9 +836,9 @@ host, never around it:
   every file Compose will read against the ownership rule and refuses a path
   it cannot resolve ahead of time. Where the daemon reaches Docker through
   sudo, the sudoers rules it needs are close to root (`docker compose *` is
-  root-equivalent); never add them where plugins run unisolated under a
-  non-root daemon. Such plugins start with `no_new_privs`, so sudo refuses
-  them on Linux. See
+  root-equivalent). They are safe with isolated plugins and with unisolated
+  plugins on Linux, which start with `no_new_privs` so sudo refuses them;
+  anywhere else an unisolated plugin could use them. See
   [Plugins: Container control](15-plugins.md#container-control).
 - **Shared providers.** A plugin that provides a capability and holds
   unattended use of a ticketed permission can be driven, with no click, by

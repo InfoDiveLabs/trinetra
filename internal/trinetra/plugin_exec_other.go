@@ -13,6 +13,8 @@ func runPluginExec(execMode) int {
 	return 1
 }
 
+const unisolatedNoNewPrivs = false
+
 func execNoNewPrivs(string) error { return errors.New("no_new_privs is only available on linux") }
 
 func unisolatedUserCommand(bin string) (*exec.Cmd, error) { return exec.Command(bin), nil }

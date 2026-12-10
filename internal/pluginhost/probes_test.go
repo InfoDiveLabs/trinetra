@@ -546,3 +546,15 @@ func TestDockerRowsEmitNoPerObjectDetail(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerDfArgvIsTheProbeRow(t *testing.T) {
+	got := DockerDfArgv()
+	i := slices.IndexFunc(probeTable, func(p Probe) bool { return p.Name == "docker.df" })
+	if i < 0 || !slices.Equal(got, probeTable[i].Argv) {
+		t.Fatalf("%q", got)
+	}
+	got[0] = "changed"
+	if probeTable[i].Argv[0] == "changed" {
+		t.Fatal("returned the table's own slice")
+	}
+}
