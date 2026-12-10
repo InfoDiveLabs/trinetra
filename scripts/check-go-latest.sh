@@ -25,5 +25,5 @@ if [ "$want" = "$latest" ]; then
   exit 0
 fi
 
-echo "::error::go.mod is on $want, latest stable Go is $latest. Bump go.mod, then run scripts/bump-plugins.sh" >&2
+echo "::error::go.mod is on $want, latest stable Go is $latest. Bump go.mod and sdk/go.mod" >&2
 exit 1

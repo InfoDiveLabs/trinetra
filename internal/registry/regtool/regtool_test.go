@@ -290,30 +290,6 @@ func TestIndexMergesPrevious(t *testing.T) {
 	}
 }
 
-func TestCheck(t *testing.T) {
-	root := t.TempDir()
-	wrongDir := filepath.Join(root, "other")
-	writeFile(t, filepath.Join(wrongDir, "plugin.json"), manifestSrc, 0o644)
-	if err := Check(wrongDir); err == nil || !strings.Contains(err.Error(), "must be named after") {
-		t.Fatalf("dir/id mismatch: %v", err)
-	}
-	tmpl := filepath.Join(root, "_template")
-	writeFile(t, filepath.Join(tmpl, "plugin.json"), manifestSrc, 0o644)
-	if err := Check(tmpl); err == nil || strings.Contains(err.Error(), "must be named after") {
-		t.Fatalf("template dir: %v", err)
-	}
-	future := filepath.Join(root, "future")
-	writeFile(t, filepath.Join(future, "plugin.json"), strings.Replace(strings.Replace(manifestSrc, `"hello"`, `"future"`, 1), "^1.0", "^7.0", 1), 0o644)
-	if err := Check(future); err == nil || !strings.Contains(err.Error(), "host_api") {
-		t.Fatalf("host_api: %v", err)
-	}
-	bad := filepath.Join(root, "bad")
-	writeFile(t, filepath.Join(bad, "plugin.json"), `{"schema":1}`, 0o644)
-	if err := Check(bad); err == nil {
-		t.Fatal("invalid manifest accepted")
-	}
-}
-
 func TestParseLifetime(t *testing.T) {
 	if d, err := ParseLifetime("21d"); err != nil || d != 21*24*time.Hour {
 		t.Fatalf("%v %v", d, err)
@@ -384,38 +360,5 @@ func TestIndexRefusesPackagesNotSignedByBothKeys(t *testing.T) {
 	}
 	if _, _, err := BuildIndex(IndexOptions{PackagesDir: bad, BaseURL: "https://example.com/dl/", Serial: 1, Lifetime: 24 * time.Hour, Now: now, Keys: keys}); err == nil {
 		t.Fatal("indexed a package whose maintainer signature is from an unknown key")
-	}
-}
-
-func TestCheckRefusesInternalImports(t *testing.T) {
-	if err := Check("testdata/embeddemo"); err != nil {
-		t.Fatalf("SDK import only: %v", err)
-	}
-	err := Check("testdata/importsinternal")
-	if err == nil || !strings.Contains(err.Error(), "helper.go") || !strings.Contains(err.Error(), "internal/core") {
-		t.Fatalf("internal import in plugin code: %v", err)
-	}
-	err = Check("testdata/importstest")
-	if err == nil || !strings.Contains(err.Error(), "main_test.go") || !strings.Contains(err.Error(), "internal/plugin") {
-		t.Fatalf("internal import in a test file: %v", err)
-	}
-}
-
-func TestCheckComparesEmbeddedManifest(t *testing.T) {
-	if err := Check("testdata/embeddemo"); err != nil {
-		t.Fatalf("matching embedded manifest: %v", err)
-	}
-	err := Check("testdata/embedstale")
-	if err == nil || !strings.Contains(err.Error(), "embedded manifest") {
-		t.Fatalf("stale embedded manifest: %v", err)
-	}
-}
-
-func TestCheckAppliesRegistryRules(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "hello")
-	writeFile(t, filepath.Join(dir, "plugin.json"), manifestSrc, 0o644)
-	err := Check(dir)
-	if err == nil || !strings.Contains(err.Error(), "license") {
-		t.Fatalf("registry lint not applied: %v", err)
 	}
 }

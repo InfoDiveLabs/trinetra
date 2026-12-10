@@ -15,7 +15,6 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/registry"
 	"github.com/InfoDiveLabs/trinetra/internal/registry/regtool"
-	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/pack"
 )
 
@@ -29,24 +28,18 @@ commands:
   index    -packages <dir> -base-url <url> -serial <n> -lifetime 21d [-prev <index.json>] [-revoked <revoked.json>] -out index.json
   catalog  -dir <capabilities> -plugins <plugins> -serial <n> -index-serial <n> -lifetime 720h -out capabilities.json
   verify   -pubkey <b64> -kind manifest|index|capabilities -in <f> -sig <f.sig>
-  check    -dir <plugin dir> [-catalog <capabilities> -plugins <plugins>]
-  source-digest -dir <plugin dir> -gomod <go.mod>
-  bump-check -base <dir> -head <dir> [-ids]
 
 A registry package needs plugin.json.ci.sig (sign -kind manifest with the release CI key) and
 plugin.json.maint.sig (trinetra-release plugin-cosign); the index and capabilities.json are signed with the release pointer key.`
 
 var commands = map[string]func(args []string, stdout, stderr io.Writer) error{
-	"keygen":        cmdKeygen,
-	"hash":          cmdHash,
-	"package":       cmdPackage,
-	"sign":          cmdSign,
-	"index":         cmdIndex,
-	"catalog":       cmdCatalog,
-	"verify":        cmdVerify,
-	"check":         cmdCheck,
-	"source-digest": cmdSourceDigest,
-	"bump-check":    cmdBumpCheck,
+	"keygen":  cmdKeygen,
+	"hash":    cmdHash,
+	"package": cmdPackage,
+	"sign":    cmdSign,
+	"index":   cmdIndex,
+	"catalog": cmdCatalog,
+	"verify":  cmdVerify,
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -82,61 +75,6 @@ func need(fs *flag.FlagSet, vals map[string]string) error {
 		if v == "" {
 			return fmt.Errorf("-%s is required", name)
 		}
-	}
-	return nil
-}
-
-func cmdSourceDigest(args []string, stdout, stderr io.Writer) error {
-	fs := newFlags("source-digest", stderr)
-	dir := fs.String("dir", "", "plugin source directory")
-	gomod := fs.String("gomod", "", "go.mod providing the Go version")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if err := need(fs, map[string]string{"dir": *dir, "gomod": *gomod}); err != nil {
-		return err
-	}
-	gv, err := regtool.GoVersion(*gomod)
-	if err != nil {
-		return err
-	}
-	sum, err := regtool.SourceDigest(*dir, gv)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(stdout, sum)
-	return nil
-}
-
-func cmdBumpCheck(args []string, stdout, stderr io.Writer) error {
-	fs := newFlags("bump-check", stderr)
-	base := fs.String("base", "", "root holding go.mod and plugins/ at the base version")
-	head := fs.String("head", "", "root holding go.mod and plugins/ to check")
-	ids := fs.Bool("ids", false, "print only the plugin ids")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if err := need(fs, map[string]string{"base": *base, "head": *head}); err != nil {
-		return err
-	}
-	findings, err := regtool.BumpCheck(*base, *head)
-	if err != nil {
-		return err
-	}
-	for _, f := range findings {
-		switch {
-		case *ids:
-			fmt.Fprintln(stdout, f.ID)
-		case f.Reason == "downgrade":
-			fmt.Fprintf(stdout, "%s: version %s is lower than %s; set the version above %s by hand\n", f.ID, f.HeadVersion, f.BaseVersion, f.BaseVersion)
-		case f.Reason == "toolchain":
-			fmt.Fprintf(stdout, "%s: Go toolchain changed since %s but the version is still %s; run scripts/bump-plugins.sh %s\n", f.ID, f.BaseVersion, f.HeadVersion, f.ID)
-		default:
-			fmt.Fprintf(stdout, "%s: source changed since %s but the version is still %s; run scripts/bump-plugins.sh %s\n", f.ID, f.BaseVersion, f.HeadVersion, f.ID)
-		}
-	}
-	if len(findings) > 0 {
-		return fmt.Errorf("%d plugin(s) need a version bump", len(findings))
 	}
 	return nil
 }
@@ -331,32 +269,6 @@ func cmdVerify(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("-pubkey is not a base64 ed25519 public key")
 	}
 	if err := regtool.VerifyFile(raw, *kind, *in, *sig); err != nil {
-		return err
-	}
-	fmt.Fprintln(stdout, "ok")
-	return nil
-}
-
-func cmdCheck(args []string, stdout, stderr io.Writer) error {
-	fs := newFlags("check", stderr)
-	dir := fs.String("dir", "", "plugin source directory")
-	catDir := fs.String("catalog", "", "capabilities source directory to check the plugin's capabilities against")
-	plugins := fs.String("plugins", "", "plugin source directories, for the catalog's providers")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if err := need(fs, map[string]string{"dir": *dir}); err != nil {
-		return err
-	}
-	var cat capability.Catalog
-	if *catDir != "" {
-		c, err := capability.DirCatalog(*catDir, *plugins)
-		if err != nil {
-			return err
-		}
-		cat = c
-	}
-	if err := regtool.CheckWith(*dir, cat); err != nil {
 		return err
 	}
 	fmt.Fprintln(stdout, "ok")
