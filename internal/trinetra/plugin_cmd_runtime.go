@@ -413,8 +413,8 @@ func pluginScope(args []string) error {
 		for _, p := range st.Granted {
 			ps := st.GrantedScope.Perms[p]
 			fmt.Fprintf(stdout, "%s (%s)\n", p, manifest.InfoOf(p).Tier)
-			if len(ps.Verbs) > 0 {
-				fmt.Fprintf(stdout, "  verbs:   %s\n", manifest.SanitizePrintable(strings.Join(ps.Verbs, ", ")))
+			if vs := slices.DeleteFunc(slices.Clone(ps.Verbs), func(v string) bool { return !slices.Contains(manifest.InfoOf(p).Verbs, v) }); len(vs) > 0 {
+				fmt.Fprintf(stdout, "  verbs:   %s\n", manifest.SanitizePrintable(strings.Join(vs, ", ")))
 			}
 			if manifest.InfoOf(p).Targets != "" {
 				t := "nothing"

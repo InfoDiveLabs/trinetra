@@ -2,8 +2,10 @@ package pluginrt
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -51,11 +53,28 @@ func TestSetTargetsRestartFailureMarksFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sup.failStart = errors.New("boom")
-	if err := e.m.SetTargets(plugin.SetTargetsRequest{ID: "demo", Targets: map[manifest.Permission][]string{manifest.PermDockerControl: {"db"}}, Via: "cli"}); err == nil {
-		t.Fatal("a failed restart reported success")
+	err := e.m.SetTargets(plugin.SetTargetsRequest{ID: "demo", Targets: map[manifest.Permission][]string{manifest.PermDockerControl: {"db"}}, Via: "cli"})
+	if !errors.Is(err, plugin.ErrScopeRestart) || err.Error() != "plugin demo: targets saved, but the restart for the new scope failed: boom" {
+		t.Fatalf("%v", err)
 	}
 	rec, _ := e.store.Load("demo")
 	if rec.State != plugin.StateFailed || !reflect.DeepEqual(rec.GrantedScope.Perms[manifest.PermDockerControl].Targets, []string{"db"}) {
 		t.Fatalf("%s %v", rec.State, rec.GrantedScope.Perms[manifest.PermDockerControl].Targets)
+	}
+}
+
+func TestSetTargetsRestartPolicyFailureReason(t *testing.T) {
+	e := newEnv(t)
+	grantable(t, manifest.PermDockerControl)
+	saveRec(t, e, plugin.TrustVerified, manifest.PermDockerControl)
+	if err := e.m.Enable(plugin.EnableRequest{ID: "demo", Accepted: []manifest.Permission{manifest.PermDockerControl}, Targets: map[manifest.Permission][]string{manifest.PermDockerControl: {"web-1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	e.sup.failStart = fmt.Errorf("%w: no cgroup", ErrHostPolicy)
+	if err := e.m.SetTargets(plugin.SetTargetsRequest{ID: "demo", Targets: map[manifest.Permission][]string{manifest.PermDockerControl: {"db"}}, Via: "cli"}); err == nil {
+		t.Fatal("a failed restart reported success")
+	}
+	if rec, _ := e.store.Load("demo"); !strings.HasPrefix(rec.Reason, PolicyReasonPrefix) {
+		t.Errorf("reason %q", rec.Reason)
 	}
 }

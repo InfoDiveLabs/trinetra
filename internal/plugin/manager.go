@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -332,3 +334,20 @@ type HostRegistry interface {
 	// HelloRefusal returns the last identity or compatibility refusal of id's hello, or nil.
 	HelloRefusal(id string) error
 }
+
+// ErrScopeRestart marks a target change that was saved but whose plugin restart failed.
+var ErrScopeRestart = errors.New("targets saved, but the restart for the new scope failed")
+
+// ScopeRestartError is a saved target change whose plugin could not be restarted.
+type ScopeRestartError struct {
+	ID  string
+	Err error
+}
+
+func (e *ScopeRestartError) Error() string {
+	return fmt.Sprintf("plugin %s: %v", e.ID, ErrScopeRestart) + ": " + e.Err.Error()
+}
+
+func (e *ScopeRestartError) Unwrap() error { return e.Err }
+
+func (e *ScopeRestartError) Is(target error) bool { return target == ErrScopeRestart }

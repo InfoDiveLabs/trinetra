@@ -11,6 +11,7 @@ func TestComposePathLabelsHiddenFromPlugins(t *testing.T) {
 		"com.docker.compose.project.config_files":     "/srv/shop/compose.yaml",
 		"com.docker.compose.project.working_dir":      "/srv/shop",
 		"com.docker.compose.project.environment_file": "/srv/shop/.env",
+		"com.docker.compose.project.future_path":      "/srv/shop/x",
 	}
 	r.ret[0].Labels = map[string]string{"com.docker.compose.project": "shop", "com.docker.compose.service": "web"}
 	for k, v := range paths {
@@ -29,6 +30,7 @@ func TestComposePathLabelsHiddenFromPlugins(t *testing.T) {
 		t.Errorf("%+v", cs[0])
 	}
 	cached := r.h.containerDetails()[0].Labels
+	delete(paths, "com.docker.compose.project.future_path")
 	for k, v := range paths {
 		if cached[k] != v {
 			t.Errorf("cache lost %s: %q", k, cached[k])

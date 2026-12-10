@@ -143,23 +143,23 @@ func TestSpentEntryOutlivesNonce(t *testing.T) {
 	}
 }
 
-func TestSpentNoncesPerSessionCap(t *testing.T) {
+func TestSpentNoncesUserCapFreesOnExpiry(t *testing.T) {
 	s, now := clockedNonces()
 	b := func(csrf string, i int) nonceBind { return nonceBind{CSRF: csrf, Target: fmt.Sprint(i)} }
 	for i := 0; i < nonceUserMax; i++ {
-		if !s.takeU(s.mint(b("a", i)), b("a", i)) {
-			t.Fatalf("session a take %d refused", i)
+		if !s.take(s.mint(b("a", i)), b("a", i), "alice") {
+			t.Fatalf("alice take %d refused", i)
 		}
 	}
-	if s.takeU(s.mint(b("a", -1)), b("a", -1)) {
-		t.Fatal("session a over its cap was accepted")
+	if s.take(s.mint(b("a", -1)), b("a", -1), "alice") {
+		t.Fatal("alice over her cap was accepted")
 	}
-	if !s.takeU(s.mint(b("b", 0)), b("b", 0)) {
-		t.Fatal("session b blocked by session a's cap")
+	if !s.take(s.mint(b("b", 0)), b("b", 0), "bob") {
+		t.Fatal("bob blocked by alice's cap")
 	}
 	*now = now.Add(nonceTTL + time.Second)
-	if !s.takeU(s.mint(b("a", -2)), b("a", -2)) {
-		t.Fatal("session a refused after its entries expired")
+	if !s.take(s.mint(b("a", -2)), b("a", -2), "alice") {
+		t.Fatal("alice refused after her entries expired")
 	}
 }
 

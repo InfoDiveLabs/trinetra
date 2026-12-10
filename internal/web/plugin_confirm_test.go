@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -252,11 +253,13 @@ func TestHostRunLineCarriesHostMark(t *testing.T) {
 		}}, nil
 	}
 	body := e.get(RoleAdmin, slotURL).Body.String()
-	if n := strings.Count(body, `class="pw-host-mark"`); n != 1 {
+	if n := len(hostMarkRE.FindAllString(body, -1)); n != 1 {
 		t.Fatalf("want exactly the host's mark, got %d:\n%s", n, body)
 	}
-	mark, run := strings.Index(body, `class="pw-host-mark"`), strings.Index(body, `<div class="pw-run">`)
+	mark, run := hostMarkRE.FindStringIndex(body)[0], strings.Index(body, `<div class="pw-run">`)
 	if run < 0 || mark < run || mark > strings.Index(body[run:], "This runs <code>")+run {
 		t.Errorf("mark is not inside the host run line: %d %d", run, mark)
 	}
 }
+
+var hostMarkRE = regexp.MustCompile(`class="[^"]*pw-host-mark`)

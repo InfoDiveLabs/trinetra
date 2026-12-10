@@ -99,6 +99,7 @@
       {{range .Targets}}<div class="row perm-row"><div><span class="mono">{{.Name}}</span> <span class="badge">{{.Tier}}</span>
         <div class="note mono">{{if .Details}}now: {{range $i, $t := .Details}}{{if $i}}, {{end}}{{$t}}{{end}}{{else}}now: nothing, so the plugin can act on nothing{{end}}</div>
         {{template "picker" .Picker}}</div></div>{{end}}
+      <div class="note">Saving restarts the plugin so it runs with the new targets.</div>
       <button class="btn primary" type="submit">Save targets</button>
     </form>
   </div>

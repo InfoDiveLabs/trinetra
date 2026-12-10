@@ -798,8 +798,12 @@ func (m *Manager) SetTargets(req plugin.SetTargetsRequest) error {
 	}
 	m.stopLocked(rec.ID)
 	if err := m.startLocked(&rec); err != nil {
-		m.setStateLocked(rec, plugin.StateFailed, "start: "+err.Error(), "plugin.failed")
-		return fmt.Errorf("plugin %s: restart for the new scope: %w", rec.ID, err)
+		reason := "start: " + err.Error()
+		if errors.Is(err, ErrHostPolicy) {
+			reason = PolicyReasonPrefix + err.Error()
+		}
+		m.setStateLocked(rec, plugin.StateFailed, reason, "plugin.failed")
+		return &plugin.ScopeRestartError{ID: rec.ID, Err: err}
 	}
 	m.audit(req.Actor, req.Via, "plugin.restart", rec.ID, rec.Version, "scope changed")
 	return nil

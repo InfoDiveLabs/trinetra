@@ -139,3 +139,13 @@ func TestScopeNoneClearsTargets(t *testing.T) {
 		t.Errorf("targets = %v", f.targets[0].Targets)
 	}
 }
+
+func TestScopeCommandShowsOnlyKnownVerbs(t *testing.T) {
+	st := dockerStatus(plugin.TrustVerified)
+	st.Granted = st.Manifest.Permissions
+	st.GrantedScope = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart", "wipe-host"}}}}
+	code, out, _ := runPluginCmd(t, &fakePluginMgr{status: st}, "", "scope", "demo")
+	if code != 0 || !strings.Contains(out, "verbs:   restart\n") || strings.Contains(out, "wipe-host") {
+		t.Fatalf("code %d out %q", code, out)
+	}
+}
