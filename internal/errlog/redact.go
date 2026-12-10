@@ -45,6 +45,27 @@ type span struct{ a, b int }
 
 // RedactSecrets replaces credential-shaped substrings of s with [redacted].
 func RedactSecrets(s string) string {
+	if len(s) <= MaxStack {
+		return redactChunk(s)
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for len(s) > 0 {
+		n := min(len(s), MaxStack)
+		if n < len(s) {
+			if k := strings.LastIndexAny(s[:n], "\n \t"); k > 0 {
+				n = k + 1
+			} else if k := strings.LastIndexFunc(s[:n], func(r rune) bool { return r >= utf8.RuneSelf || !isCutChar(byte(r)) }); k > 0 {
+				n = k + 1
+			}
+		}
+		b.WriteString(redactChunk(s[:n]))
+		s = s[n:]
+	}
+	return b.String()
+}
+
+func redactChunk(s string) string {
 	l := lowerASCII(s)
 	var m []span
 	mark := func(a, b int) {
@@ -252,9 +273,12 @@ func valueRegion(s string, v int, stops string) (a, e, next int) {
 	switch {
 	case strings.HasPrefix(s[v:], `\"`):
 		end := strings.Index(s[v+2:], `\"`)
-		if nl := strings.IndexByte(s[v+2:], '\n'); end < 0 || nl >= 0 && nl < end {
+		if end < 0 {
 			e = lineEnd(s, v+2)
 			return v + 2, e, e
+		}
+		if nl := strings.IndexByte(s[v+2:v+2+end], '\n'); nl >= 0 {
+			return v + 2, v + 2 + nl, v + 2 + nl
 		}
 		return v + 2, v + 2 + end, v + 4 + end
 	case s[v] == '"' || s[v] == '\'':
@@ -337,7 +361,7 @@ func markKeyValues(s, l string, mark func(a, b int)) {
 			ks--
 		}
 		key := l[ks:ke]
-		if !secretKey(key) || strings.Contains(key, "authorization") || ks >= 3 && s[ks-3:ks] == "://" {
+		if !secretKey(key) || key == "authorization" || key == "proxy-authorization" || ks >= 3 && s[ks-3:ks] == "://" {
 			continue
 		}
 		v := p + 1
@@ -349,7 +373,7 @@ func markKeyValues(s, l string, mark func(a, b int)) {
 		if v >= len(s) {
 			continue
 		}
-		stops := " \t\r\n;"
+		stops := " \t\r\n"
 		if ks > 0 && (s[ks-1] == '?' || s[ks-1] == '&') {
 			stops += "&#\"'"
 		}
@@ -412,6 +436,7 @@ func trimClosers(s string, a, e int) int {
 }
 
 func secretKey(key string) bool {
+	key = strings.TrimLeft(key, "-")
 	switch key {
 	case "key", "sig", "signature", "apikey", "accesskey", "privatekey":
 		return true
@@ -426,24 +451,35 @@ func secretLooking(v string) bool {
 
 func markFlags(s, l string, mark func(a, b int)) {
 	for i := 0; i < len(s); {
-		k := strings.Index(s[i:], "--")
+		k := strings.IndexByte(s[i:], '-')
 		if k < 0 {
 			return
 		}
 		p := i + k
-		n := p + 2
+		n := p + 1
+		if n < len(s) && s[n] == '-' {
+			n++
+		}
+		st := n
 		for n < len(s) && (isAlnum(s[n]) || s[n] == '-' || s[n] == '_') {
 			n++
 		}
-		i = max(n, p+2)
-		if p > 0 && !isURLStop(s[p-1]) || n >= len(s) || s[n] != ' ' || !secretKey(l[p+2:n]) {
+		i = max(n, p+1)
+		if p > 0 && !isURLStop(s[p-1]) || n == st || !secretKey(l[st:n]) {
 			continue
 		}
-		v := skipBlank(s, n)
-		if v >= len(s) || s[v] == '-' {
+		v := n
+		if v < len(s) && (s[v] == '"' || s[v] == '\'') {
+			v++
+		}
+		w := v
+		for w < len(s) && (s[w] == ' ' || s[w] == '\t' || s[w] == ',') {
+			w++
+		}
+		if w == v || w >= len(s) || s[w] == '-' {
 			continue
 		}
-		a, e, next := valueRegion(s, v, " \t\r\n\"'`")
+		a, e, next := valueRegion(s, w, " \t\r\n\"'`,]")
 		mark(a, e)
 		i = max(i, next)
 	}

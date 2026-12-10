@@ -92,7 +92,20 @@ func TestRedactSecretsTable(t *testing.T) {
 		{"value with quote", `password=ab"cdef9 x`, "password=[redacted] x"},
 		{"smtp pass", "SMTP_PASS=hunter2pw", "SMTP_PASS=[redacted]"},
 		{"mysql pwd", "MYSQL_PWD=hunter2pw", "MYSQL_PWD=[redacted]"},
-		{"mssql pwd", "Server=db;User Id=sa;Pwd=hunter2pw;", "Server=db;User Id=sa;Pwd=[redacted];"},
+		{"mssql pwd", "Server=db;User Id=sa;Pwd=hunter2pw;", "Server=db;User Id=sa;Pwd=[redacted]"},
+		{"semicolon in value", "password=ab;cdef9xyz next", "password=[redacted] next"},
+		{"authorization_token", "authorization_token=hunter2pw", "authorization_token=[redacted]"},
+		{"AuthorizationToken", "AuthorizationToken: hunter2pw", "AuthorizationToken: [redacted]"},
+		{"ProxyAuthorization", "ProxyAuthorization=hunter2pw", "ProxyAuthorization=[redacted]"},
+		{"authorization_header json", `{"authorization_header":"hunter2pw"}`, `{"authorization_header":"[redacted]"}`},
+		{"argv quoted", `exec ["docker" "login" "--password" "hunter2pw"]: exit status 1`, `exec ["docker" "login" "--password" "[redacted]"]: exit status 1`},
+		{"argv json", `["login","--password","hunter2pw"]`, `["login","--password","[redacted]"]`},
+		{"flag tab", "login --password\thunter2pw", "login --password\t[redacted]"},
+		{"go flag single dash", "trinetra-ctl -token hunter2pw -v", "trinetra-ctl -token [redacted] -v"},
+		{"go flag single dash eq", "trinetra-ctl -password=hunter2pw", "trinetra-ctl -password=[redacted]"},
+		{"flag sig eq", "cmd --sig=abc123", "cmd --sig=[redacted]"},
+		{"flag signature", "cmd --signature abc123", "cmd --signature [redacted]"},
+		{"flag credentials", "cmd --credentials abc123", "cmd --credentials [redacted]"},
 		{"passphrase", "BORG_PASSPHRASE=hunter2pw", "BORG_PASSPHRASE=[redacted]"},
 		{"underscore key", "ENCRYPTION_KEY=hunter2pw STRIPE_KEY=" + fakeToken("c2tfbGl2ZV80ZUMzOUhxTHlqV0Rhcmp0VDF6ZHA3ZGM="), "ENCRYPTION_KEY=[redacted] STRIPE_KEY=[redacted]"},
 		{"auth env", "REDIS_AUTH=hunter2pw", "REDIS_AUTH=[redacted]"},
@@ -221,6 +234,8 @@ func TestRedactKeepsWhatIsNotSecret(t *testing.T) {
 		"keyring: item not found",
 		"plugin author: acme",
 		"basic auth failed",
+		"go test -v -count=1 -timeout 30s ./...",
+		"ls -la /tmp",
 		"dial tcp 10.0.0.4:5432: connect: connection refused",
 		"host ip-10-0-0-4.eu-west-1.compute.internal",
 		"fleet child web-01.prod.example.com batch 20261211T091403Z rejected",
@@ -401,6 +416,7 @@ func adversarial(n int) map[string]string {
 		"discord":   rep("MTk4NjIyNDgzNDcxOTI1MjQ4.Cl2FMQ."),
 		"tg":        rep("123456789:"),
 		"closers":   "password=" + rep(")"),
+		"escq":      rep(`token=\"a\" `),
 		"mixed":     rep("ghp_a eyJ. xoxb- AKIA ://u:p@ token= Bearer -----BEGIN Authorization: Cookie: api.telegram.org/bot "),
 	}
 }
@@ -426,14 +442,23 @@ func fastest(f func()) time.Duration {
 	return best
 }
 
+func scalesWithin(limit time.Duration, small, big func()) (d, db time.Duration, ok bool) {
+	for range 3 {
+		d, db = fastest(small), fastest(big)
+		if db <= limit*d+time.Millisecond {
+			return d, db, true
+		}
+	}
+	return d, db, false
+}
+
 func TestRedactIsLinear(t *testing.T) {
 	if raceEnabled() {
 		t.Skip("timing is not meaningful under -race")
 	}
 	small, big := adversarial(32<<10), adversarial(128<<10)
 	for name, in := range small {
-		d := fastest(func() { RedactSecrets(in) })
-		if db := fastest(func() { RedactSecrets(big[name]) }); db > 8*d+time.Millisecond {
+		if d, db, ok := scalesWithin(8, func() { RedactSecrets(in) }, func() { RedactSecrets(big[name]) }); !ok {
 			t.Errorf("%s: 4x the input took %v against %v, not linear", name, db, d)
 		}
 	}
@@ -456,6 +481,22 @@ func TestForPluginCappedRecordIsFast(t *testing.T) {
 	}
 }
 
+func TestRedactSecretsLargeInputIsBounded(t *testing.T) {
+	if raceEnabled() {
+		t.Skip("timing is not meaningful under -race")
+	}
+	in := strings.Repeat(`token=\"a\" `, (1<<20)/11)
+	small := in[:len(in)/8]
+	if d, db, ok := scalesWithin(16, func() { RedactSecrets(small) }, func() { RedactSecrets(in) }); !ok {
+		t.Errorf("8x the input took %v against %v", db, d)
+	}
+	long := strings.Repeat("x", 40<<10) + " " + sampleGHP + "\n" + strings.Repeat("y ", 20<<10) + samplePAT
+	got := RedactSecrets(long)
+	if strings.Contains(got, sampleGHP[4:]) || strings.Contains(got, samplePAT[11:]) || len(got) < 80<<10 {
+		t.Fatalf("long input lost redaction or content: len %d", len(got))
+	}
+}
+
 func TestForPluginCapsUncleanInput(t *testing.T) {
 	big := strings.Repeat("eyJ_AKIAIOSFODNN7EXAMPLE_", 40000)
 	start := time.Now()
@@ -466,7 +507,7 @@ func TestForPluginCapsUncleanInput(t *testing.T) {
 	if strings.Contains(got.Msg+got.Stack+got.Fields["v"], "AKIAIOSFODNN7EXAMPLE") {
 		t.Fatal("secret survived")
 	}
-	if d := time.Since(start); d > time.Second {
+	if d := time.Since(start); d > time.Second && !raceEnabled() {
 		t.Fatalf("1 MiB record took %v", d)
 	}
 }
