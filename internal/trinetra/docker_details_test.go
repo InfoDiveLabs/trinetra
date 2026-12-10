@@ -2,8 +2,12 @@ package trinetra
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 var (
@@ -12,7 +16,9 @@ var (
 )
 
 func detailLine(id, name, health, labels string) string {
-	return id + "\t" + name + "\tnginx:1.27\tsha256:" + idB + "\t" + health + "\t3\t2026-12-01T10:00:00.123456789Z\t" + labels
+	dir := "/var/lib/docker/containers/" + id + "/"
+	return id + "\t" + name + "\tnginx:1.27\tsha256:" + idB + "\t" + health + "\t3\t2026-12-01T10:00:00.123456789Z\t" + labels +
+		"\t" + dir + "hostname\t" + dir + "hosts\t" + dir + "resolv.conf\tbridge\t"
 }
 
 func TestParseDetails(t *testing.T) {
@@ -32,6 +38,18 @@ func TestParseDetails(t *testing.T) {
 	}
 	if d := ds[1]; d.Name != "db" || d.Health != "" || d.Labels != nil {
 		t.Fatalf("%+v", d)
+	}
+	dir := "/var/lib/docker/containers/" + idA + "/"
+	if f := w.Facts; f != (pluginhost.ContainerFacts{ID: idA, HostnamePath: dir + "hostname", HostsPath: dir + "hosts", ResolvConfPath: dir + "resolv.conf", NetworkMode: "bridge"}) {
+		t.Fatalf("facts %+v", f)
+	}
+}
+
+func TestDetailFactsNeverReachPlugins(t *testing.T) {
+	for _, k := range []string{"HostnamePath", "HostsPath", "ResolvConfPath", "NetworkMode", "PidMode"} {
+		if _, ok := reflect.TypeOf(protocol.ContainerView{}).FieldByName(k); ok {
+			t.Fatalf("ContainerView carries %s", k)
+		}
 	}
 }
 
