@@ -14,7 +14,7 @@ import (
 
 const usageText = `usage: trinetra-plugin <command> [flags] [dir|id ...]
 
-  check   [--base REF] [--changed] [--all] [--out DIR] [--sdk-dir PATH] [dir|id ...]
+  check   [--base REF] [--changed [--list]] [--all] [--build-only] [--out DIR] [--sdk-dir PATH] [dir|id ...]
   test    [--sdk-dir PATH] [dir] [-- <go test args>]
   build   [--matrix] [--out DIR] [--sdk-dir PATH] [dir]
   run     [--watch] [--sdk-dir PATH] [dir]
