@@ -124,8 +124,12 @@ func validateWidget(w protocol.Widget, st plugin.Status) error {
 			}
 		}
 	case protocol.WidgetAction:
-		if _, ok := st.Manifest.ActionDecl(w.Action.Action); !ok {
+		decl, ok := st.Manifest.ActionDecl(w.Action.Action)
+		if !ok {
 			return fmt.Errorf("action %q is not declared", w.Action.Action)
+		}
+		if t, has := w.Action.Params["target"]; has && decl.Permission != "" && manifest.InfoOf(decl.Permission).Ticketed() && !validRowTarget(t) {
+			return fmt.Errorf("action %q: bad target", w.Action.Action)
 		}
 		for k, v := range w.Action.Params {
 			if err := checkStrings(k, v); err != nil {
@@ -178,9 +182,9 @@ func validateRowActions(t *protocol.TableWidget, st plugin.Status) error {
 	return nil
 }
 
-// validRowTarget reports whether s is 1 to 200 bytes of printable ASCII.
+// validRowTarget reports whether s is 1 to 200 bytes of printable ASCII with no leading, trailing or doubled space.
 func validRowTarget(s string) bool {
-	if len(s) == 0 || len(s) > 200 {
+	if len(s) == 0 || len(s) > 200 || s[0] == ' ' || s[len(s)-1] == ' ' || strings.Contains(s, "  ") {
 		return false
 	}
 	for i := 0; i < len(s); i++ {

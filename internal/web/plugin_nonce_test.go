@@ -16,7 +16,7 @@ func clockedNonces() (*nonceSet, *time.Time) {
 
 func TestNonceBindsEveryField(t *testing.T) {
 	s, now := clockedNonces()
-	b := nonceBind{CSRF: "c", Plugin: "p", Action: "a", Node: "n", Container: "k", Target: "t"}
+	b := nonceBind{CSRF: "c", Plugin: "p", Action: "a", Perm: "docker.control", Verb: "restart", Node: "n", Container: "k", Target: "t"}
 	alter := map[string]func(*nonceBind){
 		"csrf":      func(x *nonceBind) { x.CSRF = "c2" },
 		"plugin":    func(x *nonceBind) { x.Plugin = "p2" },
@@ -24,6 +24,8 @@ func TestNonceBindsEveryField(t *testing.T) {
 		"node":      func(x *nonceBind) { x.Node = "" },
 		"container": func(x *nonceBind) { x.Container = "" },
 		"target":    func(x *nonceBind) { x.Target = "t2" },
+		"perm":      func(x *nonceBind) { x.Perm = "host.power" },
+		"verb":      func(x *nonceBind) { x.Verb = "kill" },
 		"shift":     func(x *nonceBind) { x.Node, x.Container = "n\x00k", "" },
 	}
 	for name, f := range alter {
@@ -92,6 +94,7 @@ func TestNonceKeyIsPerProcess(t *testing.T) {
 func TestSpentNoncesFullFailsClosed(t *testing.T) {
 	s, now := clockedNonces()
 	b := func(i int) nonceBind { return nonceBind{CSRF: "c", Target: fmt.Sprint(i)} }
+	b = func(i int) nonceBind { return nonceBind{CSRF: fmt.Sprint("c", i%4), Target: fmt.Sprint(i)} }
 	for i := 0; i < nonceMax; i++ {
 		if !s.take(s.mint(b(i)), b(i)) {
 			t.Fatalf("take %d refused", i)
@@ -123,9 +126,29 @@ func TestSpentEntryOutlivesNonce(t *testing.T) {
 	}
 	*now = now.Add(nonceTTL)
 	for i := 0; i < nonceMax; i++ {
-		s.spent[fmt.Sprint("filler", i)] = now.Add(-time.Second)
+		s.spent[fmt.Sprint("filler", i)] = spentEntry{csrf: fmt.Sprint("f", i), exp: now.Add(-time.Second)}
 	}
 	if s.take(n, b) {
 		t.Fatal("replay at the edge of the lifetime accepted after a sweep")
+	}
+}
+
+func TestSpentNoncesPerSessionCap(t *testing.T) {
+	s, now := clockedNonces()
+	b := func(csrf string, i int) nonceBind { return nonceBind{CSRF: csrf, Target: fmt.Sprint(i)} }
+	for i := 0; i < nonceSessionMax; i++ {
+		if !s.take(s.mint(b("a", i)), b("a", i)) {
+			t.Fatalf("session a take %d refused", i)
+		}
+	}
+	if s.take(s.mint(b("a", -1)), b("a", -1)) {
+		t.Fatal("session a over its cap was accepted")
+	}
+	if !s.take(s.mint(b("b", 0)), b("b", 0)) {
+		t.Fatal("session b blocked by session a's cap")
+	}
+	*now = now.Add(nonceTTL + time.Second)
+	if !s.take(s.mint(b("a", -2)), b("a", -2)) {
+		t.Fatal("session a refused after its entries expired")
 	}
 }

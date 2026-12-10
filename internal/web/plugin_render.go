@@ -263,7 +263,7 @@ func newActionView(st plugin.Status, id string, params map[string]string, c widg
 		if c.Role != manifest.RoleAdmin {
 			av.Denied = true
 		} else {
-			av.Nonce = actionNonces.mint(nonceBind{CSRF: c.CSRF, Plugin: st.ID, Action: id, Node: c.Node, Container: c.Container, Target: params["target"]})
+			av.Nonce = actionNonces.mint(nonceBind{CSRF: c.CSRF, Plugin: st.ID, Action: id, Perm: av.Perm, Verb: av.Verb, Node: c.Node, Container: c.Container, Target: params["target"]})
 		}
 	}
 	keys := make([]string, 0, len(params))

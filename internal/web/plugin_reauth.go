@@ -20,13 +20,19 @@ import (
 )
 
 const (
-	nonceTTL = 15 * time.Minute
-	nonceMax = 4096
+	nonceTTL        = 15 * time.Minute
+	nonceMax        = 4096
+	nonceSessionMax = 1024
 )
 
-// nonceBind is what an action nonce is bound to: the session's CSRF token and the form's plugin, action, node, container and param.target.
+// nonceBind is what an action nonce is bound to: the session's CSRF token, the form's plugin and action, the action's declared permission and verb, and the form's node, container and param.target.
 type nonceBind struct {
-	CSRF, Plugin, Action, Node, Container, Target string
+	CSRF, Plugin, Action, Perm, Verb, Node, Container, Target string
+}
+
+type spentEntry struct {
+	csrf string
+	exp  time.Time
 }
 
 // nonceSet mints stateless action nonces and remembers only the spent ones, until they would have expired.
@@ -34,11 +40,12 @@ type nonceSet struct {
 	key   [32]byte
 	now   func() time.Time
 	mu    sync.Mutex
-	spent map[string]time.Time
+	spent map[string]spentEntry
+	per   map[string]int
 }
 
 func newNonceSet() *nonceSet {
-	s := &nonceSet{now: time.Now, spent: map[string]time.Time{}}
+	s := &nonceSet{now: time.Now, spent: map[string]spentEntry{}, per: map[string]int{}}
 	_, _ = rand.Read(s.key[:])
 	return s
 }
@@ -49,7 +56,7 @@ var actionNonces = newNonceSet()
 func (s *nonceSet) sign(sec int64, salt string, b nonceBind) string {
 	ts := strconv.FormatInt(sec, 10)
 	m := hmac.New(sha256.New, s.key[:])
-	for _, f := range []string{ts, salt, b.CSRF, b.Plugin, b.Action, b.Node, b.Container, b.Target} {
+	for _, f := range []string{ts, salt, b.CSRF, b.Plugin, b.Action, b.Perm, b.Verb, b.Node, b.Container, b.Target} {
 		var l [8]byte
 		binary.BigEndian.PutUint64(l[:], uint64(len(f)))
 		m.Write(l[:])
@@ -64,7 +71,7 @@ func (s *nonceSet) mint(b nonceBind) string {
 	return s.sign(s.now().Unix(), hex.EncodeToString(salt), b)
 }
 
-// take accepts n once if it was minted for b and is still fresh; with the spent set full it refuses.
+// take accepts n once if it was minted for b and is still fresh; with the spent set, or the session's share of it, full it refuses.
 func (s *nonceSet) take(n string, b nonceBind) bool {
 	ts, rest, ok := strings.Cut(n, ".")
 	salt, _, ok2 := strings.Cut(rest, ".")
@@ -81,18 +88,26 @@ func (s *nonceSet) take(n string, b nonceBind) bool {
 	if _, dup := s.spent[n]; dup {
 		return false
 	}
-	if len(s.spent) >= nonceMax {
-		for k, exp := range s.spent {
-			if now.After(exp) {
-				delete(s.spent, k)
-			}
-		}
-		if len(s.spent) >= nonceMax {
+	if len(s.spent) >= nonceMax || s.per[b.CSRF] >= nonceSessionMax {
+		s.sweep(now)
+		if len(s.spent) >= nonceMax || s.per[b.CSRF] >= nonceSessionMax {
 			return false
 		}
 	}
-	s.spent[n] = at.Add(nonceTTL)
+	s.spent[n] = spentEntry{csrf: b.CSRF, exp: at.Add(nonceTTL)}
+	s.per[b.CSRF]++
 	return true
+}
+
+func (s *nonceSet) sweep(now time.Time) {
+	for k, e := range s.spent {
+		if now.After(e.exp) {
+			delete(s.spent, k)
+			if s.per[e.csrf]--; s.per[e.csrf] <= 0 {
+				delete(s.per, e.csrf)
+			}
+		}
+	}
 }
 
 type reauthCeremony struct {

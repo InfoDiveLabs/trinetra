@@ -142,6 +142,9 @@ func TestTableRowActionsValidation(t *testing.T) {
 		"empty target":   {Rows: rows(1), RowActions: acts(1, "restart"), RowTargets: []string{""}},
 		"long target":    {Rows: rows(1), RowActions: acts(1, "restart"), RowTargets: []string{strings.Repeat("a", 201)}},
 		"non-ascii":      {Rows: rows(1), RowActions: acts(1, "restart"), RowTargets: []string{"dé"}},
+		"leading space":  {Rows: rows(1), RowActions: acts(1, "restart"), RowTargets: []string{" web"}},
+		"trailing space": {Rows: rows(1), RowActions: acts(1, "restart"), RowTargets: []string{"web "}},
+		"double space":   {Rows: rows(1), RowActions: acts(1, "restart"), RowTargets: []string{"a  b"}},
 	}
 	for name, tb := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -294,5 +297,48 @@ func TestNonceBoundToTargetAndSingleUse(t *testing.T) {
 	}
 	if rr := fs[3].post(a); rr.code != http.StatusOK || len(m.actions) != 2 {
 		t.Fatalf("own session after refusals: %d", rr.code)
+	}
+}
+
+func TestTicketedActionParamTargetChecked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		action, target string
+		ok             bool
+	}{
+		"plain":           {"restart", "demo-web", true},
+		"inner space":     {"restart", "a b", true},
+		"leading space":   {"restart", " demo-web", false},
+		"trailing space":  {"restart", "demo-web ", false},
+		"double space":    {"restart", "a  b", false},
+		"newline":         {"restart", "a\nb", false},
+		"non-ascii":       {"restart", "dé", false},
+		"non-ticketed ok": {"look", " a  b ", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, m := rowEnv(t, nil, "restart")
+			m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+				return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetAction, Action: &protocol.ActionWidget{Action: tc.action, Params: map[string]string{"target": tc.target}}}}}, nil
+			}
+			body := e.get(RoleAdmin, rowSlotURL).Body.String()
+			if got := !strings.Contains(body, "plugin-error"); got != tc.ok {
+				t.Fatalf("rendered=%v want %v:\n%s", got, tc.ok, body)
+			}
+		})
+	}
+}
+
+func TestNonceBoundToManifestVerb(t *testing.T) {
+	e, m := rowEnv(t, twoRowTable(), "restart", "stop")
+	a := e.as(RoleAdmin)
+	fs := formsIn(a.get(rowSlotURL))
+	st := rowStatus("restart", "stop", "kill")
+	for i := range st.Manifest.Contributes.Actions {
+		if st.Manifest.Contributes.Actions[i].ID == "restart" {
+			st.Manifest.Contributes.Actions[i].Verb = "kill"
+		}
+	}
+	m.statuses["demo"] = st
+	if rr := fs[0].post(a); rr.code != http.StatusConflict || len(m.actions) != 0 {
+		t.Fatalf("restart nonce accepted as kill: %d", rr.code)
 	}
 }
