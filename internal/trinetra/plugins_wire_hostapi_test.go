@@ -2,6 +2,7 @@ package trinetra
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
@@ -299,5 +301,31 @@ func TestWireHostOwnContainerReachesActions(t *testing.T) {
 	}
 	if got := lines(); !slices.Contains(got, errlogtest.Line{Level: "INFO", Msg: "plugins: own-container-detected"}) {
 		t.Fatalf("detection not logged: %q", got)
+	}
+}
+
+func TestDaemonErrorJournalAdapter(t *testing.T) {
+	old := daemonJournal
+	t.Cleanup(func() { daemonJournal = old })
+	daemonJournal = nil
+	var j daemonErrorJournal
+	j.Write(errlog.Record{Msg: "x"})
+	if _, err := j.Groups(errlog.Query{}); !errors.Is(err, protocol.ErrUnavailable) {
+		t.Fatalf("groups without journal: %v", err)
+	}
+	if _, _, err := j.Get("0123456789ab"); !errors.Is(err, protocol.ErrUnavailable) {
+		t.Fatalf("get without journal: %v", err)
+	}
+	dir := t.TempDir()
+	daemonJournal = errlog.Open(errlog.Options{Dir: dir, Host: "h"})
+	defer daemonJournal.Close()
+	j.Write(errlog.Record{Level: errlog.LevelError, Component: "plugin:demo", Msg: "boom", ErrID: "0123456789ab"})
+	daemonJournal.Flush(5 * time.Second)
+	gs, err := j.Groups(errlog.Query{})
+	if err != nil || len(gs) != 1 || gs[0].Component != "plugin:demo" {
+		t.Fatalf("groups %+v %v", gs, err)
+	}
+	if _, ok, err := j.Get("0123456789ab"); !ok || err != nil {
+		t.Fatalf("get %v %v", ok, err)
 	}
 }

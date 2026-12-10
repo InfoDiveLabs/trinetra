@@ -65,6 +65,7 @@ type HostDeps struct {
 	ContainerExec    func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error)
 	ContainerVerify  func(ctx context.Context, id, name string) error
 	BrokerErrors     *BrokerErrors
+	Errors           ErrorJournal
 
 	DockerPrune func(ctx context.Context, what string, out io.Writer) error
 
@@ -95,6 +96,7 @@ type Host struct {
 	logRead   logLimiter
 	probes    probeState
 	details   detailCache
+	errs      *errorSink
 }
 
 var _ plugin.Host = (*Host)(nil)
@@ -104,7 +106,12 @@ func NewHost(d HostDeps) *Host {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Host{d: d, watchers: map[string]map[*watcher]struct{}{}, connected: map[string]bool{}, refusals: map[string]error{}, probes: newProbeState()}
+	h := &Host{d: d, watchers: map[string]map[*watcher]struct{}{}, connected: map[string]bool{}, refusals: map[string]error{}, probes: newProbeState()}
+	h.errs = newErrorSink(d.Errors, h.pluginVersion, d.Now)
+	if d.Logs != nil {
+		d.Logs.setErrors(h.errs)
+	}
+	return h
 }
 
 func (h *Host) inventory() plugin.Inventory {
@@ -123,13 +130,23 @@ func (h *Host) schema(id string) *manifest.ConfigSchema {
 	return nil
 }
 
-func (h *Host) need(id, method string, perms ...manifest.Permission) error {
-	granted, dev, ok := h.d.Registrar.Granted(id)
-	if !ok {
+func (h *Host) helloed(id string) error {
+	if _, _, ok := h.d.Registrar.Granted(id); !ok {
 		return fmt.Errorf("%w: %s is not registered", protocol.ErrPermissionDenied, id)
 	}
 	if !h.d.Registrar.Helloed(id) {
 		return fmt.Errorf("%w: %s has not completed hello", protocol.ErrPermissionDenied, id)
+	}
+	return nil
+}
+
+func (h *Host) need(id, method string, perms ...manifest.Permission) error {
+	if err := h.helloed(id); err != nil {
+		return err
+	}
+	granted, dev, ok := h.d.Registrar.Granted(id)
+	if !ok {
+		return fmt.Errorf("%w: %s is not registered", protocol.ErrPermissionDenied, id)
 	}
 	if missing := manifest.Missing(granted, perms); len(missing) > 0 {
 		return fmt.Errorf("%w: %s lacks %s", protocol.ErrPermissionDenied, id, missing[0])

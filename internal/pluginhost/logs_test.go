@@ -79,3 +79,43 @@ func TestStatusValidatesState(t *testing.T) {
 		t.Fatal("not forgotten")
 	}
 }
+
+func TestWarnAndErrorLogLinesJournaled(t *testing.T) {
+	j := &memJournal{}
+	r := newErrRig(t, j)
+	r.register(t, "demo", "^1.1", true)
+	_ = r.h.Log("demo", protocol.LogEntry{Level: "warn", Message: "disk\x1b slow"})
+	_ = r.h.Log("demo", protocol.LogEntry{Level: "error", Message: "write failed 42"})
+	recs := j.all()
+	if len(recs) != 2 {
+		t.Fatalf("records %+v", recs)
+	}
+	if recs[0].Level != errlog.LevelWarn || recs[0].Component != "plugin:demo" || recs[0].Msg != "disk slow" {
+		t.Fatalf("warn %+v", recs[0])
+	}
+	if recs[1].Level != errlog.LevelError || recs[1].Msg != "write failed 42" || recs[1].ErrID != errlog.ErrID("plugin:demo", "write failed 0", "") {
+		t.Fatalf("error %+v", recs[1])
+	}
+}
+
+func TestInfoLogLineNotJournaled(t *testing.T) {
+	j := &memJournal{}
+	r := newErrRig(t, j)
+	r.register(t, "demo", "^1.1", true)
+	_ = r.h.Log("demo", protocol.LogEntry{Level: "info", Message: "x"})
+	_ = r.h.Log("demo", protocol.LogEntry{Level: "debug", Message: "x"})
+	if n := len(j.all()); n != 0 {
+		t.Fatalf("%d records", n)
+	}
+}
+
+func TestLogLineStderrUnchanged(t *testing.T) {
+	j := &memJournal{}
+	r := newErrRig(t, j)
+	r.register(t, "demo", "^1.1", true)
+	_ = r.h.Log("demo", protocol.LogEntry{Level: "warn", Message: "x"})
+	got := r.lines()
+	if len(got) != 1 || got[0].Msg != "plugin demo: [warn] x" || got[0].Level != "INFO" {
+		t.Fatalf("lines %+v", got)
+	}
+}

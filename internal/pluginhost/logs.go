@@ -32,6 +32,7 @@ type LogSink struct {
 	dropped map[string]int64
 	recent  map[string][]protocol.LogEntry
 	status  map[string]statusEntry
+	errs    *errorSink
 }
 
 // NewLogSink returns a LogSink printing accepted lines through log.
@@ -57,6 +58,12 @@ func cleanLog(s string) string {
 		s = string(r[:maxLogRunes])
 	}
 	return s
+}
+
+func (l *LogSink) setErrors(s *errorSink) {
+	l.mu.Lock()
+	l.errs = s
+	l.mu.Unlock()
 }
 
 // Log records e for id, dropping it (and counting) when id exceeds its rate.
@@ -95,8 +102,15 @@ func (l *LogSink) Log(id string, e protocol.LogEntry) error {
 		ring = ring[len(ring)-protocol.RecentLogLines:]
 	}
 	l.recent[id] = ring
+	errs := l.errs
 	l.mu.Unlock()
 	l.log.Infof("plugin %s: [%s] %s", id, e.Level, e.Message)
+	switch e.Level {
+	case "warn":
+		errs.report(id, errlog.LevelWarn, e.Message, "", "", nil)
+	case "error":
+		errs.report(id, errlog.LevelError, e.Message, "", "", nil)
+	}
 	return nil
 }
 
@@ -144,4 +158,7 @@ func (l *LogSink) Forget(id string) {
 	delete(l.dropped, id)
 	delete(l.recent, id)
 	delete(l.status, id)
+	if l.errs != nil {
+		l.errs.lim.forget(id)
+	}
 }

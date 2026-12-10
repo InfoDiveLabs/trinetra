@@ -43,6 +43,7 @@ type ServiceDeps struct {
 	Deliver     func(AlertOut)
 	Report      func(AlertOut)
 	Log         errlog.Logger
+	Errors      ErrorJournal
 	Now         func() time.Time
 	LogRoots    func() []string
 	ControlDeny func() []string
@@ -145,7 +146,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerPrefix: d.DockerPrefix,
 		ContainerDetails: d.ContainerDetails, Log: d.Log,
 		ContainerResolve: d.ContainerResolve, ContainerExec: d.ContainerExec, DockerPrune: d.DockerPrune,
-		ContainerVerify: d.ContainerVerify, BrokerErrors: brokerErrs,
+		ContainerVerify: d.ContainerVerify, BrokerErrors: brokerErrs, Errors: d.Errors,
 		ComposeProject: d.ComposeProject, ComposeCheck: d.ComposeCheck, ComposeRun: d.ComposeRun,
 	})
 	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg, actions, d.NodeName), Caller: caller, Registrar: reg, Alerts: book,

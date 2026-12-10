@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
@@ -39,6 +40,26 @@ func alertFromPlugin(a pluginhost.AlertOut) Alert {
 var pluginActionAudit = auditNotOpen
 
 func auditNotOpen(plugin.AuditEntry) error { return errors.New("the plugin audit log is not open") }
+
+type daemonErrorJournal struct{}
+
+func (daemonErrorJournal) Write(r errlog.Record) { daemonJournal.Write(r) }
+
+func (daemonErrorJournal) Groups(q errlog.Query) ([]errlog.Group, error) {
+	dir := daemonJournal.Dir()
+	if dir == "" {
+		return nil, protocol.ErrUnavailable
+	}
+	return errlog.Groups(dir, q)
+}
+
+func (daemonErrorJournal) Get(errID string) (errlog.Detail, bool, error) {
+	dir := daemonJournal.Dir()
+	if dir == "" {
+		return errlog.Detail{}, false, protocol.ErrUnavailable
+	}
+	return errlog.Get(dir, errID)
+}
 
 func wireHost(d *pluginDeps) {
 	nodeID := protocol.SelfNodeID
@@ -84,8 +105,9 @@ func wireHost(d *pluginDeps) {
 				d.deliverReport(alertFromPlugin(a))
 			}
 		},
-		Log: d.log,
-		Now: d.now,
+		Log:    d.log,
+		Errors: daemonErrorJournal{},
+		Now:    d.now,
 
 		LogRoots: func() []string { return pluginHostPolicy(d).LogRoots },
 		ControlDeny: func() []string {
