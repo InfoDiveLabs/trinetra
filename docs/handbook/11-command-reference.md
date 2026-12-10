@@ -60,6 +60,7 @@ column.
 | `fleet <subcommand>` | Fleet mode: make this host a master, join or leave one, manage nodes and join codes. | see [`trinetra fleet`](#trinetra-fleet) |
 | `status-page <subcommand>` | Public status page: manage services and incidents. | see [`trinetra status-page`](#trinetra-status-page) |
 | `update <subcommand>` | Signed self-update: check, apply, roll back, and report status. | see [`trinetra update`](#trinetra-update) |
+| `plugin <subcommand>` | Installable plugins: `catalog`, `install`, `enable`, `disable`, `remove`, `update`, `set`, `bind`, `scope`, `list`, `status`, `info`, `push`, and `dev` to run a plugin under development. Checking a plugin is `trinetra-plugin check`, from the developer CLI. | see [Plugins](15-plugins.md) |
 
 This section covers the daemon, lifecycle, and low-level scriptable commands.
 The day-to-day management verbs (`monitor`, `schedule`, `quiet-hours`,
@@ -386,6 +387,12 @@ the `trinetra cli` / `trinetra web` front-doors (section 1 above).
   management screens and first-run onboarding.
 - **[trinetra-web](plugins/trinetra-web.md)** -- the supervised web
   binary: how the daemon runs it, and its direct-invocation flags.
+
+Installable plugins (`trinetra plugin ...`) are a different thing, covered in
+[Plugins](15-plugins.md). Their developer CLI, `trinetra-plugin`, is not
+shipped to hosts; it is part of the SDK module (`sdk/cmd/trinetra-plugin`) and
+documented in the registry's
+[plugin author handbook](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/README.md).
 
 ## 3. Daemon-only config management
 

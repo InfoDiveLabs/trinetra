@@ -15,11 +15,19 @@ branch; stable releases are tagged on `main`.
 - `plugins.control_deny`, `plugins.accept_pushed_control` and `plugins.unverified_max_risk` config keys.
 - `trinetra plugin info`, `trinetra plugin scope <id> [--containers a,b|none]` and `--confirm-id`.
 - `trinetra doctor` prints a `plugin control:` line.
-- `trinetra plugin lint` warns about a manifest with more than 8 permissions or 2 critical ones.
+- `trinetra-plugin check` warns about a manifest with more than 8 permissions or 2 critical ones.
+- The plugin SDK is its own Go module, `github.com/InfoDiveLabs/trinetra/sdk`, tagged `sdk/vX.Y.Z` from `sdk/v0.1.0`. Plugins import `github.com/InfoDiveLabs/trinetra/sdk/pluginsdk` (and `.../sdk/pluginsdktest`) in place of `pkg/pluginsdk`. See [`sdk/README.md`](sdk/README.md).
+- `trinetra-plugin`, the plugin developer CLI: `new`, `test`, `run`, `check`, `fmt`, `bump`, `build` and `package`. Install it with `go install github.com/InfoDiveLabs/trinetra/sdk/cmd/trinetra-plugin@latest`.
 
 ### Changed
 
+- Plugins, first-party ones included, are built, checked and published from the [registry](https://github.com/InfoDiveLabs/trinetra-plugins), no longer from this repository. The plugin author handbook moved to the registry's [`docs/`](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/docs); [`docs/plugins`](docs/plugins/README.md) here points to it.
+- Behaviour change: `go install github.com/InfoDiveLabs/trinetra/cmd/trinetra@<version>` no longer works, because the root `go.mod` replaces the SDK with `./sdk`. Use a release binary or build from a checkout.
 - Behaviour change: `plugins.*` config keys can be changed only on the host (config file plus `SIGHUP`, or `sudo trinetra config set`). The web UI, the control socket and fleet pushes now refuse to change them.
+
+### Removed
+
+- Behaviour change: `trinetra plugin lint`. It now prints where the check moved and exits 2; use `trinetra-plugin check`.
 
 ## [0.7.0-beta.4] - 2026-12-09
 
@@ -116,7 +124,7 @@ delivery outcomes in alert history.
   providers; the plugin pages show what a plugin uses and provides.
   `trinetra plugin remove --force` disables the plugins that depend on the one
   being removed. The registry signs a capabilities catalog next to the plugin
-  index. See the [capabilities guide](docs/plugins/capabilities.md).
+  index. See the [capabilities guide](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/capabilities.md).
 - **Install plans.** Installing a plugin that needs a provider shows it and
   installs the verified default provider with it; fleet pushes confirm the
   providers once for all nodes.
