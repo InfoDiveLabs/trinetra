@@ -52,20 +52,19 @@ func (h *Host) ComposeUpdate(id string, r protocol.ComposeUpdateRequest) (protoc
 	}
 	p, err := h.composeProject(c)
 	if err != nil {
-		h.d.Actions.Refused(c, err)
+		h.d.Actions.Refused(c, auditErr(err))
 		return none, err
 	}
 	run, err := h.d.Actions.Begin(c)
 	if err != nil {
 		return none, err
 	}
-	jid, err := h.d.Jobs.Start(id, KindProject, p.Name, JobOpts{Timeout: composeJobTimeout, Done: run.End},
+	jid, err := h.d.Jobs.Start(id, KindProject, p.Name, JobOpts{Timeout: composeJobTimeout, Done: func(err error) { run.End(auditErr(err)) }},
 		func(ctx context.Context, out io.Writer) (any, error) {
 			for _, step := range []string{"pull", "up"} {
 				if raw := h.d.ComposeCheck(p); raw != nil {
-					err := dockerErr(raw)
-					err = h.brokerFail(context.Background(), c, 0, checkFailed{raw}, err, nil)
-					return nil, err
+					h.brokerFail(context.Background(), c, 0, checkFailed{raw}, dockerErr(raw), nil)
+					return nil, checkRefusal(p.Name, raw)
 				}
 				if err := h.composeStep(ctx, c, p, step, out); err != nil {
 					return nil, err
@@ -92,10 +91,16 @@ func (h *Host) composeProject(c Call) (ComposeProject, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), containerInlineDeadline)
 	ctx, tr := WithExecTrace(ctx)
 	p, raw := h.d.ComposeProject(ctx, name)
-	err := deadlineErr(ctx, raw)
+	var marked interface{ ComposeCheckFailed() }
+	err := raw
+	if !errors.As(raw, &marked) {
+		err = deadlineErr(ctx, raw)
+	}
 	err = h.brokerFail(ctx, c, containerInlineDeadline, raw, err, tr)
 	cancel()
 	switch {
+	case marked != nil:
+		return p, denied("%w", checkRefusal(name, raw))
 	case err != nil:
 		return p, denied("%v", err)
 	case p.Name != name:
@@ -109,11 +114,32 @@ func (h *Host) composeProject(c Call) (ComposeProject, error) {
 		}
 	}
 	if raw := h.d.ComposeCheck(p); raw != nil {
-		err := dockerErr(raw)
-		err = h.brokerFail(context.Background(), c, 0, checkFailed{raw}, err, nil)
-		return p, denied("%v", err)
+		h.brokerFail(context.Background(), c, 0, checkFailed{raw}, dockerErr(raw), nil)
+		return p, denied("%w", checkRefusal(name, raw))
 	}
 	return p, nil
+}
+
+// composeRefusal is all the plugin sees of a failed Compose file check or step, as those name host paths; the audit line and the error report get the error itself.
+type composeRefusal struct {
+	msg string
+	err error
+}
+
+func (e *composeRefusal) Error() string { return e.msg }
+
+func checkRefusal(name string, err error) error {
+	return &composeRefusal{fmt.Sprintf("project %s does not pass the Compose file check; see the audit log", name), err}
+}
+
+func (e *composeRefusal) Unwrap() error { return e.err }
+
+func auditErr(err error) error {
+	var r *composeRefusal
+	if errors.As(err, &r) {
+		return dockerErr(r.err)
+	}
+	return err
 }
 
 func (h *Host) composeListed(name string) bool {
@@ -137,6 +163,11 @@ func (h *Host) composeStep(ctx context.Context, c Call, p ComposeProject, step s
 	} else {
 		err = jobErr(ctx, raw, composeJobTimeout)
 	}
+	timedOut := raw != nil && errors.Is(sctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	err = h.brokerFail(sctx, c, d, raw, err, tr)
+	var exit interface{ ComposeExit() int }
+	if !timedOut && errors.As(raw, &exit) {
+		return &composeRefusal{fmt.Sprintf("compose %s failed for project %s (exit %d); see the audit log", step, p.Name, exit.ComposeExit()), raw}
+	}
 	return err
 }

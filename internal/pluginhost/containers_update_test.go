@@ -39,6 +39,7 @@ type updRig struct {
 	checks   []string
 	steps    []string
 	checkFn  func(p ComposeProject) error
+	projErr  error
 	runFn    func(ctx context.Context, p ComposeProject, step string, out io.Writer) error
 	pruneFn  func(ctx context.Context) error
 	events   []protocol.EventNotice
@@ -87,6 +88,9 @@ func newUpdRig(t *testing.T, scope manifest.Scope) *updRig {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.lookups = append(r.lookups, name)
+			if r.projErr != nil {
+				return ComposeProject{}, r.projErr
+			}
 			p, ok := r.projects[name]
 			if !ok {
 				return ComposeProject{}, fmt.Errorf("no Compose project named %s", name)
@@ -412,7 +416,7 @@ func TestFilesRecheckedBeforeUp(t *testing.T) {
 	}
 	st := r.wait(res.Job)
 	audit, _, checks, steps := r.snapshot()
-	if st.State != protocol.JobFailed || len(steps) != 1 || len(checks) != 3 || !strings.Contains(st.Output, "/srv/shop/compose.yaml is writable by group or others") {
+	if st.State != protocol.JobFailed || len(steps) != 1 || len(checks) != 3 || !strings.Contains(st.Output, "project shop does not pass the Compose file check; see the audit log") || strings.Contains(st.Output, "/") {
 		t.Fatalf("%+v %v %v", st, steps, checks)
 	}
 	if !hasLine(audit, "docker.update update shop: failed: compose file /srv/shop/compose.yaml is writable by group or others") {
@@ -426,11 +430,12 @@ func TestComposeCheckRefusesBeforeBegin(t *testing.T) {
 		return errors.New("compose file /srv/shop/compose.yaml was not found")
 	}
 	tk := r.ticket("shop")
-	if _, err := r.update("shop", tk); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "compose file /srv/shop/compose.yaml was not found") {
+	_, err := r.update("shop", tk)
+	if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "project shop does not pass the Compose file check; see the audit log") || strings.Contains(err.Error(), "/") {
 		t.Fatalf("%v", err)
 	}
 	audit, _, _, steps := r.snapshot()
-	if len(steps) != 0 || hasLine(audit, "allowed") || !hasLine(audit, "alice docker.update update shop: refused:") {
+	if len(steps) != 0 || hasLine(audit, "allowed") || !hasLine(audit, "alice docker.update update shop: refused: compose file /srv/shop/compose.yaml was not found") {
 		t.Fatalf("%v %v", steps, audit)
 	}
 	r.checkFn = nil
@@ -551,5 +556,51 @@ func TestUpdateEvent(t *testing.T) {
 	defer r.mu.Unlock()
 	if len(r.events) != 1 || r.events[0].Kind != protocol.EventContainerAction || !strings.Contains(string(r.events[0].Payload), "target:shop") || !strings.Contains(string(r.events[0].Payload), "verb:update") {
 		t.Fatalf("%+v", r.events)
+	}
+}
+
+type markedCheckErr struct{ error }
+
+func (markedCheckErr) ComposeCheckFailed() {}
+
+func TestComposeProjectPathsStayInAudit(t *testing.T) {
+	r := newUpdRig(t, updScope(true, "all"))
+	r.projErr = markedCheckErr{errors.New("label com.docker.compose.project.environment_file /srv/shop/prod.env is not /srv/shop/.env")}
+	_, err := r.update("shop", "")
+	if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "does not pass the Compose file check") || strings.Contains(err.Error(), "/") {
+		t.Fatalf("%v", err)
+	}
+	var m markedCheckErr
+	if !errors.As(err, &m) {
+		t.Fatalf("the check error is not reachable for the error report: %v", err)
+	}
+	if audit, _, _, _ := r.snapshot(); !hasLine(audit, "refused: label com.docker.compose.project.environment_file /srv/shop/prod.env") {
+		t.Fatalf("%v", audit)
+	}
+}
+
+type exitErr struct{ error }
+
+func (exitErr) ComposeExit() int { return 3 }
+
+func TestComposeFailureOutputStaysInAudit(t *testing.T) {
+	r := newUpdRig(t, updScope(true, "all"))
+	r.runFn = func(ctx context.Context, p ComposeProject, step string, out io.Writer) error {
+		if step == "up" {
+			return exitErr{errors.New("docker compose up exited 3: reading /srv/shop/secret.env | Error: bad")}
+		}
+		_, _ = io.WriteString(out, "pulled\n")
+		return nil
+	}
+	res, err := r.update("shop", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.wait(res.Job)
+	if st.State != protocol.JobFailed || !strings.Contains(st.Output, "pulled") || !strings.Contains(st.Output, "compose up failed for project shop (exit 3); see the audit log") || strings.Contains(st.Output, "/") {
+		t.Fatalf("%+v", st)
+	}
+	if audit, _, _, _ := r.snapshot(); !hasLine(audit, "failed: docker compose up exited 3: reading /srv/shop/secret.env | Error: bad") {
+		t.Fatalf("%v", audit)
 	}
 }
