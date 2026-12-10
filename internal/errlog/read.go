@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,40 +62,59 @@ func Scan(dir string, fn func(Record) bool) error {
 }
 
 func scan(dir string, fn func(timed) bool) error {
-	names := make([]string, 0, defaultKeep+1)
-	for i := defaultKeep; i >= 1; i-- {
-		names = append(names, FileName+"."+strconv.Itoa(i))
+	files, err := openAll(dir)
+	if err != nil {
+		return err
 	}
-	names = append(names, FileName)
-	for _, name := range names {
-		more, err := scanFile(filepath.Join(dir, name), fn)
-		if err != nil || !more {
-			return err
-		}
-	}
+	readAll(files, fn)
 	return nil
 }
 
-func scanFile(path string, fn func(timed) bool) (bool, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ELOOP) {
-			return true, nil
+func openAll(dir string) ([]*os.File, error) {
+	var (
+		files   []*os.File
+		infos   []os.FileInfo
+		openErr error
+	)
+	for i := 0; i <= defaultKeep; i++ {
+		name := FileName
+		if i > 0 {
+			name += "." + strconv.Itoa(i)
 		}
-		return false, err
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ELOOP) && openErr == nil {
+				openErr = err
+			}
+			continue
+		}
+		fi, err := f.Stat()
+		if err != nil || !fi.Mode().IsRegular() || slices.ContainsFunc(infos, func(o os.FileInfo) bool { return os.SameFile(o, fi) }) {
+			f.Close()
+			continue
+		}
+		files, infos = append(files, f), append(infos, fi)
 	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return true, nil
+	if len(files) == 0 && openErr != nil {
+		return nil, openErr
 	}
+	slices.Reverse(files)
+	return files, nil
+}
+
+func readAll(files []*os.File, fn func(timed) bool) {
 	more := true
-	err = lines(bufio.NewReaderSize(f, 64<<10), func(line []byte) bool {
-		if e, ok := decode(line); ok {
-			more = fn(e)
+	for _, f := range files {
+		if more {
+			_ = lines(bufio.NewReaderSize(f, 64<<10), func(line []byte) bool {
+				if e, ok := decode(line); ok {
+					more = fn(e)
+				}
+				return more
+			})
 		}
-		return more
-	})
-	return more, err
+		f.Close()
+	}
 }
 
 func lines(br *bufio.Reader, fn func([]byte) bool) error {
@@ -177,7 +197,17 @@ func (a *agg) add(e timed) {
 	}
 	a.g.Count = addCount(a.g.Count, e.r.Count)
 	a.g.Panic = a.g.Panic || e.r.Stack != ""
-	if e.r.Host != "" {
+	if e.r.Host != "" && !a.hosts[e.r.Host] {
+		if len(a.hosts) >= maxHosts {
+			top := ""
+			for h := range a.hosts {
+				top = max(top, h)
+			}
+			if e.r.Host > top {
+				return
+			}
+			delete(a.hosts, top)
+		}
 		a.hosts[e.r.Host] = true
 	}
 }

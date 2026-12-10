@@ -84,6 +84,9 @@ func TestCleanCaps(t *testing.T) {
 	if strings.ContainsAny(r.Msg, "\x1b\x00\r\u0085") || r.Msg != "a[31mbc\n\td" {
 		t.Fatalf("control characters kept: %q", r.Msg)
 	}
+	if r := Clean(Record{Msg: "ab\u202edc\u2066e\u200bf"}); r.Msg != "abdcef" {
+		t.Fatalf("format characters kept: %q", r.Msg)
+	}
 	if r.Component != "xy" {
 		t.Fatalf("component %q", r.Component)
 	}

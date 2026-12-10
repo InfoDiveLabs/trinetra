@@ -352,3 +352,71 @@ func TestGroupsClampsCountAndSkipsEmptyHost(t *testing.T) {
 		t.Fatalf("%+v", g)
 	}
 }
+
+func TestScanSkipsUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads mode 000 files")
+	}
+	dir := t.TempDir()
+	writeFile(t, dir, FileName+".1", rec("old", 1))
+	writeFile(t, dir, FileName, rec("new", 2))
+	if err := os.Chmod(filepath.Join(dir, FileName+".1"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if gs := groups(t, dir, Query{}); ids(gs) != "new" {
+		t.Fatalf("groups %s", ids(gs))
+	}
+	if err := os.Chmod(filepath.Join(dir, FileName), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Groups(dir, Query{}); err == nil {
+		t.Fatal("no error when every file is unreadable")
+	}
+}
+
+func TestScanOpensEveryFileBeforeReading(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, FileName+".2", rec("2", 1))
+	writeFile(t, dir, FileName+".1", rec("1", 2))
+	writeFile(t, dir, FileName, rec("0", 3))
+	files, err := openAll(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotate(filepath.Join(dir, FileName), defaultKeep)
+	writeFile(t, dir, FileName, rec("new", 4))
+	var got []string
+	readAll(files, func(e timed) bool { got = append(got, e.r.ErrID); return true })
+	if strings.Join(got, ",") != "2,1,0" {
+		t.Fatalf("a rotation after the files were opened changed the read: %v", got)
+	}
+}
+
+func TestScanReadsALinkedFileOnce(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, FileName, rec("0", 1))
+	if err := os.Link(filepath.Join(dir, FileName), filepath.Join(dir, FileName+".1")); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := Scan(dir, func(r Record) bool { got = append(got, r.ErrID); return true }); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "0" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestHostsCappedOnInsert(t *testing.T) {
+	var a agg
+	for i := 999; i >= 0; i-- {
+		a.add(timed{r: rec("a", 0, func(r *Record) { r.Host = fmt.Sprintf("h%03d", i) }), t: t0})
+	}
+	if len(a.hosts) > maxHosts {
+		t.Fatalf("%d hosts held", len(a.hosts))
+	}
+	g := a.group()
+	if len(g.Hosts) != maxHosts || g.Hosts[0] != "h000" || g.Hosts[maxHosts-1] != "h019" {
+		t.Fatalf("hosts %v", g.Hosts)
+	}
+}

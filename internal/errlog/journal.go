@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +20,8 @@ const (
 	defaultKeep     = 3
 	defaultQueue    = 1024
 	maxWindows      = 512
+	maxWindowBytes  = 4 << 20
+	maxCount        = 1_000_000
 	sweepEvery      = 10 * time.Second
 	closeWait       = 5 * time.Second
 )
@@ -38,12 +41,8 @@ type foldKey struct{ id, host string }
 type window struct {
 	start time.Time
 	last  Record
+	size  int
 	n     int
-}
-
-type ctlReq struct {
-	fold bool
-	done chan struct{}
 }
 
 // Journal appends records to a rotating JSONL file from one writer goroutine.
@@ -53,16 +52,20 @@ type Journal struct {
 	mu       sync.RWMutex
 	closed   bool
 	queue    chan Record
-	ctl      chan ctlReq
+	ctl      chan chan struct{}
 	quit     chan struct{}
 	done     chan struct{}
 	dropped  atomic.Int64
 	logged   atomic.Bool
 	panicked atomic.Bool
 	wmu      sync.Mutex
+	dirOK    bool
 
 	windows   map[foldKey]*window
+	winBytes  int
 	lastSweep time.Time
+	drops     int64
+	lastDrop  time.Time
 }
 
 // Open starts a journal writing under o.Dir.
@@ -86,7 +89,7 @@ func Open(o Options) *Journal {
 		o:       o,
 		path:    filepath.Join(o.Dir, FileName),
 		queue:   make(chan Record, o.Queue),
-		ctl:     make(chan ctlReq),
+		ctl:     make(chan chan struct{}),
 		quit:    make(chan struct{}),
 		done:    make(chan struct{}),
 		windows: map[foldKey]*window{},
@@ -103,7 +106,7 @@ func (j *Journal) Dir() string {
 	return j.o.Dir
 }
 
-// Write queues r without blocking; a full queue counts it as dropped.
+// Write queues r without blocking; a full queue counts it as dropped, and after Close r is written synchronously.
 func (j *Journal) Write(r Record) {
 	if j == nil {
 		return
@@ -140,8 +143,28 @@ func (j *Journal) WriteSync(r Record) error {
 
 // Flush waits up to timeout for queued records and pending fold counts to be written.
 func (j *Journal) Flush(timeout time.Duration) {
-	if j != nil {
-		j.request(true, timeout)
+	if j == nil {
+		return
+	}
+	j.mu.RLock()
+	closed := j.closed
+	j.mu.RUnlock()
+	if closed {
+		return
+	}
+	done := make(chan struct{})
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case j.ctl <- done:
+	case <-j.done:
+		return
+	case <-t.C:
+		return
+	}
+	select {
+	case <-done:
+	case <-t.C:
 	}
 }
 
@@ -166,35 +189,6 @@ func (j *Journal) Close() {
 	}
 }
 
-func (j *Journal) wait(timeout time.Duration) bool {
-	return j.request(false, timeout)
-}
-
-func (j *Journal) request(fold bool, timeout time.Duration) bool {
-	j.mu.RLock()
-	closed := j.closed
-	j.mu.RUnlock()
-	if closed {
-		return true
-	}
-	req := ctlReq{fold: fold, done: make(chan struct{})}
-	t := time.NewTimer(timeout)
-	defer t.Stop()
-	select {
-	case j.ctl <- req:
-	case <-j.done:
-		return true
-	case <-t.C:
-		return false
-	}
-	select {
-	case <-req.done:
-		return true
-	case <-t.C:
-		return false
-	}
-}
-
 func (j *Journal) run() {
 	defer close(j.done)
 	var timer *time.Timer
@@ -203,14 +197,10 @@ func (j *Journal) run() {
 		select {
 		case r := <-j.queue:
 			j.safely(func() { j.handle(r) })
-		case req := <-j.ctl:
-			j.safely(func() {
-				j.drain()
-				if req.fold {
-					j.closeAll()
-				}
-			})
-			close(req.done)
+		case done := <-j.ctl:
+			j.drain(true)
+			j.closeAll()
+			close(done)
 		case <-tick:
 			timer, tick = nil, nil
 			j.safely(func() { j.sweep(j.o.Now()) })
@@ -218,16 +208,17 @@ func (j *Journal) run() {
 			if timer != nil {
 				timer.Stop()
 			}
-			j.safely(j.drain)
-			j.safely(j.closeAll)
+			j.drain(true)
+			j.closeAll()
 			return
 		}
-		j.safely(j.reportDropped)
+		j.safely(func() { j.reportDropped(false) })
+		open := len(j.windows) > 0 || j.drops > 0
 		switch {
-		case len(j.windows) > 0 && timer == nil:
+		case open && timer == nil:
 			timer = time.NewTimer(sweepEvery)
 			tick = timer.C
-		case len(j.windows) == 0 && timer != nil:
+		case !open && timer != nil:
 			timer.Stop()
 			timer, tick = nil, nil
 		}
@@ -243,27 +234,42 @@ func (j *Journal) safely(f func()) {
 	f()
 }
 
-func (j *Journal) drain() {
+func (j *Journal) drain(force bool) {
 	for {
 		select {
 		case r := <-j.queue:
-			j.handle(r)
+			j.safely(func() { j.handle(r) })
 		default:
-			j.reportDropped()
+			j.safely(func() { j.reportDropped(force) })
 			return
 		}
 	}
 }
 
-func (j *Journal) reportDropped() {
-	if n := j.dropped.Swap(0); n > 0 {
-		j.handle(Record{
-			Time:      j.o.Now().UTC().Format(time.RFC3339Nano),
-			Level:     LevelWarn,
-			Component: "journal",
-			Msg:       fmt.Sprintf("journal: %d records dropped", n),
-		})
+func (j *Journal) reportDropped(force bool) {
+	j.drops = addCount64(j.drops, j.dropped.Swap(0))
+	if j.drops == 0 {
+		return
 	}
+	now := j.o.Now()
+	if !force && !j.lastDrop.IsZero() && now.Sub(j.lastDrop) < FoldWindow {
+		return
+	}
+	n := j.drops
+	j.drops, j.lastDrop = 0, now
+	j.emitLogged(j.prep(Record{
+		Time:      now.UTC().Format(time.RFC3339Nano),
+		Level:     LevelWarn,
+		Component: "journal",
+		Msg:       fmt.Sprintf("journal: %d records dropped", n),
+	}), true)
+}
+
+func addCount64(a, b int64) int64 {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 func (j *Journal) handle(r Record) {
@@ -275,8 +281,14 @@ func (j *Journal) handle(r Record) {
 	k := foldKey{r.ErrID, r.Host}
 	if w, ok := j.windows[k]; ok {
 		if now.Sub(w.start) < FoldWindow {
-			w.n += r.Count
-			w.last = r
+			w.n = addCount(w.n, r.Count)
+			j.winBytes -= w.size
+			w.last, w.size = r, recSize(r)
+			if j.winBytes+w.size > maxWindowBytes {
+				w.last.Fields, w.last.Stack = nil, ""
+				w.size = recSize(w.last)
+			}
+			j.winBytes += w.size
 			return
 		}
 		j.closeWindow(k, w)
@@ -298,12 +310,13 @@ func (j *Journal) sweep(now time.Time) {
 
 func (j *Journal) closeAll() {
 	for k, w := range j.windows {
-		j.closeWindow(k, w)
+		j.safely(func() { j.closeWindow(k, w) })
 	}
 }
 
 func (j *Journal) closeWindow(k foldKey, w *window) {
 	delete(j.windows, k)
+	j.winBytes -= w.size
 	if w.n > 0 {
 		r := w.last
 		r.Count = w.n
@@ -318,9 +331,7 @@ func (j *Journal) prep(r Record) Record {
 	if r.Version == "" {
 		r.Version = j.o.Version
 	}
-	if r.Count < 1 {
-		r.Count = 1
-	}
+	r.Count = max(1, min(r.Count, maxCount))
 	r = Clean(r)
 	if r.ErrID == "" {
 		r.ErrID = ErrID(r.Component, Template(r.Msg), "")
@@ -352,23 +363,48 @@ func (j *Journal) writeLine(r Record) error {
 	if err := os.MkdirAll(j.o.Dir, 0o700); err != nil {
 		return err
 	}
-	if fi, err := os.Lstat(j.path); err == nil && fi.Size() > 0 && fi.Size()+int64(len(line)) > j.o.MaxBytes {
+	if !j.dirOK {
+		if fi, err := os.Lstat(j.o.Dir); err == nil && fi.IsDir() && fi.Mode().Perm() != 0o700 {
+			_ = os.Chmod(j.o.Dir, 0o700)
+		}
+		j.dirOK = true
+	}
+	if fi, err := os.Lstat(j.path); err == nil && fi.Size() > 0 && fi.Size()+int64(len(line))+1 > j.o.MaxBytes {
 		rotate(j.path, j.o.Keep)
 	}
-	f, err := os.OpenFile(j.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(j.path, os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
 		return errors.New("not a regular file")
-	} else if fi.Mode().Perm() != 0o600 {
+	}
+	if fi.Mode().Perm() != 0o600 {
 		if err := f.Chmod(0o600); err != nil {
 			return err
 		}
 	}
+	if fi.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, fi.Size()-1); err != nil {
+			return err
+		}
+		if last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
+	}
 	_, err = f.Write(line)
 	return err
+}
+
+func recSize(r Record) int {
+	n := len(r.Time) + len(r.Level) + len(r.Component) + len(r.ErrID) + len(r.Msg) + len(r.Stack) + len(r.Host) + len(r.Version) + 64
+	for k, v := range r.Fields {
+		n += len(k) + len(v) + 16
+	}
+	return n
 }
 
 func rotate(path string, keep int) {

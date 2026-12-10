@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -119,37 +120,246 @@ func TestWriteAppendsOneJSONLine(t *testing.T) {
 	}
 }
 
+func sentinel(o *Options) func(t *testing.T, j *Journal, msg string) {
+	seen := make(chan string, 16)
+	next := o.OnWrite
+	o.OnWrite = func(r Record) {
+		if r.Component == "sentinel" {
+			seen <- r.Msg
+		}
+		if next != nil {
+			next(r)
+		}
+	}
+	return func(t *testing.T, j *Journal, msg string) {
+		t.Helper()
+		j.Write(Record{Component: "sentinel", ErrID: ErrID("sentinel", msg, ""), Msg: msg})
+		select {
+		case got := <-seen:
+			if got != msg {
+				t.Fatalf("sentinel %q, want %q", got, msg)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("sentinel %q not written", msg)
+		}
+	}
+}
+
 func TestFoldWithinWindow(t *testing.T) {
 	clk := newClock()
-	j := openTest(t, Options{Now: clk.Now})
+	o := Options{Now: clk.Now}
+	mark := sentinel(&o)
+	j := openTest(t, o)
 	for i := 0; i < 1000; i++ {
 		j.Write(Record{Component: "web", Msg: fmt.Sprintf("request %d failed", i)})
 		clk.Add(10 * time.Millisecond)
 	}
-	if !j.wait(time.Second) {
-		t.Fatal("writer did not drain")
-	}
+	mark(t, j, "s1")
 	path := filepath.Join(j.Dir(), FileName)
-	if recs := readLines(t, path); len(recs) != 1 || recs[0].Count != 1 {
+	if recs := readLines(t, path); len(recs) != 2 || recs[0].Count != 1 || recs[1].Msg != "s1" {
 		t.Fatalf("before the window closed: %+v", recs)
 	}
 	clk.Add(61 * time.Second)
-	j.Write(Record{Component: "other", Msg: "unrelated"})
-	if !j.wait(time.Second) {
-		t.Fatal("writer did not drain")
-	}
+	mark(t, j, "s2")
 	recs := readLines(t, path)
-	if len(recs) != 3 {
+	if len(recs) != 4 {
 		t.Fatalf("%d lines: %+v", len(recs), recs)
 	}
-	if recs[1].ErrID != recs[0].ErrID || recs[1].Count != 999 {
-		t.Fatalf("fold line %+v", recs[1])
+	if recs[2].ErrID != recs[0].ErrID || recs[2].Count != 999 {
+		t.Fatalf("fold line %+v", recs[2])
 	}
-	if recs[1].Msg != "request 999 failed" {
-		t.Fatalf("fold line carries %q, want the last repeat", recs[1].Msg)
+	if recs[2].Msg != "request 999 failed" {
+		t.Fatalf("fold line carries %q, want the last repeat", recs[2].Msg)
 	}
-	if recs[2].Component != "other" {
-		t.Fatalf("third line %+v", recs[2])
+	if recs[3].Msg != "s2" {
+		t.Fatalf("last line %+v", recs[3])
+	}
+}
+
+func TestDropReportsSumAcrossBursts(t *testing.T) {
+	clk := newClock()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	queued := make(chan struct{}, 1000)
+	o := Options{Now: clk.Now, Queue: 4, OnWrite: func(r Record) {
+		if r.Msg == "m" {
+			queued <- struct{}{}
+		}
+		if r.Msg == "block" {
+			entered <- struct{}{}
+			<-release
+		}
+	}}
+	mark := sentinel(&o)
+	j := openTest(t, o)
+	path := filepath.Join(j.Dir(), FileName)
+	drops := func() []string {
+		var out []string
+		for _, r := range readLines(t, path) {
+			if r.Component == "journal" {
+				if r.Count != 1 || r.ErrID == "" {
+					t.Fatalf("drop line folded: %+v", r)
+				}
+				out = append(out, r.Msg)
+			}
+		}
+		return out
+	}
+	burst := func(b int) {
+		j.Write(Record{Component: "web", ErrID: fmt.Sprintf("b%011d", b), Msg: "block"})
+		<-entered
+		for i := 0; i < 100; i++ {
+			j.Write(Record{Component: "web", ErrID: fmt.Sprintf("%06d%06d", b, i), Msg: "m"})
+		}
+		release <- struct{}{}
+		for i := 0; i < 4; i++ {
+			<-queued
+		}
+		mark(t, j, fmt.Sprintf("after %d", b))
+	}
+	burst(1)
+	if got := drops(); fmt.Sprint(got) != "[journal: 96 records dropped]" {
+		t.Fatalf("after burst 1: %q", got)
+	}
+	burst(2)
+	burst(3)
+	if got := drops(); len(got) != 1 {
+		t.Fatalf("more than one drop line in a window: %q", got)
+	}
+	clk.Add(FoldWindow)
+	mark(t, j, "later")
+	mark(t, j, "later2")
+	want := "[journal: 96 records dropped journal: 192 records dropped]"
+	if got := drops(); fmt.Sprint(got) != want {
+		t.Fatalf("drops %q, want %s", got, want)
+	}
+	burst(4)
+	j.Flush(time.Second)
+	if got := drops(); len(got) != 3 || got[2] != "journal: 96 records dropped" {
+		t.Fatalf("flush did not write the pending drops: %q", got)
+	}
+}
+
+func TestFoldWindowMemoryBounded(t *testing.T) {
+	j := openTest(t, Options{MaxBytes: 1 << 30})
+	fields := map[string]string{}
+	for i := 0; i < MaxFields; i++ {
+		fields[fmt.Sprintf("k%02d", i)] = strings.Repeat("v", MaxFieldValue)
+	}
+	big := Record{Component: "web", Msg: "m", Stack: "s", Fields: fields}
+	const n = 60
+	for round := 0; round < 2; round++ {
+		for i := 0; i < n; i++ {
+			r := big
+			r.ErrID = fmt.Sprintf("%012x", i)
+			j.Write(r)
+		}
+	}
+	j.Flush(time.Minute)
+	if j.winBytes != 0 {
+		t.Fatalf("window bytes %d after flush", j.winBytes)
+	}
+	recs := readLines(t, filepath.Join(j.Dir(), FileName))
+	if len(recs) != 2*n {
+		t.Fatalf("%d lines", len(recs))
+	}
+	var full, slim int
+	for _, r := range recs[n:] {
+		switch {
+		case len(r.Fields) == MaxFields && r.Stack == "s":
+			full++
+		case r.Fields == nil && r.Stack == "" && r.Msg == "m" && r.Count == 1:
+			slim++
+		default:
+			t.Fatalf("fold line %+v", r)
+		}
+	}
+	if slim == 0 || full*recSize(Clean(big)) > maxWindowBytes {
+		t.Fatalf("full %d slim %d", full, slim)
+	}
+}
+
+func TestWriterHealsTornLine(t *testing.T) {
+	dir := Dir(t.TempDir())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, FileName)
+	if err := os.WriteFile(path, []byte(`{"time":"2026-12-11T03:00:00Z","lev`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j := openTest(t, Options{Dir: dir})
+	j.Write(Record{Component: "web", Msg: "after crash"})
+	j.Write(Record{Component: "web", Msg: "next"})
+	j.Flush(time.Second)
+	var got []string
+	if err := Scan(dir, func(r Record) bool { got = append(got, r.Msg); return true }); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got) != "[after crash next]" {
+		t.Fatalf("read %q", got)
+	}
+	b, _ := os.ReadFile(path)
+	if strings.Count(string(b), "\n") != 3 {
+		t.Fatalf("file %q", b)
+	}
+}
+
+func TestCountClamped(t *testing.T) {
+	j := openTest(t, Options{})
+	for i := 0; i < 3; i++ {
+		j.Write(Record{Component: "fleet", Msg: "x", Count: math.MaxInt})
+	}
+	j.Close()
+	recs := readLines(t, filepath.Join(j.Dir(), FileName))
+	if len(recs) != 2 || recs[0].Count != maxCount || recs[1].Count != 2*maxCount {
+		t.Fatalf("%+v", recs)
+	}
+}
+
+func TestTightensExistingDir(t *testing.T) {
+	dir := Dir(t.TempDir())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	j := openTest(t, Options{Dir: dir})
+	j.Write(Record{Component: "web", Msg: "m"})
+	j.Flush(time.Second)
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v %v", fi.Mode(), err)
+	}
+}
+
+func TestPanicDuringDrainKeepsRest(t *testing.T) {
+	for n := 0; n < 20; n++ {
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		j := openTest(t, Options{OnWrite: func(r Record) {
+			if r.Msg == "block" {
+				close(entered)
+				<-release
+				return
+			}
+			panic("boom")
+		}})
+		j.Write(Record{Component: "web", Msg: "block"})
+		<-entered
+		for i := 0; i < 5; i++ {
+			j.Write(Record{Component: "web", ErrID: fmt.Sprintf("%012x", i), Msg: "m"})
+		}
+		closed := make(chan struct{})
+		go func() { j.Close(); close(closed) }()
+		for !closedNow(j) {
+			time.Sleep(time.Millisecond)
+		}
+		close(release)
+		<-closed
+		if recs := readLines(t, filepath.Join(j.Dir(), FileName)); len(recs) != 6 {
+			t.Fatalf("run %d: %d lines", n, len(recs))
+		}
 	}
 }
 
@@ -184,7 +394,7 @@ func TestFoldWindowLimit(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		j.Write(Record{Component: "web", ErrID: fmt.Sprintf("%012x", maxWindows+5), Msg: "m"})
 	}
-	j.wait(time.Second)
+	j.Flush(time.Second)
 	recs := readLines(t, filepath.Join(j.Dir(), FileName))
 	if len(recs) != maxWindows+12 {
 		t.Fatalf("%d lines, want %d", len(recs), maxWindows+12)
@@ -375,4 +585,10 @@ func TestOnWritePanicKeepsWriter(t *testing.T) {
 	if !strings.Contains(stderr.String(), "journal: panic") {
 		t.Fatalf("stderr %q", stderr.String())
 	}
+}
+
+func closedNow(j *Journal) bool {
+	j.mu.RLock()
+	defer j.mu.RUnlock()
+	return j.closed
 }

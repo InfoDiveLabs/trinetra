@@ -93,7 +93,7 @@ func Clean(r Record) Record {
 func sanitize(s string) string {
 	clean := true
 	for _, c := range s {
-		if c == utf8.RuneError || unicode.IsControl(c) && c != '\n' && c != '\t' {
+		if c == utf8.RuneError || stripped(c) {
 			clean = false
 			break
 		}
@@ -103,11 +103,15 @@ func sanitize(s string) string {
 	}
 	s = strings.ToValidUTF8(s, "�")
 	return strings.Map(func(c rune) rune {
-		if unicode.IsControl(c) && c != '\n' && c != '\t' {
+		if stripped(c) {
 			return -1
 		}
 		return c
 	}, s)
+}
+
+func stripped(c rune) bool {
+	return unicode.IsControl(c) && c != '\n' && c != '\t' || unicode.Is(unicode.Cf, c)
 }
 
 func head(s string, n int) string {
