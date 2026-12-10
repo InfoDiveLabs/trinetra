@@ -34,7 +34,7 @@ func testDeps(t *testing.T, dir string) (fleetDeps, *[]Alert) {
 		alert:          record,
 		deliverSync:    func(a Alert) bool { record(a); return true },
 		alertFallback:  func(a Alert, _ *pushedSilences, _ string) { record(a) },
-		logf:           t.Logf,
+		log:            funcLog(t.Logf),
 	}, &alerts
 }
 
@@ -72,11 +72,11 @@ func TestStartMasterWarnsOnceAboutDuplicateRegistryNames(t *testing.T) {
 		alertStatePath: filepath.Join(dir, "alerts.json"),
 		alert:          func(Alert) {}, deliverSync: func(Alert) bool { return true },
 		alertFallback: func(Alert, *pushedSilences, string) {},
-		logf: func(format string, args ...any) {
+		log: funcLog(func(format string, args ...any) {
 			mu.Lock()
 			lines = append(lines, fmt.Sprintf(format, args...))
 			mu.Unlock()
-		},
+		}),
 	}
 	cfg.Fleet.Role = config.RoleMaster
 	cfg.Fleet.Address = "127.0.0.1"
@@ -720,7 +720,7 @@ func TestFleetStopClosesLiveStreamConnections(t *testing.T) {
 	sh := fleet.NewShipper(fleet.ShipperConfig{
 		MasterURL: "https://" + m.listen, Pin: m.pin, Identity: ident, Outbox: ob,
 		Live:      func() (fleet.LiveUpdate, error) { return fleet.LiveUpdate{}, nil },
-		LiveEvery: time.Hour, Logf: t.Logf,
+		LiveEvery: time.Hour, Log: funcLog(t.Logf),
 		OnFrame: func(fleet.Frame) {}, // non-nil: only then does streamLoop open PathStream
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -798,7 +798,7 @@ func TestMasterSkewWarnsOnceMarksLaggingAndSurfaces(t *testing.T) {
 	dir := t.TempDir()
 	d, _ := testDeps(t, dir)
 	var logs []string
-	d.logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	d.log = funcLog(func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) })
 	reg, _ := fleet.OpenRegistry(filepath.Join(dir, "registry.json"))
 	tracker := fleet.NewTracker(fleet.DefaultTrackerConfig(2 * time.Minute))
 	sink := newReplicaSink(filepath.Join(dir, "nodes"), StoreOptions{}, nil)
@@ -879,7 +879,7 @@ func newDropWarnFixture(t *testing.T) *dropWarnFixture {
 	dir := t.TempDir()
 	d, _ := testDeps(t, dir)
 	logs := &[]string{}
-	d.logf = func(format string, args ...any) { *logs = append(*logs, fmt.Sprintf(format, args...)) }
+	d.log = funcLog(func(format string, args ...any) { *logs = append(*logs, fmt.Sprintf(format, args...)) })
 	reg, _ := fleet.OpenRegistry(filepath.Join(dir, "registry.json"))
 	id, _ := fleet.NewNodeID()
 	if err := reg.Add(fleet.Node{ID: id, Name: "web-9", Joined: time.Now().Unix()}); err != nil {

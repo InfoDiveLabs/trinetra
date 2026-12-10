@@ -54,7 +54,7 @@ func (f *agentFixture) build() *rolloutAgent {
 		running: func() string { return "0.5.0" },
 		src:     func() update.Source { return update.DirSource{Dir: "unused"} },
 		now:     func() time.Time { return f.now },
-		logf:    f.t.Logf,
+		log:     funcLog(f.t.Logf),
 		apply: func(ctx context.Context, u updater, c *config.Config, opts applyOptions) error {
 			f.mu.Lock()
 			f.applied = append(f.applied, opts)

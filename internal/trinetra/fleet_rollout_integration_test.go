@@ -43,7 +43,7 @@ func newIntegChild(t *testing.T, name string, old bool) *integChild {
 	c.rep = &updateReporter{cfg: func() *config.Config { return c.cfg }, paths: c.paths, running: c.runningVersion}
 	c.agent = newRolloutAgent(rolloutAgentDeps{
 		path: filepath.Join(root, "fleet-child", "rollout.json"), cfg: func() *config.Config { return c.cfg }, slot: &updateSlot{},
-		paths: c.paths, running: c.runningVersion, src: func() update.Source { return update.DirSource{Dir: "unused"} }, logf: t.Logf,
+		paths: c.paths, running: c.runningVersion, src: func() update.Source { return update.DirSource{Dir: "unused"} }, log: funcLog(t.Logf),
 		apply: c.apply,
 	})
 	c.rep.offer = c.agent.Report
@@ -114,7 +114,7 @@ type integFleet struct {
 
 func newIntegFleet(t *testing.T, settings func(*rolloutState)) *integFleet {
 	t.Helper()
-	f := &integFleet{t: t, kids: map[string]*integChild{}, down: map[string]bool{}, hub: fleet.NewHub(t.Logf), tracker: fleet.NewTracker(fleet.DefaultTrackerConfig(time.Minute))}
+	f := &integFleet{t: t, kids: map[string]*integChild{}, down: map[string]bool{}, hub: fleet.NewHub(funcLog(t.Logf)), tracker: fleet.NewTracker(fleet.DefaultTrackerConfig(time.Minute))}
 	f.m = newE2EMasterWith(t, nil)
 	f.m.hub = f.hub
 	f.m.onContact = func(id string, now time.Time, u *fleet.LiveUpdate) {
@@ -177,7 +177,7 @@ func (f *integFleet) newEngine() *rolloutEngine {
 		keys:            testKeys(),
 		checkEvery:      func() time.Duration { return 24 * time.Hour },
 		now:             time.Now,
-		logf:            f.t.Logf,
+		log:             funcLog(f.t.Logf),
 		start:           time.Now(),
 		submit:          func(Alert) {},
 		recoverIncident: func(string, string, time.Time) {},

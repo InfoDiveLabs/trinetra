@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // rpcMaxLines bounds the "lines" a container_logs RPC will ever ask core.API.ContainerLogs
@@ -37,7 +39,7 @@ var rpcSem = make(chan struct{}, rpcMaxConcurrent)
 
 // handleRPCFrame is startChild's response to an "rpc" stream frame: it runs the requested
 // method in its OWN goroutine -- never on the stream's read loop.
-func handleRPCFrame(self core.API, sh *fleet.Shipper, logf func(format string, args ...any), f fleet.Frame) {
+func handleRPCFrame(self core.API, sh *fleet.Shipper, log errlog.Logger, f fleet.Frame) {
 	if f.Type != "rpc" {
 		return
 	}
@@ -47,42 +49,42 @@ func handleRPCFrame(self core.API, sh *fleet.Shipper, logf func(format string, a
 	}
 	select {
 	case rpcSem <- struct{}{}:
-		go func() {
+		safego.Once("fleet:rpc", func(context.Context) {
 			defer func() { <-rpcSem }()
-			runRPC(self, sh, logf, req)
-		}()
+			runRPC(self, sh, log, req)
+		})
 	default:
-		go postRPCBusy(sh, logf, req.ID)
+		safego.Once("fleet:rpc:busy", func(context.Context) { postRPCBusy(sh, log, req.ID) })
 	}
 }
 
 // postRPCBusy posts the fixed "node busy" rejection for an rpc frame that
 // arrived while rpcMaxConcurrent executions were already running.
-func postRPCBusy(sh *fleet.Shipper, logf func(string, ...any), id string) {
+func postRPCBusy(sh *fleet.Shipper, log errlog.Logger, id string) {
 	body, err := json.Marshal(rpcResultData{OK: false, Error: "node busy"})
 	if err != nil {
-		logf("fleet: could not marshal the busy rpc result for %s: %v", id, err)
+		log.Warnf("fleet: could not marshal the busy rpc result for %s: %v", id, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), rpcPostTimeout)
 	defer cancel()
 	if err := sh.PostRPCResult(ctx, id, body); err != nil {
-		logf("fleet: could not post the busy rpc result for %s: %v", id, err)
+		log.Warnf("fleet: could not post the busy rpc result for %s: %v", id, err)
 	}
 }
 
 // runRPC does the actual work for one "rpc" frame and posts its result.
-func runRPC(self core.API, sh *fleet.Shipper, logf func(string, ...any), req rpcFrameData) {
+func runRPC(self core.API, sh *fleet.Shipper, log errlog.Logger, req rpcFrameData) {
 	res := dispatchRPC(self, req)
 	body, err := json.Marshal(res)
 	if err != nil {
-		logf("fleet: could not marshal rpc result for %s: %v", req.ID, err)
+		log.Warnf("fleet: could not marshal rpc result for %s: %v", req.ID, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), rpcPostTimeout)
 	defer cancel()
 	if err := sh.PostRPCResult(ctx, req.ID, body); err != nil {
-		logf("fleet: could not post rpc result for %s: %v", req.ID, err)
+		log.Warnf("fleet: could not post rpc result for %s: %v", req.ID, err)
 	}
 }
 

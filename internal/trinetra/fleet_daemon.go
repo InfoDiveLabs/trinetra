@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -19,7 +20,9 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
@@ -52,7 +55,7 @@ type fleetDeps struct {
 	// alertFallback delivers a alert locally after the child's lease/receipt handoff
 	// (fleet_lease.go) gave up waiting on the master: it mirrors alert's construction.
 	alertFallback func(a Alert, silences *pushedSilences, prefix string)
-	logf          func(string, ...any)
+	log           errlog.Logger
 }
 
 type fleetRuntime struct {
@@ -167,11 +170,11 @@ func startFleet(ctx context.Context, cfg *config.Config, d fleetDeps) *fleetRunt
 	switch cfg.FleetRole() {
 	case config.RoleMaster:
 		if err := startMaster(ctx, cfg, d, rt); err != nil {
-			d.logf("fleet: master failed to start, running as solo: %v", err)
+			d.log.Errorf("fleet: master failed to start, running as solo: %v", err)
 		}
 	case config.RoleChild:
 		if err := startChild(ctx, cfg, d, rt); err != nil {
-			d.logf("fleet: child link failed to start, running as solo: %v", err)
+			d.log.Errorf("fleet: child link failed to start, running as solo: %v", err)
 		}
 	}
 	// stop is called both by the daemon's SIGTERM handler and its deferred
@@ -215,7 +218,7 @@ type masterLoop struct {
 	alerter     *fleet.NodeAlerter
 	alert       func(Alert)
 	getCfg      func() *config.Config
-	logf        func(string, ...any)
+	log         errlog.Logger
 	lastFlush   time.Time
 	maint       maintScheduler // only touched by the maintenance goroutine
 	maintaining chan struct{}  // holds a token while a maintenance slice runs
@@ -248,7 +251,7 @@ func newMasterLoop(reg *fleet.Registry, tracker *fleet.Tracker, sink *replicaSin
 		}
 	}
 	return &masterLoop{reg: reg, tracker: tracker, sink: sink, engine: engine, alerter: fleet.NewNodeAlerter(), alert: alert,
-		getCfg: d.getCfg, logf: d.logf, lastFlush: now, maintaining: make(chan struct{}, 1), lastDropCheck: now,
+		getCfg: d.getCfg, log: d.log, lastFlush: now, maintaining: make(chan struct{}, 1), lastDropCheck: now,
 		started: now, nodeDownAfter: nodeDownAfter}
 }
 
@@ -261,12 +264,12 @@ func (l *masterLoop) checkDrops(now time.Time) {
 		st := l.sink.Stats(n.ID)
 		dOld, dCard := st.DroppedOutOfOrder-st.WarnedOutOfOrder, st.DroppedCardinality-st.WarnedCardinality
 		if err := l.sink.MarkDropsChecked(n.ID, st.DroppedOutOfOrder, st.DroppedCardinality); err != nil {
-			l.logf("fleet: save drop-warning baseline for %s: %v", n.ID, err)
+			l.log.Errorf("fleet: save drop-warning baseline for %s: %v", n.ID, err)
 		}
 		if dOld <= 0 && dCard <= 0 {
 			continue
 		}
-		l.logf("fleet: WARNING node %s (%s): its replica dropped %d points out of order and %d over the %d-series limit in the last %s. Out-of-order drops usually mean the node's clock jumped back (see the SKEW column in fleet nodes).",
+		l.log.Warnf("fleet: WARNING node %s (%s): its replica dropped %d points out of order and %d over the %d-series limit in the last %s. Out-of-order drops usually mean the node's clock jumped back (see the SKEW column in fleet nodes).",
 			n.Name, n.ID, max(dOld, 0), max(dCard, 0), maxReplicaSeries, since)
 	}
 }
@@ -346,7 +349,7 @@ func (l *masterLoop) tick(now time.Time) {
 	if now.Sub(l.lastFlush) >= 30*time.Second {
 		l.lastFlush = now
 		if err := l.reg.FlushIfDirty(); err != nil {
-			l.logf("fleet: registry flush: %v", err)
+			l.log.Errorf("fleet: registry flush: %v", err)
 		}
 	}
 	if now.Sub(l.lastDropCheck) >= storeMaintenanceInterval {
@@ -356,12 +359,12 @@ func (l *masterLoop) tick(now time.Time) {
 	// cadence (storeMaintenanceInterval), a slice of the nodes per tick.
 	select {
 	case l.maintaining <- struct{}{}:
-		go func() {
+		safego.Once("fleet:maintain", func(context.Context) {
 			defer func() { <-l.maintaining }()
 			for _, id := range l.maint.next(l.sink.nodeIDs(), masterTickInterval, storeMaintenanceInterval) {
 				l.sink.maintainNode(id, time.Now().Unix())
 			}
-		}()
+		})
 	default: // previous slice still running
 	}
 }
@@ -481,7 +484,7 @@ func (l *masterLoop) observeSkew(id string, now time.Time, sentAt int64) {
 		if skew < 0 {
 			dir = "ahead of"
 		}
-		l.logf("fleet: WARNING node %s (%s) clock is %ds %s the master's; its data is stored with its own timestamps and may be dropped as out of order. Fix NTP on that host.", name, id, abs64(skew), dir)
+		l.log.Warnf("fleet: WARNING node %s (%s) clock is %ds %s the master's; its data is stored with its own timestamps and may be dropped as out of order. Fix NTP on that host.", name, id, abs64(skew), dir)
 	}
 }
 
@@ -536,7 +539,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 		return fmt.Errorf("load server certificate: %w", err)
 	}
 	if w := serverLeafExpiryWarning(leaf, time.Now()); w != "" {
-		d.logf("%s", w)
+		d.log.Warnf("%s", w)
 	}
 	dir := fleetMasterDir(d.stateDir)
 	reg, err := fleet.OpenRegistry(filepath.Join(dir, "registry.json"))
@@ -546,13 +549,13 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 	// Node names are required to be unique for every NEW join or rename but an existing
 	// registry from before that requirement is loaded as-is, with no migration.
 	if dups := fleet.DuplicateNames(reg.List()); len(dups) > 0 {
-		d.logf("fleet: WARNING registry has nodes sharing a name (case-insensitive); a Matcher.Node glob on one of these will match all of them until renamed apart: %s", strings.Join(dups, "; "))
+		d.log.Warnf("fleet: WARNING registry has nodes sharing a name (case-insensitive); a Matcher.Node glob on one of these will match all of them until renamed apart: %s", strings.Join(dups, "; "))
 	}
 	toks, err := fleet.OpenTokens(filepath.Join(dir, "tokens.json"))
 	if err != nil {
 		return err
 	}
-	hub := fleet.NewHub(d.logf)
+	hub := fleet.NewHub(d.log)
 	var rolloutEng *rolloutEngine
 
 	incidents, err := loadIncidentStore(filepath.Join(dir, "incidents.jsonl"))
@@ -644,7 +647,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 	sink.onAckSync = engine.HandleChildAckSync
 	// rpcReg is the master's pending-RPC registry for remote calls (currently just
 	// container_logs) over the master-to-child stream: wired into both the hub.
-	rpcReg := newRPCRegistry(time.Now, d.logf)
+	rpcReg := newRPCRegistry(time.Now, d.log)
 	hub.OnRPCResult(rpcReg.Deliver)
 	sink.hub = hub
 	sink.rpc = rpcReg
@@ -678,7 +681,8 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 	engine.SetRolloutFold(rolloutEng.foldReason)
 	loop.rollout = rolloutEng
 	m := fleet.NewMaster(fleet.MasterConfig{
-		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub, Logf: d.logf, Releases: rolloutEng.ReleaseStore(),
+		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub, Log: d.log,
+		ErrorLog: slog.NewLogLogger(errlog.NewHandler(stderr, daemonJournal).WithAttrs([]slog.Attr{slog.String("component", "fleet:listener"), slog.Bool("stamp", true)}), slog.LevelWarn), Releases: rolloutEng.ReleaseStore(),
 		OnSkew:         loop.observeSkew,
 		PluginPackages: &masterPlugins,
 		OnContact: func(id string, now time.Time, u *fleet.LiveUpdate) {
@@ -703,15 +707,15 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", cfg.FleetListen(), err)
 	}
-	go func() {
+	safego.Go("fleet:listener", func(context.Context) {
 		if err := m.Serve(ln); err != nil {
-			d.logf("fleet: listener stopped: %v", err)
+			d.log.Errorf("fleet: listener stopped: %v", err)
 		}
-	}()
+	})
 
 	rt.provider.role = config.RoleMaster
 	if fleetJoinURL(cfg) == "" {
-		d.logf("fleet: WARNING fleet.address is empty; children cannot be given a join URL and token creation is refused. Run `trinetra fleet init --address ...`")
+		d.log.Warnf("fleet: WARNING fleet.address is empty; children cannot be given a join URL and token creation is refused. Run `trinetra fleet init --address ...`")
 	}
 
 	rt.provider.master = &masterState{reg: reg, tokens: toks, sink: sink, tracker: tracker, loop: loop,
@@ -720,20 +724,20 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 		joinURL: fleetJoinURL(cfg), pin: fleet.SPKIPin(ca.Cert), listen: ln.Addr().String(), getCfg: d.getCfg}
 	loopCtx, cancel := context.WithCancel(ctx)
 	loopDone := make(chan struct{})
-	go func() {
-		defer close(loopDone)
-		defer loop.drain() // wait out an in-flight maintenance slice
+	safego.Go("fleet:master", func(context.Context) {
 		tick := time.NewTicker(masterTickInterval)
 		defer tick.Stop()
 		for {
 			select {
 			case <-loopCtx.Done():
+				loop.drain() // wait out an in-flight maintenance slice
+				close(loopDone)
 				return
 			case now := <-tick.C:
 				loop.tick(now)
 			}
 		}
-	}()
+	})
 	rt.stop = func() {
 		cancel()
 		// Force-close every live /fleet/v1/stream connection before waiting on m.Shutdown:
@@ -744,16 +748,16 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 		defer scancel()
 		_ = m.Shutdown(sctx)
 		if !waitBounded(loopDone, deadline) {
-			d.logf("fleet: master loop did not stop within 5s")
+			d.log.Warnf("fleet: master loop did not stop within 5s")
 		}
 		// Drain the alerting engine's keyed dispatcher last, once nothing new can reach it (the
 		// listener is closed and the loop has stopped).
 		if !engine.Stop(5 * time.Second) {
-			d.logf("fleet: alerting engine did not finish delivering within 5s; undelivered alerts will be resurrected on next start")
+			d.log.Warnf("fleet: alerting engine did not finish delivering within 5s; undelivered alerts will be resurrected on next start")
 		}
 		_ = reg.FlushIfDirty()
 	}
-	d.logf("fleet: master listening on %s (join URL %s)", ln.Addr(), fleetJoinURL(cfg))
+	d.log.Infof("fleet: master listening on %s (join URL %s)", ln.Addr(), fleetJoinURL(cfg))
 	return nil
 }
 
@@ -766,11 +770,11 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	if err != nil {
 		return fmt.Errorf("open outbox: %w", err)
 	}
-	tee := newOutboxTee(ob, d.logf)
+	tee := newOutboxTee(ob, d.log)
 	// managedState is this child's managed-config state, restored from its sidecar.
 	managedState := loadManagedChild(managedChildPath(d.stateDir), d.getCfg, d.self, time.Now)
 	// Reconcile once, right after restoring managedState and before the shipper starts.
-	reconcileManagedValuesAtStart(managedState, d.logf)
+	reconcileManagedValuesAtStart(managedState, d.log)
 	live := newLiveBuilder(d.latestSnapshot, d.alertStatePath, func() HostInfo {
 		h := collectHostInfoFor(d.getCfg())
 		if d.latestSnapshot != nil {
@@ -798,7 +802,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	fallbackAfter := d.getCfg().FleetFallbackAfter()
 	handoffState.Reconcile(reconcilePendingFromLog(d.alog, receiptsPath, fallbackAfter, time.Now()))
 	if err := pruneHandoffReceipts(receiptsPath, time.Now().Add(-10*fallbackAfter).Unix()); err != nil {
-		d.logf("fleet: could not prune handoff receipts: %v", err)
+		d.log.Warnf("fleet: could not prune handoff receipts: %v", err)
 	}
 
 	// sh is declared with var (rather than :=) so OnFrame's closure -- which runs only later,
@@ -810,7 +814,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	}
 	agent := newRolloutAgent(rolloutAgentDeps{
 		path: filepath.Join(fleetChildDir(d.stateDir), "rollout.json"), cfg: d.getCfg, slot: slot, paths: defaultUpdatePaths(),
-		running: version.String, src: func() update.Source { return fleetReleaseSource{c: sh} }, logf: d.logf,
+		running: version.String, src: func() update.Source { return fleetReleaseSource{c: sh} }, log: errlog.For("rollout"),
 	})
 	reporter.offer = agent.Report
 	sh = fleet.NewShipper(fleet.ShipperConfig{
@@ -824,20 +828,23 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 			return u, err
 		},
 		LiveEvery: time.Duration(cfg.FastInterval) * time.Second,
-		Logf:      d.logf,
+		Log:       d.log,
 		OnFrame: func(f fleet.Frame) {
 			onStreamFrame(lease, handoffState, receiptsPath, childSilences, time.Now, f)
 			applyAckFrame(d.self, f)
 			applyManagedConfigFrame(managedState, f)
-			handleRPCFrame(d.self, sh, d.logf, f)
+			handleRPCFrame(d.self, sh, d.log, f)
 			handleChildPluginFrame(sh.FetchPluginChunk, f)
 			agent.HandleFrame(f)
 		},
 	})
 	cctx, cancel := context.WithCancel(ctx)
 	shipDone := make(chan struct{})
-	go func() { defer close(shipDone); sh.Run(cctx) }()
-	go func() {
+	safego.Go("fleet:ship", func(context.Context) {
+		sh.Run(cctx)
+		close(shipDone)
+	})
+	safego.Go("fleet:linkalerts", func(context.Context) {
 		var la childLinkAlerts
 		started := time.Now().Unix()
 		t := time.NewTicker(30 * time.Second)
@@ -855,10 +862,10 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 				}
 			}
 		}
-	}()
+	})
 	// handoffState.Tick every 5s: any alert whose master receipt is overdue, or whose lease
 	// expired first, is delivered locally now (exactly once) via alertFallback.
-	go func() {
+	safego.Go("fleet:handoff", func(context.Context) {
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		for {
@@ -871,7 +878,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 				}
 			}
 		}
-	}()
+	})
 	setChildReleaseSource(fleetReleaseSource{c: sh})
 	rt.tee = tee
 	rt.provider.role = config.RoleChild
@@ -888,6 +895,6 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 		waitBounded(shipDone, time.Now().Add(5*time.Second))
 		_ = ob.Close()
 	}
-	d.logf("fleet: child %s shipping to %s", id.NodeID(), cfg.Fleet.MasterURL)
+	d.log.Infof("fleet: child %s shipping to %s", id.NodeID(), cfg.Fleet.MasterURL)
 	return nil
 }

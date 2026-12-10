@@ -458,11 +458,11 @@ func TestShipperRecoversFromOutboxDivergence(t *testing.T) {
 	sh := NewShipper(ShipperConfig{
 		MasterURL: f.srv.URL, Pin: f.pin, Identity: id, Outbox: ob, Gaps: &fakeGaps{},
 		LiveEvery: time.Hour,
-		Logf: func(format string, args ...any) {
+		Log: funcLog(func(format string, args ...any) {
 			if strings.Contains(fmt.Sprintf(format, args...), "diverged") {
 				logged.Add(1)
 			}
-		},
+		}),
 	})
 	sh.backoff = func(int) time.Duration { return 5 * time.Millisecond }
 	ctx, cancel := context.WithCancel(context.Background())

@@ -835,7 +835,7 @@ func cmdDaemon(args []string) int {
 		alertFallback: func(a Alert, silences *pushedSilences, prefix string) {
 			deliverFallback(silences, alog, bus, q, a, quietNow(getCfg().QuietHours, mute, time.Now()), time.Now().Unix(), prefix)
 		},
-		logf: func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) },
+		log: errlog.For("fleet"),
 	})
 	fleetStop.Store(&fleetRT.stop)
 	defer fleetRT.stop()

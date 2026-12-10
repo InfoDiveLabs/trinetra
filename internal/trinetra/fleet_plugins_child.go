@@ -17,9 +17,11 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -44,7 +46,7 @@ type pluginChild struct {
 	acceptControl   func() bool
 	masterID        string
 	dir             string
-	logf            func(string, ...any)
+	log             errlog.Logger
 
 	opMu sync.Mutex
 	wg   sync.WaitGroup
@@ -112,11 +114,8 @@ func childPluginReports() []fleet.PluginReport {
 	return nil
 }
 
-func newPluginChild(lifecycle func() plugin.Lifecycle, registry func() plugin.Registry, allowUnverified, acceptControl func() bool, masterID, dir string, logf func(string, ...any)) *pluginChild {
-	if logf == nil {
-		logf = func(string, ...any) {}
-	}
-	return &pluginChild{lifecycle: lifecycle, registry: registry, allowUnverified: allowUnverified, acceptControl: acceptControl, masterID: masterID, dir: dir, logf: logf,
+func newPluginChild(lifecycle func() plugin.Lifecycle, registry func() plugin.Registry, allowUnverified, acceptControl func() bool, masterID, dir string, log errlog.Logger) *pluginChild {
+	return &pluginChild{lifecycle: lifecycle, registry: registry, allowUnverified: allowUnverified, acceptControl: acceptControl, masterID: masterID, dir: dir, log: log,
 		reports: map[string]fleet.PluginReport{}, inflight: map[string]inflightDownload{}, depCalls: map[string]*depCall{}}
 }
 
@@ -208,7 +207,7 @@ func (c *pluginChild) handleOffer(o fleet.PluginOffer, fetch chunkFetcher) {
 	c.mu.Unlock()
 
 	c.wg.Add(1)
-	go func() {
+	safego.Once("fleet:plugin:install", func(context.Context) {
 		defer c.wg.Done()
 		defer func() {
 			cancel()
@@ -217,7 +216,7 @@ func (c *pluginChild) handleOffer(o fleet.PluginOffer, fetch chunkFetcher) {
 			c.mu.Unlock()
 		}()
 		c.install(ctx, o, sha, fetch)
-	}()
+	})
 }
 
 func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha string, fetch chunkFetcher) {
@@ -229,7 +228,7 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 		}
 	} else {
 		c.report(fleet.PluginReport{ID: o.ID, Version: o.Version, Phase: phaseFailed, Size: o.Size, Error: err.Error()})
-		c.logf("plugins: push of %s from %s failed: %v", o.ID, c.via(), err)
+		c.log.Errorf("plugins: push of %s from %s failed: %v", o.ID, c.via(), err)
 	}
 	if len(left) > 0 {
 		note := "; dependencies left installed: " + strings.Join(left, ", ")
@@ -238,7 +237,7 @@ func (c *pluginChild) install(ctx context.Context, o fleet.PluginOffer, sha stri
 		r.Error += note
 		c.reports[o.ID] = r
 		c.mu.Unlock()
-		c.logf("plugins: push of %s from %s failed after installing%s", o.ID, c.via(), note)
+		c.log.Errorf("plugins: push of %s from %s failed after installing%s", o.ID, c.via(), note)
 	}
 }
 
@@ -400,7 +399,7 @@ func (c *pluginChild) installOne(ctx context.Context, o fleet.PluginOffer, sha s
 	fail := func(err error) {
 		rep.Phase, rep.Error = phaseFailed, err.Error()
 		c.report(rep)
-		c.logf("plugins: push of %s from %s failed: %v", o.ID, c.via(), err)
+		c.log.Errorf("plugins: push of %s from %s failed: %v", o.ID, c.via(), err)
 	}
 	c.report(rep)
 	path, err := downloadPackage(ctx, fetch, c.dir, sha, o.Size, func(n int64) {
@@ -485,7 +484,7 @@ func (c *pluginChild) handleRemove(r fleet.PluginRemove) {
 	}
 	c.mu.Unlock()
 	c.wg.Add(1)
-	go func() {
+	safego.Once("fleet:plugin:remove", func(context.Context) {
 		defer c.wg.Done()
 		c.opMu.Lock()
 		defer c.opMu.Unlock()
@@ -497,12 +496,12 @@ func (c *pluginChild) handleRemove(r fleet.PluginRemove) {
 			rep.Phase, rep.Error = phaseFailed, err.Error()
 		}
 		c.report(rep)
-	}()
+	})
 }
 
 func (c *pluginChild) handleRevoke(r fleet.PluginRevoke) {
 	c.wg.Add(1)
-	go func() {
+	safego.Once("fleet:plugin:revoke", func(context.Context) {
 		defer c.wg.Done()
 		c.opMu.Lock()
 		defer c.opMu.Unlock()
@@ -523,13 +522,13 @@ func (c *pluginChild) handleRevoke(r fleet.PluginRevoke) {
 				if canRevoke {
 					revoker.ApplyRevocations([]plugin.Revocation{rv})
 				} else if err := lc.Disable(st.ID, "fleet", c.via()); err != nil {
-					c.logf("plugins: revoke of %s %s from %s failed: %v", st.ID, st.Version, c.via(), err)
+					c.log.Errorf("plugins: revoke of %s %s from %s failed: %v", st.ID, st.Version, c.via(), err)
 					continue
 				}
 				c.report(fleet.PluginReport{ID: st.ID, Version: st.Version, State: plugin.StateRevoked, Phase: phaseFailed, Error: "revoked: " + rv.Reason})
 			}
 		}
-	}()
+	})
 }
 
 type chunkFetcher func(ctx context.Context, sha string, off int64) ([]byte, int64, error)

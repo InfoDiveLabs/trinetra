@@ -778,11 +778,11 @@ func TestMasterLogsLiveSinkFailure(t *testing.T) {
 	var logs []string
 	f := newMasterFixture(t, func(c *MasterConfig) {
 		c.Sink = failingLiveSink{c.Sink}
-		c.Logf = func(format string, args ...any) {
+		c.Log = funcLog(func(format string, args ...any) {
 			mu.Lock()
 			logs = append(logs, fmt.Sprintf(format, args...))
 			mu.Unlock()
-		}
+		})
 	})
 	_, c := f.join(t, nil)
 	live, _ := json.Marshal(LiveUpdate{SentAt: time.Now().Unix()})

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
@@ -46,7 +47,7 @@ type pluginPusher struct {
 	revoked []plugin.Revocation
 
 	statePath string
-	logf      func(string, ...any)
+	log       errlog.Logger
 }
 
 func newPluginPusher(lifecycle func() plugin.Lifecycle, nodes func() []fleet.Node, push func(string, fleet.Frame) bool,
@@ -656,7 +657,7 @@ func (p *pluginPusher) saveLocked() {
 	if err == nil {
 		err = writeFileAtomicSynced(p.statePath, b, 0o600)
 	}
-	if err != nil && p.logf != nil {
-		p.logf("plugin push: saving %s: %v", p.statePath, err)
+	if err != nil {
+		p.log.Errorf("plugin push: saving %s: %v", p.statePath, err)
 	}
 }

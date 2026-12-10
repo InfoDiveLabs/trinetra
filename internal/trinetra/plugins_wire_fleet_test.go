@@ -29,7 +29,7 @@ func newWireMasterDeps(t *testing.T, hub *fleet.Hub, rpc *rpcRegistry) (*pluginD
 }
 
 func TestWireFleetMasterSetsOps(t *testing.T) {
-	d, _ := newWireMasterDeps(t, fleet.NewHub(nil), newRPCRegistry(time.Now, nil))
+	d, _ := newWireMasterDeps(t, fleet.NewHub(funcLog(nil)), newRPCRegistry(time.Now, funcLog(nil)))
 	d.registry = &revokeCapturingRegistry{}
 	t.Cleanup(func() { masterPlugins.p.Store(nil); managedPluginSchema = nil })
 	wireFleet(d)

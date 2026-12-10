@@ -16,8 +16,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/rollout"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -57,7 +59,7 @@ type rolloutDeps struct {
 	keys            update.KeySet
 	checkEvery      func() time.Duration
 	now             func() time.Time
-	logf            func(string, ...any)
+	log             errlog.Logger
 	async           func(func())
 	start           time.Time
 }
@@ -82,13 +84,10 @@ type rolloutEngine struct {
 
 func newRolloutEngine(d rolloutDeps) *rolloutEngine {
 	if d.async == nil {
-		d.async = func(f func()) { go f() }
+		d.async = func(f func()) { safego.Once("rollout:async", func(context.Context) { f() }) }
 	}
 	if d.now == nil {
 		d.now = time.Now
-	}
-	if d.logf == nil {
-		d.logf = func(string, ...any) {}
 	}
 	return &rolloutEngine{d: d, reports: map[string]*rollout.NodeReport{}, contactAt: map[string]time.Time{}}
 }
@@ -166,7 +165,7 @@ func (e *rolloutEngine) inputs(st rolloutState) rollout.Inputs {
 	if a := st.Active; a != nil {
 		in.Release = rollout.ReleaseInfo{Version: a.Version, Channel: a.Channel}
 		if c, err := e.d.cache(); err != nil {
-			e.d.logf("rollout: release cache: %v", err)
+			e.d.log.Warnf("rollout: release cache: %v", err)
 		} else if c.Has(a.Version, rolloutArches(in.Nodes)) {
 			in.Cached = true
 			if m, err := c.Manifest(a.Version); err == nil {
@@ -229,7 +228,7 @@ func (e *rolloutEngine) Tick(now time.Time) {
 	next, acts := rollout.Step(*st.Active, e.inputs(st), st.Settings, now)
 	if !reflect.DeepEqual(next, *st.Active) {
 		if err := e.d.store.Mutate(func(s *rolloutState) error { s.Active = &next; return nil }); err != nil {
-			e.d.logf("rollout: persist: %v", err)
+			e.d.log.Errorf("rollout: persist: %v", err)
 			return
 		}
 	}
@@ -258,7 +257,7 @@ func (e *rolloutEngine) applySelf(a rollout.Rollout, now time.Time) {
 	if err == nil {
 		return
 	}
-	e.d.logf("rollout: master apply: %v", err)
+	e.d.log.Errorf("rollout: master apply: %v", err)
 	if !errors.Is(err, errUpdateAlreadyRunning) && !errors.Is(err, errUpdateInProgress) {
 		e.d.audit("rollout", rollout.EventFailed, a.ID, "master apply: "+err.Error(), now.Unix())
 		return
@@ -329,7 +328,7 @@ func (e *rolloutEngine) ensureCached(r rollout.Rollout, now time.Time) {
 			}
 		}
 		if err != nil {
-			e.d.logf("rollout: cache %s: %v", r.Version, err)
+			e.d.log.Warnf("rollout: cache %s: %v", r.Version, err)
 			e.d.audit("rollout", "fleet.release.cache_failed", r.Version, err.Error(), e.d.now().Unix())
 			return
 		}
@@ -474,9 +473,10 @@ func (e *rolloutEngine) Retry(nodeID, actor string) error {
 // newMasterRolloutEngine wires the engine to the master's registry, tracker, hub and audit
 // log. Nothing is created on disk until a rollout needs it.
 func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracker *fleet.Tracker, hub *fleet.Hub, audit *auditLog, selfName func() string, submit func(Alert), recoverIncident func(string, string, time.Time)) *rolloutEngine {
+	rlog := errlog.For("rollout")
 	store := openRolloutStore(filepath.Join(dir, "rollout.json"))
 	if err := store.Inert(); err != nil {
-		d.logf("fleet: %v; rollouts are disabled until it is fixed or removed", err)
+		rlog.Errorf("fleet: %v; rollouts are disabled until it is fixed or removed", err)
 	}
 	slot := d.updates
 	if slot == nil {
@@ -507,7 +507,7 @@ func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracke
 		push:  hub.Push,
 		audit: func(actor, action, target, detail string, now int64) {
 			if err := audit.Append(actor, action, target, detail, now); err != nil {
-				d.logf("fleet: audit: %v", err)
+				rlog.Errorf("fleet: audit: %v", err)
 			}
 		},
 		selfReport:      newUpdateReporter(d.getCfg).Report,
@@ -538,18 +538,18 @@ func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracke
 				slot.abort()
 				return err
 			}
-			go func() {
+			safego.Once("rollout:apply", func(context.Context) {
 				_, err := u.apply(context.Background(), c, opts)
 				done(err)
 				if err != nil {
-					d.logf("fleet: master rollout apply: %v", err)
+					rlog.Errorf("fleet: master rollout apply: %v", err)
 				}
-			}()
+			})
 			return nil
 		},
 		source: func() update.Source { return updateSource(d.getCfg()) },
 		now:    time.Now,
-		logf:   d.logf,
+		log:    rlog,
 		start:  time.Now(),
 	})
 	eng.releases = lazyReleaseStore{open: openCache}
@@ -609,7 +609,7 @@ func (e *rolloutEngine) maybeCheck(now time.Time) {
 		ctx, cancel := context.WithTimeout(context.Background(), rolloutCheckWait)
 		defer cancel()
 		if err := e.runCheck(ctx, "rollout"); err != nil {
-			e.d.logf("rollout: check: %v", err)
+			e.d.log.Warnf("rollout: check: %v", err)
 		}
 	})
 }
@@ -688,7 +688,7 @@ func (e *rolloutEngine) runCheck(ctx context.Context, actor string) error {
 			inUse = a.Version
 		}
 		if err := cache.Prune(rolloutCacheKeep, inUse); err != nil {
-			e.d.logf("rollout: prune release cache: %v", err)
+			e.d.log.Warnf("rollout: prune release cache: %v", err)
 		}
 	}
 	e.maybeAuto()
@@ -716,7 +716,7 @@ func (e *rolloutEngine) maybeAuto() {
 		return
 	}
 	if _, err := e.Create(choice.Version, choice.Channel, "auto", true); err != nil {
-		e.d.logf("rollout: auto rollout to %s: %v", choice.Version, err)
+		e.d.log.Errorf("rollout: auto rollout to %s: %v", choice.Version, err)
 	}
 }
 

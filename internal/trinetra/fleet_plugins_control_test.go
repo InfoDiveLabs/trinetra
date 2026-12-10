@@ -121,7 +121,7 @@ func TestChildInstallsPushedControlWhenAccepted(t *testing.T) {
 	lc := newFleetFakeLifecycle()
 	lc.enabled = false
 	c := newPluginChild(func() plugin.Lifecycle { return lc }, func() plugin.Registry { return nil },
-		func() bool { return true }, func() bool { return true }, "master-1", t.TempDir(), nil)
+		func() bool { return true }, func() bool { return true }, "master-1", t.TempDir(), funcLog(nil))
 	data := []byte("pkg")
 	f := controlOffer(t, data, map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Targets: []string{"web-*"}}})
 	var offs []int64

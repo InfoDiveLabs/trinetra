@@ -1,0 +1,100 @@
+package fleet
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
+)
+
+var initSafegoOnce sync.Once
+
+func withFleetJournal(t *testing.T) *errlog.Journal {
+	t.Helper()
+	initSafegoOnce.Do(func() {
+		safego.Init(safego.Config{
+			Report:   func(p safego.Panic) { errlog.For(p.Component).Panic(p.Value, p.Stack, p.Frame) },
+			Policies: map[string]safego.Policy{"fleet:listener": safego.Stop},
+		})
+	})
+	j := errlog.Open(errlog.Options{Dir: t.TempDir()})
+	prev, pw, pf := slog.Default(), log.Writer(), log.Flags()
+	errlog.Setup(io.Discard, j)
+	t.Cleanup(func() {
+		j.Close()
+		slog.SetDefault(prev)
+		log.SetOutput(pw)
+		log.SetFlags(pf)
+	})
+	return j
+}
+
+func TestMasterHandlerPanicRecorded(t *testing.T) {
+	j := withFleetJournal(t)
+	var n atomic.Int32
+	f := newMasterFixture(t, func(mc *MasterConfig) {
+		mc.OnSkew = func(string, time.Time, int64) {
+			if n.Add(1) == 1 {
+				panic("skew boom")
+			}
+		}
+	})
+	_, c := f.join(t, nil)
+	post := func() int {
+		b, _ := json.Marshal(LiveUpdate{SentAt: time.Now().Unix(), Version: "v9", Snapshot: json.RawMessage(`{"cpu":1}`)})
+		resp, err := c.Post(f.srv.URL+PathLive, "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := post(); got != http.StatusInternalServerError {
+		t.Fatalf("panicking request status %d, want 500", got)
+	}
+	if got := post(); got != http.StatusOK {
+		t.Fatalf("next request status %d, want 200", got)
+	}
+	j.Flush(2 * time.Second)
+	var recs []errlog.Record
+	if err := errlog.Scan(j.Dir(), func(r errlog.Record) bool { recs = append(recs, r); return true }); err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("records = %+v, want 1", recs)
+	}
+	if r := recs[0]; r.Component != "fleet:listener" || !strings.Contains(r.Msg, "skew boom") || r.Stack == "" {
+		t.Fatalf("record = %+v", r)
+	}
+}
+
+type funcHandler func(string, ...any)
+
+func (funcHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (f funcHandler) Handle(_ context.Context, r slog.Record) error {
+	f("%s", r.Message)
+	return nil
+}
+
+func (f funcHandler) WithAttrs([]slog.Attr) slog.Handler { return f }
+
+func (f funcHandler) WithGroup(string) slog.Handler { return f }
+
+func funcLog(f func(string, ...any)) errlog.Logger {
+	if f == nil {
+		f = func(string, ...any) {}
+	}
+	return errlog.NewLogger(funcHandler(f), "test")
+}

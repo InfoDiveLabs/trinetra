@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 )
 
 // pingInterval is how often the master pings an idle stream, so the child's read-idle
@@ -46,20 +48,17 @@ type Hub struct {
 	onConnect   func(nodeID string)
 	onRPCResult func(nodeID, id string, body []byte)
 
-	logf func(format string, args ...any)
+	log errlog.Logger
 
 	dropMu   sync.Mutex
 	lastDrop map[string]time.Time
 }
 
-// NewHub builds a Hub. A nil logf discards log lines.
-func NewHub(logf func(string, ...any)) *Hub {
-	if logf == nil {
-		logf = func(string, ...any) {}
-	}
+// NewHub builds a Hub that logs through log.
+func NewHub(log errlog.Logger) *Hub {
 	return &Hub{
 		conns:       map[string]*nodeConn{},
-		logf:        logf,
+		log:         log,
 		lastDrop:    map[string]time.Time{},
 		onConnect:   func(string) {},
 		onRPCResult: func(string, string, []byte) {},
@@ -137,7 +136,7 @@ func (h *Hub) logDrop(nodeID string) {
 	}
 	h.lastDrop[nodeID] = now
 	h.dropMu.Unlock()
-	h.logf("fleet: dropped a stream frame for node %s: queue full", nodeID)
+	h.log.Warnf("fleet: dropped a stream frame for node %s: queue full", nodeID)
 }
 
 // pruneDrop forgets nodeID's drop-log rate-limit state so lastDrop stays bounded.
@@ -206,7 +205,7 @@ func (m *Master) handleStream(w http.ResponseWriter, r *http.Request, nodeID str
 
 	conn := m.cfg.Hub.connect(nodeID)
 	defer m.cfg.Hub.release(nodeID, conn)
-	m.cfg.Logf("fleet: node %s stream connected", nodeID)
+	m.cfg.Log.Infof("fleet: node %s stream connected", nodeID)
 
 	enc := json.NewEncoder(w)
 	ticker := time.NewTicker(pingIntervalDuration())

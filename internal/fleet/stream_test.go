@@ -93,7 +93,7 @@ func startShipperWithFrames(t *testing.T, f *masterFixture, onFrame func(Frame),
 }
 
 func TestStreamPushDeliversFrameWithinOneSecond(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	f := newMasterFixture(t, func(c *MasterConfig) { c.Hub = hub })
 	frames := make(chan Frame, 1)
 	_, id, _ := startShipperWithFrames(t, f, func(fr Frame) { frames <- fr }, false)
@@ -113,7 +113,7 @@ func TestStreamPushDeliversFrameWithinOneSecond(t *testing.T) {
 }
 
 func TestStreamOnConnectFiresBeforeHandlerDrains(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	var gotConnect []string
 	var mu sync.Mutex
 	hub.OnConnect(func(nodeID string) {
@@ -149,7 +149,7 @@ func TestStreamPingKeepsConnectionAliveAndIsNotExposed(t *testing.T) {
 	old := setPingInterval(100 * time.Millisecond)
 	t.Cleanup(func() { setPingInterval(old) })
 
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	f := newMasterFixture(t, func(c *MasterConfig) { c.Hub = hub })
 	var mu sync.Mutex
 	var frames []Frame
@@ -174,7 +174,7 @@ func TestStreamPingKeepsConnectionAliveAndIsNotExposed(t *testing.T) {
 }
 
 func TestStreamSurvivesServerWriteTimeout(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	f := newMasterFixtureWithServerTimeout(t, time.Second, func(c *MasterConfig) { c.Hub = hub })
 	frames := make(chan Frame, 16)
 	_, id, _ := startShipperWithFrames(t, f, func(fr Frame) { frames <- fr }, false)
@@ -197,7 +197,7 @@ func TestStreamSurvivesServerWriteTimeout(t *testing.T) {
 }
 
 func TestStreamChildReconnectsAfterMasterDrop(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	f := newMasterFixture(t, func(c *MasterConfig) { c.Hub = hub })
 	_, id, _ := startShipperWithFrames(t, f, func(Frame) {}, true)
 
@@ -208,7 +208,7 @@ func TestStreamChildReconnectsAfterMasterDrop(t *testing.T) {
 }
 
 func TestStreamRevokedFrameEndsLinkRevoked(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	f := newMasterFixture(t, func(c *MasterConfig) { c.Hub = hub })
 	sh, id, _ := startShipperWithFrames(t, f, func(Frame) {}, true)
 
@@ -220,7 +220,7 @@ func TestStreamRevokedFrameEndsLinkRevoked(t *testing.T) {
 }
 
 func TestStream403EndsLinkRevoked(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	f := newMasterFixture(t, func(c *MasterConfig) { c.Hub = hub })
 	sh, id, _ := startShipperWithFrames(t, f, func(Frame) {}, true)
 
@@ -233,7 +233,7 @@ func TestStream403EndsLinkRevoked(t *testing.T) {
 }
 
 func TestStreamPushToDisconnectedNodeReturnsFalse(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	if hub.Push("no-such-node", Frame{Type: "ping"}) {
 		t.Fatal("push to an unconnected node returned true")
 	}
@@ -242,7 +242,7 @@ func TestStreamPushToDisconnectedNodeReturnsFalse(t *testing.T) {
 // TestHubCloseAllClosesEveryConnection: CloseAll must close every connected node's done
 // channel.
 func TestHubCloseAllClosesEveryConnection(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	c1 := hub.connect("n1")
 	c2 := hub.connect("n2")
 	if !hub.Connected("n1") || !hub.Connected("n2") {
@@ -277,11 +277,11 @@ func TestHubCloseAllClosesEveryConnection(t *testing.T) {
 func TestHubQueueOverflowDropsWithoutBlockingThePusher(t *testing.T) {
 	var mu sync.Mutex
 	var logs []string
-	hub := NewHub(func(f string, a ...any) {
+	hub := NewHub(funcLog(func(f string, a ...any) {
 		mu.Lock()
 		logs = append(logs, fmt.Sprintf(f, a...))
 		mu.Unlock()
-	})
+	}))
 	conn := hub.connect("n1") // a "connected" node that never drains its queue
 	defer hub.release("n1", conn)
 
@@ -326,11 +326,11 @@ func TestStreamOldMaster404LogsOnceAndLeavesDataAndLiveLanesAlone(t *testing.T) 
 		Live:      func() (LiveUpdate, error) { return LiveUpdate{Version: "v1", Snapshot: json.RawMessage(`{}`)}, nil },
 		LiveEvery: 30 * time.Millisecond,
 		OnFrame:   func(Frame) {},
-		Logf: func(format string, args ...any) {
+		Log: funcLog(func(format string, args ...any) {
 			mu.Lock()
 			logs = append(logs, fmt.Sprintf(format, args...))
 			mu.Unlock()
-		},
+		}),
 	})
 	sh.backoff = func(int) time.Duration { return 5 * time.Millisecond }
 	ctx, cancel := context.WithCancel(context.Background())
@@ -358,7 +358,7 @@ func TestStreamOldMaster404LogsOnceAndLeavesDataAndLiveLanesAlone(t *testing.T) 
 }
 
 func TestRPCDeliversBodyWithCallerNodeIDNotFromBody(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	f := newMasterFixture(t, func(c *MasterConfig) { c.Hub = hub })
 	id, c := f.join(t, nil)
 
@@ -395,7 +395,7 @@ func TestRPCDeliversBodyWithCallerNodeIDNotFromBody(t *testing.T) {
 }
 
 func TestRPCRequiresClientCert(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	f := newMasterFixture(t, func(c *MasterConfig) { c.Hub = hub })
 	resp, err := clientFor(t, f.pin, nil).Post(f.srv.URL+PathRPC+"x", "application/octet-stream", bytes.NewReader([]byte(`{}`)))
 	if err != nil {
@@ -408,7 +408,7 @@ func TestRPCRequiresClientCert(t *testing.T) {
 }
 
 func TestRPCBodyOverOneMiBRejected(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	f := newMasterFixture(t, func(c *MasterConfig) { c.Hub = hub })
 	_, c := f.join(t, nil)
 	big := bytes.Repeat([]byte("x"), (1<<20)+10)
@@ -435,7 +435,7 @@ func TestStreamNegotiatesHTTP2(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := newFakeSink()
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	m := NewMaster(MasterConfig{CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub})
 
 	var mu sync.Mutex
@@ -587,7 +587,7 @@ func TestStreamOutlivesScaledDownClientTimeoutEquivalent(t *testing.T) {
 	t.Cleanup(func() { setPingInterval(oldPing) })
 	scaledOldTimeoutEquivalent := 3 * pingIntervalDuration()
 
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	// A server WriteTimeout comfortably above the window under test, so the
 	// server side is not what's keeping this connection alive.
 	f := newMasterFixtureWithServerTimeout(t, 10*scaledOldTimeoutEquivalent, func(c *MasterConfig) { c.Hub = hub })

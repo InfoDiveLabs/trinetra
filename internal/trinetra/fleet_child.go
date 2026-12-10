@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
@@ -19,13 +20,13 @@ import (
 // outboxTee appends local writes to the fleet outbox.
 type outboxTee struct {
 	ob       *fleet.Outbox
-	logf     func(string, ...any)
+	log      errlog.Logger
 	failures atomic.Int64
 	lastLog  atomic.Int64
 }
 
-func newOutboxTee(ob *fleet.Outbox, logf func(string, ...any)) *outboxTee {
-	return &outboxTee{ob: ob, logf: logf}
+func newOutboxTee(ob *fleet.Outbox, log errlog.Logger) *outboxTee {
+	return &outboxTee{ob: ob, log: log}
 }
 
 func (t *outboxTee) put(kind string, ts int64, v any) {
@@ -38,7 +39,7 @@ func (t *outboxTee) put(kind string, ts int64, v any) {
 		now := time.Now().Unix()
 		if now-t.lastLog.Load() >= 60 {
 			t.lastLog.Store(now)
-			t.logf("fleet: outbox append failed (%d so far): %v", t.failures.Load(), err)
+			t.log.Errorf("fleet: outbox append failed (%d so far): %v", t.failures.Load(), err)
 		}
 	}
 }

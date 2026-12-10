@@ -137,12 +137,12 @@ func newE2EChildOpts(t *testing.T, m *e2eMaster, ob *fleet.Outbox, o e2eChildOpt
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &e2eChild{store: store, tee: newOutboxTee(ob, t.Logf), ob: ob, id: res.NodeID}
+	c := &e2eChild{store: store, tee: newOutboxTee(ob, funcLog(t.Logf)), ob: ob, id: res.NodeID}
 	c.sh = fleet.NewShipper(fleet.ShipperConfig{
 		MasterURL: "https://" + m.addr, Pin: fleet.SPKIPin(m.ca.Cert), Identity: ident, Outbox: ob,
 		Gaps:      &localGapFiller{store: store, rawRetention: 48 * time.Hour, now: time.Now},
 		Live:      o.Live,
-		LiveEvery: o.LiveEvery, Logf: t.Logf, OnFrame: o.OnFrame,
+		LiveEvery: o.LiveEvery, Log: funcLog(t.Logf), OnFrame: o.OnFrame,
 	})
 	return c
 }

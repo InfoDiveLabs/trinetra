@@ -634,7 +634,7 @@ func TestReplicaAPIContainerLogsRoundTrip(t *testing.T) {
 	var sh *fleet.Shipper
 	self := fakeLogsAPI{out: "log line 1\nlog line 2\n"}
 	nodeID, childSh, stop := m.connect("logs-node", func(f fleet.Frame) {
-		handleRPCFrame(self, sh, t.Logf, f)
+		handleRPCFrame(self, sh, funcLog(t.Logf), f)
 	})
 	sh = childSh
 	defer stop()
@@ -693,7 +693,7 @@ func TestReplicaAPIContainerLogsChildErrorPassesThrough(t *testing.T) {
 	var sh *fleet.Shipper
 	self := fakeLogsAPI{err: errors.New("no such container: web")}
 	nodeID, childSh, stop := m.connect("err-logs", func(f fleet.Frame) {
-		handleRPCFrame(self, sh, t.Logf, f)
+		handleRPCFrame(self, sh, funcLog(t.Logf), f)
 	})
 	sh = childSh
 	defer stop()
@@ -735,7 +735,7 @@ func TestReplicaAPIContainerLogsChildErrorNeverEndsInSentinelSuffix(t *testing.T
 			childText := "container inspect failed: " + sentinel
 			self := fakeLogsAPI{err: errors.New(childText)}
 			nodeID, childSh, stop := m.connect("sentinel-logs-"+sentinel, func(f fleet.Frame) {
-				handleRPCFrame(self, sh, t.Logf, f)
+				handleRPCFrame(self, sh, funcLog(t.Logf), f)
 			})
 			sh = childSh
 			defer stop()

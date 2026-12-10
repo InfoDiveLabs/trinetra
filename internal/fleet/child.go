@@ -17,6 +17,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // ErrRevoked means the master refused this node's certificate.
@@ -248,7 +251,7 @@ type ShipperConfig struct {
 	Live      func() (LiveUpdate, error)
 	LiveEvery time.Duration
 	Now       func() time.Time
-	Logf      func(format string, args ...any)
+	Log       errlog.Logger
 	// OnFrame, if set, starts a stream client goroutine in Run that hands every non-ping frame
 	// to OnFrame.
 	OnFrame func(Frame)
@@ -305,9 +308,6 @@ type Shipper struct {
 func NewShipper(cfg ShipperConfig) *Shipper {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
-	}
-	if cfg.Logf == nil {
-		cfg.Logf = func(string, ...any) {}
 	}
 	if cfg.LiveEvery <= 0 {
 		cfg.LiveEvery = 5 * time.Second
@@ -402,16 +402,28 @@ func (s *Shipper) Run(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); s.liveLoop(ctx) }()
-	go func() { defer wg.Done(); s.renewLoop(ctx) }()
+	runLoop(ctx, &wg, "fleet:live", s.liveLoop)
+	runLoop(ctx, &wg, "fleet:renew", s.renewLoop)
 	if s.cfg.OnFrame != nil {
-		wg.Add(1)
-		go func() { defer wg.Done(); s.streamLoop(ctx) }()
+		runLoop(ctx, &wg, "fleet:stream", s.streamLoop)
 	}
 	s.dataLoop(ctx)
 	cancel()
 	wg.Wait()
+}
+
+func runLoop(ctx context.Context, wg *sync.WaitGroup, component string, loop func(context.Context)) {
+	wg.Add(1)
+	var once sync.Once
+	safego.Go(component, func(context.Context) {
+		defer func() {
+			if ctx.Err() != nil {
+				once.Do(wg.Done)
+			}
+		}()
+		loop(ctx)
+		once.Do(wg.Done)
+	})
 }
 
 // backoffBase is backoffDelay's unit: attempt 0 waits in [backoffBase, 2*backoffBase),
@@ -469,12 +481,12 @@ func (s *Shipper) streamLoop(ctx context.Context) {
 		// which the check above caught.
 		if errors.Is(err, ErrRevoked) {
 			s.revoked.Store(true)
-			s.cfg.Logf("fleet: %v; stream stopped", err)
+			s.cfg.Log.Warnf("fleet: %v; stream stopped", err)
 			return
 		}
 		if errors.Is(err, errStreamNotFound) {
 			if !loggedOldMaster {
-				s.cfg.Logf("fleet: %v", err)
+				s.cfg.Log.Warnf("fleet: %v", err)
 				loggedOldMaster = true
 			}
 			if !sleepCtx(ctx, s.backoff(maxBackoffAttempt)) {
@@ -531,7 +543,7 @@ func (s *Shipper) streamOnce(ctx context.Context) (established bool, err error) 
 	lastRead.Store(time.Now().UnixNano())
 	watchdogDone := make(chan struct{})
 	defer close(watchdogDone)
-	go func() {
+	safego.Once("fleet:stream:watchdog", func(context.Context) {
 		t := time.NewTicker(streamIdleCheckInterval())
 		defer t.Stop()
 		for {
@@ -545,7 +557,7 @@ func (s *Shipper) streamOnce(ctx context.Context) (established bool, err error) 
 				}
 			}
 		}
-	}()
+	})
 
 	dec := json.NewDecoder(resp.Body)
 	for {
@@ -607,7 +619,7 @@ func (s *Shipper) dataLoop(ctx context.Context) {
 			s.setErr(true, err)
 			if errors.Is(err, ErrRevoked) {
 				s.revoked.Store(true)
-				s.cfg.Logf("fleet: %v; shipping stopped, data kept locally", err)
+				s.cfg.Log.Errorf("fleet: %v; shipping stopped, data kept locally", err)
 				return
 			}
 			d := s.backoff(attempt)
@@ -654,13 +666,13 @@ func (s *Shipper) shipOnce(ctx context.Context) (bool, error) {
 					// the gap instead of losing it.
 					return false, fmt.Errorf("fleet: gap %d-%d fill attempt %d/%d failed: %w", g.FirstSeq, g.LastSeq, s.gapFailN, gapFillMaxAttempts, err)
 				}
-				s.cfg.Logf("fleet: gap %d-%d abandoned after %d failed local rebuilds: %v", g.FirstSeq, g.LastSeq, s.gapFailN, err)
+				s.cfg.Log.Errorf("fleet: gap %d-%d abandoned after %d failed local rebuilds: %v", g.FirstSeq, g.LastSeq, s.gapFailN, err)
 				recs = nil
 			} else {
 				s.gapFailN = 0
 			}
 		} else {
-			s.cfg.Logf("fleet: gap %d-%d dropped (no local history to repair from)", g.FirstSeq, g.LastSeq)
+			s.cfg.Log.Warnf("fleet: gap %d-%d dropped (no local history to repair from)", g.FirstSeq, g.LastSeq)
 		}
 		for len(recs) > 0 {
 			n := batchSize(recs)
@@ -716,7 +728,7 @@ func (s *Shipper) shipOnce(ctx context.Context) (bool, error) {
 			return false, err
 		}
 		// Already repaired by Ack (gap recorded, numbering moved past the master's).
-		s.cfg.Logf("fleet: WARNING %v", div)
+		s.cfg.Log.Warnf("fleet: WARNING %v", div)
 	}
 	s.setOK(true)
 	return true, nil
@@ -813,10 +825,11 @@ func (s *Shipper) liveOnce(ctx context.Context, timeout time.Duration) {
 		err error
 	}
 	ch := make(chan result, 1)
-	go func() {
+	safego.Once("fleet:livecb", func(context.Context) {
+		defer safego.Catch("fleet:livecb", func(v any) { ch <- result{err: fmt.Errorf("live snapshot panicked: %v", v)} })
 		u, err := s.cfg.Live()
 		ch <- result{u, err}
-	}()
+	})
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	var r result
@@ -824,7 +837,7 @@ func (s *Shipper) liveOnce(ctx context.Context, timeout time.Duration) {
 	case <-ctx.Done():
 		return
 	case <-timer.C:
-		s.cfg.Logf("fleet: live snapshot callback did not return within %s, skipping this tick", timeout)
+		s.cfg.Log.Warnf("fleet: live snapshot callback did not return within %s, skipping this tick", timeout)
 		return
 	case r = <-ch:
 	}
@@ -860,9 +873,9 @@ func (s *Shipper) renewLoop(ctx context.Context) {
 	for {
 		if s.cfg.Identity.NeedsRenew(s.cfg.Now()) {
 			if err := s.cfg.Identity.Renew(ctx, s.client, s.cfg.MasterURL); err != nil {
-				s.cfg.Logf("fleet: certificate renewal failed (expires %s): %v", s.cfg.Identity.NotAfter().Format(time.RFC3339), err)
+				s.cfg.Log.Errorf("fleet: certificate renewal failed (expires %s): %v", s.cfg.Identity.NotAfter().Format(time.RFC3339), err)
 			} else {
-				s.cfg.Logf("fleet: certificate renewed, now valid until %s", s.cfg.Identity.NotAfter().Format(time.RFC3339))
+				s.cfg.Log.Infof("fleet: certificate renewed, now valid until %s", s.cfg.Identity.NotAfter().Format(time.RFC3339))
 			}
 		}
 		if !sleepCtx(ctx, time.Hour) {
