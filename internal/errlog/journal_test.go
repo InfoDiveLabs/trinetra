@@ -614,3 +614,19 @@ func TestWriteSyncBoundedWhenBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBusyAtHalfQueue(t *testing.T) {
+	var nilJ *Journal
+	if nilJ.Busy() {
+		t.Fatal("nil journal busy")
+	}
+	j := &Journal{queue: make(chan Record, 4)}
+	j.queue <- Record{}
+	if j.Busy() {
+		t.Fatal("busy at a quarter")
+	}
+	j.queue <- Record{}
+	if !j.Busy() {
+		t.Fatal("not busy at half")
+	}
+}

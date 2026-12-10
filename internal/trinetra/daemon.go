@@ -658,7 +658,7 @@ func cmdDaemon(args []string) int {
 	_ = os.MkdirAll(stateDir, 0o755)
 	_ = os.WriteFile(pidFile(), []byte(strconv.Itoa(os.Getpid())), 0o644)
 
-	j := startErrorJournal(stateDir, nil)
+	j := startErrorJournal(stateDir, fleetErrorsOnWrite)
 	daemonJournal = j
 	defer recoverMain(j)
 	defer j.Close()

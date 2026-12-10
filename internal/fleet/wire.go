@@ -15,6 +15,7 @@ const (
 	KindSamples   = "samples"
 	KindDownEvent = "downevent"
 	KindAlert     = "alert"
+	KindErrors    = "errors"
 )
 
 // HTTP endpoints served by the master.
@@ -133,6 +134,12 @@ type RollupPoint struct {
 	Min float64 `json:"min"`
 	Avg float64 `json:"avg"`
 	Max float64 `json:"max"`
+}
+
+// ErrorsData is the payload of a KindErrors record: a child's journal records for the master.
+type ErrorsData struct {
+	Records []json.RawMessage `json:"records"`
+	Dropped int               `json:"dropped,omitempty"`
 }
 
 // DownEventData is the JSON shape of trinetra.DownEvent.

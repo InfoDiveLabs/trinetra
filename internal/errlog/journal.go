@@ -129,6 +129,11 @@ func (j *Journal) Write(r Record) {
 	j.mu.RUnlock()
 }
 
+// Busy reports whether the write queue is at least half full.
+func (j *Journal) Busy() bool {
+	return j != nil && len(j.queue) >= cap(j.queue)/2
+}
+
 // WriteSync writes r at once, unfolded, and returns the write error; it gives up when the file stays busy for syncWait.
 func (j *Journal) WriteSync(r Record) error {
 	if j == nil {

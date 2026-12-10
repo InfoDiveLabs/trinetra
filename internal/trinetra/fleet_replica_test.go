@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -756,5 +757,45 @@ func TestReplicaAPIContainerLogsChildErrorNeverEndsInSentinelSuffix(t *testing.T
 				t.Fatalf("ContainerLogs error %q must still contain the child's own message %q", err.Error(), childText)
 			}
 		})
+	}
+}
+
+func TestUnknownKindIgnoredByOldApply(t *testing.T) {
+	r := newReplicaSink(t.TempDir(), StoreOptions{}, nil)
+	rec := fleet.Record{Seq: 9, Kind: "future-kind", TS: 100, Data: json.RawMessage(`{"cpu":1}`)}
+	if err := r.Apply(testNodeID, []fleet.Record{rec}); err != nil {
+		t.Fatal(err)
+	}
+	if seq, _ := r.AppliedSeq(testNodeID); seq != 9 {
+		t.Fatalf("applied seq = %d", seq)
+	}
+	n, _ := r.node(testNodeID)
+	if ms, _ := n.store.Metrics(ResRaw); len(ms) != 0 {
+		t.Fatalf("stored %v", ms)
+	}
+	if _, err := os.Stat(filepath.Join(n.dir, "alertlog.jsonl")); err == nil {
+		t.Fatal("alert log written")
+	}
+}
+
+func TestReplicaPassesErrorsToIngest(t *testing.T) {
+	r := newReplicaSink(t.TempDir(), StoreOptions{}, nil)
+	var got []string
+	r.onErrors = func(nodeID string, d fleet.ErrorsData) {
+		got = append(got, fmt.Sprintf("%s:%d:%d", nodeID, len(d.Records), d.Dropped))
+	}
+	b, _ := json.Marshal(fleet.ErrorsData{Records: []json.RawMessage{json.RawMessage(`{}`), json.RawMessage(`{}`)}, Dropped: 4})
+	recs := []fleet.Record{{Seq: 1, Kind: fleet.KindErrors, TS: 100, Data: b}, {Seq: 2, Kind: fleet.KindErrors, TS: 101, Data: json.RawMessage(`"bad"`)}}
+	if err := r.Apply(testNodeID, recs); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Backfill(testNodeID, recs[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != testNodeID+":2:4" || got[1] != got[0] {
+		t.Fatalf("ingested %v", got)
+	}
+	if seq, _ := r.AppliedSeq(testNodeID); seq != 2 {
+		t.Fatalf("applied seq = %d", seq)
 	}
 }

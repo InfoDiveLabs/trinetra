@@ -17,8 +17,8 @@ import (
 
 const defaultSegmentMax = 4 << 20
 
-var kindCode = map[string]byte{KindSamples: 1, KindDownEvent: 2, KindAlert: 3}
-var kindName = map[byte]string{1: KindSamples, 2: KindDownEvent, 3: KindAlert}
+var kindCode = map[string]byte{KindSamples: 1, KindDownEvent: 2, KindAlert: 3, KindErrors: 4}
+var kindName = map[byte]string{1: KindSamples, 2: KindDownEvent, 3: KindAlert, 4: KindErrors}
 
 // Gap is a run of records dropped by the outbox cap before the master acked them.
 type Gap struct {
@@ -225,7 +225,7 @@ func decodeFrame(b []byte) (Record, int, bool) {
 	}
 	kind, ok := kindName[body[k]]
 	if !ok {
-		return Record{}, 0, false
+		kind = "unknown-" + strconv.Itoa(int(body[k]))
 	}
 	ts, k2 := binary.Varint(body[k+1:])
 	if k2 <= 0 {

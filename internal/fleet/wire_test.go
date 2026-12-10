@@ -45,3 +45,17 @@ func TestDecodeBatchRejectsGarbage(t *testing.T) {
 		t.Fatal("garbage accepted")
 	}
 }
+
+func TestErrorsDataIgnoresUnknownFields(t *testing.T) {
+	var d ErrorsData
+	if err := json.Unmarshal([]byte(`{"records":[{"msg":"a"}],"dropped":3,"future":{"x":1}}`), &d); err != nil {
+		t.Fatal(err)
+	}
+	if KindErrors != "errors" || len(d.Records) != 1 || d.Dropped != 3 {
+		t.Fatalf("decoded %+v", d)
+	}
+	b, _ := json.Marshal(ErrorsData{Records: []json.RawMessage{json.RawMessage(`{}`)}})
+	if string(b) != `{"records":[{}]}` {
+		t.Fatalf("encoded %s", b)
+	}
+}

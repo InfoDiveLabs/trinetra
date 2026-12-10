@@ -654,6 +654,11 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 		engine.HandleChildAlert(nodeID, name, tags, ev)
 	})
 	sink.onAckSync = engine.HandleChildAckSync
+	selfHost, _ := os.Hostname()
+	errLimit := newNodeLimiter(selfHost)
+	sink.onErrors = func(nodeID string, ed fleet.ErrorsData) {
+		ingestChildErrors(daemonJournal, reg, errLimit, nodeID, ed, time.Now())
+	}
 	// rpcReg is the master's pending-RPC registry for remote calls (currently just
 	// container_logs) over the master-to-child stream: wired into both the hub.
 	rpcReg := newRPCRegistry(time.Now, d.log)
@@ -853,6 +858,10 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 		sh.Run(cctx)
 		close(shipDone)
 	})
+	host, _ := os.Hostname()
+	errShip := newErrorShipper(host, tee.Errors, time.Now)
+	setChildErrorShipper(errShip)
+	safego.Go("fleet:errors", func(context.Context) { errShip.run(cctx) })
 	safego.Go("fleet:linkalerts", func(context.Context) {
 		var la childLinkAlerts
 		started := time.Now().Unix()
@@ -896,6 +905,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	rt.provider.masterURL = cfg.Fleet.MasterURL
 	rt.provider.managed = managedState
 	rt.stop = func() {
+		setChildErrorShipper(nil)
 		setChildReleaseSource(nil)
 		cancel()
 		restoreRoute()

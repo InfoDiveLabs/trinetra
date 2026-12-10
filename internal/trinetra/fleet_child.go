@@ -54,6 +54,8 @@ func (t *outboxTee) Event(e DownEvent) {
 
 func (t *outboxTee) Alert(ev AlertEvent) { t.put(fleet.KindAlert, ev.Time, ev) }
 
+func (t *outboxTee) Errors(ts int64, d fleet.ErrorsData) { t.put(fleet.KindErrors, ts, d) }
+
 func (t *outboxTee) Failures() int64 { return t.failures.Load() }
 
 type metricLister interface {
