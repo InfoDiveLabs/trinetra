@@ -51,7 +51,7 @@ func displayName(id string) string {
 func cmdNew(args []string, stdout, stderr io.Writer) int {
 	flags := newFlags("new")
 	publisher := flags.String("publisher", "Your Name", "")
-	maintainer := flags.String("maintainer", "your-github-login", "")
+	maintainer := flags.String("maintainer", placeholder, "")
 	sdkVersion := flags.String("sdk-version", "", "")
 	pos, perr := parseFlags(flags, args)
 	if perr != nil {
@@ -127,13 +127,27 @@ func cmdNew(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "trinetra-plugin new: %v\n", err)
 		return 1
 	}
+	isPlaceholder := strings.EqualFold(data.Maintainer, placeholder)
+	ownersFailed := false
+	if root != "" && !isPlaceholder {
+		if _, err := syncOwners(root, false); err != nil {
+			fmt.Fprintf(stderr, ".github/CODEOWNERS was not regenerated: %v; the files are kept; run trinetra-plugin codeowners\n", err)
+			ownersFailed = true
+		}
+	}
 	fmt.Fprintf(stdout, "created %s\n", dst)
 	var tidyOut bytes.Buffer
 	if err := tidyCmd(dst, &tidyOut); err != nil {
 		fmt.Fprintf(stderr, "go mod tidy failed: %v\n%s\nthe files are kept; run `go mod tidy` in %s once the SDK %s is reachable\n", err, strings.TrimSpace(tidyOut.String()), dst, ver)
 		return 1
 	}
-	if data.Maintainer == "your-github-login" {
+	if ownersFailed {
+		return 1
+	}
+	switch {
+	case isPlaceholder && root != "":
+		fmt.Fprintln(stderr, "note: set a real maintainer in meta.json, then run trinetra-plugin codeowners, before opening a pull request")
+	case isPlaceholder:
 		fmt.Fprintln(stderr, "note: set a real maintainer in meta.json before opening a pull request")
 	}
 	return 0

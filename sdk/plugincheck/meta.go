@@ -50,6 +50,8 @@ var maintainerRe = regexp.MustCompile(`^@?[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
 
 const firstPartyPublisher = "InfoDiveLabs"
 
+const placeholderMaintainer = "your-github-login"
+
 func metaFindings(dir, publisher string) []Finding {
 	var fs []Finding
 	add := func(rule, format string, a ...any) {
@@ -71,6 +73,9 @@ func metaFindings(dir, publisher string) []Finding {
 	for _, mt := range m.Maintainers {
 		if !maintainerRe.MatchString(mt) {
 			add("meta", "maintainer %q must be a GitHub handle", mt)
+		}
+		if strings.EqualFold(strings.TrimPrefix(mt, "@"), placeholderMaintainer) {
+			add("meta", "maintainer is still the placeholder %s; set a real GitHub login", placeholderMaintainer)
 		}
 	}
 	if u, err := url.Parse(m.SecurityContact); !(err == nil && u.Scheme == "https" && u.Host != "") && !strings.Contains(m.SecurityContact, "@") {

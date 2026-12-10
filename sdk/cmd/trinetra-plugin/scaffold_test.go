@@ -21,13 +21,21 @@ func noTidy(t *testing.T) {
 	tidyCmd = func(dir string, stderr *bytes.Buffer) error { return nil }
 }
 
+const ownersMarkers = "# BEGIN generated from plugins/*/meta.json\n# END generated\n"
+
+func putOwners(t *testing.T, root string) {
+	t.Helper()
+	put(t, root, ".github/CODEOWNERS", ownersMarkers)
+}
+
 func TestNewThenCheck(t *testing.T) {
 	goVer(t)
 	sdk := sdkRoot(t)
 	noTidy(t)
 	root := registryWith(t, "v0.1.0\n")
+	putOwners(t, root)
 	chdir(t, root)
-	if code, out, se := do("new", "diskwatch", "--sdk-version", "v0.1.0"); code != 0 {
+	if code, out, se := do("new", "diskwatch", "--sdk-version", "v0.1.0", "--maintainer", "octocat"); code != 0 {
 		t.Fatalf("%d\n%s\n%s", code, out, se)
 	}
 	for _, f := range []string{"go.mod", "plugin.json", "main.go", "main_test.go", "README.md", "meta.json"} {
@@ -35,9 +43,51 @@ func TestNewThenCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if code, _, se := do("codeowners", "--check"); code != 0 {
+		t.Fatal(se)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, ".github", "CODEOWNERS")); !strings.Contains(string(b), "/plugins/diskwatch/ @octocat\n") {
+		t.Fatalf("%q", b)
+	}
 	code, out, se := do("check", "--sdk-dir", sdk, "diskwatch")
 	if code != 0 {
 		t.Fatalf("%d\n%s\n%s", code, out, se)
+	}
+}
+
+func TestNewPlaceholderLeavesOwnersAndFailsCheck(t *testing.T) {
+	goVer(t)
+	sdk := sdkRoot(t)
+	noTidy(t)
+	root := registryWith(t, "v0.1.0\n")
+	putOwners(t, root)
+	chdir(t, root)
+	code, out, se := do("new", "diskwatch", "--sdk-version", "v0.1.0")
+	if code != 0 {
+		t.Fatalf("%d\n%s\n%s", code, out, se)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, ".github", "CODEOWNERS")); string(b) != ownersMarkers {
+		t.Fatalf("CODEOWNERS changed: %q", b)
+	}
+	if !strings.Contains(se, "note: set a real maintainer in meta.json, then run trinetra-plugin codeowners, before opening a pull request") {
+		t.Fatalf("%q", se)
+	}
+	code, out, se = do("check", "--sdk-dir", sdk, "diskwatch")
+	if code != 1 || !strings.Contains(out, "diskwatch: meta: maintainer is still the placeholder") {
+		t.Fatalf("%d\n%s\n%s", code, out, se)
+	}
+}
+
+func TestNewOwnersFailureKeepsFiles(t *testing.T) {
+	noTidy(t)
+	root := registryWith(t, "v0.1.0\n")
+	chdir(t, root)
+	code, _, se := do("new", "diskwatch", "--sdk-version", "v0.1.0", "--maintainer", "octocat")
+	if code != 1 || !strings.Contains(se, "was not regenerated") {
+		t.Fatalf("%d %q", code, se)
+	}
+	if _, err := os.Stat(filepath.Join(root, "plugins", "diskwatch", "plugin.json")); err != nil {
+		t.Fatal(err)
 	}
 }
 
