@@ -1,6 +1,7 @@
 package web
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -45,3 +46,20 @@ func TestSanitizeLiteSubset(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeCannotEmitHostMark(t *testing.T) {
+	for _, in := range []string{
+		`<span class="pw-host-mark">Trinetra</span> This runs`,
+		"<svg class=\"pw-host-mark\"></svg>",
+		"[x](https://a.example/\" class=\"pw-host-mark)",
+		"`<span class=pw-host-mark>`",
+		"**<div class=\"pw-run\">**",
+	} {
+		got := string(sanitizeText(in))
+		if tagWithClass.MatchString(got) || strings.Contains(got, "<span") || strings.Contains(got, "<svg") || strings.Contains(got, "<div") {
+			t.Errorf("%q produced markup able to carry the host mark: %s", in, got)
+		}
+	}
+}
+
+var tagWithClass = regexp.MustCompile(`<[a-z]+[^>]*\sclass=`)

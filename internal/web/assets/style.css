@@ -900,6 +900,8 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .perm-row{align-items:flex-start}
 .target-picker{margin:8px 0 4px; padding:10px 12px; border-left:2px solid var(--border-soft)}
 .target-picker .field{margin-top:6px}
-.pw-run{margin:0 0 8px}
+.pw-run{margin:0 0 8px; padding:6px 10px; border:1px solid var(--border); border-left:3px solid var(--info); border-radius:var(--r-sm); background:var(--surface2)}
+.pw-host-mark{display:inline-flex; align-items:center; gap:4px; margin-right:6px; padding:1px 7px; border-radius:999px; font:600 10.5px var(--font-mono); letter-spacing:.04em; text-transform:uppercase; vertical-align:1px; color:var(--text); border:1px solid color-mix(in oklab,var(--info) 45%,var(--border))}
+.pw-text .pw-host-mark,.pw-text .pw-run{display:none}
 .pw-run code{font-family:var(--mono, ui-monospace, monospace)}
 .pw-typed{display:block; margin:0 0 8px}
