@@ -57,6 +57,9 @@ type HostDeps struct {
 
 	ContainerDetails func(ctx context.Context) ([]ContainerDetail, error)
 	Logf             func(format string, args ...any)
+
+	ContainerResolve func(ctx context.Context, name string) (f ContainerFacts, canonical string, labelled bool, err error)
+	ContainerExec    func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error)
 }
 
 // ContainerDetail is what one fixed docker inspect reports about a container.

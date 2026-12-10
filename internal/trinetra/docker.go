@@ -3,12 +3,16 @@ package trinetra
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type dockerAccess struct {
@@ -352,4 +356,88 @@ func parseDockerDetails(s string) []pluginhost.ContainerDetail {
 		out = append(out, d)
 	}
 	return out
+}
+
+const dockerResolveFormat = `{{.Id}}	{{.Name}}	{{json (index .Config.Labels "trinetra.control")}}	{{.HostnamePath}}	{{.HostsPath}}	{{.ResolvConfPath}}	{{.HostConfig.NetworkMode}}`
+
+// resolve reports, from one fixed inspect, the container's id, Docker's own name for it, whether it carries trinetra.control=true, and the facts the protected set needs.
+func (a dockerAccess) resolve(x Exec, name string) (pluginhost.ContainerFacts, string, bool, error) {
+	var f pluginhost.ContainerFacts
+	pre := dockerPrefix(a)
+	if pre == nil {
+		return f, "", false, errors.New("docker is not available")
+	}
+	if !validContainerName(name) {
+		return f, "", false, errors.New("invalid container name")
+	}
+	out, err := x.Run(pre[0], append(slices.Clone(pre[1:]), "inspect", "--type", "container", "--format", dockerResolveFormat, "--", name)...)
+	if err != nil {
+		return f, "", false, a.dockerError("inspect", err)
+	}
+	line, ok := strings.CutSuffix(string(out), "\n")
+	fs := strings.Split(line, "\t")
+	if !ok || strings.Contains(line, "\n") || len(fs) != 7 {
+		return f, "", false, errors.New("docker inspect gave an unexpected answer")
+	}
+	var label string
+	if err := json.Unmarshal([]byte(fs[2]), &label); err != nil {
+		return f, "", false, errors.New("docker inspect gave an unexpected answer")
+	}
+	f = pluginhost.ContainerFacts{ID: fs[0], HostnamePath: fs[3], HostsPath: fs[4], ResolvConfPath: fs[5], NetworkMode: fs[6]}
+	return f, strings.TrimPrefix(fs[1], "/"), label == "true", nil
+}
+
+// control runs exactly one fixed docker command for verb on the container id.
+func (a dockerAccess) control(x Exec, verb string, timeoutS int, id string) ([]byte, error) {
+	pre := dockerPrefix(a)
+	if pre == nil {
+		return nil, errors.New("docker is not available")
+	}
+	if !isContainerID(id) {
+		return nil, errors.New("not a full container id")
+	}
+	t := strconv.Itoa(timeoutS)
+	var args []string
+	switch verb {
+	case "start", "pause", "unpause":
+		if timeoutS == 0 {
+			args = []string{verb, "--", id}
+		}
+	case "kill":
+		if timeoutS == 0 {
+			args = []string{"kill", "-s", "KILL", "--", id}
+		}
+	case "stop", "restart":
+		if timeoutS >= 0 && timeoutS <= protocol.MaxStopTimeoutS {
+			args = []string{verb, "-t", t, "--", id}
+		}
+	}
+	if args == nil {
+		return nil, errors.New("refused container verb or timeout")
+	}
+	out, err := x.Run(pre[0], append(slices.Clone(pre[1:]), args...)...)
+	if err != nil {
+		return out, a.dockerError(verb, err)
+	}
+	return out, nil
+}
+
+var exitStatusRE = regexp.MustCompile(`^exit status \d+: `)
+
+var sudoRefusals = []string{"a password is required", "is not allowed to execute", "may not run sudo", "a terminal is required"}
+
+func (a dockerAccess) dockerError(verb string, err error) error {
+	msg, _, _ := strings.Cut(err.Error(), "\n")
+	if a.sudo && slices.ContainsFunc(sudoRefusals, func(s string) bool { return strings.Contains(msg, s) }) {
+		return fmt.Errorf("Trinetra reaches Docker through sudo and the sudoers rule does not allow %q; see trinetra doctor", "docker "+verb)
+	}
+	msg = exitStatusRE.ReplaceAllString(msg, "")
+	if len(msg) > 512 {
+		cut := 512
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut]
+	}
+	return errors.New(msg)
 }

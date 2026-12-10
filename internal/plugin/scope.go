@@ -107,12 +107,14 @@ func bindGapFrom(list func() ([]Status, error), now func() time.Time) func() str
 	}
 }
 
+const sharedNote = "shared: other plugins that use this plugin's capabilities can make it act"
+
 // ConsentLines returns the line for each of perms, with m's scope as detail lines.
 func ConsentLines(m manifest.Manifest, perms []manifest.Permission) []ConsentLine {
 	sc := m.Scope()
 	out := make([]ConsentLine, 0, len(perms))
 	for _, p := range perms {
-		l := ConsentLine{Name: string(p), Tier: manifest.InfoOf(p).Tier.String(), Desc: manifest.Describe(p)}
+		l := ConsentLine{Name: string(p), Tier: manifest.InfoOf(p).Tier.String(), Desc: manifest.DescribeVerbs(p, sc.Perms[p].Verbs)}
 		if p == manifest.PermNetOutbound && HostBindGap != nil {
 			switch HostBindGap() {
 			case "all":
@@ -122,6 +124,9 @@ func ConsentLines(m manifest.Manifest, perms []manifest.Permission) []ConsentLin
 			}
 		}
 		l.Details = manifest.ScopeDetails(sc, p)
+		if len(m.Provides) > 0 && sc.Perms[p].Unattended && manifest.InfoOf(p).Ticketed() {
+			l.Details = append(l.Details, sharedNote)
+		}
 		out = append(out, l)
 	}
 	sort.SliceStable(out, func(i, j int) bool {

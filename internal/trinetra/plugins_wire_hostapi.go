@@ -103,6 +103,12 @@ func wireHost(d *pluginDeps) {
 		ContainerDetails: func(ctx context.Context) ([]pluginhost.ContainerDetail, error) {
 			return d.docker.details(ctxExec{ctx})
 		},
+		ContainerResolve: func(ctx context.Context, name string) (pluginhost.ContainerFacts, string, bool, error) {
+			return d.docker.resolve(cancelExec{ctx}, name)
+		},
+		ContainerExec: func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error) {
+			return d.docker.control(cancelExec{ctx}, verb, timeoutS, id)
+		},
 	})
 	if err != nil {
 		logf("plugins: host API unavailable: %v", err)
@@ -236,6 +242,13 @@ func (e ctxExec) Run(name string, args ...string) ([]byte, error) {
 		return nil, context.DeadlineExceeded
 	}
 	return runStdout(d, name, args...)
+}
+
+// cancelExec runs each command until ctx ends and returns its stdout only.
+type cancelExec struct{ ctx context.Context }
+
+func (e cancelExec) Run(name string, args ...string) ([]byte, error) {
+	return runStdoutCtx(e.ctx, name, args...)
 }
 
 func dockerPrefix(da dockerAccess) []string {

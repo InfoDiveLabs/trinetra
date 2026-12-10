@@ -45,6 +45,11 @@ func runWithTimeout(d time.Duration, name string, args ...string) ([]byte, error
 func runStdout(d time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
+	return runStdoutCtx(ctx, name, args...)
+}
+
+// runStdoutCtx is runStdout bounded by ctx, which also kills the command when cancelled.
+func runStdoutCtx(ctx context.Context, name string, args ...string) ([]byte, error) {
 	out, err := timedCmd(ctx, name, args...).Output()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && len(ee.Stderr) > 0 {

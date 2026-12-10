@@ -120,3 +120,55 @@ func TestConsentDigestCoversCapabilitiesAndPackage(t *testing.T) {
 		t.Fatal("digest ignores provides")
 	}
 }
+
+func controlManifest(verbs []string, unattended bool, provides ...string) manifest.Manifest {
+	m := validManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = []manifest.Permission{manifest.PermDockerControl}
+	m.PermScopes = map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: verbs, Unattended: unattended}}
+	m.Provides = provides
+	return m
+}
+
+func TestConsentSentenceFromVerbs(t *testing.T) {
+	for _, c := range []struct {
+		verbs []string
+		desc  string
+	}{
+		{[]string{"start", "stop", "restart"}, "can start, stop and restart these Docker containers when an admin asks"},
+		{[]string{"restart"}, "can restart these Docker containers when an admin asks"},
+		{[]string{"stop", "kill"}, "can stop and kill these Docker containers when an admin asks"},
+	} {
+		m := controlManifest(c.verbs, false)
+		l := ConsentLines(m, m.Permissions)[0]
+		if l.Desc != c.desc || len(l.Details) == 0 || l.Details[0] != "verbs: "+strings.Join(c.verbs, ", ") {
+			t.Errorf("%+v", l)
+		}
+	}
+}
+
+func TestProviderUnattendedConsentLine(t *testing.T) {
+	const shared = "shared: other plugins that use this plugin's capabilities can make it act"
+	p := controlManifest([]string{"restart"}, true, "restarter@1")
+	l := ConsentLines(p, p.Permissions)[0]
+	want := []string{"verbs: restart", "unattended: can act on its own, without anyone asking", shared}
+	if !reflect.DeepEqual(l.Details, want) {
+		t.Fatalf("%q", l.Details)
+	}
+	stripped := l
+	stripped.Details = want[:2]
+	if digestLines(p.ID, p.Version, []ConsentLine{l}) == digestLines(p.ID, p.Version, []ConsentLine{stripped}) {
+		t.Fatal("the shared line is not in the digest")
+	}
+	attended := controlManifest([]string{"restart"}, false, "restarter@1")
+	if ConsentDigest(p, p.Permissions, "") == ConsentDigest(attended, attended.Permissions, "") {
+		t.Fatal("digest ignores unattended on a provider")
+	}
+	for _, m := range []manifest.Manifest{attended, controlManifest([]string{"restart"}, true)} {
+		for _, d := range ConsentLines(m, m.Permissions)[0].Details {
+			if strings.HasPrefix(d, "shared:") {
+				t.Fatalf("%+v: %q", m.PermScopes, d)
+			}
+		}
+	}
+}

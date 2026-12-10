@@ -130,9 +130,9 @@ func TestRefusedPermissionMessage(t *testing.T) {
 
 func TestNewNamesAreNotGrantableYet(t *testing.T) {
 	m := validManifest()
-	m.Permissions = []Permission{PermDockerControl}
+	m.Permissions = []Permission{PermDockerPrune}
 	err := m.Validate()
-	if err == nil || !strings.Contains(err.Error(), `unknown permission "docker.control"`) {
+	if err == nil || !strings.Contains(err.Error(), `unknown permission "docker.prune"`) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -143,5 +143,16 @@ func TestMaxTier(t *testing.T) {
 	}
 	if MaxTier(nil) != 0 {
 		t.Fatal("empty")
+	}
+}
+
+func TestDescribeHasNoPlaceholder(t *testing.T) {
+	for _, p := range Permissions {
+		if d := Describe(p); strings.Contains(d, "{") || d == "unknown permission" {
+			t.Errorf("%s: %q", p, d)
+		}
+	}
+	if got := Describe(PermDockerControl); got != "can start, stop, restart, pause, unpause and kill these Docker containers when an admin asks" {
+		t.Fatalf("%q", got)
 	}
 }

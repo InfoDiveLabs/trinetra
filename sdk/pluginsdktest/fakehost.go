@@ -82,6 +82,8 @@ type FakeHost struct {
 	now       func() time.Time
 	nodeName  string
 	tickets   []string
+	contActFn func(protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error)
+	contActs  []protocol.ContainerActionRequest
 	cancel    context.CancelFunc
 	done      chan struct{}
 }
@@ -806,6 +808,18 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 			return nil, protocol.ErrUnknownJob
 		}
 		return st, nil
+	case protocol.MethodContainerAction:
+		var r protocol.ContainerActionRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		h.contActs = append(h.contActs, r)
+		if fn := h.contActFn; fn != nil {
+			h.mu.Unlock()
+			defer h.mu.Lock()
+			return fn(r)
+		}
+		return protocol.ContainerActionResponse{}, nil
 	case protocol.MethodProbe:
 		var r protocol.ProbeRequest
 		if err := decode(req, &r); err != nil {
@@ -1080,36 +1094,86 @@ func (h *FakeHost) gateAction(req *protocol.ActionRequest, r protocol.UIActionRe
 	return nil
 }
 
-// spend records a call's ticket; a call carrying a permission also has to hold an admin's click or an unattended grant, as in the real broker.
+// brokerCalls maps each broker method to the permission, verb and target of a call, which spend re-checks as the real broker does.
+var brokerCalls = map[string]func(params json.RawMessage) (perm manifest.Permission, verb, target string, err error){
+	protocol.MethodContainerAction: func(params json.RawMessage) (manifest.Permission, string, string, error) {
+		var r protocol.ContainerActionRequest
+		if err := json.Unmarshal(params, &r); err != nil {
+			return "", "", "", err
+		}
+		return manifest.PermDockerControl, r.Verb, r.Name, nil
+	},
+}
+
+// spend records a call's ticket; a broker call must also be within the grant and hold an admin's click or an unattended grant, as in the real broker.
 func (h *FakeHost) spend(req protocol.Request) error {
 	var t struct {
-		Ticket     string              `json:"ticket"`
-		Permission manifest.Permission `json:"permission"`
-		Verb       string              `json:"verb"`
-		Target     string              `json:"target"`
+		Ticket string `json:"ticket"`
 	}
-	if len(req.Params) == 0 || json.Unmarshal(req.Params, &t) != nil {
-		return nil
-	}
-	if t.Ticket != "" {
+	if len(req.Params) > 0 && json.Unmarshal(req.Params, &t) == nil && t.Ticket != "" {
 		h.tickets = append(h.tickets, t.Ticket)
 	}
-	if t.Permission == "" {
+	row, ok := brokerCalls[req.Method]
+	if !ok {
 		return nil
 	}
-	if t.Ticket == "" {
-		info := manifest.InfoOf(t.Permission)
-		if info.Ticketed() && (info.Mode != manifest.ModeInteractiveOrUnattended || !h.scope.Perms[t.Permission].Unattended) {
-			return fmt.Errorf("%w: %s needs an admin's click; this plugin was not granted unattended use", protocol.ErrPermissionDenied, t.Permission)
-		}
-		return nil
+	params := req.Params
+	if len(params) == 0 {
+		params = []byte("{}")
+	}
+	perm, verb, target, err := row(params)
+	if err != nil {
+		return err
 	}
 	lt, found := h.live[t.Ticket]
-	delete(h.live, t.Ticket)
-	if !found || h.clock().Sub(lt.at) > protocol.TicketTTL || lt.perm != t.Permission || lt.verb != t.Verb || lt.target != t.Target {
-		return fmt.Errorf("%w: expired, spent or issued for another action", protocol.ErrTicket)
+	if t.Ticket != "" {
+		delete(h.live, t.Ticket)
+	}
+	denied := func(f string, a ...any) error {
+		return fmt.Errorf("%w: "+f, append([]any{protocol.ErrPermissionDenied}, a...)...)
+	}
+	info := manifest.InfoOf(perm)
+	granted, has := h.scope.Perms[perm]
+	if len(manifest.Missing(h.granted, []manifest.Permission{perm})) > 0 || !has {
+		return denied("%s is not granted to %s", perm, h.id)
+	}
+	if len(info.Verbs) > 0 && !granted.AllowsVerb(verb) {
+		return denied("%s %q is outside this plugin's grant", perm, verb)
+	}
+	if t.Ticket != "" {
+		if !found || h.clock().Sub(lt.at) > protocol.TicketTTL || lt.perm != perm || lt.verb != verb || lt.target != target {
+			return fmt.Errorf("%w: expired, spent or issued for another action", protocol.ErrTicket)
+		}
+	} else if !granted.Unattended || info.Mode != manifest.ModeInteractiveOrUnattended {
+		return denied("%s needs an admin's click; this plugin was not granted unattended use", perm)
+	}
+	if info.Targets != "" && !manifest.TargetMatch(granted.Targets, target, h.labelled(target)) {
+		return denied("%s is not among the %s this plugin was granted", target, info.Targets)
 	}
 	return nil
+}
+
+func (h *FakeHost) labelled(name string) bool {
+	for _, c := range h.conts {
+		if c.Name == name && c.Labels["trinetra.control"] == "true" {
+			return true
+		}
+	}
+	return false
+}
+
+// SetContainerAction sets what Plugin.ContainerAction returns once the call passes the broker's checks.
+func (h *FakeHost) SetContainerAction(fn func(protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error)) {
+	h.mu.Lock()
+	h.contActFn = fn
+	h.mu.Unlock()
+}
+
+// ContainerActions returns the container actions that passed the broker's checks, in order.
+func (h *FakeHost) ContainerActions() []protocol.ContainerActionRequest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.contActs)
 }
 
 func (h *FakeHost) probe(r protocol.ProbeRequest) (protocol.ProbeResponse, error) {

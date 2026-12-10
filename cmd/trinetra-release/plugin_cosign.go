@@ -78,7 +78,7 @@ func pluginCosign(dir string, keys update.KeySet, out io.Writer, confirm func(wa
 		fmt.Fprintln(out, "  (none)")
 	}
 	for _, p := range m.Permissions {
-		fmt.Fprintf(out, "  %s: %s\n", p, manifest.Describe(p))
+		fmt.Fprintf(out, "  %s: %s\n", p, manifest.DescribeVerbs(p, m.PermScopes[p].Verbs))
 	}
 	fmt.Fprintln(out, "binaries:")
 	for _, b := range m.Binaries {

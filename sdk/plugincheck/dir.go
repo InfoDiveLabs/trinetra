@@ -24,6 +24,7 @@ type Result struct {
 	ID       string
 	Findings []Finding
 	Skipped  []string
+	Notes    []string
 }
 
 type checker struct {
@@ -338,6 +339,8 @@ func (c *checker) lintFindings() error {
 		c.add("lint", "%v", err)
 		return nil
 	}
+	fs, notes := splitNotes(fs)
+	c.res.Notes = append(c.res.Notes, notes...)
 	for _, f := range fs {
 		if f.Rule == "cap-catalog" && c.registry == "" {
 			c.skip("cap-catalog", "no .sdk-tool-version above "+c.dir)

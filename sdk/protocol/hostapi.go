@@ -33,6 +33,8 @@ const (
 	MethodReadLogFile    = "Plugin.ReadLogFile"
 	MethodProbe          = "Plugin.Probe"
 	MethodJobStatus      = "Plugin.JobStatus"
+
+	MethodContainerAction = "Plugin.ContainerAction"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -56,6 +58,8 @@ var MethodPermissions = map[string][]manifest.Permission{
 	MethodReadLogFile:    {manifest.PermLogsFiles},
 	MethodProbe:          nil,
 	MethodJobStatus:      nil,
+
+	MethodContainerAction: {manifest.PermDockerControl},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -338,6 +342,26 @@ type ReadLogFileResponse struct {
 type JobStatusRequest struct {
 	ID string `json:"id"`
 }
+
+// ContainerActionRequest asks the host to run Verb on the container Name; Ticket is the admin's click, empty for unattended use.
+type ContainerActionRequest struct {
+	Name     string `json:"name"`
+	Verb     string `json:"verb"`
+	TimeoutS int    `json:"timeout_s,omitempty"`
+	Ticket   string `json:"ticket,omitempty"`
+}
+
+// ContainerActionResponse carries the job id of a stop or restart; the other verbs finish before the call returns.
+type ContainerActionResponse struct {
+	Job string `json:"job,omitempty"`
+}
+
+// Container action limits and the event sent to docker.read holders when one succeeds.
+const (
+	EventContainerAction = "container.action"
+	MaxStopTimeoutS      = 300
+	DefaultStopTimeoutS  = 10
+)
 
 // Job states.
 const (

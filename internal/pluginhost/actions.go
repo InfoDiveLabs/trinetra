@@ -3,6 +3,7 @@ package pluginhost
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -355,6 +356,20 @@ func (r *Run) End(err error) {
 	if perm := readPermOf(r.c.Perm); err == nil && r.c.Event != "" && perm != "" && r.a.d.Emit != nil {
 		r.a.d.Emit(r.c.Event, perm, map[string]string{"plugin": r.c.Plugin, "verb": r.c.Verb, "target": r.c.Target, "user": r.User})
 	}
+}
+
+// Do runs fn and ends the run with its error; when fn panics the run ends as panicked and the panic continues.
+func (r *Run) Do(fn func() error) (err error) {
+	ok := false
+	defer func() {
+		if !ok {
+			r.End(errors.New("panicked"))
+		}
+	}()
+	err = fn()
+	ok = true
+	r.End(err)
+	return err
 }
 
 func readPermOf(p manifest.Permission) manifest.Permission {
