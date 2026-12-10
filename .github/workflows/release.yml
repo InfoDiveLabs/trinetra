@@ -7,7 +7,31 @@ permissions:
   id-token: write
   attestations: write
 jobs:
+  registry-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: InfoDiveLabs/trinetra-plugins
+          ref: main
+          path: registry
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Daemon end-to-end tests with registry plugins
+        env:
+          TRINETRA_REGISTRY_DIR: ${{ github.workspace }}/registry
+        run: go test -race -count=1 -run '^Test(Uptime|Prometheus)PluginEndToEnd$' ./internal/trinetra/
   build:
+    needs: registry-e2e
     runs-on: ubuntu-latest
     environment: release
     steps:
@@ -32,8 +56,8 @@ jobs:
       - name: Refuse a release while sdk/ is ahead of its tag
         run: bash scripts/check-sdk-tag.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: { go-version-file: go.mod }
-      - run: go test -race -count=1 ./...
+        with: { go-version-file: go.mod, cache: false }
+      - run: go test -race -count=1 -skip '^Test(Uptime|Prometheus)PluginEndToEnd$' ./...
       - run: go test -race -count=1 -timeout 30m ./...
         working-directory: sdk
       - run: bash scripts/check-sdk-module.sh
