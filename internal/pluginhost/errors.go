@@ -2,10 +2,12 @@ package pluginhost
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/safego"
@@ -17,6 +19,10 @@ const (
 	errorWindow   = time.Minute
 	maxErrorFrame = 256
 	versionField  = "plugin_version"
+
+	maxPluginRecord   = 16 << 10
+	pluginRecordSlack = 1 << 10
+	pluginBytesPerMin = 256 << 10
 )
 
 // ErrorJournal is the daemon's error journal: plugin records go in through Write, errors.read holders read Groups and Get.
@@ -27,8 +33,8 @@ type ErrorJournal interface {
 }
 
 type errWindow struct {
-	start      time.Time
-	n, dropped int
+	start             time.Time
+	n, bytes, dropped int
 }
 
 type errorLimiter struct {
@@ -54,7 +60,7 @@ func afterOnce(d time.Duration, fn func()) {
 	})
 }
 
-func (l *errorLimiter) allow(id string, now time.Time) bool {
+func (l *errorLimiter) allow(id string, now time.Time, size int) bool {
 	l.mu.Lock()
 	w := l.win[id]
 	flush := 0
@@ -65,20 +71,29 @@ func (l *errorLimiter) allow(id string, now time.Time) bool {
 		w = &errWindow{start: now}
 		l.win[id] = w
 	}
-	ok := w.n < protocol.ErrorReportsPerMinute
-	if ok {
-		w.n++
-	} else {
-		w.dropped++
-		if w.dropped == 1 {
-			l.after(w.start.Add(errorWindow).Sub(now), func() { l.close(id, w) })
+	ok := w.n < protocol.ErrorReportsPerMinute && w.bytes+max(size, 1) <= pluginBytesPerMin
+	switch {
+	case !ok:
+		if size > 0 {
+			w.bytes = pluginBytesPerMin
 		}
+		l.drop(id, w, now)
+	case size > 0:
+		w.n++
+		w.bytes += size
 	}
 	l.mu.Unlock()
 	if flush > 0 {
 		l.emit(id, flush)
 	}
 	return ok
+}
+
+func (l *errorLimiter) drop(id string, w *errWindow, now time.Time) {
+	w.dropped++
+	if w.dropped == 1 {
+		l.after(w.start.Add(errorWindow).Sub(now), func() { l.close(id, w) })
+	}
 }
 
 func (l *errorLimiter) close(id string, w *errWindow) {
@@ -110,19 +125,25 @@ type errorSink struct {
 func newErrorSink(j ErrorJournal, version func(string) string, now func() time.Time) *errorSink {
 	s := &errorSink{j: j, version: version, now: now}
 	s.lim = newErrorLimiter(func(id string, n int) {
-		s.write(id, errlog.LevelWarn, fmt.Sprintf("%d error reports dropped", n), "", "", nil)
+		s.j.Write(s.build(id, errlog.LevelWarn, fmt.Sprintf("plugin %s: %d records dropped (rate or size budget)", id, n), "", "", nil))
 	})
 	return s
 }
 
 func (s *errorSink) report(id, level, msg, stack, frame string, fields map[string]string) {
-	if s == nil || s.j == nil || !s.lim.allow(id, s.now()) {
+	if s == nil || s.j == nil {
 		return
 	}
-	s.write(id, level, msg, stack, frame, fields)
+	if !s.lim.allow(id, s.now(), 0) {
+		return
+	}
+	r := s.build(id, level, msg, stack, frame, fields)
+	if s.lim.allow(id, s.now(), encodedSize(r)) {
+		s.j.Write(r)
+	}
 }
 
-func (s *errorSink) write(id, level, msg, stack, frame string, fields map[string]string) {
+func (s *errorSink) build(id, level, msg, stack, frame string, fields map[string]string) errlog.Record {
 	component := "plugin:" + id
 	r := errlog.Clean(errlog.Record{Level: level, Component: component, Msg: cleanLog(msg), Stack: stack, Fields: pluginFields(fields)})
 	r.Msg = errlog.RedactSecrets(r.Msg)
@@ -145,7 +166,64 @@ func (s *errorSink) write(id, level, msg, stack, frame string, fields map[string
 		frame = frame[:maxErrorFrame]
 	}
 	r.ErrID = errlog.ErrID(component, tmpl, frame)
-	s.j.Write(r)
+	return fitRecord(r)
+}
+
+func encodedSize(r errlog.Record) int {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return maxPluginRecord
+	}
+	return len(b)
+}
+
+func fitRecord(r errlog.Record) errlog.Record {
+	limit := maxPluginRecord - pluginRecordSlack
+	excess := encodedSize(r) - limit
+	if excess <= 0 {
+		return r
+	}
+	keys := make([]string, 0, len(r.Fields))
+	for k := range r.Fields {
+		if k != versionField {
+			keys = append(keys, k)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(keys)))
+	for _, k := range keys {
+		if excess <= 0 {
+			break
+		}
+		excess -= quotedLen(k) + quotedLen(r.Fields[k]) + 2
+		delete(r.Fields, k)
+	}
+	if excess = encodedSize(r) - limit; excess <= 0 {
+		return r
+	}
+	r.Stack = cutTo(r.Stack, len(r.Stack)-excess)
+	if excess = encodedSize(r) - limit; excess <= 0 {
+		return r
+	}
+	r.Msg = cutTo(r.Msg, len(r.Msg)-excess)
+	return r
+}
+
+func quotedLen(s string) int {
+	b, _ := json.Marshal(s)
+	return len(b)
+}
+
+func cutTo(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func pluginFields(in map[string]string) map[string]string {

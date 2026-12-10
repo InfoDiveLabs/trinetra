@@ -1,6 +1,7 @@
 package pluginhost
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -199,7 +200,7 @@ func TestReportRateSharedAndFolded(t *testing.T) {
 		t.Fatalf("%d records after the minute", len(recs))
 	}
 	last := recs[61]
-	if last.Component != "plugin:demo" || last.Level != errlog.LevelWarn || last.Msg != "140 error reports dropped" {
+	if last.Component != "plugin:demo" || last.Level != errlog.LevelWarn || last.Msg != "plugin demo: 140 records dropped (rate or size budget)" {
 		t.Fatalf("drop record %+v", last)
 	}
 	if err := r.h.ReportError("demo", protocol.ErrorReport{Message: "again"}); err != nil {
@@ -222,7 +223,7 @@ func TestDropRecordWrittenOnceByNextCall(t *testing.T) {
 	_ = r.h.ReportError("demo", protocol.ErrorReport{Message: "y"})
 	r.fire()
 	recs := j.all()
-	if len(recs) != 62 || recs[60].Msg != "1 error reports dropped" || recs[61].Msg != "y" {
+	if len(recs) != 62 || recs[60].Msg != "plugin demo: 1 records dropped (rate or size budget)" || recs[61].Msg != "y" {
 		t.Fatalf("records %d %+v", len(recs), recs[60:])
 	}
 }
@@ -246,8 +247,11 @@ func TestReportCapsApplied(t *testing.T) {
 		t.Fatalf("%d records", len(recs))
 	}
 	rec := recs[0]
-	if len(rec.Stack) > errlog.MaxStack || len(rec.Stack) < errlog.MaxStack-64 {
+	if len(rec.Stack) > errlog.MaxStack || len(rec.Stack) < 8<<10 {
 		t.Fatalf("stack %d bytes", len(rec.Stack))
+	}
+	if n := encodedSize(rec); n > maxPluginRecord-pluginRecordSlack {
+		t.Fatalf("record %d bytes encoded", n)
 	}
 	if len(rec.Msg) > errlog.MaxMsg || !strings.HasPrefix(rec.Msg, "ab[2Jcd") {
 		t.Fatalf("msg %q", rec.Msg[:min(len(rec.Msg), 20)])
@@ -263,8 +267,13 @@ func TestReportCapsApplied(t *testing.T) {
 			t.Fatalf("field %q=%q", k, v[:min(len(v), 20)])
 		}
 	}
-	if rec.Fields["aa"] != "v[31mred" {
-		t.Fatalf("aa field %q", rec.Fields["aa"])
+	small := map[string]string{"aa": fields["aa"], "k\x1bx": "v"}
+	for i := range 40 {
+		small[fmt.Sprintf("f%02d", i)] = "v"
+	}
+	_ = r.h.ReportError("demo", protocol.ErrorReport{Message: "small", Fields: small})
+	if recs := j.all(); len(recs) != 2 || recs[1].Fields["aa"] != "v[31mred" || len(recs[1].Fields) != protocol.MaxErrorFields+1 {
+		t.Fatalf("small report fields %d %q", len(recs[len(recs)-1].Fields), recs[len(recs)-1].Fields["aa"])
 	}
 	for _, s := range []string{rec.Msg, rec.Stack} {
 		if strings.ContainsAny(s, "\x00\x1b\u202e") {
@@ -325,5 +334,72 @@ func TestReportErrorWithoutJournal(t *testing.T) {
 	}
 	if err := r.h.Log("demo", protocol.LogEntry{Level: "error", Message: "x"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func bigReport(i int) protocol.ErrorReport {
+	fields := map[string]string{}
+	for k := range 16 {
+		fields[fmt.Sprintf("f%02d", k)] = strings.Repeat("\"<", 2<<10)
+	}
+	return protocol.ErrorReport{Message: fmt.Sprintf("panic: case %d", i) + strings.Repeat(" x", 1<<10),
+		Stack: strings.Repeat("main.f()\n\t/src/x.go:1\n", 1<<10), Frame: fmt.Sprintf("main.f%d", i), Fields: fields}
+}
+
+func TestFloodStaysUnderByteBudget(t *testing.T) {
+	j := &memJournal{}
+	r := newErrRig(t, j)
+	r.register(t, "demo", "^1.4", true)
+	seen := 0
+	for minute := range 3 {
+		for i := range 100 {
+			_ = r.h.ReportError("demo", bigReport(minute*100+i))
+		}
+		r.advance(time.Minute)
+		r.fire()
+		recs := j.all()[seen:]
+		seen += len(recs)
+		bytes, drops := 0, 0
+		for _, rec := range recs {
+			b, _ := json.Marshal(rec)
+			if len(b) > maxPluginRecord {
+				t.Fatalf("record %d bytes", len(b))
+			}
+			if strings.HasSuffix(rec.Msg, "records dropped (rate or size budget)") {
+				drops++
+				continue
+			}
+			bytes += len(b)
+		}
+		if bytes > 256<<10 || drops != 1 || len(recs) < 10 {
+			t.Fatalf("minute %d: %d records, %d bytes, %d drop records", minute, len(recs), bytes, drops)
+		}
+	}
+}
+
+func TestOtherComponentsSurviveFlood(t *testing.T) {
+	dir := t.TempDir()
+	jl := errlog.Open(errlog.Options{Dir: dir, Host: "h", MaxBytes: 256 << 10, Keep: 3})
+	defer jl.Close()
+	jl.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", Msg: "daemon keepsake"})
+	r := newErrRig(t, fileJournal{jl})
+	r.register(t, "demo", "^1.4", true)
+	for minute := range 3 {
+		for i := range 100 {
+			_ = r.h.ReportError("demo", bigReport(minute*100+i))
+		}
+		r.advance(time.Minute)
+		r.fire()
+		jl.Flush(5 * time.Second)
+	}
+	kept := false
+	if err := errlog.Scan(dir, func(rec errlog.Record) bool {
+		kept = kept || rec.Component == "daemon" && rec.Msg == "daemon keepsake"
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !kept {
+		t.Fatal("daemon record rotated out by a plugin flood")
 	}
 }
