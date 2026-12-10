@@ -7,6 +7,7 @@
 - `manifest.ScopeDetails` drops verbs and flags the permission does not have, names its name rule refuses (and any past the rule's limit), and `unattended` where the permission cannot act unattended.
 - `ContainerView.Labels` never holds a `com.docker.compose.project.*` key other than `com.docker.compose.project` itself (`config_files`, `working_dir` and `environment_file` name host paths).
 - `ContainerView.Labels` always holds `trinetra.control` when the container has it; the other labels fill the remaining 31 places.
+- `pluginsdktest` refuses an ungranted container or Compose project with the host's text: `<name> is not a container this plugin may control` or `<name> is not a Compose project this plugin may update`.
 
 ## v0.2.0
 
