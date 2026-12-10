@@ -137,7 +137,7 @@ func TestBrokerErrorStillRunningIsNamed(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	logs := r.logs()
-	if len(logs) != 1 || logs[0].Level != "WARN" || !strings.Contains(logs[0].Msg, "still running") || !strings.Contains(logs[0].Msg, "docker.control start web-1") {
+	if len(logs) != 1 || logs[0].Level != "INFO" || !strings.Contains(logs[0].Msg, "still running") || !strings.Contains(logs[0].Msg, "docker.control start web-1") {
 		t.Fatalf("%+v", logs)
 	}
 }

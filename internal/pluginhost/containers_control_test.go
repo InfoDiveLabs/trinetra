@@ -188,7 +188,7 @@ func (r *ctlRig) waitJob(id string) protocol.JobStatus {
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		if st.State != protocol.JobRunning && r.inflight() == 0 {
+		if audit, _, _ := r.snapshot(); st.State != protocol.JobRunning && r.inflight() == 0 && resultsAudited(audit) {
 			return st
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -207,6 +207,19 @@ func (r *ctlRig) busy(target string) bool {
 	r.s.Actions.mu.Lock()
 	defer r.s.Actions.mu.Unlock()
 	return r.s.Actions.busy[string(KindContainer)+"\x00"+target]
+}
+
+func resultsAudited(audit []string) bool {
+	allowed, results := 0, 0
+	for _, l := range audit {
+		switch {
+		case strings.HasSuffix(l, ": allowed"):
+			allowed++
+		case strings.Contains(l, ": ok ("), strings.Contains(l, ": failed: "):
+			results++
+		}
+	}
+	return results >= allowed
 }
 
 func hasLine(lines []string, sub string) bool {

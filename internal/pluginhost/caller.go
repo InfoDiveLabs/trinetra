@@ -274,11 +274,16 @@ func (c *Caller) pump(id string, s *pstate) {
 			return
 		default:
 		}
-		_ = c.Call(context.Background(), id, protocol.CallOnEvent, n, nil, protocol.OnEventTimeout)
+		c.deliver(id, n)
 		s.mu.Lock()
 		s.pending--
 		s.mu.Unlock()
 	}
+}
+
+func (c *Caller) deliver(id string, n protocol.EventNotice) {
+	defer safego.Catch("plugins:events", nil)
+	_ = c.Call(context.Background(), id, protocol.CallOnEvent, n, nil, protocol.OnEventTimeout)
 }
 
 // EventsDropped returns how many events for id were dropped on a full queue.

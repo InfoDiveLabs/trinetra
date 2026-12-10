@@ -251,3 +251,42 @@ func TestCallerNotRunning(t *testing.T) {
 		t.Fatalf("dead socket: %v", err)
 	}
 }
+
+func TestEventPumpSurvivesPanic(t *testing.T) {
+	_, records := withJournal(t)
+	c, _, fp := callerRig(t)
+	got := make(chan protocol.EventNotice, 4)
+	fp.handler = func(req protocol.Request) (any, string) {
+		var n protocol.EventNotice
+		_ = json.Unmarshal(req.Params, &n)
+		got <- n
+		return map[string]any{}, ""
+	}
+	var calls atomic.Int32
+	c.helloed = func(string) bool {
+		if calls.Add(1) == 1 {
+			panic("pump boom")
+		}
+		return true
+	}
+	c.Event("probe", protocol.EventNotice{Kind: protocol.EventConfigChanged, Time: 1})
+	c.Event("probe", protocol.EventNotice{Kind: protocol.EventConfigChanged, Time: 2})
+	select {
+	case n := <-got:
+		if n.Time != 2 {
+			t.Fatalf("%+v", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("events stopped after a panic")
+	}
+	c.Stop("probe")
+	var panics int
+	for _, r := range records() {
+		if r.Component == "plugins:events" && r.Stack != "" {
+			panics++
+		}
+	}
+	if panics != 1 {
+		t.Fatalf("panic records = %d, want 1: %+v", panics, records())
+	}
+}

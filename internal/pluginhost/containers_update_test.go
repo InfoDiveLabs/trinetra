@@ -180,7 +180,7 @@ func (r *updRig) wait(id string) protocol.JobStatus {
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		if st.State != protocol.JobRunning && !r.busy("project\x00shop") && !r.busy("host\x00host") {
+		if audit, _, _, _ := r.snapshot(); st.State != protocol.JobRunning && !r.busy("project\x00shop") && !r.busy("host\x00host") && resultsAudited(audit) {
 			return st
 		}
 	}

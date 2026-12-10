@@ -164,7 +164,7 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 	s.mu.Lock()
 	s.runs[id] = run
 	s.mu.Unlock()
-	safego.Once("companion:"+spec.Name, func(context.Context) { superviseCompanion(spec, run.stopCh, run.done) })
+	safego.Once("plugin:"+id, func(context.Context) { superviseCompanion(spec, run.stopCh, run.done) })
 	return nil
 }
 

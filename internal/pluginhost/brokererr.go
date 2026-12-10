@@ -296,7 +296,7 @@ func (h *Host) brokerFail(ctx context.Context, c Call, timeout time.Duration, ra
 	}
 	rec := tr.Last()
 	if rec.StillRunning {
-		h.d.Log.Warnf("plugins: %s %s %s %s: the Docker command %q was still running %dms after its timeout", c.Plugin, c.Perm, c.Verb, show(c.Target), strings.Join(rec.Argv, " "), rec.LingerMS)
+		h.d.Log.Infof("plugins: %s %s %s %s: the Docker command %q was still running %dms after its timeout", c.Plugin, c.Perm, c.Verb, show(c.Target), strings.Join(rec.Argv, " "), rec.LingerMS)
 		shown = fmt.Errorf("%w; the Docker command was still running when Trinetra stopped waiting", shown)
 	}
 	kind := failKind(ctx, raw)
