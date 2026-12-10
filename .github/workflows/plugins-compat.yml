@@ -6,8 +6,10 @@ on:
       - "sdk/**"
       - "internal/plugin*/**"
       - "internal/registry/**"
+      - "internal/update/**"
       - "cmd/trinetra-registry/**"
       - "go.mod"
+      - "go.sum"
       - ".github/workflows/plugins-compat.yml"
   schedule:
     - cron: "23 4 * * *"
@@ -39,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
-          (cd sdk && go build -o "$RUNNER_TEMP/bin/trinetra-plugin" ./cmd/trinetra-plugin)
+          (cd sdk && go build -buildvcs=false -o "$RUNNER_TEMP/bin/trinetra-plugin" ./cmd/trinetra-plugin)
           go build -o "$RUNNER_TEMP/bin/trinetra-registry" ./cmd/trinetra-registry
       - name: Check every registry plugin against this SDK
         working-directory: registry

@@ -30,7 +30,7 @@ jobs:
           path: registry
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: { go-version-file: go.mod }
+        with: { go-version-file: go.mod, cache: false }
       - name: versions
         run: |
           systemctl --version | head -1
@@ -42,7 +42,7 @@ jobs:
           go build -o trinetra-ctl ./cmd/trinetra-ctl
           go build -o trinetra-web ./cmd/trinetra-web
           mkdir -p "$RUNNER_TEMP/bin"
-          (cd sdk && go build -o "$RUNNER_TEMP/bin/trinetra-plugin" ./cmd/trinetra-plugin)
+          (cd sdk && go build -buildvcs=false -o "$RUNNER_TEMP/bin/trinetra-plugin" ./cmd/trinetra-plugin)
       - name: install daemon
         run: |
           sudo ./trinetra install

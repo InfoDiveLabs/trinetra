@@ -53,7 +53,7 @@ while [ $# -gt 0 ]; do
 	--serial) MODE=serial ;;
 	--pair) MODE=pair ;;
 	--out) OUT="$2"; shift ;;
-	-h | --help) sed -n '2,42p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,41p' "$0"; exit 0 ;;
 	*) echo "unknown flag: $1" >&2; exit 2 ;;
 	esac
 	shift
