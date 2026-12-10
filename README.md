@@ -238,8 +238,10 @@ is lighter still. Binaries are built with `-trimpath -ldflags "-s -w"`.</sub>
   come from a [signed public registry](https://github.com/InfoDiveLabs/trinetra-plugins):
   sandboxed, approved permission by permission, installed with
   `trinetra plugin install` or from the Integrations page. See the
-  [plugins chapter](docs/handbook/15-plugins.md). Plugin source lives in that
-  registry; this repository keeps the plugin SDK in [`sdk/`](sdk/README.md).
+  [plugins chapter](docs/handbook/15-plugins.md); to write one, the
+  [plugin author handbook](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/docs).
+  Plugin source lives in that registry; this repository keeps the plugin SDK
+  in [`sdk/`](sdk/README.md).
 - **Keeps working when the network doesn't.** Every host alerts on its own.
   In a fleet, a child hands alerts to the master, and falls back to
   delivering them itself if the master is unreachable.

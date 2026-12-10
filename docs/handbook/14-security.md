@@ -819,7 +819,7 @@ host, never around it:
   server name (`server.name`, else the hostname).
 - **Scope and targets.** The host checks the grant the admin consented to,
   never the manifest on disk, and only the targets the admin picked.
-- **Protected set.** The [protected targets](plugins/permissions.md#protected-targets),
+- **Protected set.** The [protected targets](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/permissions.md#protected-targets),
   the container Trinetra runs in and anything in `plugins.control_deny` are
   refused whatever the grant says.
 - **Audit.** Every call, allowed or refused, writes a `plugin.action` line to
@@ -832,7 +832,7 @@ host, never around it:
   id. Critical permissions are registry-only unless
   `plugins.unverified_max_risk` is raised.
 
-See the [permissions reference](plugins/permissions.md).
+See the [permissions reference](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/permissions.md).
 
 ### Control socket
 

@@ -34,3 +34,12 @@ Ctrl-C (or SIGTERM) on `scripts/test-all.sh` stops every running stage, lets eac
   ```
 
 - CI: the `go-test-json` artifact of each run holds the full `go test -json` output (kept 30 days). Compare a failing run with earlier ones of the same commit to tell a flake from a regression.
+
+## Changing the SDK
+
+`sdk/` is its own Go module (`github.com/InfoDiveLabs/trinetra/sdk`), and registry plugins build against its tags. Its packages and versioning rules are in [`sdk/README.md`](sdk/README.md); plugin authoring is in the registry's [handbook](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/docs).
+
+- **Tag before release.** A Trinetra release tag is refused (`scripts/check-sdk-tag.sh`) while non-test Go files or `sdk/go.mod` have changed since the newest `sdk/vX.Y.Z` tag, or while the root `go.mod` does not require that version. Tag the SDK, set the `require` line to the new version, then tag the release.
+- **Deprecate, do not break.** To remove or change exported API, add the new form, tag, migrate the registry's plugins, and remove the old form in a later minor.
+- **`plugins-compat`.** A pull request that touches `sdk/`, the plugin runtime or `go.mod` runs `trinetra-plugin check --all` over the registry's `main` against the SDK in the pull request, plus the registry's own tests. A red run names the registry plugin your change breaks; keep the old API until that plugin is migrated.
+- `sdk/` imports nothing from Trinetra outside `sdk/`, and `sdk/go.mod` has no `require` or `replace` lines (`scripts/check-sdk-module.sh`).
