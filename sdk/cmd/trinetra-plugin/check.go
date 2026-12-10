@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/internal/semver"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -26,10 +27,16 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	flags := newFlags("check")
 	base := flags.String("base", "", "")
 	changed := flags.Bool("changed", false, "")
+	listing := flags.Bool("list", false, "")
 	all := flags.Bool("all", false, "")
+	buildOnly := flags.Bool("build-only", false, "")
 	out := flags.String("out", "", "")
 	sdk := flags.String("sdk-dir", "", "")
 	pos, perr := parseFlags(flags, args)
+	findings := stdout
+	if *listing {
+		findings = stderr
+	}
 	gr := cwdRoot()
 	if perr == nil && !*all && !*changed {
 		gr = gateRoot(pos)
@@ -40,7 +47,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 			if err == nil {
 				var msg string
 				if msg, _, err = pinCheck(gr, sha); msg != "" {
-					fmt.Fprintf(stdout, "registry: pin: %s\n", msg)
+					fmt.Fprintf(findings, "registry: pin: %s\n", msg)
 					return 1
 				}
 			}
@@ -63,6 +70,12 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	if (*all || *changed) && (len(pos) > 0 || (*all && *changed)) {
 		return fail(errors.New("--all and --changed take no plugin arguments and exclude each other"))
 	}
+	if *listing && !*changed {
+		return fail(errors.New("--list needs --changed"))
+	}
+	if *listing && (*out != "" || *sdk != "" || *buildOnly) {
+		return fail(errors.New("--list excludes --out, --sdk-dir and --build-only"))
+	}
 
 	failed := false
 	var dirs []string
@@ -78,7 +91,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		for _, b := range bad {
-			fmt.Fprintf(stdout, "registry: plugins-entry: %s\n", b)
+			fmt.Fprintf(findings, "registry: plugins-entry: %s\n", printable(b))
 			failed = true
 		}
 	default:
@@ -95,7 +108,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	if root != "" {
 		for _, n := range nestedConfig(root) {
-			fmt.Fprintf(stdout, "registry: nested-config: %s (only the registry root may hold it)\n", n)
+			fmt.Fprintf(findings, "registry: nested-config: %s (only the registry root may hold it)\n", printable(n))
 			failed = true
 		}
 	}
@@ -133,6 +146,26 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "note: no plugin changed since the base")
 		}
 	}
+	if *listing {
+		var ids []string
+		for _, d := range dirs {
+			id := filepath.Base(d)
+			if !manifest.IDPattern.MatchString(id) {
+				fmt.Fprintf(stderr, "registry: plugins-entry: plugins/%s is not a plugin id\n", safeID(id))
+				failed = true
+				continue
+			}
+			ids = append(ids, id)
+		}
+		if failed {
+			return 1
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			fmt.Fprintln(stdout, id)
+		}
+		return 0
+	}
 	if *out != "" && len(dirs) > 1 {
 		return fail(errors.New("--out takes one plugin; run one job per plugin"))
 	}
@@ -143,6 +176,9 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		fmt.Fprintln(stderr, sdkNote(sdkAbs))
+	}
+	if *buildOnly && len(dirs) > 0 {
+		fmt.Fprintln(stderr, "note: build only; tests, vet and the embedded-manifest run did not run")
 	}
 	outAbs := ""
 	if *out != "" {
@@ -163,7 +199,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	for _, d := range dirs {
 		o := plugincheck.Options{
 			Registry: root, SDKDir: sdkAbs, Source: srclint.Source, Imports: srclint.Imports, Outside: srclint.Outside,
-			Base: baseSHA, Out: outAbs, Stdout: stderr, Stderr: stderr,
+			Base: baseSHA, Out: outAbs, BuildOnly: *buildOnly, Stdout: stderr, Stderr: stderr,
 		}
 		res, err := checkDir(d, o)
 		id := safeID(filepath.Base(d))
@@ -218,6 +254,15 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, s)
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

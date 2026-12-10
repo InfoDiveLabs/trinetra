@@ -10,6 +10,7 @@ branch; stable releases are tagged on `main`.
 
 ### Added
 
+- Plugin SDK v0.1.1: `trinetra-plugin check --changed --list` and `check --build-only`, `new` regenerates CODEOWNERS, the placeholder maintainer is refused, and `go.mod` is read exactly. See `sdk/CHANGELOG.md`.
 - host_api 1.3 groundwork for plugin permissions: risk tiers, scoped grants with admin-picked targets, click tickets, an action and audit framework, a job runner and a probe runner. No new grantable permission yet; each lands with its broker in a later release.
 - Plugin consent is grouped by tier. Unverified plugins are capped at `high` and need the plugin id typed. Critical permissions are registry-only unless `plugins.unverified_max_risk` is raised.
 - `plugins.control_deny`, `plugins.accept_pushed_control` and `plugins.unverified_max_risk` config keys.

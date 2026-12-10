@@ -181,6 +181,10 @@ func TestModuleRules(t *testing.T) {
 		"other module path": {func(t *testing.T, dir string) {
 			put(t, dir, "go.mod", strings.Replace(goMod(t, "demo", ""), "plugins/demo", "plugins/other", 1))
 		}, "module-path"},
+		"quoted sdk path": {func(t *testing.T, dir string) {
+			put(t, dir, "go.mod", strings.Replace(goMod(t, "demo", ""), "require "+sdkPath, "require \""+sdkPath+"\"", 1))
+		}, "module-require"},
+		"single-line require": {func(t *testing.T, dir string) { put(t, dir, "go.mod", goMod(t, "demo", "")) }, ""},
 		"unknown sdk": {func(t *testing.T, dir string) {
 			put(t, dir, "go.mod", strings.Replace(goMod(t, "demo", ""), "v0.1.0", "v0.9.0", 1))
 		}, "sdk-version"},
