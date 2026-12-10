@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -449,17 +450,27 @@ func integrationTargetsHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		ts := targetsFromForm(r.PostForm, st.Granted, true)
-		if err := m.SetTargets(plugin.SetTargetsRequest{ID: id, Targets: ts, Actor: auditUser(r), Via: "web"}); err != nil {
+		changed := !reflect.DeepEqual(st.GrantedScope.WithTargets(ts), st.GrantedScope)
+		err = m.SetTargets(plugin.SetTargetsRequest{ID: id, Targets: ts, Actor: auditUser(r), Via: "web"})
+		var restart *plugin.ScopeRestartError
+		if err != nil && !errors.As(err, &restart) {
 			log.Printf("web: plugin targets %q: %v", id, err)
 			renderIntegrationDetail(w, r, d, id, integrationPageOpts{Flash: "The targets were not saved: " + flashReason(err), FlashErr: true}, http.StatusUnprocessableEntity)
 			return
 		}
-		perms := make([]string, 0, len(ts))
-		for p, list := range ts {
-			perms = append(perms, string(p)+"="+strings.Join(list, ","))
+		if changed {
+			perms := make([]string, 0, len(ts))
+			for p, list := range ts {
+				perms = append(perms, string(p)+"="+strings.Join(list, ","))
+			}
+			sort.Strings(perms)
+			logAudit(d, r, "plugin.scope", id, "", strings.Join(perms, " "))
 		}
-		sort.Strings(perms)
-		logAudit(d, r, "plugin.scope", id, "", strings.Join(perms, " "))
+		if restart != nil {
+			log.Printf("web: plugin targets %q: %v", id, err)
+			renderIntegrationDetail(w, r, d, id, integrationPageOpts{Flash: "The targets were saved, but the plugin could not be restarted with them and is now marked failed: " + flashReason(restart.Err) + ". Re-enable it to retry.", FlashErr: true}, http.StatusOK)
+			return
+		}
 		redirectIntegrations(w, r, "/integrations/"+url.PathEscape(id), "targets")
 	}
 }

@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	nonceTTL        = 15 * time.Minute
-	nonceMax        = 4096
-	nonceSessionMax = 1024
+	nonceTTL     = 15 * time.Minute
+	nonceMax     = 4096
+	nonceUserMax = 1024
 )
 
 // nonceBind is what an action nonce is bound to: the session's CSRF token, the form's plugin and action, the action's declared permission and verb, and the form's node, container and param.target.
@@ -31,27 +31,39 @@ type nonceBind struct {
 }
 
 type spentEntry struct {
-	csrf string
-	exp  time.Time
+	user string
+	exp  time.Duration
 }
 
 // nonceSet mints stateless action nonces and remembers only the spent ones, until they would have expired.
+// Its clock is the time since start, read monotonically and never allowed to go back, so nonce timestamps and spent expiries ignore wall-clock steps.
 type nonceSet struct {
 	key   [32]byte
 	now   func() time.Time
+	start time.Time
 	mu    sync.Mutex
+	high  time.Duration
 	spent map[string]spentEntry
 	per   map[string]int
 }
 
 func newNonceSet() *nonceSet {
 	s := &nonceSet{now: time.Now, spent: map[string]spentEntry{}, per: map[string]int{}}
+	s.start = s.now()
 	_, _ = rand.Read(s.key[:])
 	return s
 }
 
 // actionNonces holds the key and the spent set of the one-use tokens carried by the forms of ticketed actions.
 var actionNonces = newNonceSet()
+
+// clock must be called with s.mu held.
+func (s *nonceSet) clock() time.Duration {
+	if el := s.now().Sub(s.start); el > s.high {
+		s.high = el
+	}
+	return s.high
+}
 
 func (s *nonceSet) sign(sec int64, salt string, b nonceBind) string {
 	ts := strconv.FormatInt(sec, 10)
@@ -68,43 +80,46 @@ func (s *nonceSet) sign(sec int64, salt string, b nonceBind) string {
 func (s *nonceSet) mint(b nonceBind) string {
 	salt := make([]byte, 16)
 	_, _ = rand.Read(salt)
-	return s.sign(s.now().Unix(), hex.EncodeToString(salt), b)
+	s.mu.Lock()
+	sec := int64(s.clock() / time.Second)
+	s.mu.Unlock()
+	return s.sign(sec, hex.EncodeToString(salt), b)
 }
 
-// take accepts n once if it was minted for b and is still fresh; with the spent set, or the session's share of it, full it refuses.
-func (s *nonceSet) take(n string, b nonceBind) bool {
+// take accepts n once if it was minted for b and is still fresh; with the spent set, or the user's share of it, full it refuses.
+func (s *nonceSet) take(n string, b nonceBind, user string) bool {
 	ts, rest, ok := strings.Cut(n, ".")
 	salt, _, ok2 := strings.Cut(rest, ".")
 	sec, err := strconv.ParseInt(ts, 10, 64)
-	if !ok || !ok2 || err != nil || len(salt) != 32 || !hmac.Equal([]byte(s.sign(sec, salt, b)), []byte(n)) {
-		return false
-	}
-	now, at := s.now(), time.Unix(sec, 0)
-	if at.After(now) || now.Sub(at) > nonceTTL {
+	if !ok || !ok2 || err != nil || sec < 0 || len(salt) != 32 || !hmac.Equal([]byte(s.sign(sec, salt, b)), []byte(n)) {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now, at := s.clock(), time.Duration(sec)*time.Second
+	if at > now || now-at > nonceTTL {
+		return false
+	}
 	if _, dup := s.spent[n]; dup {
 		return false
 	}
-	if len(s.spent) >= nonceMax || s.per[b.CSRF] >= nonceSessionMax {
+	if len(s.spent) >= nonceMax || s.per[user] >= nonceUserMax {
 		s.sweep(now)
-		if len(s.spent) >= nonceMax || s.per[b.CSRF] >= nonceSessionMax {
+		if len(s.spent) >= nonceMax || s.per[user] >= nonceUserMax {
 			return false
 		}
 	}
-	s.spent[n] = spentEntry{csrf: b.CSRF, exp: at.Add(nonceTTL)}
-	s.per[b.CSRF]++
+	s.spent[n] = spentEntry{user: user, exp: at + nonceTTL}
+	s.per[user]++
 	return true
 }
 
-func (s *nonceSet) sweep(now time.Time) {
+func (s *nonceSet) sweep(now time.Duration) {
 	for k, e := range s.spent {
-		if now.After(e.exp) {
+		if now > e.exp {
 			delete(s.spent, k)
-			if s.per[e.csrf]--; s.per[e.csrf] <= 0 {
-				delete(s.per, e.csrf)
+			if s.per[e.user]--; s.per[e.user] <= 0 {
+				delete(s.per, e.user)
 			}
 		}
 	}

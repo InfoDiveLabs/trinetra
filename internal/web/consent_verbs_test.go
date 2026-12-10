@@ -17,3 +17,15 @@ func TestPlanCardNamesGrantedVerbs(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestPlanCardDropsVerbsOutsideTheVocabulary(t *testing.T) {
+	cards := buildPlanCards(plugin.InstallPlan{Steps: []plugin.PlanStep{{ID: "c", Permissions: []manifest.Permission{manifest.PermDockerControl},
+		Details: []string{"docker.control: verbs: start, wipe the disk", "docker.control: flags: kernel", "docker.control: flags: "}}}})
+	p := cards[0].Perms[0]
+	if p.Desc != "can start these Docker containers when an admin asks" {
+		t.Errorf("desc %q", p.Desc)
+	}
+	if len(p.Details) != 1 || p.Details[0] != "verbs: start" {
+		t.Errorf("details %q", p.Details)
+	}
+}
