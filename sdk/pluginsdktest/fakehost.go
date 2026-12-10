@@ -84,6 +84,7 @@ type FakeHost struct {
 	tickets   []string
 	contActFn func(protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error)
 	contActs  []protocol.ContainerActionRequest
+	pruneFn   func(protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error)
 	cancel    context.CancelFunc
 	done      chan struct{}
 }
@@ -820,6 +821,17 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 			return fn(r)
 		}
 		return protocol.ContainerActionResponse{}, nil
+	case protocol.MethodDockerPrune:
+		var r protocol.DockerPruneRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if fn := h.pruneFn; fn != nil {
+			h.mu.Unlock()
+			defer h.mu.Lock()
+			return fn(r)
+		}
+		return protocol.DockerPruneResponse{}, nil
 	case protocol.MethodProbe:
 		var r protocol.ProbeRequest
 		if err := decode(req, &r); err != nil {
@@ -1103,6 +1115,16 @@ var brokerCalls = map[string]func(params json.RawMessage) (perm manifest.Permiss
 		}
 		return manifest.PermDockerControl, r.Verb, r.Name, containerActionShape(r)
 	},
+	protocol.MethodDockerPrune: func(params json.RawMessage) (manifest.Permission, string, string, error) {
+		var r protocol.DockerPruneRequest
+		if err := json.Unmarshal(params, &r); err != nil {
+			return manifest.PermDockerPrune, "", "", err
+		}
+		if !slices.Contains(manifest.InfoOf(manifest.PermDockerPrune).Verbs, r.What) {
+			return manifest.PermDockerPrune, r.What, "host", fmt.Errorf("%w: unknown prune %.40q", protocol.ErrPermissionDenied, r.What)
+		}
+		return manifest.PermDockerPrune, r.What, "host", nil
+	},
 }
 
 var containerNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -1183,6 +1205,13 @@ func (h *FakeHost) labelled(name string) bool {
 func (h *FakeHost) SetContainerAction(fn func(protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error)) {
 	h.mu.Lock()
 	h.contActFn = fn
+	h.mu.Unlock()
+}
+
+// SetDockerPrune sets what Plugin.DockerPrune returns once the call passes the broker's checks.
+func (h *FakeHost) SetDockerPrune(fn func(protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error)) {
+	h.mu.Lock()
+	h.pruneFn = fn
 	h.mu.Unlock()
 }
 

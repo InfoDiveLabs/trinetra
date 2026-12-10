@@ -243,3 +243,24 @@ func TestContainerActionDispatch(t *testing.T) {
 		t.Fatalf("docker.read reached ContainerAction: %+v", r)
 	}
 }
+
+func (h *fakeHost) DockerPrune(id string, r protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error) {
+	return protocol.DockerPruneResponse{Job: id + "/" + r.What + "/" + r.Ticket}, nil
+}
+
+func TestDockerPruneDispatch(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerPrune})})
+	tk.Set("ctl", Grant{PluginID: "beta", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerControl, manifest.PermDockerRead})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	r := env.call(t, 1, protocol.MethodDockerPrune, protocol.DockerPruneRequest{What: "dangling", Ticket: "tk"}, "")
+	var out protocol.DockerPruneResponse
+	if !r.OK || json.Unmarshal(r.Result, &out) != nil || out.Job != "alpha/dangling/tk" {
+		t.Fatalf("%+v", r)
+	}
+	ctl, _ := dialAuth(t, &fakeAPI{}, h, tk, "ctl")
+	if r := ctl.call(t, 1, protocol.MethodDockerPrune, protocol.DockerPruneRequest{What: "dangling"}, ""); r.OK {
+		t.Fatalf("docker.control reached DockerPrune: %+v", r)
+	}
+}

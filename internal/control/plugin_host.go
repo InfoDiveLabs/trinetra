@@ -156,6 +156,13 @@ func dispatchPluginHost(ctx context.Context, host plugin.Host, grant Grant, meth
 		}
 		v, err := host.ContainerAction(id, p)
 		return marshalResult(v, err)
+	case protocol.MethodDockerPrune:
+		var p protocol.DockerPruneRequest
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		v, err := host.DockerPrune(id, p)
+		return marshalResult(v, err)
 	case protocol.MethodFleetNodes:
 		v, err := host.FleetNodes(id)
 		return marshalResult(v, err)

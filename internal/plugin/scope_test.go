@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -170,5 +171,30 @@ func TestProviderUnattendedConsentLine(t *testing.T) {
 				t.Fatalf("%+v: %q", m.PermScopes, d)
 			}
 		}
+	}
+}
+
+func TestPruneConsentUnusedLine(t *testing.T) {
+	const unused = "unused: including every image no container uses"
+	m := validManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = []manifest.Permission{manifest.PermDockerPrune}
+	m.PermScopes = map[manifest.Permission]manifest.PermScope{manifest.PermDockerPrune: {Verbs: []string{"dangling", "unused"}}}
+	l := ConsentLines(m, m.Permissions)[0]
+	if l.Desc != "can delete unused Docker images and build cache to free disk space" || !reflect.DeepEqual(l.Details, []string{"verbs: dangling, unused", unused}) {
+		t.Fatalf("%+v", l)
+	}
+	narrow := m
+	narrow.PermScopes = map[manifest.Permission]manifest.PermScope{manifest.PermDockerPrune: {Verbs: []string{"dangling", "build-cache"}}}
+	if d := ConsentLines(narrow, narrow.Permissions)[0].Details; slices.Contains(d, unused) {
+		t.Fatalf("%q", d)
+	}
+	if ConsentDigest(m, m.Permissions, "") == ConsentDigest(narrow, narrow.Permissions, "") {
+		t.Fatal("digest ignores the verbs")
+	}
+	stripped := l
+	stripped.Details = l.Details[:1]
+	if digestLines(m.ID, m.Version, []ConsentLine{l}) == digestLines(m.ID, m.Version, []ConsentLine{stripped}) {
+		t.Fatal("the unused line is not in the digest")
 	}
 }

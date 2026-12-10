@@ -35,6 +35,7 @@ const (
 	MethodJobStatus      = "Plugin.JobStatus"
 
 	MethodContainerAction = "Plugin.ContainerAction"
+	MethodDockerPrune     = "Plugin.DockerPrune"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -60,6 +61,7 @@ var MethodPermissions = map[string][]manifest.Permission{
 	MethodJobStatus:      nil,
 
 	MethodContainerAction: {manifest.PermDockerControl},
+	MethodDockerPrune:     {manifest.PermDockerPrune},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -354,6 +356,22 @@ type ContainerActionRequest struct {
 // ContainerActionResponse carries the job id of a stop or restart; the other verbs finish before the call returns.
 type ContainerActionResponse struct {
 	Job string `json:"job,omitempty"`
+}
+
+// DockerPruneRequest asks the host to prune What: dangling, build-cache or unused; Ticket is the admin's click, empty for unattended use.
+type DockerPruneRequest struct {
+	What   string `json:"what"`
+	Ticket string `json:"ticket,omitempty"`
+}
+
+// DockerPruneResponse carries the id of the prune job.
+type DockerPruneResponse struct {
+	Job string `json:"job"`
+}
+
+// PruneResult is the Result of a finished prune job.
+type PruneResult struct {
+	ReclaimedBytes int64 `json:"reclaimed_bytes"`
 }
 
 // Container action limits and the event sent to docker.read holders when one succeeds.

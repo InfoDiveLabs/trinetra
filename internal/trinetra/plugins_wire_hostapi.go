@@ -109,6 +109,9 @@ func wireHost(d *pluginDeps) {
 		ContainerExec: func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error) {
 			return d.docker.control(cancelExec{ctx}, verb, timeoutS, id)
 		},
+		DockerPrune: func(ctx context.Context, what string, out io.Writer) error {
+			return d.docker.prune(cancelExec{ctx}, what, out)
+		},
 	})
 	if err != nil {
 		logf("plugins: host API unavailable: %v", err)
