@@ -22,7 +22,7 @@ type revokeRegistry struct {
 func (r *revokeRegistry) OnRevoke(f func([]plugin.Revocation)) { r.cb = f }
 
 func TestPluginRuntimeWireSetsLifecycleAndInventory(t *testing.T) {
-	d := &pluginDeps{stateDir: t.TempDir(), libDir: t.TempDir(), logf: func(string, ...any) {}, now: time.Now}
+	d := &pluginDeps{stateDir: t.TempDir(), libDir: t.TempDir(), log: testLog(t), now: time.Now}
 	wireRuntime(d)
 	if d.lifecycle == nil || d.inventory == nil {
 		t.Fatal("lifecycle/inventory not set")
@@ -43,7 +43,7 @@ func TestPluginRuntimeWireSetsLifecycleAndInventory(t *testing.T) {
 
 func TestPluginRuntimeWireRegistersRevocationHook(t *testing.T) {
 	reg := &revokeRegistry{}
-	d := &pluginDeps{stateDir: t.TempDir(), libDir: t.TempDir(), registry: reg, logf: func(string, ...any) {}}
+	d := &pluginDeps{stateDir: t.TempDir(), libDir: t.TempDir(), registry: reg, log: testLog(t)}
 	wireRuntime(d)
 	if len(d.starts) != 2 {
 		t.Fatalf("starts = %d", len(d.starts))
@@ -60,7 +60,7 @@ func TestPluginRuntimeWireLeavesLifecycleNilOnStoreError(t *testing.T) {
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	d := &pluginDeps{stateDir: file, libDir: t.TempDir(), logf: func(string, ...any) {}}
+	d := &pluginDeps{stateDir: file, libDir: t.TempDir(), log: testLog(t)}
 	wireRuntime(d)
 	if d.lifecycle != nil || d.inventory != nil {
 		t.Fatal("lifecycle set despite store failure")

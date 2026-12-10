@@ -2,7 +2,6 @@ package trinetra
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -243,7 +243,7 @@ func TestActionsAuditToLogOnceRuntimeIsWired(t *testing.T) {
 	restoreActionAudit(t)
 	old := pluginAudit
 	t.Cleanup(func() { pluginAudit = old })
-	d := &pluginDeps{stateDir: t.TempDir(), libDir: t.TempDir(), logf: func(string, ...any) {}, now: time.Now}
+	d := &pluginDeps{stateDir: t.TempDir(), libDir: t.TempDir(), log: testLog(t), now: time.Now}
 	wireRuntime(d)
 	d.inventory = newHostTestInventory(actionTestInstalled())
 	wireHost(d)
@@ -271,8 +271,8 @@ func TestWireHostOwnContainerReachesActions(t *testing.T) {
 	p.GrantedScope = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
 		manifest.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"all"}},
 	}}
-	var logs []string
-	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(p), now: time.Now, logf: func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }}
+	log, lines := errlogtest.New(t)
+	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(p), now: time.Now, log: log}
 	wireHost(d)
 	t.Cleanup(func() { d.stops[0]() })
 	acts := d.hostReg.(*pluginhost.Service).Actions
@@ -297,7 +297,7 @@ func TestWireHostOwnContainerReachesActions(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("detected %d times, want once at wiring", calls)
 	}
-	if !slices.Contains(logs, "plugins: own-container-detected") {
-		t.Fatalf("detection not logged: %q", logs)
+	if got := lines(); !slices.Contains(got, errlogtest.Line{Level: "INFO", Msg: "plugins: own-container-detected"}) {
+		t.Fatalf("detection not logged: %q", got)
 	}
 }

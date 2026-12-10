@@ -38,7 +38,7 @@ func TestSuperviseCompanionStopsWhenOnExitFalse(t *testing.T) {
 			exits++
 			return exits < 2
 		},
-		Logf: func(string, ...any) {},
+		Log: testLog(t),
 	}
 	done := make(chan struct{})
 	go superviseCompanion(spec, make(chan struct{}), done)
@@ -66,7 +66,7 @@ func TestSuperviseCompanionResolvesBeforeEverySpawn(t *testing.T) {
 			return p, nil
 		},
 		OnExit: func(error, time.Duration) bool { exits++; return exits < 3 },
-		Logf:   func(string, ...any) {},
+		Log:    testLog(t),
 	}
 	done := make(chan struct{})
 	go superviseCompanion(spec, make(chan struct{}), done)
@@ -93,7 +93,7 @@ func TestSuperviseCompanionRefusesWhenResolveFails(t *testing.T) {
 			t.Error("must not start after a failed resolve")
 			return nil, errors.New("no")
 		},
-		Logf: func(string, ...any) {},
+		Log: testLog(t),
 	}
 	done := make(chan struct{})
 	go superviseCompanion(spec, stop, done)
@@ -111,7 +111,7 @@ func TestStartCompanionStopKillsChild(t *testing.T) {
 		Name:    "x",
 		Resolve: func() (string, error) { return "/bin/x", nil },
 		Start:   func(string, []string) (supervisedProc, error) { close(started); return proc, nil },
-		Logf:    func(string, ...any) {},
+		Log:     testLog(t),
 	})
 	<-started
 	stop()

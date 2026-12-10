@@ -401,29 +401,55 @@ func (e *retryAfterError) Error() string { return e.msg }
 func (s *Shipper) Run(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var wg sync.WaitGroup
-	runLoop(ctx, &wg, "fleet:live", s.liveLoop)
-	runLoop(ctx, &wg, "fleet:renew", s.renewLoop)
+	loops := []*subLoop{runLoop(ctx, "fleet:live", s.liveLoop), runLoop(ctx, "fleet:renew", s.renewLoop)}
 	if s.cfg.OnFrame != nil {
-		runLoop(ctx, &wg, "fleet:stream", s.streamLoop)
+		loops = append(loops, runLoop(ctx, "fleet:stream", s.streamLoop))
 	}
 	s.dataLoop(ctx)
 	cancel()
-	wg.Wait()
+	for _, l := range loops {
+		l.wait()
+	}
 }
 
-func runLoop(ctx context.Context, wg *sync.WaitGroup, component string, loop func(context.Context)) {
-	wg.Add(1)
-	var once sync.Once
+type subLoop struct {
+	done    chan struct{}
+	once    sync.Once
+	running atomic.Bool
+}
+
+func runLoop(ctx context.Context, component string, loop func(context.Context)) *subLoop {
+	l := &subLoop{done: make(chan struct{})}
+	finish := func() { l.once.Do(func() { close(l.done) }) }
 	safego.Go(component, func(context.Context) {
+		l.running.Store(true)
 		defer func() {
+			l.running.Store(false)
 			if ctx.Err() != nil {
-				once.Do(wg.Done)
+				finish()
 			}
 		}()
-		loop(ctx)
-		once.Do(wg.Done)
+		if ctx.Err() == nil {
+			loop(ctx)
+		}
+		finish()
 	})
+	return l
+}
+
+func (l *subLoop) wait() {
+	t := time.NewTicker(10 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-l.done:
+			return
+		case <-t.C:
+			if !l.running.Load() {
+				return
+			}
+		}
+	}
 }
 
 // backoffBase is backoffDelay's unit: attempt 0 waits in [backoffBase, 2*backoffBase),

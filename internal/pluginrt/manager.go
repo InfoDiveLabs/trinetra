@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
@@ -64,7 +65,7 @@ type Deps struct {
 	Coerce       func(*manifest.ConfigSchema, map[string]string) (map[string]json.RawMessage, manifest.FieldErrors)
 	WithDefaults func(*manifest.ConfigSchema, map[string]json.RawMessage) map[string]json.RawMessage
 	Redact       func(*manifest.ConfigSchema, map[string]json.RawMessage) (map[string]json.RawMessage, []string)
-	Logf         func(string, ...any)
+	Log          errlog.Logger
 	// AllocateUID picks a per-plugin sandbox uid on hosts that jail plugins by namespace; nil or a zero result means none is needed.
 	AllocateUID func(used func(uid int) bool) (int, error)
 	// Catalog returns the cached capability catalog; nil or a nil result means none is cached.
@@ -106,9 +107,6 @@ func NewManager(d Deps) *Manager {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	if d.Logf == nil {
-		d.Logf = func(string, ...any) {}
-	}
 	if d.AllowUnverified == nil {
 		d.AllowUnverified = func() bool { return true }
 	}
@@ -149,7 +147,7 @@ func (m *Manager) now() int64 { return m.d.Now().Unix() }
 func (m *Manager) audit(actor, via, action, id, version, detail string) {
 	e := plugin.AuditEntry{TS: m.now(), Actor: actor, Via: via, Action: action, Plugin: id, Version: version, Detail: detail}
 	if err := m.d.Store.AppendAudit(e); err != nil {
-		m.d.Logf("plugins: audit %s %s: %v", action, id, err)
+		m.d.Log.Errorf("plugins: audit %s %s: %v", action, id, err)
 	}
 }
 
@@ -262,7 +260,7 @@ func (m *Manager) StartEnabled() {
 	defer m.opMu.Unlock()
 	recs, err := m.d.Store.List()
 	if err != nil {
-		m.d.Logf("plugins: list: %v", err)
+		m.d.Log.Errorf("plugins: list: %v", err)
 		return
 	}
 	m.resolveBindingsLocked("system", "system")
@@ -288,7 +286,7 @@ func (m *Manager) StartEnabled() {
 			}
 		}
 		if err := m.startLocked(&rec); err != nil {
-			m.d.Logf("plugins: start %s: %v", rec.ID, err)
+			m.d.Log.Warnf("plugins: start %s: %v", rec.ID, err)
 			reason := "start: " + err.Error()
 			if errors.Is(err, ErrHostPolicy) {
 				reason = PolicyReasonPrefix + err.Error()
@@ -301,7 +299,7 @@ func (m *Manager) StartEnabled() {
 func (m *Manager) setStateLocked(rec plugin.Installed, st plugin.State, reason, action string) {
 	rec.State, rec.Reason, rec.UpdatedAt = st, reason, m.now()
 	if err := m.d.Store.Save(rec); err != nil {
-		m.d.Logf("plugins: save %s: %v", rec.ID, err)
+		m.d.Log.Errorf("plugins: save %s: %v", rec.ID, err)
 	}
 	m.audit("system", "system", action, rec.ID, rec.Version, reason)
 }
@@ -629,7 +627,7 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	if wasEnabled {
 		if err := m.startLocked(&cur); err != nil {
 			cur.Version, cur.Manifest = old, m.restoreManifest(cur.ID, old, cur.Manifest)
-			m.d.Logf("plugins: update %s: start failed: %v", cur.ID, err)
+			m.d.Log.Warnf("plugins: update %s: start failed: %v", cur.ID, err)
 			return false, fmt.Errorf("plugin %s: start after update: %w", cur.ID, err)
 		}
 	}

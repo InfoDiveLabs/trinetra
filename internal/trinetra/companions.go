@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
@@ -19,7 +20,7 @@ type companionSpec struct {
 	OnExit  func(exitErr error, uptime time.Duration) (retry bool)
 	// OnStartFail, when set, sees every resolve or spawn failure; returning false stops supervision.
 	OnStartFail func(err error) (retry bool)
-	Logf        func(format string, args ...any)
+	Log         errlog.Logger
 }
 
 // firstPartyCompanionNames returns the bundled companions ("ctl", "web").
@@ -32,10 +33,7 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 	// Pdeathsig fires when the spawning thread exits; pinning this goroutine to its thread
 	// keeps the runtime from retiring that thread while the child runs.
 	runtime.LockOSThread()
-	logf := spec.Logf
-	if logf == nil {
-		logf = supervisorLog.Warnf
-	}
+	log := spec.Log
 	bin := "trinetra-" + spec.Name
 
 	backoff := webBackoffMin
@@ -48,7 +46,7 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 
 		path, err := spec.Resolve()
 		if err != nil {
-			logf("%s: refusing to start %s: %v (run `trinetra install` after a rebuild)", spec.Name, bin, err)
+			log.Warnf("%s: refusing to start %s: %v (run `trinetra install` after a rebuild)", spec.Name, bin, err)
 			if spec.OnStartFail != nil && !spec.OnStartFail(err) {
 				return
 			}
@@ -61,7 +59,7 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 
 		proc, err := spec.Start(path, spec.Env)
 		if err != nil {
-			logf("%s: failed to spawn %s: %v", spec.Name, path, err)
+			log.Warnf("%s: failed to spawn %s: %v", spec.Name, path, err)
 			if spec.OnStartFail != nil && !spec.OnStartFail(err) {
 				return
 			}
@@ -81,7 +79,7 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 			<-waitCh
 			return
 		case werr := <-waitCh:
-			logf("%s: %s exited: %v", spec.Name, bin, werr)
+			log.Warnf("%s: %s exited: %v", spec.Name, bin, werr)
 			uptime := timeNow().Sub(start)
 			if spec.OnExit != nil && !spec.OnExit(werr, uptime) {
 				return

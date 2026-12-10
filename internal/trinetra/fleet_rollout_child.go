@@ -254,8 +254,9 @@ func (a *rolloutAgent) updaterFor(c *config.Config, rolloutID string) updater {
 
 func (a *rolloutAgent) run(ctx context.Context, cancel context.CancelFunc, done func(error), rec agentRecord, c *config.Config) {
 	defer cancel()
-	err := a.d.apply(ctx, a.updaterFor(c, rec.RolloutID), c, applyOptions{Version: rec.Version, Origin: "fleet:" + rec.RolloutID})
-	done(err)
+	err := releasing(done, func() error {
+		return a.d.apply(ctx, a.updaterFor(c, rec.RolloutID), c, applyOptions{Version: rec.Version, Origin: "fleet:" + rec.RolloutID})
+	})
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if cur := a.rec; cur == nil || cur.RolloutID != rec.RolloutID || cur.State != "accepted" {

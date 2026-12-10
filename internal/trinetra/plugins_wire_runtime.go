@@ -18,13 +18,9 @@ import (
 
 // wireRuntime builds the plugin lifecycle manager and its process supervisor.
 func wireRuntime(d *pluginDeps) {
-	logf := d.logf
-	if logf == nil {
-		logf = func(string, ...any) {}
-	}
 	store, err := pluginrt.OpenStore(d.stateDir, d.libDir)
 	if err != nil {
-		logf("plugins: runtime disabled: %v", err)
+		d.log.Errorf("plugins: runtime disabled: %v", err)
 		return
 	}
 	currentPluginDeps = d
@@ -34,9 +30,9 @@ func wireRuntime(d *pluginDeps) {
 	info := detectIsolation(pluginExecutor, pluginsAllowUnisolated(d), true)
 	pluginIsolation.put(info)
 	plugin.HostBindGap = daemonBindGap
-	logf("plugins: isolation %s", describeIsolation(d))
+	d.log.Infof("plugins: isolation %s", describeIsolation(d))
 	if info.Reasons != "" {
-		logf("plugins: isolation: %s", info.Reasons)
+		d.log.Warnf("plugins: isolation: %s", info.Reasons)
 	}
 	recordIsolation(d, info)
 	var mgr *pluginrt.Manager
@@ -73,7 +69,7 @@ func wireRuntime(d *pluginDeps) {
 		Coerce:          manifest.CoerceStrings,
 		WithDefaults:    manifest.WithDefaults,
 		Redact:          manifest.Redact,
-		Logf:            logf,
+		Log:             d.log,
 		AllocateUID:     func(used func(uid int) bool) (int, error) { return allocateSandboxUID(d, used) },
 		Isolation:       func() string { return describeIsolation(d) },
 		Unisolated:      func() bool { return pluginsUnisolated(d) },

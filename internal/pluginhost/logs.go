@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -24,7 +25,7 @@ type statusEntry struct {
 
 // LogSink rate-limits, sanitizes and records plugin log lines and holds each plugin's reported status.
 type LogSink struct {
-	logf    func(format string, args ...any)
+	log     errlog.Logger
 	now     func() time.Time
 	mu      sync.Mutex
 	buckets map[string]*bucket
@@ -33,15 +34,12 @@ type LogSink struct {
 	status  map[string]statusEntry
 }
 
-// NewLogSink returns a LogSink writing accepted lines through logf.
-func NewLogSink(logf func(format string, args ...any), now func() time.Time) *LogSink {
-	if logf == nil {
-		logf = func(string, ...any) {}
-	}
+// NewLogSink returns a LogSink printing accepted lines through log.
+func NewLogSink(log errlog.Logger, now func() time.Time) *LogSink {
 	if now == nil {
 		now = time.Now
 	}
-	return &LogSink{logf: logf, now: now, buckets: map[string]*bucket{}, dropped: map[string]int64{},
+	return &LogSink{log: log, now: now, buckets: map[string]*bucket{}, dropped: map[string]int64{},
 		recent: map[string][]protocol.LogEntry{}, status: map[string]statusEntry{}}
 }
 
@@ -98,7 +96,7 @@ func (l *LogSink) Log(id string, e protocol.LogEntry) error {
 	}
 	l.recent[id] = ring
 	l.mu.Unlock()
-	l.logf("plugin %s: [%s] %s", id, e.Level, e.Message)
+	l.log.Infof("plugin %s: [%s] %s", id, e.Level, e.Message)
 	return nil
 }
 

@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/rollout"
@@ -529,23 +530,7 @@ func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracke
 			}
 			u := newUpdater(c)
 			u.src, u.actor = cc.Source(version), origin
-			opts := applyOptions{Version: version, Origin: origin}
-			done, err := slot.begin()
-			if err != nil {
-				return err
-			}
-			if err := u.preflightApply(c, opts); err != nil {
-				slot.abort()
-				return err
-			}
-			safego.Once("rollout:apply", func(context.Context) {
-				_, err := u.apply(context.Background(), c, opts)
-				done(err)
-				if err != nil {
-					rlog.Errorf("fleet: master rollout apply: %v", err)
-				}
-			})
-			return nil
+			return startSelfApply(slot, u, c, applyOptions{Version: version, Origin: origin}, rlog)
 		},
 		source: func() update.Source { return updateSource(d.getCfg()) },
 		now:    time.Now,
@@ -554,6 +539,27 @@ func newMasterRolloutEngine(d fleetDeps, dir string, reg *fleet.Registry, tracke
 	})
 	eng.releases = lazyReleaseStore{open: openCache}
 	return eng
+}
+
+func startSelfApply(slot *updateSlot, u updater, c *config.Config, opts applyOptions, log errlog.Logger) error {
+	done, err := slot.begin()
+	if err != nil {
+		return err
+	}
+	if err := u.preflightApply(c, opts); err != nil {
+		slot.abort()
+		return err
+	}
+	safego.Once("rollout:apply", func(context.Context) {
+		err := releasing(done, func() error {
+			_, err := u.apply(context.Background(), c, opts)
+			return err
+		})
+		if err != nil {
+			log.Errorf("fleet: master rollout apply: %v", err)
+		}
+	})
+	return nil
 }
 
 // ReleaseStore is what the master serves cached releases to children from.

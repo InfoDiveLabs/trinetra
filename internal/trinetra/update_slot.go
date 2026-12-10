@@ -8,6 +8,14 @@ import (
 // errUpdateAlreadyRunning is returned while another apply or rollback holds the slot.
 var errUpdateAlreadyRunning = errors.New("update: an update is already in progress")
 
+var errUpdatePanicked = errors.New("update: the update panicked")
+
+func releasing(done func(error), apply func() error) (err error) {
+	err = errUpdatePanicked
+	defer func() { done(err) }()
+	return apply()
+}
+
 // updateSlot is the daemon's single in-flight apply/rollback slot, shared by the control
 // socket, the fleet rollout agent and the master's own rollout apply.
 type updateSlot struct {

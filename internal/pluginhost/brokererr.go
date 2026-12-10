@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // BrokerErrorsPath is the broker error report under stateDir.
@@ -146,7 +148,7 @@ func (b *BrokerErrors) Report(e BrokerError) {
 	if !b.running {
 		b.running = true
 		b.wg.Add(1)
-		go b.drain()
+		safego.Once("plugins:brokererr", func(context.Context) { b.drain() })
 	}
 }
 
@@ -294,9 +296,7 @@ func (h *Host) brokerFail(ctx context.Context, c Call, timeout time.Duration, ra
 	}
 	rec := tr.Last()
 	if rec.StillRunning {
-		if h.d.Logf != nil {
-			h.d.Logf("plugins: %s %s %s %s: the Docker command %q was still running %dms after its timeout", c.Plugin, c.Perm, c.Verb, show(c.Target), strings.Join(rec.Argv, " "), rec.LingerMS)
-		}
+		h.d.Log.Warnf("plugins: %s %s %s %s: the Docker command %q was still running %dms after its timeout", c.Plugin, c.Perm, c.Verb, show(c.Target), strings.Join(rec.Argv, " "), rec.LingerMS)
 		shown = fmt.Errorf("%w; the Docker command was still running when Trinetra stopped waiting", shown)
 	}
 	kind := failKind(ctx, raw)

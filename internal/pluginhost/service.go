@@ -14,7 +14,9 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -40,7 +42,7 @@ type ServiceDeps struct {
 	Submit      func(ts int64, ms map[string]float64) bool
 	Deliver     func(AlertOut)
 	Report      func(AlertOut)
-	Logf        func(format string, args ...any)
+	Log         errlog.Logger
 	Now         func() time.Time
 	LogRoots    func() []string
 	ControlDeny func() []string
@@ -99,7 +101,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 	tokens := control.NewTokens()
 	reg := NewRegistrar(tokens)
 	series := NewSeriesGate(d.StateDir, d.Submit, d.Now)
-	logs := NewLogSink(d.Logf, d.Now)
+	logs := NewLogSink(d.Log, d.Now)
 	caller := NewCaller(d.Inventory)
 	caller.helloed = reg.Helloed
 	var reports *Reports
@@ -131,7 +133,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 	})
 	var brokerErrs *BrokerErrors
 	if d.StateDir != "" {
-		brokerErrs = NewBrokerErrors(BrokerErrorsPath(d.StateDir), d.Logf, d.Now)
+		brokerErrs = NewBrokerErrors(BrokerErrorsPath(d.StateDir), d.Log.Errorf, d.Now)
 	}
 	jobs := NewJobs(d.Now, func(id, kind string, payload any) { svc.notifyOne(id, kind, payload) })
 	host := NewHost(HostDeps{
@@ -141,7 +143,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
 		LogRoots: d.LogRoots,
 		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerPrefix: d.DockerPrefix,
-		ContainerDetails: d.ContainerDetails, Logf: d.Logf,
+		ContainerDetails: d.ContainerDetails, Log: d.Log,
 		ContainerResolve: d.ContainerResolve, ContainerExec: d.ContainerExec, DockerPrune: d.DockerPrune,
 		ContainerVerify: d.ContainerVerify, BrokerErrors: brokerErrs,
 		ComposeProject: d.ComposeProject, ComposeCheck: d.ComposeCheck, ComposeRun: d.ComposeRun,
@@ -179,7 +181,7 @@ func (s *Service) Listen(hostDir string) error {
 	s.mu.Lock()
 	s.ln, s.sock = ln, sock
 	s.mu.Unlock()
-	go func() { _ = control.ServeAuth(s.core, s.Host, ln, s.tokens) }()
+	safego.Go("plugins:host", func(context.Context) { _ = control.ServeAuth(s.core, s.Host, ln, s.tokens) })
 	return nil
 }
 

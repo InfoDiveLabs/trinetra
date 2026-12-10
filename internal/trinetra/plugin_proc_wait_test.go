@@ -24,7 +24,7 @@ func grandchildCmd(t *testing.T, script string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	wirePluginOutput(cmd, "demo", func(string, ...any) {})
+	wirePluginOutput(cmd, "demo", testLog(t))
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

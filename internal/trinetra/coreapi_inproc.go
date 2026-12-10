@@ -495,8 +495,10 @@ func (a *inprocAPI) UpdateApply(ctx context.Context, version string) error {
 		return err
 	}
 	safego.Once("update:apply", func(context.Context) {
-		_, applyErr := u.apply(context.Background(), c, opts)
-		done(applyErr)
+		_ = releasing(done, func() error {
+			_, err := u.apply(context.Background(), c, opts)
+			return err
+		})
 	})
 	return nil
 }
@@ -516,7 +518,7 @@ func (a *inprocAPI) UpdateRollback() error {
 		return err
 	}
 	safego.Once("update:rollback", func(context.Context) {
-		done(u.rollback())
+		_ = releasing(done, u.rollback)
 	})
 	return nil
 }

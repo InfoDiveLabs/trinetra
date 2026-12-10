@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -215,14 +216,14 @@ func emptyOrErr(err error) (json.RawMessage, error) {
 func hangupContext(conn net.Conn, r *bufio.Reader) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	_ = conn.SetReadDeadline(time.Time{})
-	go func() {
+	safego.Once("control:plugin", func(context.Context) {
 		for {
 			if _, err := r.ReadByte(); err != nil {
 				cancel()
 				return
 			}
 		}
-	}()
+	})
 	return ctx, cancel
 }
 
@@ -237,14 +238,14 @@ func streamWatchConfig(host plugin.Host, id string, conn net.Conn, r *bufio.Read
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
+	safego.Once("control:plugin", func(context.Context) {
 		for {
 			if _, err := r.ReadByte(); err != nil {
 				cancel()
 				return
 			}
 		}
-	}()
+	})
 
 	ch, err := host.WatchConfig(ctx, id)
 	if err != nil {

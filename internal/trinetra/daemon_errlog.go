@@ -46,7 +46,7 @@ func safegoConfig(ctx context.Context) safego.Config {
 				(*f)(componentStoppedAlert(component, title, detail, time.Now()))
 			}
 		},
-		Policies: map[string]safego.Policy{"control": safego.Stop, "fleet:listener": safego.Stop},
+		Policies: map[string]safego.Policy{"control": safego.Stop, "fleet:listener": safego.Stop, "plugins:host": safego.Stop},
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -129,13 +130,13 @@ func (c *Caller) roundTrip(ctx context.Context, sock, tok string, wantUID int, m
 	}
 	done := make(chan struct{})
 	defer close(done)
-	go func() {
+	safego.Once("plugins:call", func(context.Context) {
 		select {
 		case <-ctx.Done():
 			_ = conn.SetDeadline(time.Unix(1, 0))
 		case <-done:
 		}
-	}()
+	})
 	r := bufio.NewReader(conn)
 	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: protocol.PluginHelloMagic, Version: protocol.PluginProtocolVersion, Token: tok}); err != nil {
 		return err
@@ -244,7 +245,7 @@ func (c *Caller) Event(id string, n protocol.EventNotice) {
 	s.queue = append(s.queue, n)
 	if !s.started {
 		s.started = true
-		go c.pump(id, s)
+		safego.Once("plugins:events", func(context.Context) { c.pump(id, s) })
 	}
 	s.mu.Unlock()
 	select {

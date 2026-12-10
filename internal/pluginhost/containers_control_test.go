@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -13,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -45,7 +46,7 @@ type ctlRig struct {
 	verified []string
 	facts    func(ContainerFacts) ContainerFacts
 	state    string
-	logs     []string
+	logs     func() []errlogtest.Line
 }
 
 var ctlNames = []string{"web-1", "web-2", "db", "lab", "unl"}
@@ -68,14 +69,12 @@ func newCtlRig(t *testing.T, scope manifest.Scope) *ctlRig {
 	}
 	now := time.Unix(1_800_000_000, 0)
 	r.state = t.TempDir()
+	var log errlog.Logger
+	log, r.logs = errlogtest.New(t)
 	s, err := NewService(ServiceDeps{
 		StateDir: r.state, Inventory: func() plugin.Inventory { return r.inv }, Core: r.core, NodeID: "n1", CoreVersion: "v1",
-		Now: func() time.Time { return now },
-		Logf: func(f string, a ...any) {
-			r.mu.Lock()
-			r.logs = append(r.logs, fmt.Sprintf(f, a...))
-			r.mu.Unlock()
-		},
+		Now:         func() time.Time { return now },
+		Log:         log,
 		Own:         func() Own { r.mu.Lock(); defer r.mu.Unlock(); return r.own },
 		ControlDeny: func() []string { r.mu.Lock(); defer r.mu.Unlock(); return r.deny },
 		Audit: func(e plugin.AuditEntry) error {

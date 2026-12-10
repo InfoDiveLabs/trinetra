@@ -14,8 +14,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/hostlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -57,7 +59,7 @@ type HostDeps struct {
 	DockerPrefix func() []string
 
 	ContainerDetails func(ctx context.Context) ([]ContainerDetail, error)
-	Logf             func(format string, args ...any)
+	Log              errlog.Logger
 
 	ContainerResolve func(ctx context.Context, name string) (f ContainerFacts, canonical string, labelled bool, err error)
 	ContainerExec    func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error)
@@ -313,7 +315,7 @@ func (h *Host) WatchConfig(ctx context.Context, id string) (<-chan protocol.Conf
 	}
 	h.watchers[id][w] = struct{}{}
 	h.mu.Unlock()
-	go func() {
+	safego.Once("plugins:watchconfig", func(context.Context) {
 		<-ctx.Done()
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -326,7 +328,7 @@ func (h *Host) WatchConfig(ctx context.Context, id string) (<-chan protocol.Conf
 			delete(h.watchers, id)
 			delete(h.connected, id)
 		}
-	}()
+	})
 	return w.ch, nil
 }
 
@@ -543,9 +545,9 @@ func (h *Host) containerDetails() []ContainerDetail {
 	list, err := h.d.ContainerDetails(ctx)
 	if err != nil {
 		list = nil
-		if h.d.Logf != nil && !now.Before(c.lastLog.Add(detailLogEvery)) {
+		if !now.Before(c.lastLog.Add(detailLogEvery)) {
 			c.lastLog = now
-			h.d.Logf("plugins: container details: %v", err)
+			h.d.Log.Warnf("plugins: container details: %v", err)
 		}
 	}
 	c.list, c.exp = list, h.d.Now().Add(detailTTL)

@@ -613,7 +613,7 @@ func TestRootUnisolatedSpecDropsToPluginUser(t *testing.T) {
 
 func TestPluginOutputGoesThroughTheLineLogger(t *testing.T) {
 	cmd := &exec.Cmd{}
-	flush := wirePluginOutput(cmd, "demo", func(string, ...any) {})
+	flush := wirePluginOutput(cmd, "demo", testLog(t))
 	if _, ok := cmd.Stdout.(*lineLogger); !ok {
 		t.Fatalf("stdout %T", cmd.Stdout)
 	}

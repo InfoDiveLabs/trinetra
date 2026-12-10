@@ -8,6 +8,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,7 +26,8 @@ func withFleetJournal(t *testing.T) *errlog.Journal {
 	initSafegoOnce.Do(func() {
 		safego.Init(safego.Config{
 			Report:   func(p safego.Panic) { errlog.For(p.Component).Panic(p.Value, p.Stack, p.Frame) },
-			Policies: map[string]safego.Policy{"fleet:listener": safego.Stop},
+			Policies: map[string]safego.Policy{"fleet:listener": safego.Stop, "fleet:test:stopped": safego.Stop},
+			Sleep:    func(context.Context, time.Duration) bool { return true },
 		})
 	})
 	j := errlog.Open(errlog.Options{Dir: t.TempDir()})
@@ -97,4 +99,52 @@ func funcLog(f func(string, ...any)) errlog.Logger {
 		f = func(string, ...any) {}
 	}
 	return errlog.NewLogger(funcHandler(f), "test")
+}
+
+func TestRunLoopWaitSkipsStoppedLoop(t *testing.T) {
+	withFleetJournal(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	l := runLoop(ctx, "fleet:test:stopped", func(context.Context) { panic("loop boom") })
+	deadline := time.Now().Add(5 * time.Second)
+	for !slices.Contains(safego.Stopped(), "fleet:test:stopped") {
+		if time.Now().After(deadline) {
+			t.Fatal("component never stopped")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	waited := make(chan struct{})
+	go func() { l.wait(); close(waited) }()
+	select {
+	case <-waited:
+	case <-time.After(time.Second):
+		t.Fatal("wait blocked on a stopped loop")
+	}
+}
+
+func TestRunLoopWaitsForRunningLoop(t *testing.T) {
+	withFleetJournal(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	l := runLoop(ctx, "fleet:test:running", func(ctx context.Context) {
+		close(entered)
+		<-ctx.Done()
+		<-release
+	})
+	<-entered
+	cancel()
+	waited := make(chan struct{})
+	go func() { l.wait(); close(waited) }()
+	select {
+	case <-waited:
+		t.Fatal("wait returned while the loop was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-waited:
+	case <-time.After(time.Second):
+		t.Fatal("wait did not return after the loop finished")
+	}
 }

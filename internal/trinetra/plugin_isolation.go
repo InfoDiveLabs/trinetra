@@ -346,8 +346,8 @@ func recordIsolation(d *pluginDeps, info isolationInfo) {
 		if lostLimits {
 			detail = string(info.Tier) + ": cgroup limits lost"
 		}
-		if err := pluginAudit(plugin.AuditEntry{TS: now().Unix(), Actor: "daemon", Via: "startup", Action: "plugin.isolation.weakened", Detail: detail}); err != nil && d.logf != nil {
-			d.logf("plugins: audit isolation change: %v", err)
+		if err := pluginAudit(plugin.AuditEntry{TS: now().Unix(), Actor: "daemon", Via: "startup", Action: "plugin.isolation.weakened", Detail: detail}); err != nil {
+			d.log.Errorf("plugins: audit isolation change: %v", err)
 		}
 	}
 	b, err := json.Marshal(isolationRecord{Tier: info.Tier, NoCgroup: info.NoCgroup, At: now().Unix()})
@@ -355,8 +355,8 @@ func recordIsolation(d *pluginDeps, info isolationInfo) {
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		if err := update.WriteFileAtomic(path, b, 0o600); err != nil && d.logf != nil {
-			d.logf("plugins: record isolation tier: %v", err)
+		if err := update.WriteFileAtomic(path, b, 0o600); err != nil {
+			d.log.Errorf("plugins: record isolation tier: %v", err)
 		}
 	}
 }

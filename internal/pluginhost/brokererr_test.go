@@ -136,11 +136,9 @@ func TestBrokerErrorStillRunningIsNamed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "the Docker command was still running when Trinetra stopped waiting") {
 		t.Fatalf("%v", err)
 	}
-	r.mu.Lock()
-	logs := append([]string(nil), r.logs...)
-	r.mu.Unlock()
-	if len(logs) != 1 || !strings.Contains(logs[0], "still running") || !strings.Contains(logs[0], "docker.control start web-1") {
-		t.Fatalf("%q", logs)
+	logs := r.logs()
+	if len(logs) != 1 || logs[0].Level != "WARN" || !strings.Contains(logs[0].Msg, "still running") || !strings.Contains(logs[0].Msg, "docker.control start web-1") {
+		t.Fatalf("%+v", logs)
 	}
 }
 

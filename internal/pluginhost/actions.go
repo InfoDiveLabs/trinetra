@@ -5,11 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -490,7 +490,7 @@ func (r *Run) End(err error) {
 	}
 	now := r.a.d.Now()
 	if aerr := r.a.audit(r.c, r.User, r.via, fmt.Sprintf("%s (%dms)", res, now.Sub(r.at).Milliseconds()), now); aerr != nil {
-		fmt.Fprintf(os.Stderr, "plugins: result line for %s not audited: %v\n", r.c.Plugin, aerr)
+		errlog.For("plugins").Errorf("plugins: result line for %s not audited: %v", r.c.Plugin, aerr)
 	}
 	if perm := readPermOf(r.c.Perm); err == nil && r.c.Event != "" && perm != "" && r.a.d.Emit != nil {
 		r.a.d.Emit(r.c.Event, perm, map[string]string{"plugin": r.c.Plugin, "verb": r.c.Verb, "target": r.c.Target, "user": r.User})

@@ -91,6 +91,7 @@ func startWeb(socketPath, token string) (stop func()) {
 			"SERVERWATCH_CONTROL_TOKEN="+token,
 		),
 		Start: func(path string, env []string) (supervisedProc, error) { return startWebProc(path, env) },
+		Log:   supervisorLog,
 	})
 }
 
