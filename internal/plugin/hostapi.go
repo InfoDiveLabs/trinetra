@@ -34,4 +34,7 @@ type Host interface {
 	ContainerAction(id string, r protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error)
 	DockerPrune(id string, r protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error)
 	ComposeUpdate(id string, r protocol.ComposeUpdateRequest) (protocol.ComposeUpdateResponse, error)
+	ReportError(id string, r protocol.ErrorReport) error
+	Errors(id string, q protocol.ErrorsQuery) (protocol.ErrorsResponse, error)
+	Error(id string, r protocol.ErrorRequest) (protocol.ErrorDetail, error)
 }

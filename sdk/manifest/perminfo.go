@@ -87,6 +87,7 @@ var permInfo = map[Permission]PermInfo{
 	PermNotifySend:     readRow(TierMedium),
 	PermLogsFiles:      readRow(TierMedium),
 	PermResourcesRaise: readRow(TierMedium),
+	PermErrorsRead:     readRow(TierMedium),
 
 	PermDockerControl:   {Tier: TierHigh, Mode: ModeInteractiveOrUnattended, Verbs: []string{"start", "stop", "restart", "pause", "unpause", "kill"}, Targets: "containers", Selectors: []string{"all", "label", "prefix"}, MaxTargets: 64},
 	PermDockerPrune:     {Tier: TierHigh, Mode: ModeInteractiveOrUnattended, Verbs: []string{"dangling", "build-cache", "unused"}},

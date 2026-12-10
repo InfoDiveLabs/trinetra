@@ -156,3 +156,16 @@ func TestDescribeHasNoPlaceholder(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestErrorsReadIsGrantableMediumRead(t *testing.T) {
+	if !PermErrorsRead.Known() || string(PermErrorsRead) != "errors.read" {
+		t.Fatal("errors.read not grantable")
+	}
+	i := InfoOf(PermErrorsRead)
+	if i.Tier != TierMedium || i.Tier.String() != "medium" || i.Mode != ModeRead || i.Ticketed() {
+		t.Fatalf("%+v", i)
+	}
+	if got := Describe(PermErrorsRead); got != "can read Trinetra's error journal, including messages and stack traces from the daemon and other plugins" {
+		t.Fatalf("%q", got)
+	}
+}

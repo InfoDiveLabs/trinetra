@@ -285,3 +285,27 @@ func TestComposeUpdateMapsToDockerUpdate(t *testing.T) {
 	m.HostAPI = "^1.2"
 	eq(t, srcFindings(t, m, src), "method-api")
 }
+
+func TestErrorsCallNeedsErrorsRead(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.4"
+	m.Permissions = nil
+	src := mainHead + "func f() { _, _ = p.Errors(protocol.ErrorsQuery{}); _, _ = p.Error(\"e\") }\n"
+	fs := srcFindings(t, m, src)
+	eq(t, fs, "perm-undeclared")
+	if !strings.Contains(fs[0].Msg, "errors.read") {
+		t.Fatalf("%+v", fs[0])
+	}
+	m.Permissions = []manifest.Permission{manifest.PermErrorsRead}
+	eq(t, srcFindings(t, m, src))
+	m.HostAPI = "^1.3"
+	eq(t, srcFindings(t, m, src), "method-api", "method-api")
+}
+
+func TestReportErrorNeedsNoPermission(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.4"
+	m.Permissions = nil
+	src := mainHead + "func f() { p.ReportError(nil, nil) }\n"
+	eq(t, srcFindings(t, m, src))
+}

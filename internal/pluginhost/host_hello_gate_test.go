@@ -66,6 +66,9 @@ func gatedCalls(r *hostRig) map[string]func() error {
 			_, err := r.h.ComposeUpdate(id, protocol.ComposeUpdateRequest{Project: "shop"})
 			return err
 		},
+		protocol.MethodReportError:  func() error { return r.h.ReportError(id, protocol.ErrorReport{Message: "x"}) },
+		protocol.MethodErrors:       func() error { _, err := r.h.Errors(id, protocol.ErrorsQuery{}); return err },
+		protocol.MethodError:        func() error { _, err := r.h.Error(id, protocol.ErrorRequest{ErrID: "x"}); return err },
 		protocol.MethodActiveAlerts: func() error { _, err := r.h.ActiveAlerts(id); return err },
 		protocol.MethodContainers:   func() error { _, err := r.h.Containers(id); return err },
 		protocol.MethodContainerLogs: func() error {
@@ -118,7 +121,7 @@ func TestMethodsAllowedAfterHello(t *testing.T) {
 	r := newHostRig(t)
 	r.enableNoHello(t, "probe", allPerms()...)
 	p, _ := r.inv.Get("probe")
-	p.Manifest.HostAPI = "^1.3"
+	p.Manifest.HostAPI = "^1.4"
 	p.GrantedScope.LogFiles = []string{"/var/log/*.log"}
 	r.inv.add(p)
 	if _, err := r.h.Hello("probe", identityReq(t, p.Manifest)); err != nil {

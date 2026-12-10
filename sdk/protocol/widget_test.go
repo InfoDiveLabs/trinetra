@@ -24,3 +24,18 @@ func TestTableWidgetRowActionsWire(t *testing.T) {
 		t.Errorf("limits %d %d", MaxRowActions, MaxActionRows)
 	}
 }
+
+func TestLinkWidgetWire(t *testing.T) {
+	w := Widget{Kind: WidgetLink, Title: "t", Link: &LinkWidget{Text: "x", Links: []Link{{Label: "a", URL: "https://github.com/"}}}}
+	b, err := json.Marshal(w)
+	if err != nil || string(b) != `{"kind":"link","title":"t","link":{"text":"x","links":[{"label":"a","url":"https://github.com/"}]}}` {
+		t.Fatalf("%s %v", b, err)
+	}
+	var out Widget
+	if err := json.Unmarshal(b, &out); err != nil || !reflect.DeepEqual(out, w) {
+		t.Fatalf("round trip %+v %v", out, err)
+	}
+	if MaxLinksPerWidget != 4 || MaxLinkURL != 8192 || MaxLinkLabel != 80 {
+		t.Fatal("link limits")
+	}
+}

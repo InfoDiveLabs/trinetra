@@ -235,7 +235,7 @@ func TestMetaRules(t *testing.T) {
 
 func TestHostAPIFloor(t *testing.T) {
 	_, dir := registry(t)
-	put(t, dir, "plugin.json", strings.Replace(pluginJSON, `"^1.0"`, `"^1.4"`, 1))
+	put(t, dir, "plugin.json", strings.Replace(pluginJSON, `"^1.0"`, `"^1.5"`, 1))
 	r := check(t, dir, opts(t))
 	if !strings.Contains(ruleList(r), "host-api") {
 		t.Fatalf("%+v", r.Findings)

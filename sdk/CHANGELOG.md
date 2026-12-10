@@ -1,5 +1,16 @@
 # SDK changelog
 
+## v0.3.0
+
+- host_api 1.4
+- `errors.read` is grantable (host_api 1.4, tier medium, read): "can read Trinetra's error journal, including messages and stack traces from the daemon and other plugins".
+- `Plugin.ReportError` (`protocol.MethodReportError`, `protocol.ErrorReport`) sends an error or panic to the host's error journal. It needs no permission.
+- `Plugin.Errors` (`protocol.MethodErrors`, `protocol.ErrorsQuery`, `protocol.ErrorsResponse`, `protocol.ErrorGroup`, `protocol.ErrorEnv`) returns at most `protocol.MaxErrorGroups` (100) error groups without stacks, and the host's Trinetra version, OS, architecture and isolation tier. It needs `errors.read`.
+- `Plugin.Error` (`protocol.MethodError`, `protocol.ErrorRequest`, `protocol.ErrorDetail`, `protocol.ErrorOccurrence`) returns one error group with its stack (at most `protocol.MaxErrorStack`, 16 KiB) and up to `protocol.MaxErrorOccurrences` (5) recent occurrences. It needs `errors.read`.
+- Error limits: `protocol.MaxErrorMessage` (2048 bytes), `protocol.MaxErrorFields` (16), `protocol.ErrorReportsPerMinute` (60) and `protocol.ErrorReadsPerMinute` (120).
+- The `link` widget (`protocol.WidgetLink`, `pluginsdk.WidgetLink`, `protocol.LinkWidget`, `pluginsdk.LinkWidget`, `protocol.Link`) shows optional text and 1 to `protocol.MaxLinksPerWidget` (4) https links that open in a new tab. A link's label is at most `protocol.MaxLinkLabel` (80) bytes and its URL at most `protocol.MaxLinkURL` (8192) bytes.
+- `plugincheck`: a source calling `Errors` or `Error` without `errors.read` is `perm-undeclared`; `ReportError`, `Errors` and `Error` need host_api ^1.4 (`method-api`).
+
 ## v0.2.1
 
 - host_api 1.3

@@ -54,12 +54,14 @@ const (
 	PermGuestsControl   Permission = "guests.control"
 	PermAlertsManage    Permission = "alerts.manage"
 	PermStatusManage    Permission = "status.manage"
+
+	PermErrorsRead Permission = "errors.read"
 )
 
 // Permissions is the grantable vocabulary.
 var Permissions = []Permission{PermMetricsRead, PermMetricsPublish, PermAlertsRead, PermAlertsRaise,
 	PermDockerRead, PermLogsRead, PermFleetRead, PermNetOutbound, PermNetListen, PermHWGPU, PermAlertsDeliver, PermNotifySend,
-	PermLogsFiles, PermNetICMP, PermResourcesRaise, PermDockerControl, PermDockerPrune, PermDockerUpdate}
+	PermLogsFiles, PermNetICMP, PermResourcesRaise, PermDockerControl, PermDockerPrune, PermDockerUpdate, PermErrorsRead}
 
 // RefusedPermissions are names no plugin may hold, with the reason shown to the author.
 var RefusedPermissions = map[Permission]string{
@@ -104,6 +106,7 @@ var permDescriptions = map[Permission]string{
 	PermDockerControl:  "can {verbs} these Docker containers when an admin asks",
 	PermDockerPrune:    "can delete unused Docker images and build cache to free disk space",
 	PermDockerUpdate:   "can download new images and recreate these Docker Compose projects",
+	PermErrorsRead:     "can read Trinetra's error journal, including messages and stack traces from the daemon and other plugins",
 }
 
 // Describe returns the plain-language consent line for p, naming every verb p has.

@@ -170,6 +170,26 @@ func dispatchPluginHost(ctx context.Context, host plugin.Host, grant Grant, meth
 		}
 		v, err := host.ComposeUpdate(id, p)
 		return marshalResult(v, err)
+	case protocol.MethodReportError:
+		var p protocol.ErrorReport
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		return emptyOrErr(host.ReportError(id, p))
+	case protocol.MethodErrors:
+		var p protocol.ErrorsQuery
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		v, err := host.Errors(id, p)
+		return marshalResult(v, err)
+	case protocol.MethodError:
+		var p protocol.ErrorRequest
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		v, err := host.Error(id, p)
+		return marshalResult(v, err)
 	case protocol.MethodFleetNodes:
 		v, err := host.FleetNodes(id)
 		return marshalResult(v, err)

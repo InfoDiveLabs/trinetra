@@ -18,7 +18,7 @@ func keys(m map[string]bool) []string {
 }
 
 func TestAllowedMethods(t *testing.T) {
-	base := []string{MethodCapSeries, MethodCallCapability, MethodGetConfig, MethodHello, MethodLog, MethodProbe, MethodReportStatus, MethodWatchConfig, MethodJobStatus}
+	base := []string{MethodCapSeries, MethodCallCapability, MethodGetConfig, MethodHello, MethodLog, MethodProbe, MethodReportStatus, MethodWatchConfig, MethodJobStatus, MethodReportError}
 	sort.Strings(base)
 	if got := keys(AllowedMethods(nil)); !reflect.DeepEqual(got, base) {
 		t.Fatalf("nil: %v", got)
@@ -40,8 +40,9 @@ func TestAllowedMethods(t *testing.T) {
 func TestEveryHostMethodHasPermissionEntry(t *testing.T) {
 	consts := []string{MethodHello, MethodGetConfig, MethodWatchConfig, MethodReportStatus, MethodLog, MethodPublishSeries,
 		MethodRaiseAlert, MethodResolveAlert, MethodSnapshot, MethodSeries, MethodActiveAlerts, MethodContainers,
-		MethodContainerLogs, MethodFleetNodes, MethodAlertHistory, MethodNotify, MethodCapSeries, MethodCallCapability, MethodPing, MethodLogFiles, MethodReadLogFile, MethodJobStatus, MethodProbe, MethodContainerAction, MethodDockerPrune, MethodComposeUpdate}
-	if len(consts) != 26 || len(MethodPermissions) != 26 {
+		MethodContainerLogs, MethodFleetNodes, MethodAlertHistory, MethodNotify, MethodCapSeries, MethodCallCapability, MethodPing, MethodLogFiles, MethodReadLogFile, MethodJobStatus, MethodProbe, MethodContainerAction, MethodDockerPrune, MethodComposeUpdate,
+		MethodReportError, MethodErrors, MethodError}
+	if len(consts) != 29 || len(MethodPermissions) != 29 {
 		t.Fatalf("consts=%d map=%d", len(consts), len(MethodPermissions))
 	}
 	for _, c := range consts {
