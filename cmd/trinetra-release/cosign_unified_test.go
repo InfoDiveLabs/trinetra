@@ -87,7 +87,11 @@ func (f *fakeGH) install(t *testing.T) {
 			for i, a := range args {
 				if a == "--dir" || a == "-D" {
 					if strings.Contains(strings.Join(args, " "), "--pattern build-info.json") {
-						return os.WriteFile(filepath.Join(args[i+1], "build-info.json"), []byte(f.buildInfo), 0o644)
+						doc := f.buildInfo
+						if doc == "" {
+							doc = okBuildInfo
+						}
+						return os.WriteFile(filepath.Join(args[i+1], "build-info.json"), []byte(doc), 0o644)
 					}
 					return os.WriteFile(filepath.Join(args[i+1], "uptime-0.1.0-build.tgz"), f.tgz, 0o644)
 				}
@@ -125,7 +129,11 @@ func buildTgz(t *testing.T, manifest string, ciPriv ed25519.PrivateKey) []byte {
 	return buf.Bytes()
 }
 
-const draftView = `{"isDraft":true,"assets":[{"name":"uptime-0.1.0-build.tgz"}]}`
+const okBuildInfo = `{"go":"go1.27.5","id":"uptime","origin":"first-party","schema":2,"sdk":"v0.1.0","trinetra_commit":"18fdb8fe1c56f276e82bcc1da9d19b31798bd244","trinetra_ref":"v0.7.0","version":"0.1.0"}`
+
+const bareDraftView = `{"isDraft":true,"assets":[{"name":"uptime-0.1.0-build.tgz"}]}`
+
+var draftView = trailerView(okBuildInfo)
 
 func pluginOpts() cosignOpts {
 	return cosignOpts{target: "uptime-v0.1.0", repo: "InfoDiveLabs/trinetra-plugins", keyFile: "k", sweeps: &sweepQueue{}}
@@ -185,7 +193,7 @@ func TestCosignPluginRefusals(t *testing.T) {
 
 func TestCosignPluginForceResignAllowsSigned(t *testing.T) {
 	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
-	f := &fakeGH{view: `{"isDraft":true,"assets":[{"name":"uptime-0.1.0-build.tgz"},{"name":"plugin.json.maint.sig"}]}`, tgz: buildTgz(t, cosignManifest, pluginKey(1))}
+	f := &fakeGH{view: strings.Replace(draftView, `{"name":"build-info.json"}`, `{"name":"build-info.json"},{"name":"plugin.json.maint.sig"}`, 1), tgz: buildTgz(t, cosignManifest, pluginKey(1))}
 	f.install(t)
 	o := pluginOpts()
 	o.forceResign = true

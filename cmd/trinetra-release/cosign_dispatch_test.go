@@ -86,7 +86,8 @@ func batchGH(t *testing.T, ids []string, failUpload string) *[]string {
 			}
 			return []byte("[" + strings.Join(parts, ",") + "]"), nil
 		}
-		return []byte(`{"isDraft":true,"assets":[{"name":"` + args[2][:strings.Index(args[2], "-v")] + `-0.1.0-build.tgz"}]}`), nil
+		id := args[2][:strings.Index(args[2], "-v")]
+		return []byte(strings.Replace(trailerView(okBuildInfo), "uptime-", id+"-", 1)), nil
 	}
 	ghRun = func(args ...string) error {
 		s := strings.Join(args, " ")
@@ -98,6 +99,9 @@ func batchGH(t *testing.T, ids []string, failUpload string) *[]string {
 			id := args[2][:strings.Index(args[2], "-v")]
 			m := strings.Replace(cosignManifest, `"id":"uptime"`, `"id":"`+id+`"`, 1)
 			for i, a := range args {
+				if a == "--dir" && strings.Contains(s, "--pattern build-info.json") {
+					return os.WriteFile(filepath.Join(args[i+1], "build-info.json"), []byte(okBuildInfo), 0o644)
+				}
 				if a == "--dir" {
 					return os.WriteFile(filepath.Join(args[i+1], id+"-0.1.0-build.tgz"), buildTgz(t, m, pluginKey(1)), 0o644)
 				}
@@ -171,20 +175,6 @@ func TestCosignPluginShowsBuildInfo(t *testing.T) {
 	}
 	if strings.ContainsRune(out.String(), 0x1b) {
 		t.Fatal("raw control byte printed")
-	}
-}
-
-func TestCosignPluginWithoutBuildInfo(t *testing.T) {
-	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
-	f := &fakeGH{view: draftView, tgz: buildTgz(t, cosignManifest, pluginKey(1))}
-	f.install(t)
-	var out bytes.Buffer
-	tg, _ := classifyTarget("uptime-v0.1.0")
-	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "built from (reported by CI, unsigned): not recorded") {
-		t.Fatalf("out = %q", out.String())
 	}
 }
 
@@ -455,7 +445,7 @@ func buildInfoOutput(t *testing.T, doc string) string {
 	t.Helper()
 	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
 	out, _, err := cosignWithBuildInfo(t, trailerView(doc), doc)
-	if err != nil {
+	if err != nil && !strings.Contains(out, buildInfoLabel+"unavailable (") {
 		t.Fatal(err)
 	}
 	for _, l := range strings.Split(out, "\n") {
@@ -498,19 +488,19 @@ func TestBuildInfoLineSchema1Unchanged(t *testing.T) {
 
 func TestBuildInfoLineSchema2(t *testing.T) {
 	fixture := schema2Fixture(t)
-	want := "built from (reported by CI, unsigned): sdk v0.1.0, go1.27.5, origin first-party; signing tool trinetra v0.7.0 (abc123)"
+	want := "built from (reported by CI, unsigned): sdk v0.1.0, go1.27.5, origin first-party; signing tool trinetra v0.7.0 (18fdb8fe1c56f276e82bcc1da9d19b31798bd244)"
 	if got := buildInfoOutput(t, fixture); got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 
 	hostile := strings.Replace(fixture, `"sdk":"v0.1.0"`, `"sdk":"v0.1.0\u001b[31m; rm"`, 1)
-	want = "built from (reported by CI, unsigned): sdk v0.1.0??31m??rm, go1.27.5, origin first-party; signing tool trinetra v0.7.0 (abc123)"
+	want = "built from (reported by CI, unsigned): sdk v0.1.0??31m??rm, go1.27.5, origin first-party; signing tool trinetra v0.7.0 (18fdb8fe1c56f276e82bcc1da9d19b31798bd244)"
 	if got := buildInfoOutput(t, hostile); got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 
 	long := strings.Replace(fixture, `"sdk":"v0.1.0"`, `"sdk":"v0.1.0\u001b[31m; rm`+strings.Repeat("x", 100)+`"`, 1)
-	want = "built from (reported by CI, unsigned): sdk v0.1.0??31m??rm" + strings.Repeat("x", 49) + "..., go1.27.5, origin first-party; signing tool trinetra v0.7.0 (abc123)"
+	want = "built from (reported by CI, unsigned): sdk v0.1.0??31m??rm" + strings.Repeat("x", 49) + "..., go1.27.5, origin first-party; signing tool trinetra v0.7.0 (18fdb8fe1c56f276e82bcc1da9d19b31798bd244)"
 	got := buildInfoOutput(t, long)
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
@@ -579,7 +569,7 @@ func TestBuildInfoLineUnknownSchema(t *testing.T) {
 	}
 }
 
-const fixtureSHA = "e6c86bd5446c87ce55173ec257a1c4959ee077175805f33dd4ada5632f2d388c"
+const fixtureSHA = "77a8eee426c471ef897b60c6d682be76d746d856feddcb6da625f345ee1c75e9"
 
 func lineAfterBuildInfo(t *testing.T, out string) string {
 	t.Helper()
@@ -595,7 +585,7 @@ func lineAfterBuildInfo(t *testing.T, out string) string {
 
 func TestBuildInfoTrailerMatch(t *testing.T) {
 	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
-	body := "Plugin uptime 0.1.0, CI-signed.\n\ntrinetra-build: " + fixtureSHA + "\ntrinetra-source: " + strings.Repeat("a", 64) + "\n"
+	body := "Plugin uptime 0.1.0, CI-signed.\n\ntrinetra-build: " + fixtureSHA + "\ntrinetra-source-v2: " + strings.Repeat("a", 64) + "\n"
 	out, f, err := cosignWithBuildInfo(t, viewWithBody(body), schema2Fixture(t))
 	if err != nil {
 		t.Fatal(err)
@@ -767,5 +757,93 @@ func TestTrinetraReleaseDoesNotDispatchRegistry(t *testing.T) {
 	}
 	if len(dispatches) != 1 || dispatches[0] != "workflow run release.yml -R InfoDiveLabs/trinetra-plugins -f tag=beta-v0.1.0" {
 		t.Fatalf("plugin dispatches: %v", dispatches)
+	}
+}
+
+func TestBuildInfoSDKWriterGolden(t *testing.T) {
+	// testdata/build-info-sdk-writer.json is uptime.json from, in a trinetra-plugins checkout:
+	// go build -o tp ./sdk/cmd/trinetra-plugin && tp build-info --out bi --tool-ref v0.7.0 --tool-commit 18fdb8fe1c56f276e82bcc1da9d19b31798bd244
+	b, err := os.ReadFile(filepath.Join("testdata", "build-info-sdk-writer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bi, err := decodeBuildInfo(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := buildInfo{Schema: 2, SDK: "v0.1.0", Origin: "first-party", Ref: "v0.7.0", Commit: "18fdb8fe1c56f276e82bcc1da9d19b31798bd244", Go: "go1.27.5"}
+	if bi != want {
+		t.Fatalf("got %+v\nwant %+v", bi, want)
+	}
+	got := buildInfoOutput(t, string(b))
+	if got != buildInfoLabel+"sdk v0.1.0, go1.27.5, origin first-party; signing tool trinetra v0.7.0 (18fdb8fe1c56f276e82bcc1da9d19b31798bd244)" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestBuildInfoUnreadableWithoutTrailerFailsClosed(t *testing.T) {
+	body := "Plugin uptime 0.1.0, CI-signed.\n"
+	noAsset := `{"isDraft":true,"body":` + strconv.Quote(body) + `,"assets":[{"name":"uptime-0.1.0-build.tgz"}]}`
+	cases := []struct {
+		name, view, doc, failRun, line string
+	}{
+		{"absent", noAsset, "", "", "not recorded"},
+		{"no body", bareDraftView, "", "", "not recorded"},
+		{"download failed", viewWithBody(body), schema2Fixture(t), "--pattern build-info.json", "unavailable (download failed)"},
+		{"too large", viewWithBody(body), strings.Repeat(" ", maxBuildFileBytes+1), "", "unavailable (unreadable or too large)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+			f := &fakeGH{view: c.view, tgz: buildTgz(t, cosignManifest, pluginKey(1)), buildInfo: c.doc, failRun: c.failRun}
+			f.install(t)
+			var out bytes.Buffer
+			tg, _ := classifyTarget("uptime-v0.1.0")
+			err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out)
+			if !strings.Contains(out.String(), buildInfoLabel+c.line+"\n") {
+				t.Fatalf("out = %q", out.String())
+			}
+			if got := lineAfterBuildInfo(t, out.String()); got != "no build-info and no trailer" {
+				t.Fatalf("got %q in %q", got, out.String())
+			}
+			assertRefusedMismatch(t, out.String(), f, err)
+		})
+	}
+}
+
+func TestBuildInfoUnavailableRequiresTyped(t *testing.T) {
+	docs := map[string]string{
+		"not json":           `[]`,
+		"ambiguous":          `{"schema":2,"sdk":"v0.1.0","SDK":"v9"}`,
+		"unsupported schema": `{"schema":3,"sdk":"v0.1.0"}`,
+	}
+	for name, doc := range docs {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+			out, f, err := cosignWithBuildInfo(t, trailerView(doc), doc)
+			if !strings.Contains(out, buildInfoLabel+"unavailable (") {
+				t.Fatalf("out = %q", out)
+			}
+			if strings.Contains(out, "matches trailer") {
+				t.Fatalf("unreadable build-info reported as matching: %q", out)
+			}
+			assertRefusedMismatch(t, out, f, err)
+
+			t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "")
+			orig := openConfirmTTY
+			t.Cleanup(func() { openConfirmTTY = orig })
+			openConfirmTTY = func() (io.ReadWriteCloser, error) {
+				return fakeTTY{r: strings.NewReader("y\n"), w: io.Discard}, nil
+			}
+			if _, f, err := cosignWithBuildInfo(t, trailerView(doc), doc); !errors.Is(err, errDeclined) || f.ran("release upload") {
+				t.Fatalf("plain y accepted: %v", err)
+			}
+			openConfirmTTY = func() (io.ReadWriteCloser, error) {
+				return fakeTTY{r: strings.NewReader("uptime@0.1.0\n"), w: io.Discard}, nil
+			}
+			if _, f, err := cosignWithBuildInfo(t, trailerView(doc), doc); err != nil || !f.ran("release upload") {
+				t.Fatalf("typed id@version refused: %v", err)
+			}
+		})
 	}
 }

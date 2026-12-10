@@ -249,14 +249,16 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 		return fmt.Errorf("cosign: the draft's plugin.json is %s %s, which does not match target %s", m.ID, m.Version, tg.tag)
 	}
 
-	line, biRaw := buildInfoLine(o, tg, view, dl)
+	line, biRaw, unreadable := buildInfoLine(o, tg, view, dl)
 	fmt.Fprintf(out, "%s\n", line)
 	status, mismatch := trailerCheck(view.Body, biRaw)
-	if status != "" {
-		fmt.Fprintln(out, status)
+	warn := "build-info.json is not the file the release notes name"
+	if unreadable && !mismatch {
+		status, mismatch, warn = "build-info unreadable", true, "build-info.json could not be read"
 	}
+	fmt.Fprintln(out, status)
 	if mismatch {
-		fmt.Fprintf(out, "warning: build-info.json is not the file the release notes name; type %s@%s only if you know why\n", tg.id, tg.version)
+		fmt.Fprintf(out, "warning: %s; type %s@%s only if you know why\n", warn, tg.id, tg.version)
 	}
 	if interruptedNow() {
 		return errInterrupted
@@ -381,47 +383,48 @@ func originShown(v string) string {
 }
 
 // buildInfoLine describes the CI-reported build environment; it is unsigned and shown sanitised.
-// raw is the downloaded file, nil when there is none to compare with the release trailer.
-func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) (line string, raw []byte) {
+// raw is the downloaded file, nil when there is none to compare with the release trailer;
+// unreadable is set when raw could not be decoded or has an unsupported schema.
+func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) (line string, raw []byte, unreadable bool) {
 	if !view.has("build-info.json") {
-		return buildInfoLabel + "not recorded", nil
+		return buildInfoLabel + "not recorded", nil, false
 	}
 	if err := ghRun("release", "download", tg.tag, "--repo", o.repo, "--pattern", "build-info.json", "--dir", dl); err != nil {
-		return buildInfoLabel + "unavailable (download failed)", nil
+		return buildInfoLabel + "unavailable (download failed)", nil, false
 	}
 	f, err := os.Open(filepath.Join(dl, "build-info.json"))
 	if err != nil {
-		return buildInfoLabel + "unavailable (not downloaded)", nil
+		return buildInfoLabel + "unavailable (not downloaded)", nil, false
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxBuildFileBytes+1))
 	if err != nil || len(b) > maxBuildFileBytes {
-		return buildInfoLabel + "unavailable (unreadable or too large)", nil
+		return buildInfoLabel + "unavailable (unreadable or too large)", nil, false
 	}
 	bi, err := decodeBuildInfo(b)
 	if err != nil {
-		return buildInfoLabel + "unavailable (" + err.Error() + ")", b
+		return buildInfoLabel + "unavailable (" + err.Error() + ")", b, true
 	}
 	switch bi.Schema {
 	case 0, 1:
 	case 2:
 		return fmt.Sprintf("%ssdk %s, %s, origin %s; signing tool trinetra %s (%s)", buildInfoLabel,
-			ciOr(bi.SDK, "absent"), ciOr(bi.Go, "go absent"), originShown(bi.Origin), ciOr(bi.Ref, "absent"), ciOr(bi.Commit, "commit absent")), b
+			ciOr(bi.SDK, "absent"), ciOr(bi.Go, "go absent"), originShown(bi.Origin), ciOr(bi.Ref, "absent"), ciOr(bi.Commit, "commit absent")), b, false
 	default:
-		return fmt.Sprintf("%sunavailable (unsupported schema %d)", buildInfoLabel, bi.Schema), b
+		return fmt.Sprintf("%sunavailable (unsupported schema %d)", buildInfoLabel, bi.Schema), b, true
 	}
 	if bi.Ref == "" || bi.Commit == "" {
-		return buildInfoLabel + "not recorded (fields missing)", b
+		return buildInfoLabel + "not recorded (fields missing)", b, false
 	}
 	line = fmt.Sprintf("%strinetra %s (%s)", buildInfoLabel, cleanCI(bi.Ref), cleanCI(bi.Commit))
 	if bi.Go != "" {
 		line += ", " + cleanCI(bi.Go)
 	}
-	return line + " (schema 1: no sdk or origin recorded)", b
+	return line + " (schema 1: no sdk or origin recorded)", b, false
 }
 
 // trailerCheck compares raw with the single "trinetra-build: <sha256>" line of the release body;
-// raw is nil when no build-info.json could be read.
+// raw is nil when no build-info.json could be read; every outcome but a match is a mismatch.
 func trailerCheck(body string, raw []byte) (status string, mismatch bool) {
 	var trailers []string
 	for _, l := range strings.Split(body, "\n") {
@@ -430,12 +433,12 @@ func trailerCheck(body string, raw []byte) (status string, mismatch bool) {
 		}
 	}
 	switch {
-	case raw == nil && len(trailers) == 0:
-		return "", false
-	case raw == nil || len(trailers) > 1:
-		return "build-info DOES NOT MATCH trailer", true
+	case len(trailers) == 0 && raw == nil:
+		return "no build-info and no trailer", true
 	case len(trailers) == 0:
 		return "no trailer", true
+	case raw == nil || len(trailers) > 1:
+		return "build-info DOES NOT MATCH trailer", true
 	}
 	sum := sha256.Sum256(raw)
 	if trailers[0] == hex.EncodeToString(sum[:]) {
