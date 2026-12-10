@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -136,6 +137,113 @@ func TestServeHandlerTimeoutIsDeadline(t *testing.T) {
 	})
 	_, err := h.CallServe("checks@1", "slow", "c", struct{}{})
 	if err == nil || !strings.HasPrefix(err.Error(), protocol.ErrDeadline.Error()) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func waitReports(t *testing.T, h *pluginsdktest.FakeHost, n int) []protocol.ErrorReport {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if r := h.ErrorReports(); len(r) >= n {
+			return r
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("got %d error reports, want %d", len(h.ErrorReports()), n)
+	return nil
+}
+
+func boomHandler(context.Context, protocol.SlotRequest) ([]protocol.Widget, error) { panic("boom") }
+
+func TestHandlerPanicIsReported(t *testing.T) {
+	h, p := startPlugin(t)
+	p.HandleSlot("bad", boomHandler)
+	if _, err := h.Render("bad", protocol.SlotContext{}); err == nil || err.Error() != "plugin handler panic: boom" {
+		t.Fatalf("%v", err)
+	}
+	r := waitReports(t, h, 1)
+	if len(r) != 1 {
+		t.Fatalf("%d reports", len(r))
+	}
+	const fn = "github.com/InfoDiveLabs/trinetra/sdk/pluginsdk_test.boomHandler"
+	if r[0].Message != "panic: boom" || !strings.Contains(r[0].Stack, fn) || r[0].Frame != fn ||
+		len(r[0].Fields) != 1 || r[0].Fields["call"] != "RenderSlot" {
+		t.Fatalf("%+v", r[0])
+	}
+}
+
+func TestPanicReportRefusedByOldHost(t *testing.T) {
+	h, p := startPlugin(t)
+	h.RefuseMethod(protocol.MethodReportError)
+	p.HandleSlot("bad", boomHandler)
+	p.HandleSlot("good", func(context.Context, protocol.SlotRequest) ([]protocol.Widget, error) {
+		return []protocol.Widget{pluginsdk.Text("t", "ok")}, nil
+	})
+	start := time.Now()
+	if _, err := h.Render("bad", protocol.SlotContext{}); err == nil || err.Error() != "plugin handler panic: boom" {
+		t.Fatalf("%v", err)
+	}
+	out, err := h.Render("good", protocol.SlotContext{})
+	if err != nil || len(out.Widgets) != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("took %v", d)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if r := h.ErrorReports(); len(r) != 0 {
+		t.Fatalf("refused method recorded %+v", r)
+	}
+}
+
+func TestReportErrorSendsMessageAndFields(t *testing.T) {
+	h, p := startPlugin(t)
+	p.ReportError(errors.New("disk on fire"), map[string]string{"disk": "sda"})
+	r := waitReports(t, h, 1)
+	if r[0].Message != "disk on fire" || r[0].Fields["disk"] != "sda" || len(r[0].Fields) != 1 || r[0].Stack != "" {
+		t.Fatalf("%+v", r[0])
+	}
+}
+
+func TestErrorsNeedsPermission(t *testing.T) {
+	h, p := startPlugin(t)
+	h.SetJournalErrors(protocol.ErrorsResponse{Groups: []protocol.ErrorGroup{{ErrID: "e1"}}}, map[string]protocol.ErrorDetail{"e1": {}})
+	if _, err := p.JournalErrors(protocol.ErrorsQuery{}); !errors.Is(err, protocol.ErrPermissionDenied) {
+		t.Fatalf("Errors: %v", err)
+	}
+	if _, err := p.JournalError("e1"); !errors.Is(err, protocol.ErrPermissionDenied) {
+		t.Fatalf("Error: %v", err)
+	}
+}
+
+func TestErrorsAndErrorRoundTrip(t *testing.T) {
+	h, p := startPlugin(t, manifest.PermErrorsRead)
+	groups := make([]protocol.ErrorGroup, protocol.MaxErrorGroups+5)
+	for i := range groups {
+		groups[i] = protocol.ErrorGroup{ErrID: fmt.Sprintf("e%d", i), Component: "daemon", Count: 1}
+	}
+	env := protocol.ErrorEnv{Version: "0.8.0", OS: "linux", Arch: "amd64", Isolation: "namespace"}
+	det := protocol.ErrorDetail{ErrorGroup: groups[0], Stack: "goroutine 1", Occurrences: []protocol.ErrorOccurrence{{Time: 5, Host: "h", Count: 1}}}
+	h.SetJournalErrors(protocol.ErrorsResponse{Groups: groups, Env: env}, map[string]protocol.ErrorDetail{"e0": det})
+	got, err := p.JournalErrors(protocol.ErrorsQuery{Limit: 3})
+	if err != nil || len(got.Groups) != 3 || !got.Truncated || got.Env != env || got.Groups[0].ErrID != "e0" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	got, err = p.JournalErrors(protocol.ErrorsQuery{Limit: 1000})
+	if err != nil || len(got.Groups) != protocol.MaxErrorGroups || !got.Truncated {
+		t.Fatalf("%d %v %v", len(got.Groups), got.Truncated, err)
+	}
+	d, err := p.JournalError("e0")
+	if err != nil || d.Stack != "goroutine 1" || d.ErrID != "e0" || len(d.Occurrences) != 1 {
+		t.Fatalf("%+v %v", d, err)
+	}
+}
+
+func TestErrorUnknownID(t *testing.T) {
+	h, p := startPlugin(t, manifest.PermErrorsRead)
+	h.SetJournalErrors(protocol.ErrorsResponse{}, nil)
+	if _, err := p.JournalError("nope"); err == nil || err.Error() != "no error with id nope" {
 		t.Fatalf("%v", err)
 	}
 }

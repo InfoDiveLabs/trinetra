@@ -10,6 +10,15 @@
 - Error limits: `protocol.MaxErrorMessage` (2048 bytes), `protocol.MaxErrorFields` (16), `protocol.ErrorReportsPerMinute` (60) and `protocol.ErrorReadsPerMinute` (120).
 - The `link` widget (`protocol.WidgetLink`, `pluginsdk.WidgetLink`, `protocol.LinkWidget`, `pluginsdk.LinkWidget`, `protocol.Link`) shows optional text and 1 to `protocol.MaxLinksPerWidget` (4) https links that open in a new tab. A link's label is at most `protocol.MaxLinkLabel` (80) bytes and its URL at most `protocol.MaxLinkURL` (8192) bytes.
 - `plugincheck`: a source calling `Errors` or `Error` without `errors.read` is `perm-undeclared`; `ReportError`, `Errors` and `Error` need host_api ^1.4 (`method-api`).
+- A handler panic is reported to the host's error journal as `panic: <value>`, with its stack cut to `protocol.MaxErrorStack`, the first frame outside the runtime and `pluginsdk`, and the field `call` (`RenderSlot`, `InvokeAction` and so on). The error the host gets back is unchanged. A daemon older than host_api 1.4 refuses the report, and the SDK drops it.
+- `Plugin.ReportError(err, fields)` sends an error report in the background with a 2 s deadline. It never blocks the caller and never panics, a nil `err` does nothing, and when 8 reports are already in flight more are dropped.
+- `Plugin.JournalErrors(q)` and `Plugin.JournalError(errID)` read the journal through `Plugin.Errors` and `Plugin.Error`. They need `errors.read`.
+- `pluginsdk.Link(title, text, links...)` builds a link widget.
+- `pluginsdktest`:
+  - `FakeHost.ErrorReports`, `FakeHost.SetJournalErrors` and `FakeHost.RefuseMethod`, which answers `unknown method` as an older daemon does.
+  - The fake refuses `Plugin.Errors` and `Plugin.Error` without `errors.read`. It caps `Limit` at `protocol.MaxErrorGroups` and answers an unknown id with `no error with id <x>`.
+  - The fake's `Render` refuses a link widget the web would not show.
+- A host call made with a context (`Call`, `Ping`) keeps to the context's deadline during the connection handshake too.
 
 ## v0.2.1
 

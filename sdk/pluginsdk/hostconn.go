@@ -38,7 +38,11 @@ func handshake(ctx context.Context, path, token string) (net.Conn, *bufio.Reader
 	if err != nil {
 		return nil, nil, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(hostCallTimeout))
+	dl := time.Now().Add(hostCallTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
+		dl = d
+	}
+	_ = conn.SetDeadline(dl)
 	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: protocol.ControlHelloMagic, Version: protocol.ControlProtocolVersion, Token: token}); err != nil {
 		conn.Close()
 		return nil, nil, err
