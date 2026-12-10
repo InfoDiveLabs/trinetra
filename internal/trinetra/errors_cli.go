@@ -6,13 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
@@ -28,7 +27,6 @@ const (
 	errorsMsgCut    = 100
 	errorsRecentMax = 5
 	errorsTimeFmt   = "2006-01-02 15:04:05"
-	journalKeep     = 3
 )
 
 const errErrorsRefused = "trinetra errors: this control token may not read the error journal; it needs the daemon's admin token (run as root: sudo trinetra errors)"
@@ -40,12 +38,19 @@ type errorsReader interface {
 
 // errorsDialFn opens the daemon's error journal API (test seam).
 var errorsDialFn = func() (core.ErrorsAPI, func(), error) {
-	tok, _ := os.ReadFile(controlTokenPath())
+	tok, tokErr := os.ReadFile(controlTokenPath())
 	c, err := control.Dial(controlSocketPath(), strings.TrimSpace(string(tok)))
-	if err != nil {
-		return nil, nil, err
+	switch {
+	case err == nil:
+		return c.Errors(), func() { c.Close() }, nil
+	case errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED):
+		return nil, nil, errors.New("daemon not reachable")
+	case errors.Is(err, os.ErrPermission):
+		return nil, nil, errors.New("cannot open the control socket (run as root: sudo trinetra errors)")
+	case tokErr != nil:
+		return nil, nil, errors.New("cannot read the control token (run as root: sudo trinetra errors)")
 	}
-	return c.Errors(), func() { c.Close() }, nil
+	return nil, nil, errors.New("the daemon rejected the control token")
 }
 
 type fileErrors struct{ dir string }
@@ -103,7 +108,7 @@ func withErrors(f func(errorsReader) error) int {
 	dir := errlog.Dir(stateDir)
 	api, closeFn, err := errorsDialFn()
 	if err != nil {
-		fmt.Fprintf(stderr, "daemon not reachable; reading %s\n", dir)
+		fmt.Fprintf(stderr, "%v; reading %s\n", err, dir)
 	} else {
 		err = f(api)
 		closeFn()
@@ -293,82 +298,50 @@ func cutRunes(s string, n int) string {
 // termLine makes s safe to print on one terminal line.
 func termLine(s string) string {
 	return strings.Map(func(c rune) rune {
-		if c == '\n' || c == '\t' || c == '\r' {
+		if c == '\n' || c == '\t' {
 			return ' '
 		}
 		return c
-	}, termSafe(s))
+	}, errlog.Sanitize(s))
 }
 
 // termBlock makes s safe to print as lines on a terminal, keeping newlines and tabs.
 func termBlock(s string) string {
-	return strings.TrimRight(strings.ReplaceAll(termSafe(s), "\r", ""), "\n")
-}
-
-func termSafe(s string) string {
-	s = strings.ToValidUTF8(s, "�")
-	var b strings.Builder
-	for i := 0; i < len(s); {
-		c, n := utf8.DecodeRuneInString(s[i:])
-		if c == 0x1b {
-			i += escapeLen(s[i:])
-			continue
-		}
-		i += n
-		if c == '\n' || c == '\t' || c == '\r' || !unicode.IsControl(c) && !unicode.Is(unicode.Cf, c) {
-			b.WriteRune(c)
-		}
-	}
-	return b.String()
-}
-
-// escapeLen returns the length of the escape sequence at the start of s, which begins with ESC.
-func escapeLen(s string) int {
-	if len(s) < 2 {
-		return len(s)
-	}
-	switch s[1] {
-	case '[':
-		for i := 2; i < len(s); i++ {
-			if s[i] >= 0x40 && s[i] <= 0x7e {
-				return i + 1
-			}
-		}
-		return len(s)
-	case ']', 'P', '_', '^', 'X':
-		for i := 2; i < len(s); i++ {
-			if s[i] == 0x07 {
-				return i + 1
-			}
-			if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
-				return i + 2
-			}
-		}
-		return len(s)
-	}
-	return 2
+	return strings.TrimRight(errlog.Sanitize(s), "\n")
 }
 
 // doctorErrors is the doctor's errors line for the journal under dir, with its size and fix hints.
 func doctorErrors(dir string, now time.Time) (string, []string) {
+	const restart = ", then sudo systemctl restart trinetra"
+	var notes []string
 	fi, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return "0 in the last 24 h, 0 crash reports", []string{"journal: " + dir + " does not exist yet; the daemon creates it when it starts"}
+		return "0 in the last 24 h, 0 crash reports", []string{"journal: " + dir + " does not exist; the daemon creates it at start: sudo systemctl restart trinetra"}
 	case err != nil:
 		return "unreadable: " + err.Error(), nil
+	case fi.Mode()&os.ModeSymlink != 0:
+		notes = append(notes, dir+" is a symlink, so crash reports cannot be written; fix: sudo mv "+dir+" "+dir+".old"+restart)
+		if fi, err = os.Stat(dir); err == nil && !fi.IsDir() {
+			return "unreadable: " + dir + " is not a directory", notes
+		}
 	case !fi.IsDir():
-		return "unreadable: " + dir + " is not a directory", []string{"fix: sudo mv " + dir + " " + dir + ".old, then sudo systemctl restart trinetra"}
+		return "unreadable: " + dir + " is not a directory", []string{"fix: sudo mv " + dir + " " + dir + ".old" + restart}
 	}
-	var notes []string
+	unreadable := func(err error) (string, []string) {
+		if errors.Is(err, os.ErrPermission) {
+			notes = append(notes, "fix: run doctor as root: sudo trinetra doctor")
+		}
+		return "unreadable: " + err.Error(), notes
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return unreadable(err)
+	}
 	var size int64
 	files := 0
-	for i := 0; i <= journalKeep; i++ {
-		name := errlog.FileName
-		if i > 0 {
-			name += "." + strconv.Itoa(i)
-		}
-		if st, err := os.Lstat(filepath.Join(dir, name)); err == nil && st.Mode().IsRegular() {
+	for _, p := range errlog.Files(dir) {
+		if st, err := os.Lstat(p); err == nil && st.Mode().IsRegular() {
 			size += st.Size()
 			files++
 		}
@@ -377,27 +350,30 @@ func doctorErrors(dir string, now time.Time) (string, []string) {
 	if files == 1 {
 		noun = "file"
 	}
-	notes = append(notes, fmt.Sprintf("journal: %s, %s in %d %s", dir, binarySize(size), files, noun))
+	notes = append([]string{fmt.Sprintf("journal: %s, %s in %d %s", dir, binarySize(size), files, noun)}, notes...)
 	if m := fi.Mode().Perm(); m != 0o700 {
 		notes = append(notes, fmt.Sprintf("%s has mode %04o, want 0700; fix: sudo chmod 700 %s", dir, m, dir))
 	}
-	if n := looseFiles(dir); n > 0 {
+	loose := 0
+	for _, e := range ents {
+		if st, err := e.Info(); err == nil && st.Mode().IsRegular() && st.Mode().Perm() != 0o600 {
+			loose++
+		}
+	}
+	if loose > 0 {
 		what := "files under " + dir + " are"
-		if n == 1 {
+		if loose == 1 {
 			what = "file under " + dir + " is"
 		}
-		notes = append(notes, fmt.Sprintf("%d %s not mode 0600; fix: sudo find %s -type f -exec chmod 600 {} +", n, what, dir))
+		notes = append(notes, fmt.Sprintf("%d %s not mode 0600; fix: sudo find %s -type f -exec chmod 600 {} +", loose, what, dir))
 	}
 	n, err := errlog.Summary(dir, now.Add(-24*time.Hour))
 	if err != nil {
-		if errors.Is(err, os.ErrPermission) {
-			notes = append(notes, "fix: run doctor as root: sudo trinetra doctor")
-		}
-		return "unreadable: " + err.Error(), notes
+		return unreadable(err)
 	}
 	crashes, err := errlog.Crashes(dir)
 	if err != nil {
-		return "unreadable: " + err.Error(), notes
+		return unreadable(err)
 	}
 	line := fmt.Sprintf("%d in the last 24 h, %d crash reports", n, len(crashes))
 	for _, c := range crashes {
@@ -407,18 +383,4 @@ func doctorErrors(dir string, now time.Time) (string, []string) {
 		}
 	}
 	return line, notes
-}
-
-func looseFiles(dir string) int {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return 0
-	}
-	n := 0
-	for _, e := range ents {
-		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm() != 0o600 {
-			n++
-		}
-	}
-	return n
 }

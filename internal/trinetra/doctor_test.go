@@ -212,7 +212,7 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 		"docker compose plugin: ",
 		"plugin audit log: 0 B, 0 rotated files",
 		"errors: 0 in the last 24 h, 0 crash reports",
-		"  journal: " + filepath.Join(stateDir, "errors") + " does not exist yet; the daemon creates it when it starts",
+		"  journal: " + filepath.Join(stateDir, "errors") + " does not exist; the daemon creates it at start: sudo systemctl restart trinetra",
 		"time-series: ",
 	}
 	for i, prefix := range wantPrefixes {
@@ -775,7 +775,7 @@ func TestDoctorErrorsLine(t *testing.T) {
 	if line != "0 in the last 24 h, 0 crash reports" {
 		t.Fatalf("missing dir: %q", line)
 	}
-	if want := []string{"journal: " + dir + " does not exist yet; the daemon creates it when it starts"}; !slices.Equal(notes, want) {
+	if want := []string{"journal: " + dir + " does not exist; the daemon creates it at start: sudo systemctl restart trinetra"}; !slices.Equal(notes, want) {
 		t.Fatalf("notes %q", notes)
 	}
 
@@ -862,7 +862,32 @@ func TestDoctorErrorsHints(t *testing.T) {
 		t.Fatalf("%q %q", line, notes)
 	}
 
+	real := filepath.Join(root, "real")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	line, notes = doctorErrors(link, now)
+	if line != "0 in the last 24 h, 0 crash reports" ||
+		!slices.Equal(notes, []string{"journal: " + link + ", 0 B in 0 files", link + " is a symlink, so crash reports cannot be written; fix: sudo mv " + link + " " + link + ".old, then sudo systemctl restart trinetra"}) {
+		t.Fatalf("%q %q", line, notes)
+	}
+
 	if os.Geteuid() != 0 {
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		line, notes = doctorErrors(dir, now)
+		if !strings.HasPrefix(line, "unreadable: ") || !strings.Contains(line, "permission denied") ||
+			!slices.Equal(notes, []string{"fix: run doctor as root: sudo trinetra doctor"}) {
+			t.Fatalf("mode 0 dir: %q %q", line, notes)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.Chmod(filepath.Join(dir, errlog.FileName), 0); err != nil {
 			t.Fatal(err)
 		}

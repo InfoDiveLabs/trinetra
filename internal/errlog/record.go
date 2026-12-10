@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -35,6 +36,15 @@ type Record struct {
 	Host      string            `json:"host"`
 	Version   string            `json:"version"`
 	Count     int               `json:"count"`
+}
+
+// Files returns the journal's file paths under dir, newest first.
+func Files(dir string) []string {
+	out := []string{filepath.Join(dir, FileName)}
+	for i := 1; i <= defaultKeep; i++ {
+		out = append(out, filepath.Join(dir, FileName+"."+strconv.Itoa(i)))
+	}
+	return out
 }
 
 // Dir returns the journal directory under stateDir.
@@ -89,6 +99,9 @@ func Clean(r Record) Record {
 	}
 	return r
 }
+
+// Sanitize returns s as valid UTF-8 without control or format characters other than newline and tab.
+func Sanitize(s string) string { return sanitize(s) }
 
 func sanitize(s string) string {
 	clean := true

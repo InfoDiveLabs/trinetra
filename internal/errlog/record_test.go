@@ -104,3 +104,14 @@ func TestDir(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFilesAndSanitize(t *testing.T) {
+	got := Files("/d")
+	want := []string{"/d/journal.jsonl", "/d/journal.jsonl.1", "/d/journal.jsonl.2", "/d/journal.jsonl.3"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("%q", got)
+	}
+	if s := Sanitize("a\x1b[1m‮\r\n\tb\xff"); s != "a[1m\n\tb�" {
+		t.Fatalf("%q", s)
+	}
+}

@@ -60,6 +60,8 @@ func twoGroups() []core.ErrorGroup {
 	}
 }
 
+var cleanMsg = "[31mboom[0m next ]0;title" + strings.Repeat("é", 120)
+
 func TestErrorsListTable(t *testing.T) {
 	out, _ := captureOut(t)
 	useErrorsAPI(t, &fakeErrorsAPI{groups: twoGroups()})
@@ -69,7 +71,7 @@ func TestErrorsListTable(t *testing.T) {
 	l1 := errT2.Local().Format("2006-01-02 15:04:05")
 	l2 := errT1.Local().Format("2006-01-02 15:04:05")
 	want := "ERR_ID        LAST                 COUNT  COMPONENT   HOST      MESSAGE\n" +
-		"bbbbbbbbbbbb  " + l1 + "  12     plugin:foo  web-1 +1  boom next " + strings.Repeat("é", 90) + "\n" +
+		"bbbbbbbbbbbb  " + l1 + "  12     plugin:foo  web-1 +1  " + string([]rune(cleanMsg)[:100]) + "\n" +
 		"aaaaaaaaaaaa  " + l2 + "  3      daemon      web-1     disk read failed\n"
 	if out.String() != want {
 		t.Fatalf("got\n%q\nwant\n%q", out.String(), want)
@@ -156,7 +158,7 @@ func TestErrorsShow(t *testing.T) {
 	}
 	l1 := errT2.Local().Format("2006-01-02 15:04:05")
 	l2 := errT1.Local().Format("2006-01-02 15:04:05")
-	msg := "boom next " + strings.Repeat("é", 120)
+	msg := cleanMsg
 	occ := "  " + l2 + "  web-1  x11  boom\n"
 	want := "err_id     bbbbbbbbbbbb\n" +
 		"component  plugin:foo\n" +
@@ -168,12 +170,12 @@ func TestErrorsShow(t *testing.T) {
 		"panic      no\n" +
 		"message    " + msg + "\n" +
 		"fields\n" +
-		"  alpha: ab\n" +
+		"  alpha: a[2Jb\n" +
 		"  mid: line1 line2\n" +
 		"  zeta: last\n" +
 		"stack\n" +
 		"  goroutine 1 [running]:\n" +
-		"  \tmain.main()\n" +
+		"  \tmain.main()[1A\n" +
 		"recent\n" +
 		"  " + l1 + "  web-2  x1  " + string([]rune(msg)[:100]) + "\n" +
 		occ + occ + occ + occ
@@ -405,37 +407,77 @@ func TestParseSince(t *testing.T) {
 }
 
 func TestAlertsSinceTakesDays(t *testing.T) {
-	_, errb := captureOut(t)
+	out, errb := captureOut(t)
 	prev := stateDir
 	stateDir = t.TempDir()
 	t.Cleanup(func() { stateDir = prev })
-	for _, args := range [][]string{{"alerts", "--since", "7d"}, {"alerts", "list", "--since", "7d"}} {
+	alog := NewAlertLog(filepath.Join(stateDir, "alertlog.jsonl"))
+	if err := alog.AppendAlertEvent(AlertEvent{Time: time.Now().Add(-72 * time.Hour).Unix(), Key: "disk:/", Title: "three days old", Severity: "warning", Kind: "fire"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"alerts", "--since", "7d"}, {"alerts", "list", "--since", "7d"}, {"alerts", "--since", "24h"}} {
+		out.Reset()
 		if code := Main(args); code != 0 {
 			t.Fatalf("%v: exit %d: %s", args, code, errb.String())
+		}
+		if shown := strings.Contains(out.String(), "three days old"); shown != (args[len(args)-1] == "7d") {
+			t.Fatalf("%v: shown=%v\n%s", args, shown, out.String())
 		}
 	}
 }
 
-func TestTermSafe(t *testing.T) {
+func TestTermLine(t *testing.T) {
 	cases := map[string]string{
-		"plain":                           "plain",
-		"\x1b[31mred\x1b[0m":              "red",
-		"a\x1b]8;;http://x\x1b\\b":        "ab",
-		"a\x1b]0;t\x07b":                  "ab",
-		"a\u009b31mb":                     "a31mb",
-		"a‮b​c":                           "abc",
-		"a\nb\tc\rd":                      "a b c d",
-		"bad\xffutf":                      "bad�utf",
-		"\x1bP+q\x1b\\x":                  "x",
-		"trail\x1b":                       "trail",
-		"\x1b[" + strings.Repeat("1", 10): "",
+		"plain":              "plain",
+		"\x1b[31mred\x1b[0m": "[31mred[0m",
+		"a\u009b31mb":        "a31mb",
+		"a\u202eb\u200bc":    "abc",
+		"a\nb\tc\rd":         "a b cd",
+		"bad\xffutf":         "bad\ufffdutf",
+		"x\x7fy\x00z":        "xyz",
 	}
 	for in, want := range cases {
 		if got := termLine(in); got != want {
 			t.Errorf("termLine(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if got := termBlock("l1\n\tl2\r\n\x1b[1Al3"); got != "l1\n\tl2\nl3" {
+	if got := termBlock("l1\n\tl2\r\n\x1b[1Al3\n"); got != "l1\n\tl2\n[1Al3" {
 		t.Errorf("termBlock = %q", got)
+	}
+}
+
+func TestErrorsDialMessages(t *testing.T) {
+	_, errb := captureOut(t)
+	rd := shortRuntimeDir(t)
+	prev := stateDir
+	stateDir = t.TempDir()
+	t.Cleanup(func() { stateDir = prev })
+	dir := errlog.Dir(stateDir)
+	writeJournal(t, dir, journalRec("abcdefabcdef", "m", time.Now(), 1))
+
+	ln, err := net.Listen("unix", filepath.Join(rd, "control.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	tk := control.NewTokens()
+	tk.Set("admintok", control.Grant{Full: true})
+	go func() { _ = control.ServeAuth(errorsOnlyAPI{e: &fakeErrorsAPI{}}, nil, ln, tk) }()
+
+	tokPath := filepath.Join(rd, "token")
+	if err := os.WriteFile(tokPath, []byte("wrong\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := Main([]string{"errors"}); code != 0 || !strings.HasPrefix(errb.String(), "the daemon rejected the control token; reading "+dir+"\n") {
+		t.Fatalf("exit %d %q", code, errb.String())
+	}
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(tokPath, 0); err != nil {
+			t.Fatal(err)
+		}
+		errb.Reset()
+		if code := Main([]string{"errors"}); code != 0 || !strings.HasPrefix(errb.String(), "cannot read the control token (run as root: sudo trinetra errors); reading "+dir+"\n") {
+			t.Fatalf("exit %d %q", code, errb.String())
+		}
 	}
 }
