@@ -327,6 +327,34 @@ You will see a confirmation line naming which plugins were installed (or
 noting that none were found next to the source binary), followed by a
 reminder to set a token, which is exactly what you do in step 5 below.
 
+### A non-root daemon without systemd
+
+`install` sets up a root daemon under systemd. If you instead start
+`trinetra daemon` by hand as another user, for example inside a container
+with no systemd, nothing creates its directories for it. Create these and
+make the daemon's user own them before the first start:
+
+- `/run/trinetra`: the control socket. Without it the daemon cannot serve the
+  CLI or the web process.
+- `/run/trinetra-plugins`: the socket plugins use to reach the daemon.
+- `/run/trinetra-plugin`: each running plugin's own socket directory.
+  Without it plugins fail with `mkdir /run/trinetra-plugin: permission denied`.
+- `/usr/local/lib/trinetra/plugins`: installed plugin packages. Without it
+  `plugin install` fails with `mkdir .../.stage-*: permission denied`.
+- `/etc/trinetra/config.json` and `/var/lib/trinetra`: the config and the
+  state.
+
+Three things follow from the daemon doing the work as its own user:
+
+- A root `trinetra config set` rewrites the config as root, mode `0600`.
+  The daemon then logs `config reload skipped: permission denied` until you
+  give the file back to its user (`chown`). Run `config set` as the
+  daemon's user instead.
+- `trinetra plugin install <file>` hands the path to the daemon, which opens
+  it. The file must be readable by the daemon's user, so not under `/root`.
+- A non-root daemon isolates plugins only with user namespaces; `trinetra
+  doctor` shows the tier (see [Plugins: Isolation](15-plugins.md#isolation)).
+
 ## Upgrading from a serverwatch install
 
 trinetra is the rename of what used to be called serverwatch: same daemon,

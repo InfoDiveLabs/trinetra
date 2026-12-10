@@ -150,7 +150,7 @@ sudo trinetra plugin scope <id> --containers web
 sudo trinetra plugin scope <id> --containers none
 ```
 
-`plugin info` lists each permission with its tier, scope and targets. `plugin scope` changes the targets of an enabled plugin; `none` clears them. `--confirm-id` is the typed plugin id for an unverified plugin with a high permission.
+`plugin info` lists each permission with its tier and, once the plugin is enabled, the verbs and targets you granted (`granted docker.control: verbs restart, stop; targets web-*, db`). `plugin scope` changes the targets of an enabled plugin; `none` clears them. `--confirm-id` is the typed plugin id for an unverified plugin with a high permission.
 
 `trinetra doctor` prints a `plugin control:` line with the unverified cap, whether pushed control is accepted, the deny list and whether the daemon runs as root. A second line names any unverified plugin granted above the cap. For containers it also prints `Trinetra's own container:`, one `plugin docker` line per Docker path plugins use (read, control, prune, compose), `docker compose plugin:`, and a `plugin unisolated:` warning when plugins run unisolated as the daemon's user (see [Container control](#container-control)).
 

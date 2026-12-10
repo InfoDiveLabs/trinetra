@@ -385,8 +385,39 @@ func pluginInfo(args []string) error {
 		for _, l := range plugin.ConsentLines(st.Manifest, st.Manifest.Permissions) {
 			fmt.Fprintf(stdout, "  %-9s %s: %s\n", l.Tier, manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(l.Desc))
 		}
+		printGrantedScope(st.GrantedScope)
 		return nil
 	})
+}
+
+// printGrantedScope prints the verbs and targets the admin granted for each permission that takes either.
+func printGrantedScope(sc manifest.Scope) {
+	perms := make([]manifest.Permission, 0, len(sc.Perms))
+	for p := range sc.Perms {
+		perms = append(perms, p)
+	}
+	sort.Slice(perms, func(i, j int) bool { return perms[i] < perms[j] })
+	for _, p := range perms {
+		in, g := manifest.InfoOf(p), sc.Perms[p]
+		if len(in.Verbs) == 0 && in.Targets == "" {
+			continue
+		}
+		var parts []string
+		if len(in.Verbs) > 0 {
+			parts = append(parts, "verbs "+orNone(g.Verbs))
+		}
+		if in.Targets != "" {
+			parts = append(parts, "targets "+orNone(g.Targets))
+		}
+		fmt.Fprintf(stdout, "  granted %s: %s\n", manifest.SanitizePrintable(string(p)), manifest.SanitizePrintable(strings.Join(parts, "; ")))
+	}
+}
+
+func orNone(l []string) string {
+	if len(l) == 0 {
+		return "none"
+	}
+	return strings.Join(l, ", ")
 }
 
 func pluginScope(args []string) error {
