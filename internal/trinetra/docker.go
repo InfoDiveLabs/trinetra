@@ -331,7 +331,7 @@ func parseDockerDetails(s string) []pluginhost.ContainerDetail {
 	return out
 }
 
-const dockerResolveFormat = `{{.Id}}	{{.Name}}	{{json (index .Config.Labels "trinetra.control")}}	{{.HostnamePath}}	{{.HostsPath}}	{{.ResolvConfPath}}	{{.HostConfig.NetworkMode}}`
+const dockerResolveFormat = `{{.Id}}	{{.Name}}	{{json (index .Config.Labels "trinetra.control")}}	{{.HostnamePath}}	{{.HostsPath}}	{{.ResolvConfPath}}	{{.HostConfig.NetworkMode}}	{{.HostConfig.PidMode}}`
 
 // resolve reports, from one fixed inspect, the container's id, Docker's own name for it, whether it carries trinetra.control=true, and the facts the protected set needs.
 func (a dockerAccess) resolve(x Exec, name string) (pluginhost.ContainerFacts, string, bool, error) {
@@ -349,15 +349,36 @@ func (a dockerAccess) resolve(x Exec, name string) (pluginhost.ContainerFacts, s
 	}
 	line, ok := strings.CutSuffix(string(out), "\n")
 	fs := strings.Split(line, "\t")
-	if !ok || strings.Contains(line, "\n") || len(fs) != 7 {
+	if !ok || strings.Contains(line, "\n") || len(fs) != 8 {
 		return f, "", false, errors.New("docker inspect gave an unexpected answer")
 	}
 	var label string
 	if err := json.Unmarshal([]byte(fs[2]), &label); err != nil {
 		return f, "", false, errors.New("docker inspect gave an unexpected answer")
 	}
-	f = pluginhost.ContainerFacts{ID: fs[0], HostnamePath: fs[3], HostsPath: fs[4], ResolvConfPath: fs[5], NetworkMode: fs[6]}
+	f = pluginhost.ContainerFacts{ID: fs[0], HostnamePath: fs[3], HostsPath: fs[4], ResolvConfPath: fs[5], NetworkMode: fs[6], PidMode: fs[7]}
 	return f, strings.TrimPrefix(fs[1], "/"), label == "true", nil
+}
+
+const dockerVerifyFormat = "{{.Id}}\t{{.Name}}"
+
+// verify inspects id afresh and refuses unless Docker still reports that id under name, so a container named like a removed id is never acted on.
+func (a dockerAccess) verify(x Exec, id, name string) error {
+	pre := dockerPrefix(a)
+	if pre == nil {
+		return errors.New("docker is not available")
+	}
+	if !isContainerID(id) || !validContainerName(name) {
+		return errors.New("refused container check")
+	}
+	out, err := x.Run(pre[0], append(slices.Clone(pre[1:]), "inspect", "--type", "container", "--format", dockerVerifyFormat, "--", id)...)
+	if err != nil {
+		return a.dockerError("inspect", err)
+	}
+	if string(out) != id+"\t/"+name+"\n" {
+		return fmt.Errorf("container %s is no longer %s; nothing was run", id[:12], name)
+	}
+	return nil
 }
 
 // control runs exactly one fixed docker command for verb on the container id.
@@ -426,7 +447,7 @@ var sudoRefusals = []string{"a password is required", "is not allowed to execute
 func (a dockerAccess) dockerError(verb string, err error) error {
 	full := err.Error()
 	if a.sudo && slices.ContainsFunc(sudoRefusals, func(s string) bool { return strings.Contains(full, s) }) {
-		return fmt.Errorf("Trinetra reaches Docker through sudo and the sudoers rule does not allow %q; see trinetra doctor", "docker "+verb)
+		return pluginhost.SudoRefusal(fmt.Sprintf("Trinetra reaches Docker through sudo and the sudoers rule does not allow %q; see trinetra doctor", "docker "+verb))
 	}
 	msg, _, _ := strings.Cut(full, "\n")
 	return errors.New(exitStatusRE.ReplaceAllString(msg, ""))

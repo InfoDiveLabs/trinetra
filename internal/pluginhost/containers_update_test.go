@@ -42,6 +42,7 @@ type updRig struct {
 	runFn    func(ctx context.Context, p ComposeProject, step string, out io.Writer) error
 	pruneFn  func(ctx context.Context) error
 	events   []protocol.EventNotice
+	state    string
 }
 
 func updScope(unattended bool, targets ...string) manifest.Scope {
@@ -66,8 +67,9 @@ func newUpdRig(t *testing.T, scope manifest.Scope) *updRig {
 				Containers: []ProjectContainer{{Name: "blog-web-1", ContainerFacts: shopFacts(blogID)}}},
 		},
 	}
+	r.state = t.TempDir()
 	s, err := NewService(ServiceDeps{
-		StateDir: t.TempDir(), Inventory: func() plugin.Inventory { return r.inv }, Core: &fakeCore{}, NodeID: "n1", CoreVersion: "v1",
+		StateDir: r.state, Inventory: func() plugin.Inventory { return r.inv }, Core: &fakeCore{}, NodeID: "n1", CoreVersion: "v1",
 		Now: func() time.Time { return time.Unix(1_800_000_000, 0) },
 		Own: func() Own { r.mu.Lock(); defer r.mu.Unlock(); return r.own },
 		Audit: func(e plugin.AuditEntry) error {
@@ -196,14 +198,14 @@ func TestUpdateNeedsPermission(t *testing.T) {
 func TestUpdateProjectMustBeGrantedAndKnown(t *testing.T) {
 	r := newUpdRig(t, updScope(true, "shop", "gone"))
 	for _, c := range []struct{ project, want string }{
-		{"blog", "not among the projects"},
-		{"gone", "no Compose project named gone"},
-		{"../x", "no Compose project named"},
-		{"-f", "no Compose project named"},
-		{"A", "no Compose project named"},
-		{"", "no Compose project named"},
-		{"shop ", "no Compose project named"},
-		{strings.Repeat("a", 65), "no Compose project named"},
+		{"blog", "blog is not a Compose project this plugin may update"},
+		{"gone", "gone is not a Compose project this plugin may update"},
+		{"../x", "is not a Compose project this plugin may update"},
+		{"-f", "is not a Compose project this plugin may update"},
+		{"A", "is not a Compose project this plugin may update"},
+		{"", "is not a Compose project this plugin may update"},
+		{"shop ", "is not a Compose project this plugin may update"},
+		{strings.Repeat("a", 65), "is not a Compose project this plugin may update"},
 	} {
 		if _, err := r.update(c.project, ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: %v", c.project, err)
@@ -241,7 +243,7 @@ func TestUpdateProjectIsCanonical(t *testing.T) {
 	p := r.projects["shop"]
 	p.Name = "shop2"
 	r.projects["shop"] = p
-	if _, err := r.update("shop", ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "no Compose project named shop") {
+	if _, err := r.update("shop", ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "shop is not a Compose project this plugin may update") {
 		t.Fatalf("%v", err)
 	}
 	if _, _, checks, steps := r.snapshot(); len(checks)+len(steps) != 0 {

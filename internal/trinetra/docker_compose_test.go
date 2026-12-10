@@ -156,7 +156,7 @@ func composeInspectLine(id, name string, labels map[string]string, netMode strin
 	}
 	b.WriteString("}")
 	dir := "/var/lib/docker/containers/" + id
-	return strings.Join([]string{id, fmt.Sprintf("%q", "/"+name), b.String(), dir + "/hostname", dir + "/hosts", dir + "/resolv.conf", netMode}, "\t")
+	return strings.Join([]string{id, fmt.Sprintf("%q", "/"+name), b.String(), dir + "/hostname", dir + "/hosts", dir + "/resolv.conf", netMode, ""}, "\t")
 }
 
 func withLabel(m map[string]string, k, v string) map[string]string {
@@ -202,7 +202,7 @@ func TestComposeProjectFromInspect(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 	for name, c := range map[string]struct{ inspect, ps, want string }{
-		"no containers": {"", "\n", "no Compose project named shop"},
+		"no containers": {"", "\n", "shop is not a Compose project this plugin may update"},
 		"short id":      {good, id1[:12] + "\n", "unexpected"},
 		"disagree": {composeInspectLine(id1, "a", shopLabels("/srv/shop/compose.yaml", "/srv/shop"), "bridge") + "\n" +
 			composeInspectLine(id2, "b", shopLabels("/srv/shop/other.yaml", "/srv/shop"), "bridge") + "\n", id1 + "\n" + id2 + "\n", "disagree"},

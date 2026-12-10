@@ -38,6 +38,10 @@ jobs:
         env:
           TRINETRA_REGISTRY_DIR: ${{ github.workspace }}/registry
         run: go test -race -count=1 -json ./... | tee go-test.json
+      - name: sudo timeout test
+        env:
+          TRINETRA_SUDO_TEST: "1"
+        run: go test -count=1 -v -run TestSudoTimeoutEndsCommand ./internal/trinetra/
       - name: Failing tests
         if: failure()
         run: |

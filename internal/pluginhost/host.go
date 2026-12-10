@@ -61,6 +61,8 @@ type HostDeps struct {
 
 	ContainerResolve func(ctx context.Context, name string) (f ContainerFacts, canonical string, labelled bool, err error)
 	ContainerExec    func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error)
+	ContainerVerify  func(ctx context.Context, id, name string) error
+	BrokerErrors     *BrokerErrors
 
 	DockerPrune func(ctx context.Context, what string, out io.Writer) error
 

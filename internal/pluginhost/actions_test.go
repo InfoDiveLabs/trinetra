@@ -204,7 +204,7 @@ func TestVerbOutsideGrantRefused(t *testing.T) {
 func TestTargetOutsideGrantRefused(t *testing.T) {
 	e := newActEnv(t)
 	e.scope["p"] = dockerScope(false, "web*")
-	if _, err := e.a.Begin(e.ticketed("db")); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "db is not among the containers this plugin was granted") {
+	if _, err := e.a.Begin(e.ticketed("db")); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "db is not a container this plugin may control") {
 		t.Fatalf("got %v", err)
 	}
 	e.begin(e.ticketed("web-1")).End(nil)

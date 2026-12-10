@@ -8,8 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 )
 
 type Clock interface{ Now() time.Time }
@@ -36,9 +37,8 @@ func (osExec) Run(name string, args ...string) ([]byte, error) {
 // runWithTimeout runs name with args under a hard deadline, killing the whole process group
 // on expiry -- otherwise a grandchild.
 func runWithTimeout(d time.Duration, name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), d)
-	defer cancel()
-	return timedCmd(ctx, name, args...).CombinedOutput()
+	out, _, err := runCombinedTimeout(d, name, args...)
+	return out, err
 }
 
 // runStdout is runWithTimeout returning stdout only, with up to 512 bytes of stderr in the error.
@@ -48,25 +48,37 @@ func runStdout(d time.Duration, name string, args ...string) ([]byte, error) {
 	return runStdoutCtx(ctx, name, args...)
 }
 
-// runStdoutCtx is runStdout bounded by ctx, which also kills the command when cancelled.
+// runStdoutCtx is runStdout bounded by ctx, which also stops the command when cancelled; ctx's exec trace gets the run.
 func runStdoutCtx(ctx context.Context, name string, args ...string) ([]byte, error) {
-	out, err := timedCmd(ctx, name, args...).Output()
+	cmd, k := killableCmd(ctx, name, args...)
+	var stdout bytes.Buffer
+	stderr := &headTail{head: 512, tail: tailWriter{max: traceTail}}
+	cmd.Stdout, cmd.Stderr = &stdout, stderr
+	rec, err := runKillable(ctx, cmd, k)
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-		err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(ee.Stderr[:min(len(ee.Stderr), 512)]))
+	if errors.As(err, &ee) && len(stderr.h) > 0 {
+		err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(stderr.h))
 	}
-	return out, err
+	rec.Stderr = stderr.tail.String()
+	if rec.ExitCode != nil && *rec.ExitCode != 0 {
+		rec.Stdout = string(stdout.Bytes()[max(0, stdout.Len()-traceTail):])
+	}
+	pluginhost.ExecTraceOf(ctx).Set(rec)
+	return stdout.Bytes(), err
 }
 
-func timedCmd(ctx context.Context, name string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		// negative pid => signal the process group led by the child.
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+// headTail keeps the first head bytes and the last tail.max bytes written to it.
+type headTail struct {
+	head int
+	h    []byte
+	tail tailWriter
+}
+
+func (w *headTail) Write(p []byte) (int, error) {
+	if room := w.head - len(w.h); room > 0 {
+		w.h = append(w.h, p[:min(room, len(p))]...)
 	}
-	cmd.WaitDelay = 2 * time.Second // stop waiting on inherited pipes shortly after Cancel
-	return cmd
+	return w.tail.Write(p)
 }
 
 type FileSource interface {

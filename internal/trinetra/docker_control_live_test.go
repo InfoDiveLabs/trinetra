@@ -1,6 +1,7 @@
 package trinetra
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -53,10 +54,16 @@ func TestContainerControlLive(t *testing.T) {
 	if image == "" {
 		image = "busybox:latest"
 	}
-	box, peer := fmt.Sprintf("trinetra-live-%d", os.Getpid()), fmt.Sprintf("trinetra-peer-%d", os.Getpid())
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", box, peer).Run() })
-	liveDocker(t, "run", "-d", "--name", box, image, "sleep", "600")
+	box, peer, pidPeer := fmt.Sprintf("trinetra-live-%d", os.Getpid()), fmt.Sprintf("trinetra-peer-%d", os.Getpid()), fmt.Sprintf("trinetra-pidpeer-%d", os.Getpid())
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", box, peer, pidPeer).Run() })
+	boxID := liveDocker(t, "run", "-d", "--name", box, image, "sleep", "600")
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", boxID).Run() })
+	liveDocker(t, "run", "-d", "--name", boxID, image, "sleep", "600")
+	errBox := fmt.Sprintf("trinetra-err-%d", os.Getpid())
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", errBox).Run() })
+	errID := liveDocker(t, "run", "-d", "--name", errBox, image, "sleep", "600")
 	liveDocker(t, "run", "-d", "--name", peer, "--network", "container:"+own.ContainerID, image, "sleep", "600")
+	liveDocker(t, "run", "-d", "--name", pidPeer, "--pid", "container:"+own.ContainerID, image, "sleep", "600")
 	ownName := strings.TrimPrefix(liveDocker(t, "inspect", "--format", "{{.Name}}", own.ContainerID), "/")
 
 	da := dockerAccess{available: true}
@@ -76,7 +83,8 @@ func TestContainerControlLive(t *testing.T) {
 		manifest.PermDockerControl: {Verbs: []string{"start", "stop", "restart", "pause", "unpause", "kill"}, Targets: []string{"all"}, Unattended: true}}}
 	perms := []manifest.Permission{manifest.PermDockerControl, manifest.PermDockerRead}
 	m := manifest.Manifest{ID: "live", Version: "1.0.0", HostAPI: "^1.3", Permissions: perms}
-	d := &pluginDeps{stateDir: t.TempDir(), self: liveCore{names: names}, docker: da,
+	stateDir := t.TempDir()
+	d := &pluginDeps{stateDir: stateDir, self: liveCore{names: names}, docker: da,
 		inventory: newHostTestInventory(plugin.Installed{ID: "live", Version: "1.0.0", State: plugin.StateEnabled, Granted: perms, GrantedScope: scope, Manifest: m})}
 	wireHost(d)
 	svc := d.hostReg.(*pluginhost.Service)
@@ -135,11 +143,29 @@ func TestContainerControlLive(t *testing.T) {
 	if err := act("stop", peer, 0); err == nil || !strings.Contains(err.Error(), "shares Trinetra's network") {
 		t.Fatalf("network peer: %v", err)
 	}
-	if err := act("start", own.ContainerID[:12], 0); err == nil || !strings.Contains(err.Error(), "no container named") {
+	if err := act("start", own.ContainerID[:12], 0); err == nil || !strings.Contains(err.Error(), "is not a container this plugin may control") {
 		t.Fatalf("id prefix: %v", err)
 	}
 	if s := liveDocker(t, "inspect", "--format", "{{.State.Status}}", peer); s != "running" {
 		t.Fatalf("peer %s", s)
+	}
+	if err := act("stop", pidPeer, 0); err == nil || !strings.Contains(err.Error(), "shares Trinetra's process namespace") {
+		t.Fatalf("pid peer: %v", err)
+	}
+	if err := act("unpause", errBox, 0); err == nil {
+		t.Fatal("unpause of a running container succeeded")
+	}
+	svc.BrokerErrors.Close()
+	b, err := os.ReadFile(pluginhost.BrokerErrorsPath(stateDir))
+	if err != nil || !strings.Contains(string(b), `"verb":"unpause"`) || !strings.Contains(string(b), `"argv":["docker","unpause","--","`+errID+`"]`) {
+		t.Fatalf("broker error report: %v %s", err, b)
+	}
+	if err := da.verify(cancelExec{context.Background()}, boxID, box); err != nil {
+		t.Fatal(err)
+	}
+	liveDocker(t, "rm", "-f", box)
+	if err := da.verify(cancelExec{context.Background()}, boxID, box); err == nil {
+		t.Fatal("verify accepted the decoy named like the removed id")
 	}
 	t.Logf("audit:\n%s", strings.Join(audit, "\n"))
 }
