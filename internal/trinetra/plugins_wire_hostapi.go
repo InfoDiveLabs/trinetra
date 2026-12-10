@@ -56,6 +56,8 @@ func wireHost(d *pluginDeps) {
 	if d.submitSeries != nil {
 		submit = func(ts int64, ms map[string]float64) bool { return d.submitSeries(ts, MetricSet(ms)) }
 	}
+	own, ownMsg := detectOwnContainer()
+	logf("plugins: %s", ownMsg)
 	svc, err := pluginhost.NewService(pluginhost.ServiceDeps{
 		StateDir:  d.stateDir,
 		Inventory: func() plugin.Inventory { return d.inventory },
@@ -94,6 +96,7 @@ func wireHost(d *pluginDeps) {
 			return d.getCfg().PluginsControlDeny()
 		},
 		Audit: func(e plugin.AuditEntry) error { return pluginActionAudit(e) },
+		Own:   func() pluginhost.Own { return own },
 
 		ProbeRun: runHostProbe, ProbeRead: readHostProbeFile,
 		DockerPrefix: func() []string { return dockerPrefix(d.docker) },

@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,5 +218,40 @@ func TestUnregisterDropsTickets(t *testing.T) {
 	c := Call{Plugin: "p", Perm: manifest.PermSystemdControl, Verb: "restart", Target: "nginx.service", Kind: KindUnit, Ticket: tk}
 	if _, err := svc.Actions.Begin(c); !errors.Is(err, protocol.ErrTicket) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestServiceOwnReachesActions(t *testing.T) {
+	inv := newFakeInv()
+	inv.add(plugin.Installed{ID: "p", State: plugin.StateEnabled, GrantedScope: dockerScope(false, "all")})
+	begin := func(own func() Own, id string) error {
+		s, err := NewService(ServiceDeps{StateDir: t.TempDir(), Inventory: func() plugin.Inventory { return inv }, Core: &fakeCore{},
+			Own: own, Audit: func(plugin.AuditEntry) error { return nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		c := Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: "web", ID: id, HostnamePath: hostnameOf(id), Kind: KindContainer}
+		if c.Ticket, err = s.Actions.Mint(Ticket{Plugin: "p", Perm: c.Perm, Verb: c.Verb, Target: c.Target, User: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.Actions.Begin(c)
+		if err == nil {
+			r.End(nil)
+		}
+		return err
+	}
+	mine := func() Own { return Own{ContainerID: cid("abc")} }
+	if err := begin(mine, cid("abc")); err == nil || !strings.Contains(err.Error(), "is Trinetra's own container") {
+		t.Fatalf("own container: %v", err)
+	}
+	if err := begin(mine, cid("def")); err != nil {
+		t.Fatalf("other container: %v", err)
+	}
+	if err := begin(func() Own { return Own{} }, cid("def")); err != nil {
+		t.Fatalf("bare host: %v", err)
+	}
+	if err := begin(nil, cid("def")); err == nil || !strings.Contains(err.Error(), "cannot identify") {
+		t.Fatalf("no Own given: %v", err)
 	}
 }

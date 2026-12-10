@@ -17,7 +17,7 @@ const (
 
 // Own identifies the container Trinetra itself runs in.
 type Own struct {
-	ContainerID string
+	ContainerID string // the container whose hostname file this process uses: its own, or the owner of the network it joined
 	Unknown     bool
 }
 
@@ -41,8 +41,13 @@ func globAny(pats []string, name string) string {
 	return ""
 }
 
+// ContainerFacts is what the daemon's own docker inspect reports about a target container.
+type ContainerFacts struct {
+	ID, HostnamePath, HostsPath, ResolvConfPath, NetworkMode string
+}
+
 // Protected reports whether an action on name may proceed; when it may not, reason names the rule. The deny list applies to every kind.
-func Protected(kind TargetKind, name, id string, own Own, deny []string) (reason string, ok bool) {
+func Protected(kind TargetKind, name string, f ContainerFacts, own Own, deny []string) (reason string, ok bool) {
 	if p := globAny(deny, name); p != "" {
 		return "plugins.control_deny lists " + p, false
 	}
@@ -57,11 +62,44 @@ func Protected(kind TargetKind, name, id string, own Own, deny []string) (reason
 		}
 	case KindContainer:
 		if own.Unknown {
-			return "Trinetra runs in a container it cannot identify; container control is off", false
+			return "Trinetra cannot identify its own container or rule one out; container control is off", false
 		}
-		if own.ContainerID != "" && own.ContainerID == id {
-			return "this is the container Trinetra runs in", false
+		if !IsContainerID(f.ID) {
+			return "the container id is not a full 64-character id", false
+		}
+		if own.ContainerID == "" {
+			break
+		}
+		if f.HostnamePath == "" && f.HostsPath == "" && f.ResolvConfPath == "" {
+			return "Docker reports no hostname, hosts or resolv.conf file for this container; cannot rule out that it shares Trinetra's network", false
+		}
+		if f.ID == own.ContainerID || f.NetworkMode == "container:"+own.ContainerID ||
+			underContainer(f.HostnamePath, own.ContainerID) || underContainer(f.HostsPath, own.ContainerID) || underContainer(f.ResolvConfPath, own.ContainerID) {
+			return "this container shares Trinetra's network or is Trinetra's own container", false
 		}
 	}
 	return "", true
+}
+
+// IsContainerID reports whether s is a full Docker container id: 64 lowercase hex characters.
+func IsContainerID(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func underContainer(p, id string) bool {
+	segs := strings.Split(p, "/")
+	for i := 0; i+1 < len(segs); i++ {
+		if segs[i] == "containers" && segs[i+1] == id {
+			return true
+		}
+	}
+	return false
 }

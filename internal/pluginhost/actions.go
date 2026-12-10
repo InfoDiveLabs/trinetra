@@ -40,6 +40,10 @@ type Call struct {
 	Labelled                 bool
 	Event                    string
 	Match                    string
+	HostnamePath             string
+	HostsPath                string
+	ResolvConfPath           string
+	NetworkMode              string
 }
 
 type liveTicket struct {
@@ -279,7 +283,7 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 		own = a.d.Own()
 	}
 	for _, n := range []string{name, c.Target} {
-		if reason, ok := Protected(c.Kind, n, c.ID, own, deny); !ok {
+		if reason, ok := Protected(c.Kind, n, ContainerFacts{ID: c.ID, HostnamePath: c.HostnamePath, HostsPath: c.HostsPath, ResolvConfPath: c.ResolvConfPath, NetworkMode: c.NetworkMode}, own, deny); !ok {
 			return user, via, denied("%s is protected: %s", n, reason)
 		}
 	}

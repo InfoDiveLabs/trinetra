@@ -1,6 +1,8 @@
 package pluginhost
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -59,7 +61,8 @@ func dockerScope(unattended bool, targets ...string) manifest.Scope {
 }
 
 func (e *actEnv) call(target string) Call {
-	return Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: target, Kind: KindContainer}
+	return Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: target, ID: cid(target), HostnamePath: hostnameOf(cid(target)), HostsPath: dirOf(cid(target)) + "hosts",
+		ResolvConfPath: dirOf(cid(target)) + "resolv.conf", NetworkMode: "bridge", Kind: KindContainer}
 }
 
 func (e *actEnv) mint(c Call) string {
@@ -241,7 +244,7 @@ func TestNarrowedTargetsApplyToNextCall(t *testing.T) {
 
 func TestProtectedBuiltins(t *testing.T) {
 	e := newActEnv(t)
-	e.own = Own{ContainerID: "abc123"}
+	e.own = Own{ContainerID: cid("trinetra")}
 	e.scope["p"] = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
 		manifest.PermSystemdControl: {Verbs: []string{"restart"}, Targets: []string{"all"}},
 		manifest.PermProcSignal:     {Verbs: []string{"TERM"}, Targets: []string{"all"}},
@@ -267,7 +270,6 @@ func TestProtectedBuiltins(t *testing.T) {
 	}
 	var c Call
 	c = e.call("trinetra")
-	c.ID = "abc123"
 	c.Ticket = e.mint(c)
 	if _, err := e.a.Begin(c); !errors.Is(err, protocol.ErrPermissionDenied) {
 		t.Fatalf("own container: %v", err)
@@ -278,14 +280,14 @@ func TestProtectedBuiltins(t *testing.T) {
 }
 
 func TestProtectedReasonNamesRule(t *testing.T) {
-	r, ok := Protected(KindUnit, "sshd.service", "", Own{}, nil)
+	r, ok := Protected(KindUnit, "sshd.service", ContainerFacts{}, Own{}, nil)
 	if ok || !strings.Contains(r, "ssh*") {
 		t.Fatalf("%q %v", r, ok)
 	}
-	if _, ok := Protected(KindUnit, "nginx.service", "", Own{}, nil); !ok {
+	if _, ok := Protected(KindUnit, "nginx.service", ContainerFacts{}, Own{}, nil); !ok {
 		t.Fatal("nginx refused")
 	}
-	if r, ok := Protected(KindHost, "host", "", Own{}, []string{"host"}); ok || r == "" {
+	if r, ok := Protected(KindHost, "host", ContainerFacts{}, Own{}, []string{"host"}); ok || r == "" {
 		t.Fatal("deny list not applied to host kind")
 	}
 }
@@ -624,4 +626,85 @@ func TestInteractiveOnlyPermissionNeverRunsWithoutTicket(t *testing.T) {
 	if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "needs an admin's click") {
 		t.Fatalf("got %v", err)
 	}
+}
+
+func cid(name string) string {
+	s := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(s[:])
+}
+
+func dirOf(id string) string { return "/var/lib/docker/containers/" + id + "/" }
+
+func hostnameOf(id string) string { return dirOf(id) + "hostname" }
+
+func factsOf(id string) ContainerFacts {
+	return ContainerFacts{ID: id, HostnamePath: hostnameOf(id), HostsPath: dirOf(id) + "hosts", ResolvConfPath: dirOf(id) + "resolv.conf", NetworkMode: "bridge"}
+}
+
+func TestProtectedNetworkPeer(t *testing.T) {
+	peer, self, other := cid("peer"), cid("self"), cid("other")
+	own := Own{ContainerID: peer}
+	const shares = "this container shares Trinetra's network or is Trinetra's own container"
+	const nofiles = "Docker reports no hostname, hosts or resolv.conf file for this container; cannot rule out that it shares Trinetra's network"
+	joined := func(f ContainerFacts) ContainerFacts {
+		f.HostnamePath, f.HostsPath, f.ResolvConfPath, f.NetworkMode = hostnameOf(peer), dirOf(peer)+"hosts", dirOf(peer)+"resolv.conf", "container:"+peer
+		return f
+	}
+	for _, c := range []struct {
+		name string
+		f    ContainerFacts
+		own  Own
+		want string
+	}{
+		{"peer", factsOf(peer), own, shares},
+		{"self", joined(factsOf(self)), own, shares},
+		{"self under another data root", func() ContainerFacts {
+			f := factsOf(self)
+			f.HostnamePath = "/srv/docker/containers/" + peer + "/hostname"
+			return f
+		}(), own, shares},
+		{"self with /etc/hostname bind-mounted", func() ContainerFacts { f := joined(factsOf(self)); f.HostnamePath = "/etc/hostname"; return f }(), own, shares},
+		{"self, only the network mode names the anchor", func() ContainerFacts { f := factsOf(self); f.NetworkMode = "container:" + peer; return f }(), own, shares},
+		{"self, only resolv.conf under the anchor", func() ContainerFacts { f := factsOf(self); f.ResolvConfPath = dirOf(peer) + "resolv.conf"; return f }(), own, shares},
+		{"self, only hosts under the anchor", func() ContainerFacts { f := factsOf(self); f.HostsPath = dirOf(peer) + "hosts"; return f }(), own, shares},
+		{"no files", ContainerFacts{ID: other, NetworkMode: "bridge"}, own, nofiles},
+		{"short id", func() ContainerFacts { f := factsOf(other); f.ID = other[:12]; return f }(), own, "64"},
+		{"empty id", func() ContainerFacts { f := factsOf(other); f.ID = ""; return f }(), own, "64"},
+		{"uppercase id", func() ContainerFacts { f := factsOf(other); f.ID = strings.ToUpper(other); return f }(), own, "64"},
+		{"short id on a bare host", func() ContainerFacts { f := factsOf(other); f.ID = other[:12]; return f }(), Own{}, "64"},
+		{"unrelated", factsOf(other), own, ""},
+		{"unrelated joined to another", func() ContainerFacts { f := factsOf(other); f.NetworkMode = "container:" + self; return f }(), own, ""},
+		{"near miss", func() ContainerFacts { f := factsOf(other); f.HostnamePath = dirOf(peer+"x") + "hostname"; return f }(), own, ""},
+		{"only hostname reported", ContainerFacts{ID: other, HostnamePath: hostnameOf(other)}, own, ""},
+		{"bare host, no files", ContainerFacts{ID: other}, Own{}, ""},
+	} {
+		r, ok := Protected(KindContainer, "web", c.f, c.own, nil)
+		if c.want == "" {
+			if !ok {
+				t.Errorf("%s: refused: %s", c.name, r)
+			}
+			continue
+		}
+		if ok || !strings.Contains(r, c.want) {
+			t.Errorf("%s: got %q %v, want refusal with %q", c.name, r, ok, c.want)
+		}
+	}
+}
+
+func TestBeginPassesHostnamePath(t *testing.T) {
+	e := newActEnv(t)
+	e.own = Own{ContainerID: cid("peer")}
+	c := e.call("web")
+	c.HostnamePath = hostnameOf(cid("peer"))
+	c.Ticket = e.mint(c)
+	if _, err := e.a.Begin(c); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "shares Trinetra's network") {
+		t.Fatalf("got %v", err)
+	}
+	c = e.call("web")
+	c.HostnamePath, c.NetworkMode = "/etc/hostname", "container:"+cid("peer")
+	c.Ticket = e.mint(c)
+	if _, err := e.a.Begin(c); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "shares Trinetra's network") {
+		t.Fatalf("network mode: %v", err)
+	}
+	e.begin(e.ticketed("web")).End(nil)
 }
