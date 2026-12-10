@@ -202,7 +202,7 @@ func TestComposeProjectFromInspect(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 	for name, c := range map[string]struct{ inspect, ps, want string }{
-		"no containers": {"", "\n", "no Compose project named shop"},
+		"no containers": {"", "\n", "shop is not a Compose project this plugin may update"},
 		"short id":      {good, id1[:12] + "\n", "unexpected"},
 		"disagree": {composeInspectLine(id1, "a", shopLabels("/srv/shop/compose.yaml", "/srv/shop"), "bridge") + "\n" +
 			composeInspectLine(id2, "b", shopLabels("/srv/shop/other.yaml", "/srv/shop"), "bridge") + "\n", id1 + "\n" + id2 + "\n", "disagree"},

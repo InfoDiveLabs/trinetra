@@ -131,7 +131,8 @@ func (a *Actions) Forget(id string) {
 	a.mu.Lock()
 	delete(a.calls, id)
 	delete(a.inflight, id)
-	delete(a.pre, id)
+	delete(a.pre, id+"\x00ticketed")
+	delete(a.pre, id+"\x00unattended")
 	var dropped int
 	if w := a.windows[id]; w != nil {
 		dropped = w.dropped
@@ -244,11 +245,11 @@ func (a *Actions) Begin(c Call) (*Run, error) {
 	return r, nil
 }
 
-// Precheck refuses, without spending a ticket, taking a slot or counting a call, what Begin would refuse on the grant, the ticket, the targets as an upper bound, the deny list or the unattended caps; Begin stays the authority. A call it admits takes a token from the plugin's pre-Begin bucket, which refills ActionsPerMinute a minute.
+// Precheck refuses, without spending a ticket, taking a slot or counting a call, what Begin would refuse on the grant, the ticket, the targets as an upper bound, the deny list or the unattended caps; Begin stays the authority. A call it admits takes a token from the plugin's pre-Begin bucket for ticketed or unattended calls; each refills ActionsPerMinute a minute.
 func (a *Actions) Precheck(c Call) error {
 	now := a.d.Now()
 	user, via, err := a.precheck(c, now)
-	if err == nil && !a.takePre(c.Plugin, now) {
+	if err == nil && !a.takePre(c.Plugin, c.Ticket != "", now) {
 		err = fmt.Errorf("%w: at most %d actions a minute", protocol.ErrRateLimited, protocol.ActionsPerMinute)
 	}
 	if err != nil {
@@ -257,14 +258,18 @@ func (a *Actions) Precheck(c Call) error {
 	return err
 }
 
-func (a *Actions) takePre(id string, now time.Time) bool {
+func (a *Actions) takePre(id string, ticketed bool, now time.Time) bool {
 	const capacity = float64(protocol.ActionsPerMinute)
+	key := id + "\x00unattended"
+	if ticketed {
+		key = id + "\x00ticketed"
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	b := a.pre[id]
+	b := a.pre[key]
 	if b == nil {
 		b = &preBucket{tokens: capacity, at: now}
-		a.pre[id] = b
+		a.pre[key] = b
 	}
 	if d := now.Sub(b.at); d > 0 {
 		b.tokens = min(capacity, b.tokens+d.Minutes()*capacity)

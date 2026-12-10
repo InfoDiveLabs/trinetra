@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -44,6 +45,7 @@ type ctlRig struct {
 	verified []string
 	facts    func(ContainerFacts) ContainerFacts
 	state    string
+	logs     []string
 }
 
 var ctlNames = []string{"web-1", "web-2", "db", "lab", "unl"}
@@ -68,7 +70,12 @@ func newCtlRig(t *testing.T, scope manifest.Scope) *ctlRig {
 	r.state = t.TempDir()
 	s, err := NewService(ServiceDeps{
 		StateDir: r.state, Inventory: func() plugin.Inventory { return r.inv }, Core: r.core, NodeID: "n1", CoreVersion: "v1",
-		Now:         func() time.Time { return now },
+		Now: func() time.Time { return now },
+		Logf: func(f string, a ...any) {
+			r.mu.Lock()
+			r.logs = append(r.logs, fmt.Sprintf(f, a...))
+			r.mu.Unlock()
+		},
 		Own:         func() Own { r.mu.Lock(); defer r.mu.Unlock(); return r.own },
 		ControlDeny: func() []string { r.mu.Lock(); defer r.mu.Unlock(); return r.deny },
 		Audit: func(e plugin.AuditEntry) error {

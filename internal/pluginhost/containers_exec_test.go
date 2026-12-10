@@ -214,7 +214,7 @@ func TestPidModeComesFromInspect(t *testing.T) {
 
 func TestProtectedPidNamespace(t *testing.T) {
 	self, host, other := cid("self"), cid("pidhost"), cid("other")
-	own := Own{ContainerID: self, PIDHost: host}
+	own := Own{ContainerID: self, PIDHosts: [2]string{host, cid("netanchor")}}
 	cases := []struct {
 		f  ContainerFacts
 		ok bool
@@ -223,6 +223,7 @@ func TestProtectedPidNamespace(t *testing.T) {
 		{func() ContainerFacts { f := factsOf(other); f.PidMode = "container:" + self; return f }(), false},
 		{func() ContainerFacts { f := factsOf(other); f.PidMode = "host"; return f }(), true},
 		{factsOf(host), false},
+		{factsOf(cid("netanchor")), false},
 		{func() ContainerFacts { f := factsOf(other); f.PidMode = "container:" + other; return f }(), true},
 	}
 	for i, c := range cases {
@@ -231,7 +232,22 @@ func TestProtectedPidNamespace(t *testing.T) {
 			t.Errorf("%d: %v %q", i, ok, reason)
 		}
 	}
-	if _, ok := Protected(KindContainer, "x", factsOf(host), Own{PIDHost: host}, nil); ok {
+	if _, ok := Protected(KindContainer, "x", factsOf(host), Own{PIDHosts: [2]string{host}}, nil); ok {
 		t.Error("the pid host is protected even when Trinetra's own container is not known by id")
+	}
+}
+
+func TestTicketedAndUnattendedBucketsAreSeparate(t *testing.T) {
+	e := newActEnv(t)
+	e.scope["p"] = dockerScope(true, "all")
+	u := e.call("web")
+	for i := 0; i < protocol.ActionsPerMinute; i++ {
+		_ = e.a.Precheck(u)
+	}
+	if err := e.a.Precheck(u); !errors.Is(err, protocol.ErrRateLimited) {
+		t.Fatalf("%v", err)
+	}
+	if err := e.a.Precheck(e.ticketed("web")); err != nil {
+		t.Fatalf("an admin's click must not be starved by unattended calls: %v", err)
 	}
 }

@@ -834,6 +834,22 @@ host, never around it:
 
 See the [permissions reference](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/permissions.md).
 
+When Trinetra reaches Docker through sudo, plugin Docker actions have these
+limits:
+
+- **sudo needs `NOPASSWD`.** Trinetra runs `sudo -n` with no terminal, so
+  credentials cached on a terminal do not apply.
+- **The busy key can be released up to about 2 s early.** This applies to an
+  old sudo with `log_output` set. That sudo can put the command in its own
+  process group, so Trinetra stops waiting before the command is gone.
+- **A container named like a removed container's id** is refused by a fresh
+  inspect just before each action. A window of about 10 to 30 ms remains
+  between that inspect and the action.
+- **The broker error report rotates.** Each Docker failure behind a plugin
+  action is written to `<state>/plugins/broker-errors.jsonl`. It keeps 1 MiB
+  and two older files, so it is a debugging aid. The plugin audit log is the
+  durable record.
+
 ### Control socket
 
 Plugins reach the daemon through `/run/trinetra/control.sock`: the directory

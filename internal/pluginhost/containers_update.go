@@ -64,7 +64,7 @@ func (h *Host) ComposeUpdate(id string, r protocol.ComposeUpdateRequest) (protoc
 			for _, step := range []string{"pull", "up"} {
 				if raw := h.d.ComposeCheck(p); raw != nil {
 					err := dockerErr(raw)
-					h.brokerFail(context.Background(), c, 0, raw, err, nil)
+					err = h.brokerFail(context.Background(), c, 0, checkFailed{raw}, err, nil)
 					return nil, err
 				}
 				if err := h.composeStep(ctx, c, p, step, out); err != nil {
@@ -93,7 +93,7 @@ func (h *Host) composeProject(c Call) (ComposeProject, error) {
 	ctx, tr := WithExecTrace(ctx)
 	p, raw := h.d.ComposeProject(ctx, name)
 	err := deadlineErr(ctx, raw)
-	h.brokerFail(ctx, c, containerInlineDeadline, raw, err, tr)
+	err = h.brokerFail(ctx, c, containerInlineDeadline, raw, err, tr)
 	cancel()
 	switch {
 	case err != nil:
@@ -110,7 +110,7 @@ func (h *Host) composeProject(c Call) (ComposeProject, error) {
 	}
 	if raw := h.d.ComposeCheck(p); raw != nil {
 		err := dockerErr(raw)
-		h.brokerFail(context.Background(), c, 0, raw, err, nil)
+		err = h.brokerFail(context.Background(), c, 0, checkFailed{raw}, err, nil)
 		return p, denied("%v", err)
 	}
 	return p, nil
@@ -137,6 +137,6 @@ func (h *Host) composeStep(ctx context.Context, c Call, p ComposeProject, step s
 	} else {
 		err = jobErr(ctx, raw, composeJobTimeout)
 	}
-	h.brokerFail(sctx, c, d, raw, err, tr)
+	err = h.brokerFail(sctx, c, d, raw, err, tr)
 	return err
 }

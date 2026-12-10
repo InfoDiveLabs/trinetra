@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -95,23 +97,18 @@ type BrokerError struct {
 	Kind       string `json:"kind"`
 	Error      string `json:"error"`
 	TimeoutMS  int64  `json:"timeout_ms"`
-	Path       string `json:"path,omitempty"`
 	ExecRecord
 }
 
-// ComposeCheckRefusal is implemented by compose checker errors that name the file they refused.
-type ComposeCheckRefusal interface {
-	error
-	ComposeCheckPath() string
-}
-
-// BrokerErrors appends broker Docker failures to a rotated JSONL file without ever blocking the caller.
+// BrokerErrors appends broker Docker failures to a rotated JSONL file without ever blocking the caller; once closed, reports are written directly.
 type BrokerErrors struct {
 	path    string
 	logf    func(string, ...any)
 	now     func() time.Time
 	mu      sync.Mutex
+	wmu     sync.Mutex
 	queue   []BrokerError
+	dropped int
 	running bool
 	closed  bool
 	logged  bool
@@ -126,7 +123,7 @@ func NewBrokerErrors(path string, logf func(string, ...any), now func() time.Tim
 	return &BrokerErrors{path: path, logf: logf, now: now}
 }
 
-// Report queues e; when the queue is full e is dropped.
+// Report queues e; when the queue is full e is counted as dropped.
 func (b *BrokerErrors) Report(e BrokerError) {
 	if b == nil {
 		return
@@ -135,8 +132,14 @@ func (b *BrokerErrors) Report(e BrokerError) {
 		e.Time = b.now().UTC().Format(time.RFC3339Nano)
 	}
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		b.writeLogged(e)
+		return
+	}
 	defer b.mu.Unlock()
-	if b.closed || len(b.queue) >= brokerErrQueue {
+	if len(b.queue) >= brokerErrQueue {
+		b.dropped++
 		return
 	}
 	b.queue = append(b.queue, e)
@@ -147,7 +150,7 @@ func (b *BrokerErrors) Report(e BrokerError) {
 	}
 }
 
-// Close writes what is queued and stops further reports.
+// Close writes what is queued; later reports are written synchronously.
 func (b *BrokerErrors) Close() {
 	if b == nil {
 		return
@@ -164,35 +167,55 @@ func (b *BrokerErrors) flush() {
 	}
 }
 
+func (b *BrokerErrors) queueEmpty() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.queue) == 0
+}
+
+type droppedLine struct {
+	Kind string `json:"kind"`
+	N    int    `json:"n"`
+}
+
 func (b *BrokerErrors) drain() {
 	defer b.wg.Done()
 	for {
 		b.mu.Lock()
-		q := b.queue
-		b.queue = nil
-		if len(q) == 0 {
+		q, n := b.queue, b.dropped
+		b.queue, b.dropped = nil, 0
+		if len(q) == 0 && n == 0 {
 			b.running = false
 			b.mu.Unlock()
 			return
 		}
 		b.mu.Unlock()
+		if n > 0 {
+			b.writeLogged(droppedLine{"dropped", n})
+		}
 		for _, e := range q {
-			err := b.write(e)
-			b.mu.Lock()
-			first := err != nil && !b.logged
-			if err != nil {
-				b.logged = true
-			}
-			b.mu.Unlock()
-			if first && b.logf != nil {
-				b.logf("plugins: broker error report %s not written: %v", b.path, err)
-			}
+			b.writeLogged(e)
 		}
 	}
 }
 
-func (b *BrokerErrors) write(e BrokerError) error {
-	line, err := json.Marshal(e)
+func (b *BrokerErrors) writeLogged(v any) {
+	b.wmu.Lock()
+	err := b.write(v)
+	b.wmu.Unlock()
+	b.mu.Lock()
+	first := err != nil && !b.logged
+	if err != nil {
+		b.logged = true
+	}
+	b.mu.Unlock()
+	if first && b.logf != nil {
+		b.logf("plugins: broker error report %s not written: %v", b.path, err)
+	}
+}
+
+func (b *BrokerErrors) write(v any) error {
+	line, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
@@ -238,31 +261,46 @@ func (s sudoRefusal) Is(target error) bool { return target == ErrSudoRefused }
 // SudoRefusal returns an error with text msg that matches ErrSudoRefused.
 func SudoRefusal(msg string) error { return sudoRefusal(msg) }
 
-func failKind(ctx context.Context, raw error) (kind, path string) {
-	var cr ComposeCheckRefusal
+type composeCheckFailure interface{ ComposeCheckFailed() }
+
+type checkFailed struct{ error }
+
+func (checkFailed) ComposeCheckFailed() {}
+
+func (c checkFailed) Unwrap() error { return c.error }
+
+func failKind(ctx context.Context, raw error) string {
+	var cf composeCheckFailure
 	switch {
-	case errors.As(raw, &cr):
-		return "compose-check", cr.ComposeCheckPath()
+	case errors.As(raw, &cf):
+		return "compose-check"
 	case errors.Is(raw, ErrSudoRefused):
-		return "sudo", ""
+		return "sudo"
 	case ctx.Err() == nil:
-		return "exec", ""
+		return "exec"
 	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(context.Cause(ctx), errJobTimeout):
-		return "timeout", ""
-	case ctx.Err() != nil:
-		return "cancelled", ""
+		return "timeout"
 	}
-	return "exec", ""
+	return "cancelled"
 }
 
-func (h *Host) brokerFail(ctx context.Context, c Call, timeout time.Duration, raw, shown error, tr *ExecTrace) {
-	if raw == nil || h.d.BrokerErrors == nil {
-		return
+// brokerFail reports a broker Docker failure and returns the error to show, naming a command that outlived the wait.
+func (h *Host) brokerFail(ctx context.Context, c Call, timeout time.Duration, raw, shown error, tr *ExecTrace) error {
+	if raw == nil {
+		return shown
 	}
 	if shown == nil {
 		shown = raw
 	}
-	kind, path := failKind(ctx, raw)
-	h.d.BrokerErrors.Report(BrokerError{Plugin: c.Plugin, Permission: string(c.Perm), Verb: c.Verb, Target: c.Target, Kind: kind, Path: path,
-		Error: shown.Error(), TimeoutMS: timeout.Milliseconds(), ExecRecord: tr.Last()})
+	rec := tr.Last()
+	if rec.StillRunning {
+		if h.d.Logf != nil {
+			h.d.Logf("plugins: %s %s %s %s: the Docker command %q was still running %dms after its timeout", c.Plugin, c.Perm, c.Verb, show(c.Target), strings.Join(rec.Argv, " "), rec.LingerMS)
+		}
+		shown = fmt.Errorf("%w; the Docker command was still running when Trinetra stopped waiting", shown)
+	}
+	kind := failKind(ctx, raw)
+	h.d.BrokerErrors.Report(BrokerError{Plugin: c.Plugin, Permission: string(c.Perm), Verb: c.Verb, Target: c.Target, Kind: kind,
+		Error: shown.Error(), TimeoutMS: timeout.Milliseconds(), ExecRecord: rec})
+	return shown
 }

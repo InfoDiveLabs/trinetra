@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -134,8 +135,8 @@ func TestLingerHoldsUntilGroupGone(t *testing.T) {
 	shortKill(t, 100*time.Millisecond, 600*time.Millisecond)
 	og := groupAlive
 	t.Cleanup(func() { groupAlive = og })
-	polls := 0
-	groupAlive = func(int) bool { polls++; return polls < 4 }
+	var polls atomic.Int32
+	groupAlive = func(int) bool { return polls.Add(1) < 4 }
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	ctx, tr := pluginhost.WithExecTrace(ctx)
@@ -171,6 +172,13 @@ func TestExecTraceTails(t *testing.T) {
 		t.Fatalf("%+v", rec)
 	}
 	ctx, tr = pluginhost.WithExecTrace(context.Background())
+	if _, err := (cancelExec{ctx}).Run("sh", "-c", "echo labels; echo warn >&2"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := traceOf(tr); rec.Stdout != "" || rec.Stderr != "warn\n" {
+		t.Fatalf("stdout of a successful command must not be recorded: %+v", rec)
+	}
+	ctx, tr = pluginhost.WithExecTrace(context.Background())
 	b, err := (combinedExec{ctx}).Run("sh", "-c", "echo out; echo err >&2; exit 2")
 	rec = traceOf(tr)
 	if err == nil || !strings.Contains(string(b), "out") || !strings.Contains(string(b), "err") || rec.Stdout != "out\n" || rec.Stderr != "err\n" || *rec.ExitCode != 2 {
@@ -181,9 +189,6 @@ func TestExecTraceTails(t *testing.T) {
 func traceOf(tr *pluginhost.ExecTrace) pluginhost.ExecRecord { return tr.Last() }
 
 func TestComposeOwnerWhenPluginsShareUID(t *testing.T) {
-	if composeOwnerUID(0) != 0 || composeOwnerUID(1000) != 0 {
-		t.Fatal("a non-root daemon shares its uid with plugins; only root may own compose files")
-	}
 	if !PluginsShareDaemonUID(1000) || PluginsShareDaemonUID(0) {
 		t.Fatal("share")
 	}
@@ -202,5 +207,20 @@ func TestComposeProjectReadsPidMode(t *testing.T) {
 	p, err := (dockerAccess{available: true}).composeProject(x, "shop")
 	if err != nil || p.Containers[0].PidMode != "container:"+idB || !strings.HasSuffix(dockerComposeFormat, "\t{{.HostConfig.PidMode}}") {
 		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+func TestRunWithTimeoutStopsItsKiller(t *testing.T) {
+	shortKill(t, 200*time.Millisecond, time.Second)
+	start := time.Now()
+	_, k, err := runCombinedTimeout(100*time.Millisecond, "sleep", "30")
+	if err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+	time.Sleep(500 * time.Millisecond)
+	for _, a := range k.stop() {
+		if a.Signal == "SIGKILL" {
+			t.Fatalf("SIGKILL sent after SIGTERM ended the command: %+v", a)
+		}
 	}
 }

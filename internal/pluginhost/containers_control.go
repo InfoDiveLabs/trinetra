@@ -65,7 +65,7 @@ func (h *Host) ContainerAction(id string, r protocol.ContainerActionRequest) (pr
 	ctx, tr := WithExecTrace(ctx)
 	f, canonical, labelled, raw := h.d.ContainerResolve(ctx, r.Name)
 	err := deadlineErr(ctx, raw)
-	h.brokerFail(ctx, c, containerInlineDeadline, raw, err, tr)
+	err = h.brokerFail(ctx, c, containerInlineDeadline, raw, err, tr)
 	cancel()
 	if err != nil {
 		h.d.Actions.Refused(c, err)
@@ -95,7 +95,7 @@ func (h *Host) ContainerAction(id string, r protocol.ContainerActionRequest) (pr
 			ctx, tr := WithExecTrace(ctx)
 			_, raw := act(ctx, 0)
 			err := deadlineErr(ctx, raw)
-			h.brokerFail(ctx, c, containerInlineDeadline, raw, err, tr)
+			err = h.brokerFail(ctx, c, containerInlineDeadline, raw, err, tr)
 			return err
 		})
 	}
@@ -106,7 +106,7 @@ func (h *Host) ContainerAction(id string, r protocol.ContainerActionRequest) (pr
 			b, raw := act(ctx, timeout)
 			_, _ = out.Write(b)
 			err := jobErr(ctx, raw, jt)
-			h.brokerFail(ctx, c, jt, raw, err, tr)
+			err = h.brokerFail(ctx, c, jt, raw, err, tr)
 			return nil, err
 		})
 	if err != nil {

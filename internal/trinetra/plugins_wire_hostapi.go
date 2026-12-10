@@ -123,7 +123,7 @@ func wireHost(d *pluginDeps) {
 			}
 			return d.docker.composeProject(cancelExec{ctx}, name)
 		},
-		ComposeCheck: func(p pluginhost.ComposeProject) error { return composeCheck(p, composeOwnerUID(os.Geteuid())) },
+		ComposeCheck: func(p pluginhost.ComposeProject) error { return composeCheck(p, 0) },
 		ComposeRun: func(ctx context.Context, p pluginhost.ComposeProject, step string, out io.Writer) error {
 			return d.docker.composeRun(combinedExec{ctx}, p, step, out)
 		},

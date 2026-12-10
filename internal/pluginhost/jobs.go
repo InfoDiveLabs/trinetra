@@ -21,7 +21,10 @@ const maxJobTail = 64 << 10
 // ErrUnknownJob is returned for a job id that does not exist, expired, or belongs to another plugin.
 var ErrUnknownJob = protocol.ErrUnknownJob
 
-var errJobTimeout = errors.New("job timed out")
+var (
+	errJobTimeout   = errors.New("job timed out")
+	errJobForgotten = errors.New("job's plugin went away")
+)
 
 // JobFunc is the work of a job; whatever it writes to out keeps its last bytes.
 type JobFunc func(ctx context.Context, out io.Writer) (result any, err error)
@@ -271,7 +274,7 @@ func (j *Jobs) Forget(id string) {
 		default:
 			jb.gone = true
 			if !jb.detached {
-				jb.cancel(errJobTimeout)
+				jb.cancel(errJobForgotten)
 			}
 		}
 	}

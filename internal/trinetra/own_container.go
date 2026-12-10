@@ -72,28 +72,39 @@ func detectOwn(fs FileSource, exists func(string) bool) (pluginhost.Own, string)
 	return pluginhost.Own{}, "Trinetra is not in a container"
 }
 
-// withPIDHost names the container whose process namespace Trinetra joined (docker run --pid container:X), read from the container of pid 1.
+// withPIDHost names the containers whose stop would end the process namespace Trinetra joined (docker run --pid container:X): pid 1's container from its cgroup, and the network anchor its hostname file names when that differs.
 func withPIDHost(fs FileSource, own pluginhost.Own, msg string) (pluginhost.Own, string) {
-	var ids map[string]bool
+	const doubt = "could not tell whose process namespace Trinetra runs in; container control is off"
+	cg, err := fs.Read("/proc/1/cgroup")
+	if err != nil {
+		return pluginhost.Own{Unknown: true}, doubt
+	}
+	byCgroup := pid1CgroupIDs(string(cg))
+	byMount := map[string]bool{}
 	if mi, err := fs.Read("/proc/1/mountinfo"); err == nil {
-		ids, _, _ = mountinfoIDs(string(mi))
-	} else if cg, err := fs.Read("/proc/1/cgroup"); err == nil {
-		ids = pid1CgroupIDs(string(cg))
-	}
-	if ids == nil {
-		return pluginhost.Own{Unknown: true}, "could not tell whose process namespace Trinetra runs in; container control is off"
-	}
-	delete(ids, own.ContainerID)
-	switch len(ids) {
-	case 0:
-		return own, msg
-	case 1:
-		for id := range ids {
-			own.PIDHost = id
+		ids, _, ok := mountinfoIDs(string(mi))
+		if !ok {
+			return pluginhost.Own{Unknown: true}, doubt
 		}
-		return own, msg + "; it runs in the process namespace of container " + own.PIDHost
+		byMount = ids
 	}
-	return pluginhost.Own{Unknown: true}, "could not tell whose process namespace Trinetra runs in; container control is off"
+	var hosts []string
+	for _, ids := range []map[string]bool{byCgroup, byMount} {
+		delete(ids, own.ContainerID)
+		if len(ids) > 1 {
+			return pluginhost.Own{Unknown: true}, doubt
+		}
+		for id := range ids {
+			if len(hosts) == 0 || hosts[0] != id {
+				hosts = append(hosts, id)
+			}
+		}
+	}
+	if len(hosts) == 0 {
+		return own, msg
+	}
+	copy(own.PIDHosts[:], hosts)
+	return own, msg + "; it runs in the process namespace of container " + strings.Join(hosts, ", which joined the network of container ")
 }
 
 func pid1CgroupIDs(s string) map[string]bool {

@@ -41,7 +41,7 @@ func (h *Host) DockerPrune(id string, r protocol.DockerPruneRequest) (protocol.D
 			ctx, tr := WithExecTrace(ctx)
 			if raw := h.d.DockerPrune(ctx, r.What, io.MultiWriter(out, tail)); raw != nil {
 				err := jobErr(ctx, raw, pruneJobTimeout)
-				h.brokerFail(ctx, c, pruneJobTimeout, raw, err, tr)
+				err = h.brokerFail(ctx, c, pruneJobTimeout, raw, err, tr)
 				return nil, err
 			}
 			return protocol.PruneResult{ReclaimedBytes: reclaimedBytes(tail.String())}, nil

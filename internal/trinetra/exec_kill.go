@@ -34,11 +34,6 @@ type killLog struct {
 	stopped  bool
 }
 
-func timedCmd(ctx context.Context, name string, args ...string) *exec.Cmd {
-	cmd, _ := killableCmd(ctx, name, args...)
-	return cmd
-}
-
 // killableCmd starts name in a new session, so sudo never takes a pty and its command stays in the session's process group.
 func killableCmd(ctx context.Context, name string, args ...string) (*exec.Cmd, *killLog) {
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -60,6 +55,9 @@ func killableCmd(ctx context.Context, name string, args ...string) (*exec.Cmd, *
 
 func (k *killLog) signal(p *os.Process, sig syscall.Signal) {
 	k.add(sig, fmt.Sprintf("pid %d", p.Pid), p.Signal(sig))
+	if sig == syscall.SIGKILL && !groupAlive(p.Pid) {
+		return
+	}
 	k.add(sig, fmt.Sprintf("group %d", p.Pid), syscall.Kill(-p.Pid, sig))
 }
 
@@ -80,6 +78,27 @@ func (k *killLog) stop() []pluginhost.KillAttempt {
 		k.timer.Stop()
 	}
 	return k.attempts
+}
+
+// finish stops the pending SIGKILL once cmd has returned and its process group is gone, so it never reaches a recycled group.
+func (k *killLog) finish(pid int) {
+	if !groupAlive(pid) {
+		k.stop()
+	}
+}
+
+// runCombinedTimeout runs name under a deadline of d and returns its stdout and stderr together.
+func runCombinedTimeout(d time.Duration, name string, args ...string) ([]byte, *killLog, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	cmd, k := killableCmd(ctx, name, args...)
+	out, err := cmd.CombinedOutput()
+	if cmd.Process != nil {
+		k.finish(cmd.Process.Pid)
+	} else {
+		k.stop()
+	}
+	return out, k, err
 }
 
 // runKillable runs cmd; when ctx ended it, it then waits up to lingerMax for the process group to be gone, so a busy target stays busy while anything of the command still runs.

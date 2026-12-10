@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,24 +106,96 @@ func TestBrokerErrorKinds(t *testing.T) {
 
 func TestBrokerErrorOnComposeCheckRefusal(t *testing.T) {
 	r := newUpdRig(t, updScope(true, "shop"))
-	r.checkFn = func(ComposeProject) error { return composeRefusal{"/srv/shop/compose.yaml"} }
+	r.checkFn = func(ComposeProject) error { return errors.New("compose file /srv/shop/compose.yaml uses include") }
 	if _, err := r.update("shop", ""); err == nil {
 		t.Fatal("want refusal")
 	}
 	r.s.Host.d.BrokerErrors.flush()
 	lines := readBrokerErrors(t, BrokerErrorsPath(r.state))
 	if len(lines) != 1 || lines[0]["kind"] != "compose-check" || lines[0]["permission"] != "docker.update" || lines[0]["target"] != "shop" ||
-		lines[0]["path"] != "/srv/shop/compose.yaml" || !strings.Contains(lines[0]["error"].(string), "uses include") {
+		!strings.Contains(lines[0]["error"].(string), "uses include") {
 		t.Fatalf("%v", lines)
+	}
+	if k := failKind(context.Background(), fmt.Errorf("wrapped: %w", markedCheck{})); k != "compose-check" {
+		t.Fatalf("a ComposeCheckFailed error from any seam is a compose-check failure: %s", k)
 	}
 }
 
-type composeRefusal struct{ path string }
+type markedCheck struct{}
 
-func (c composeRefusal) Error() string {
-	return "compose file " + c.path + " uses include, which makes Compose read files this check does not follow"
+func (markedCheck) Error() string       { return "compose file /x uses include" }
+func (markedCheck) ComposeCheckFailed() {}
+
+func TestBrokerErrorStillRunningIsNamed(t *testing.T) {
+	r := newCtlRig(t, ctlScope(true, allVerbs, "all"))
+	r.execFn = func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error) {
+		ExecTraceOf(ctx).Set(ExecRecord{Argv: []string{"sudo", "-n", "docker", verb}, StillRunning: true, LingerMS: 30000})
+		return nil, errors.New("signal: killed")
+	}
+	_, err := r.do("start", "web-1", 0, "")
+	if err == nil || !strings.Contains(err.Error(), "the Docker command was still running when Trinetra stopped waiting") {
+		t.Fatalf("%v", err)
+	}
+	r.mu.Lock()
+	logs := append([]string(nil), r.logs...)
+	r.mu.Unlock()
+	if len(logs) != 1 || !strings.Contains(logs[0], "still running") || !strings.Contains(logs[0], "docker.control start web-1") {
+		t.Fatalf("%q", logs)
+	}
 }
-func (c composeRefusal) ComposeCheckPath() string { return c.path }
+
+func TestBrokerErrorsAfterCloseWriteDirectly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plugins", "broker-errors.jsonl")
+	b := NewBrokerErrors(path, nil, time.Now)
+	b.Close()
+	b.Report(BrokerError{Plugin: "late"})
+	if l := readBrokerErrors(t, path); len(l) != 1 || l[0]["plugin"] != "late" {
+		t.Fatalf("%v", l)
+	}
+}
+
+func TestBrokerErrorsCountDrops(t *testing.T) {
+	old := brokerErrQueue
+	brokerErrQueue = 2
+	t.Cleanup(func() { brokerErrQueue = old })
+	path := filepath.Join(t.TempDir(), "plugins", "broker-errors.jsonl")
+	b := NewBrokerErrors(path, nil, time.Now)
+	b.wmu.Lock()
+	for i := 0; i < 10; i++ {
+		b.Report(BrokerError{Plugin: fmt.Sprint(i)})
+		if i == 0 {
+			for !b.queueEmpty() {
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}
+	b.wmu.Unlock()
+	b.Close()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `{"kind":"dropped","n":7}`) || len(readBrokerErrors(t, path)) != 4 {
+		t.Fatalf("%s", raw)
+	}
+}
+
+func TestForgetIsCancelledNotTimeout(t *testing.T) {
+	j := NewJobs(time.Now, func(string, string, any) {})
+	got := make(chan string, 1)
+	if _, err := j.Start("p", KindHost, "host", JobOpts{Timeout: time.Hour}, func(ctx context.Context, _ io.Writer) (any, error) {
+		<-ctx.Done()
+		k := failKind(ctx, errors.New("signal: terminated"))
+		got <- k
+		return nil, ctx.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	j.Forget("p")
+	if k := <-got; k != "cancelled" {
+		t.Fatal(k)
+	}
+}
 
 func TestBrokerErrorsRotate(t *testing.T) {
 	old := brokerErrMax

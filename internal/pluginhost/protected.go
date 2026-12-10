@@ -17,8 +17,8 @@ const (
 
 // Own identifies the container Trinetra itself runs in.
 type Own struct {
-	ContainerID string // the container whose hostname file this process uses: its own, or the owner of the network it joined
-	PIDHost     string // the container whose process namespace Trinetra joined, if not its own
+	ContainerID string    // the container whose hostname file this process uses: its own, or the owner of the network it joined
+	PIDHosts    [2]string // containers stopping which ends the process namespace Trinetra joined: pid 1's own, and its network anchor if different
 	Unknown     bool
 }
 
@@ -74,8 +74,10 @@ func Protected(kind TargetKind, name string, f ContainerFacts, own Own, deny []s
 		if !IsContainerID(f.ID) {
 			return "the container id is not a full 64-character id", false
 		}
-		if own.PIDHost != "" && f.ID == own.PIDHost {
-			return "Trinetra runs in this container's process namespace", false
+		for _, h := range own.PIDHosts {
+			if h != "" && f.ID == h {
+				return "Trinetra runs in this container's process namespace", false
+			}
 		}
 		if own.ContainerID == "" {
 			break

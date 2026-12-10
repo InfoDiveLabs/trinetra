@@ -37,9 +37,8 @@ func (osExec) Run(name string, args ...string) ([]byte, error) {
 // runWithTimeout runs name with args under a hard deadline, killing the whole process group
 // on expiry -- otherwise a grandchild.
 func runWithTimeout(d time.Duration, name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), d)
-	defer cancel()
-	return timedCmd(ctx, name, args...).CombinedOutput()
+	out, _, err := runCombinedTimeout(d, name, args...)
+	return out, err
 }
 
 // runStdout is runWithTimeout returning stdout only, with up to 512 bytes of stderr in the error.
@@ -60,7 +59,10 @@ func runStdoutCtx(ctx context.Context, name string, args ...string) ([]byte, err
 	if errors.As(err, &ee) && len(stderr.h) > 0 {
 		err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(stderr.h))
 	}
-	rec.Stdout, rec.Stderr = string(stdout.Bytes()[max(0, stdout.Len()-traceTail):]), stderr.tail.String()
+	rec.Stderr = stderr.tail.String()
+	if rec.ExitCode != nil && *rec.ExitCode != 0 {
+		rec.Stdout = string(stdout.Bytes()[max(0, stdout.Len()-traceTail):])
+	}
 	pluginhost.ExecTraceOf(ctx).Set(rec)
 	return stdout.Bytes(), err
 }

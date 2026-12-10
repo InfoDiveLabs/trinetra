@@ -46,7 +46,7 @@ func (a dockerAccess) composeProject(x Exec, name string) (pluginhost.ComposePro
 	ids := strings.Fields(string(out))
 	switch {
 	case len(ids) == 0:
-		return p, fmt.Errorf("no Compose project named %s", name)
+		return p, fmt.Errorf("%s is not a Compose project this plugin may update", name)
 	case len(ids) > maxProjectContainers || slices.ContainsFunc(ids, func(id string) bool { return !isContainerID(id) }):
 		return p, errDockerAnswer
 	}
