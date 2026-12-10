@@ -3,6 +3,7 @@ package pluginhost
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"os/user"
@@ -54,6 +55,7 @@ type ServiceDeps struct {
 	ContainerDetails func(ctx context.Context) ([]ContainerDetail, error)
 	ContainerResolve func(ctx context.Context, name string) (ContainerFacts, string, bool, error)
 	ContainerExec    func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error)
+	DockerPrune      func(ctx context.Context, what string, out io.Writer) error
 }
 
 // Service bundles the host pieces and implements plugin.HostRegistry.
@@ -130,7 +132,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		LogRoots: d.LogRoots,
 		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerPrefix: d.DockerPrefix,
 		ContainerDetails: d.ContainerDetails, Logf: d.Logf,
-		ContainerResolve: d.ContainerResolve, ContainerExec: d.ContainerExec,
+		ContainerResolve: d.ContainerResolve, ContainerExec: d.ContainerExec, DockerPrune: d.DockerPrune,
 	})
 	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg, actions, d.NodeName), Caller: caller, Registrar: reg, Alerts: book,
 		Series: series, Logs: logs, Actions: actions, Jobs: jobs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}

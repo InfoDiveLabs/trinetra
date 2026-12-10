@@ -58,7 +58,7 @@ const (
 // Permissions is the grantable vocabulary.
 var Permissions = []Permission{PermMetricsRead, PermMetricsPublish, PermAlertsRead, PermAlertsRaise,
 	PermDockerRead, PermLogsRead, PermFleetRead, PermNetOutbound, PermNetListen, PermHWGPU, PermAlertsDeliver, PermNotifySend,
-	PermLogsFiles, PermNetICMP, PermResourcesRaise, PermDockerControl}
+	PermLogsFiles, PermNetICMP, PermResourcesRaise, PermDockerControl, PermDockerPrune}
 
 // RefusedPermissions are names no plugin may hold, with the reason shown to the author.
 var RefusedPermissions = map[Permission]string{
@@ -101,6 +101,7 @@ var permDescriptions = map[Permission]string{
 	PermNetICMP:        "can send ping (ICMP echo) requests to any address and look up host names",
 	PermResourcesRaise: "can use more memory, CPU or tasks than the default plugin limits",
 	PermDockerControl:  "can {verbs} these Docker containers when an admin asks",
+	PermDockerPrune:    "can delete unused Docker images and build cache to free disk space",
 }
 
 // Describe returns the plain-language consent line for p, naming every verb p has.

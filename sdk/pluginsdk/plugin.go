@@ -439,3 +439,10 @@ func (p *Plugin) ContainerAction(r protocol.ContainerActionRequest) (protocol.Co
 	err := p.hostCall(protocol.MethodContainerAction, r, &out)
 	return out, err
 }
+
+// DockerPrune asks the host to prune dangling images, the build cache or images unused for 24 hours, and returns the job id; it needs docker.prune and host_api ^1.3.
+func (p *Plugin) DockerPrune(what, ticket string) (protocol.DockerPruneResponse, error) {
+	var out protocol.DockerPruneResponse
+	err := p.hostCall(protocol.MethodDockerPrune, protocol.DockerPruneRequest{What: what, Ticket: ticket}, &out)
+	return out, err
+}

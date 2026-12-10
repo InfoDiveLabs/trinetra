@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -228,8 +229,8 @@ func parseNetIO(s string) (rxMB, txMB float64, ok bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	rxMB, ok1 := parseDecimalSize(rx)
-	txMB, ok2 := parseDecimalSize(tx)
+	rxMB, ok1 := pluginhost.ParseDecimalSize(rx)
+	txMB, ok2 := pluginhost.ParseDecimalSize(tx)
 	if !ok1 || !ok2 {
 		return 0, 0, false
 	}
@@ -267,33 +268,6 @@ func parseBinarySize(s string) (float64, bool) {
 				return 0, false
 			}
 			return n * u.toMiB, true
-		}
-	}
-	return 0, false
-}
-
-// decimalSizeUnits maps docker's decimal (1000-based) NetIO size suffixes to their value in
-// MB.
-var decimalSizeUnits = []struct {
-	suffix string
-	toMB   float64
-}{
-	{"GB", 1000},
-	{"MB", 1},
-	{"kB", 1.0 / 1000},
-	{"B", 1.0 / (1000 * 1000)},
-}
-
-// parseDecimalSize parses a docker decimal-unit size like "2.1MB", "500kB",
-// "1.2GB", or "900B" into MB.
-func parseDecimalSize(s string) (float64, bool) {
-	for _, u := range decimalSizeUnits {
-		if strings.HasSuffix(s, u.suffix) {
-			n, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(s, u.suffix)), 64)
-			if err != nil {
-				return 0, false
-			}
-			return n * u.toMB, true
 		}
 	}
 	return 0, false
@@ -419,6 +393,30 @@ func (a dockerAccess) control(x Exec, verb string, timeoutS int, id string) ([]b
 		return out, a.dockerError(verb, err)
 	}
 	return out, nil
+}
+
+var pruneArgs = map[string][]string{
+	"dangling":    {"image", "prune", "-f"},
+	"build-cache": {"builder", "prune", "-f"},
+	"unused":      {"image", "prune", "-a", "-f", "--filter", "until=24h"},
+}
+
+// prune runs the one fixed docker prune command for what and writes its stdout to out.
+func (a dockerAccess) prune(x Exec, what string, out io.Writer) error {
+	pre := dockerPrefix(a)
+	if pre == nil {
+		return errors.New("docker is not available")
+	}
+	args, ok := pruneArgs[what]
+	if !ok {
+		return errors.New("refused prune")
+	}
+	b, err := x.Run(pre[0], append(slices.Clone(pre[1:]), args...)...)
+	_, _ = out.Write(b)
+	if err != nil {
+		return a.dockerError(args[0]+" prune", err)
+	}
+	return nil
 }
 
 var exitStatusRE = regexp.MustCompile(`^exit status \d+: `)
