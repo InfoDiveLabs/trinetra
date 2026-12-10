@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 const (
@@ -62,11 +63,11 @@ func (osFollow) Start(ctx context.Context, name string, args ...string) (io.Read
 		return nil, err
 	}
 	done := make(chan struct{})
-	go func() {
+	safego.Once("logfollow:wait", func(context.Context) {
 		defer close(done)
 		_ = cmd.Wait()
 		_ = pw.Close()
-	}()
+	})
 	return &procReader{Reader: pr, cancel: cancel, pr: pr, done: done}, nil
 }
 
@@ -109,13 +110,19 @@ func (f *logFollower) follow(ctx context.Context, x Exec, fs FileSource, name st
 		return nil, err
 	}
 	out := make(chan core.LogLine, f.buf)
-	go func() {
+	safego.Once("logfollow:stream", func(context.Context) {
 		defer func() { <-f.slots }()
 		defer close(out)
 		defer rc.Close()
-		stop := context.AfterFunc(ctx, func() { _ = rc.Close() })
+		stop := context.AfterFunc(ctx, func() {
+			defer safego.Catch("logfollow:stream", nil)
+			_ = rc.Close()
+		})
 		defer stop()
-		idle := time.AfterFunc(f.idle, func() { _ = rc.Close() })
+		idle := time.AfterFunc(f.idle, func() {
+			defer safego.Catch("logfollow:stream", nil)
+			_ = rc.Close()
+		})
 		defer idle.Stop()
 
 		br := bufio.NewReaderSize(rc, 4096)
@@ -135,7 +142,7 @@ func (f *logFollower) follow(ctx context.Context, x Exec, fs FileSource, name st
 				return
 			}
 		}
-	}()
+	})
 	return out, nil
 }
 

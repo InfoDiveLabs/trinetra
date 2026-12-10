@@ -10,6 +10,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 )
 
 const publicCacheTTL = 5 * time.Second
@@ -21,7 +22,7 @@ type statusPageRuntime struct {
 	getCfg func() *config.Config
 	gather func(now time.Time) statusInputs
 	echoFn func(text string, channels []string)
-	logf   func(string, ...any)
+	log    errlog.Logger
 	now    func() time.Time
 
 	data  *statusPageData
@@ -36,9 +37,9 @@ var _ core.StatusPageAPI = (*statusPageRuntime)(nil)
 
 func newStatusPageRuntime(dir string, role func() string, getCfg func() *config.Config,
 	gather func(now time.Time) statusInputs, echo func(text string, channels []string),
-	logf func(string, ...any)) *statusPageRuntime {
-	r := &statusPageRuntime{dir: dir, role: role, getCfg: getCfg, gather: gather, echoFn: echo, logf: logf, now: time.Now}
-	r.data = loadStatusPage(dir, logf)
+	log errlog.Logger) *statusPageRuntime {
+	r := &statusPageRuntime{dir: dir, role: role, getCfg: getCfg, gather: gather, echoFn: echo, log: log, now: time.Now}
+	r.data = loadStatusPage(dir, log)
 	r.im = &incidentManager{
 		data:        r.data,
 		now:         func() time.Time { return r.now() },
@@ -74,7 +75,7 @@ func (r *statusPageRuntime) guard() error {
 func (r *statusPageRuntime) persistLocked() error {
 	r.pubAt = time.Time{}
 	if err := r.data.save(r.dir); err != nil {
-		r.logf("status page: save failed: %v", err)
+		r.log.Errorf("status page: save failed: %v", err)
 		return err
 	}
 	return nil

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"os"
 	"strings"
 	"testing"
@@ -229,15 +228,12 @@ func TestRunDueCheckFreshPointerEndsEpisode(t *testing.T) {
 	}
 }
 
-// captureLog redirects the standard logger's output to a buffer for the rest
+// captureLog redirects the daemon's log output to a buffer for the rest
 // of the test, restoring it on cleanup.
-func captureLog(t *testing.T) *bytes.Buffer {
+func captureLog(t *testing.T) *lockedLogBuf {
 	t.Helper()
-	var buf bytes.Buffer
-	orig := log.Writer()
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(orig) })
-	return &buf
+	buf, _ := withJournal(t)
+	return buf
 }
 
 // TestRunDueCheckNeverVerifiedPointer: freeze detection only makes sense once a host has

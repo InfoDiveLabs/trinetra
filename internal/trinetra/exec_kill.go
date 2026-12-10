@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 var (
@@ -44,7 +45,10 @@ func killableCmd(ctx context.Context, name string, args ...string) (*exec.Cmd, *
 		k.signal(p, syscall.SIGTERM)
 		k.mu.Lock()
 		if !k.stopped {
-			k.timer = time.AfterFunc(killGrace, func() { k.signal(p, syscall.SIGKILL) })
+			k.timer = time.AfterFunc(killGrace, func() {
+				defer safego.Catch("exec:kill", nil)
+				k.signal(p, syscall.SIGKILL)
+			})
 		}
 		k.mu.Unlock()
 		return nil

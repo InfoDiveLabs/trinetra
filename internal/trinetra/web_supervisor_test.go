@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 )
 
 // fakeProc is a concurrency-safe fake of supervisedProc.
@@ -60,7 +61,7 @@ type webTestHarness struct {
 	mu     sync.Mutex
 	spawns []spawnCall
 	sleeps []time.Duration
-	logs   []string
+	logs   func() []errlogtest.Line
 
 	// spawnCh delivers the fakeProc created by each startWebProc call, so
 	// tests can wait for a spawn to happen without ever sleeping.
@@ -102,11 +103,7 @@ func setupWebTest(t *testing.T) *webTestHarness {
 		h.sleeps = append(h.sleeps, d)
 		h.mu.Unlock()
 	}
-	supervisorLog = func(format string, args ...any) {
-		h.mu.Lock()
-		h.logs = append(h.logs, fmt.Sprintf(format, args...))
-		h.mu.Unlock()
-	}
+	supervisorLog, h.logs = errlogtest.New(t)
 	timeNow = time.Now
 
 	return h
@@ -143,10 +140,8 @@ func (h *webTestHarness) sleepDurations() []time.Duration {
 }
 
 func (h *webTestHarness) logsContaining(substr string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, l := range h.logs {
-		if contains(l, substr) {
+	for _, l := range h.logs() {
+		if contains(l.Msg, substr) {
 			return true
 		}
 	}
@@ -154,9 +149,11 @@ func (h *webTestHarness) logsContaining(substr string) bool {
 }
 
 func (h *webTestHarness) logsSnapshot() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return append([]string(nil), h.logs...)
+	var out []string
+	for _, l := range h.logs() {
+		out = append(out, l.Msg)
+	}
+	return out
 }
 
 // contains is a tiny substring check kept local to the test file so this

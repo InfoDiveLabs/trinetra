@@ -12,6 +12,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -443,15 +444,15 @@ func (c *Client) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 
 	// Forces dc closed as soon as ctx is done, unblocking the reader; exits without
 	// doing so if the reader finishes first, so it never outlives the subscription.
-	go func() {
+	safego.Once("control:client", func(context.Context) {
 		select {
 		case <-ctx.Done():
 			dc.Close()
 		case <-stopped:
 		}
-	}()
+	})
 
-	go func() {
+	safego.Once("control:client", func(context.Context) {
 		defer close(out)
 		defer dc.Close()
 		defer close(stopped)
@@ -473,7 +474,7 @@ func (c *Client) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 				return
 			}
 		}
-	}()
+	})
 
 	return out, nil
 }
@@ -521,14 +522,14 @@ func (c *Client) FollowContainerLogs(ctx context.Context, name string, tail int)
 
 	out := make(chan core.LogLine)
 	stopped := make(chan struct{})
-	go func() {
+	safego.Once("control:client", func(context.Context) {
 		select {
 		case <-ctx.Done():
 			dc.Close()
 		case <-stopped:
 		}
-	}()
-	go func() {
+	})
+	safego.Once("control:client", func(context.Context) {
 		defer close(out)
 		defer dc.Close()
 		defer close(stopped)
@@ -550,7 +551,7 @@ func (c *Client) FollowContainerLogs(ctx context.Context, name string, tail int)
 				return
 			}
 		}
-	}()
+	})
 	return out, nil
 }
 

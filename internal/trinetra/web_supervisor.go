@@ -1,13 +1,15 @@
 package trinetra
 
 import (
-	"log"
+	"context"
 	"os"
 	"os/exec"
 	"sync/atomic"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // This file implements the web supervisor: the goroutine IN the core trinetra daemon that
@@ -55,7 +57,7 @@ var resolveWebPlugin = func() (string, error) {
 var supervisorSleep = func(d time.Duration) { time.Sleep(d) }
 
 // supervisorLog is the seam over logging.
-var supervisorLog = log.Printf
+var supervisorLog = errlog.For("web").Stamped()
 
 // timeNow is the seam over the clock, so tests can freeze time for the
 // "healthy child resets backoff" logic.
@@ -102,10 +104,10 @@ func nextBackoff(d time.Duration) time.Duration {
 func sleepOrStop(d time.Duration, stopCh <-chan struct{}) bool {
 	slept := make(chan struct{})
 	sleep := supervisorSleep
-	go func() {
+	safego.Once("companion:sleep", func(context.Context) {
 		sleep(d)
 		close(slept)
-	}()
+	})
 	select {
 	case <-slept:
 		return true

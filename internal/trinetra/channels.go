@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/telegram"
 )
 
@@ -194,7 +195,7 @@ func channelsFromConfig(c *config.Config) []Channel {
 	for _, cc := range c.Channels {
 		n, err := buildNotifier(cc, c)
 		if err != nil {
-			fmt.Fprintf(stderr, "channel %q: %v; skipping\n", cc.Name, err)
+			errlog.For("config").Warnf("channel %q: %v; skipping", cc.Name, err)
 			continue
 		}
 		// Prefix the host name onto every delivered alert title so a multi-host setup shows which

@@ -1,9 +1,12 @@
 package trinetra
 
 import (
+	"context"
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // companionSpec describes one supervised companion process.
@@ -30,7 +33,7 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 	runtime.LockOSThread()
 	logf := spec.Logf
 	if logf == nil {
-		logf = func(format string, args ...any) { supervisorLog(format, args...) }
+		logf = supervisorLog.Warnf
 	}
 	bin := "trinetra-" + spec.Name
 
@@ -70,7 +73,7 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 
 		start := timeNow()
 		waitCh := make(chan error, 1)
-		go func() { waitCh <- proc.Wait() }()
+		safego.Once("companion:"+spec.Name+":wait", func(context.Context) { waitCh <- proc.Wait() })
 		select {
 		case <-stopCh:
 			_ = proc.Kill()
@@ -97,7 +100,7 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 func startCompanion(spec companionSpec) (stop func()) {
 	stopCh := make(chan struct{})
 	done := make(chan struct{})
-	go superviseCompanion(spec, stopCh, done)
+	safego.Once("companion:"+spec.Name, func(context.Context) { superviseCompanion(spec, stopCh, done) })
 	var once sync.Once
 	return func() {
 		once.Do(func() { close(stopCh) })

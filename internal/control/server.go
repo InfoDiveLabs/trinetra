@@ -13,6 +13,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -45,7 +46,7 @@ func ServeAuth(api core.API, host plugin.Host, ln net.Listener, auth Authorizer)
 		if err != nil {
 			return err
 		}
-		go serveConn(api, host, conn, auth)
+		safego.Once("control", func(context.Context) { serveConn(api, host, conn, auth) })
 	}
 }
 
@@ -218,14 +219,14 @@ func streamSubscribe(api core.API, conn net.Conn, r *bufio.Reader, reqID int) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
+	safego.Once("control", func(context.Context) {
 		for {
 			if _, err := r.ReadByte(); err != nil {
 				cancel()
 				return
 			}
 		}
-	}()
+	})
 
 	ch, err := api.Subscribe(ctx)
 	if err != nil {
@@ -259,14 +260,14 @@ func streamFollowLogs(api core.API, conn net.Conn, r *bufio.Reader, reqID int, n
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
+	safego.Once("control", func(context.Context) {
 		for {
 			if _, err := r.ReadByte(); err != nil {
 				cancel()
 				return
 			}
 		}
-	}()
+	})
 
 	ch, err := api.FollowContainerLogs(ctx, name, tail)
 	if err != nil {

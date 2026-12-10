@@ -1,8 +1,11 @@
 package trinetra
 
 import (
+	"context"
 	"sync/atomic"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // slowCollector runs one slow-tier collection at a time, off the sampler loop, bounding
@@ -32,7 +35,7 @@ func (sc *slowCollector) runOnce() {
 	// Buffered so the goroutine can always signal completion and run its inFlight-clearing
 	// defer even after runOnce has already returned on the deadline branch.
 	done := make(chan struct{}, 1)
-	go func() {
+	safego.Once("collector:run", func(context.Context) {
 		defer sc.inFlight.Store(false)
 		s := sc.collect()
 		// Publish + advance liveness here, not in runOnce's select: this is the ONLY publisher
@@ -40,7 +43,7 @@ func (sc *slowCollector) runOnce() {
 		sc.hub.publish(s)
 		sc.lastSlowSuccess.Store(sc.now())
 		done <- struct{}{}
-	}()
+	})
 	select {
 	case <-done:
 		// completed within the deadline

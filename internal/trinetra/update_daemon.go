@@ -5,10 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -171,7 +171,7 @@ func notifyPendingResult(p updatePaths, notify func(Alert)) {
 		return nil
 	})
 	if err != nil {
-		log.Printf("update: mark result notified: %v", err)
+		errlog.For("update").Stamped().Errorf("update: mark result notified: %v", err)
 	}
 }
 
@@ -208,7 +208,7 @@ func notifyRestoreFailed(p updatePaths, now time.Time, notify func(Alert)) {
 		return nil
 	})
 	if err != nil {
-		log.Printf("update: mark restore-failed notified: %v", err)
+		errlog.For("update").Stamped().Errorf("update: mark restore-failed notified: %v", err)
 	}
 }
 
@@ -245,11 +245,11 @@ func runDueCheck(ctx context.Context, u updater, c *config.Config, notify func(A
 	case checkRefreshedState(checkErr) || everVerified:
 		// Either a fresh pointer just verified fine (checkErr is only a policy verdict -- already
 		// installed, downgrade, wrong channel, known bad -- not a freeze/configuration problem).
-		log.Printf("update: check: %v", checkErr)
+		errlog.For("update").Stamped().Warnf("update: check: %v", checkErr)
 	case checkErr.Error() != st.LastCheckError:
 		// never verified a pointer yet, and this check didn't either
 		// -- log the cause once, not every tick, until it changes.
-		log.Printf("update: updates not configured: %v", checkErr)
+		errlog.For("update").Stamped().Warnf("update: updates not configured: %v", checkErr)
 	}
 	var alert *Alert
 	err = update.WithState(u.paths.dir(), func(st2 *update.State) error {
@@ -270,7 +270,7 @@ func runDueCheck(ctx context.Context, u updater, c *config.Config, notify func(A
 		return nil
 	})
 	if err != nil {
-		log.Printf("update: save stale-alert state: %v", err)
+		errlog.For("update").Stamped().Errorf("update: save stale-alert state: %v", err)
 		return
 	}
 	if alert != nil {
@@ -295,6 +295,6 @@ func notifyAvailable(p updatePaths, notify func(Alert), rolloutHint bool) {
 		return nil
 	})
 	if err != nil {
-		log.Printf("update: mark available notified: %v", err)
+		errlog.For("update").Stamped().Errorf("update: mark available notified: %v", err)
 	}
 }

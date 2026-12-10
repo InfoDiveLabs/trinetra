@@ -14,6 +14,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -493,10 +494,10 @@ func (a *inprocAPI) UpdateApply(ctx context.Context, version string) error {
 		a.abortUpdateWork()
 		return err
 	}
-	go func() {
+	safego.Once("update:apply", func(context.Context) {
 		_, applyErr := u.apply(context.Background(), c, opts)
 		done(applyErr)
-	}()
+	})
 	return nil
 }
 
@@ -514,9 +515,9 @@ func (a *inprocAPI) UpdateRollback() error {
 		a.abortUpdateWork()
 		return err
 	}
-	go func() {
+	safego.Once("update:rollback", func(context.Context) {
 		done(u.rollback())
-	}()
+	})
 	return nil
 }
 
@@ -693,9 +694,9 @@ func (a *inprocAPI) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 		return nil, errStreamRequiresDaemon
 	}
 	ch, cancel := a.bus.Subscribe()
-	go func() {
+	safego.Once("control:subscribe", func(context.Context) {
 		<-ctx.Done()
 		cancel()
-	}()
+	})
 	return ch, nil
 }
