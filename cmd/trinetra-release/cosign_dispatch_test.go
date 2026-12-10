@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,9 +38,9 @@ func recordRun(t *testing.T, fail func(string) bool) *[]string {
 func TestSweepQueueOneDispatchPerRepo(t *testing.T) {
 	calls := recordRun(t, nil)
 	q := &sweepQueue{}
-	q.add("r", "a-v1.0.0", true)
-	q.add("r", "b-v1.0.0", true)
-	q.add("r", "c-v1.0.0", true)
+	q.add("r", "a-v1.0.0")
+	q.add("r", "b-v1.0.0")
+	q.add("r", "c-v1.0.0")
 	if err := q.flush(io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -52,48 +56,19 @@ func TestSweepQueueEmptyFlushDoesNothing(t *testing.T) {
 		t.Fatalf("err=%v calls=%v out=%q", err, *calls, out.String())
 	}
 	var nilQ *sweepQueue
-	nilQ.add("r", "t", true)
+	nilQ.add("r", "t")
 	if err := nilQ.flush(&out); err != nil || len(*calls) != 0 {
 		t.Fatalf("nil queue: %v %v", err, *calls)
-	}
-}
-
-func TestSweepQueueNoTagOmitsInput(t *testing.T) {
-	calls := recordRun(t, nil)
-	q := &sweepQueue{}
-	q.add("x/y", "", false)
-	q.add("x/y", "t-v1.0.0", true)
-	q.add("x/y", "", false)
-	q.add("p/q", "", false)
-	if err := q.flush(io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"workflow run release.yml -R x/y -f tag=t-v1.0.0", "workflow run release.yml -R p/q"}
-	if strings.Join(*calls, "|") != strings.Join(want, "|") {
-		t.Fatalf("calls: %v", *calls)
 	}
 }
 
 func TestSweepQueueRequiredFailureIsError(t *testing.T) {
 	recordRun(t, func(string) bool { return true })
 	q := &sweepQueue{}
-	q.add("r", "a-v1.0.0", true)
+	q.add("r", "a-v1.0.0")
 	err := q.flush(io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "gh workflow run release.yml -R r -f tag=a-v1.0.0") {
 		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestSweepQueueOptionalFailureIsWarning(t *testing.T) {
-	recordRun(t, func(string) bool { return true })
-	q := &sweepQueue{}
-	q.add("r", "", false)
-	var out bytes.Buffer
-	if err := q.flush(&out); err != nil {
-		t.Fatalf("err = %v", err)
-	}
-	if !strings.Contains(out.String(), "warning") || !strings.Contains(out.String(), "gh workflow run release.yml -R r") {
-		t.Fatalf("out = %q", out.String())
 	}
 }
 
@@ -181,30 +156,10 @@ func TestBatchFlushesWhenOneItemFails(t *testing.T) {
 	}
 }
 
-func TestReleaseCosignStartsRegistry(t *testing.T) {
-	calls := recordRun(t, nil)
-	q := &sweepQueue{}
-	queueRegistryAfterRelease(cosignOpts{repo: defaultReleaseRepo, sweeps: q})
-	if err := q.flush(io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if len(*calls) != 1 || (*calls)[0] != "workflow run release.yml -R InfoDiveLabs/trinetra-plugins" {
-		t.Fatalf("calls: %v", *calls)
-	}
-	*calls = nil
-	q = &sweepQueue{}
-	queueRegistryAfterRelease(cosignOpts{repo: "x/y", testkeys: true, sweeps: q})
-	queueRegistryAfterRelease(cosignOpts{repo: "x/y", sweeps: q})
-	if err := q.flush(io.Discard); err != nil || len(*calls) != 0 {
-		t.Fatalf("err=%v calls=%v", err, *calls)
-	}
-}
-
 func TestCosignPluginShowsBuildInfo(t *testing.T) {
 	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
-	view := `{"isDraft":true,"assets":[{"name":"uptime-0.1.0-build.tgz"},{"name":"build-info.json"}]}`
-	f := &fakeGH{view: view, tgz: buildTgz(t, cosignManifest, pluginKey(1)),
-		buildInfo: `{"trinetra_ref":"v0.7.0\u001b[31m","trinetra_commit":"abc123","go":"go1.27.5","extra":{"x":1}}`}
+	doc := `{"trinetra_ref":"v0.7.0\u001b[31m","trinetra_commit":"abc123","go":"go1.27.5","extra":{"x":1}}`
+	f := &fakeGH{view: trailerView(doc), tgz: buildTgz(t, cosignManifest, pluginKey(1)), buildInfo: doc}
 	f.install(t)
 	var out bytes.Buffer
 	tg, _ := classifyTarget("uptime-v0.1.0")
@@ -235,10 +190,9 @@ func TestCosignPluginWithoutBuildInfo(t *testing.T) {
 
 func TestBuildInfoLabelFirstAndBounded(t *testing.T) {
 	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
-	view := `{"isDraft":true,"assets":[{"name":"uptime-0.1.0-build.tgz"},{"name":"build-info.json"}]}`
 	pad := strings.Repeat(" ", 500) + "\\nco-signed OK"
-	f := &fakeGH{view: view, tgz: buildTgz(t, cosignManifest, pluginKey(1)),
-		buildInfo: `{"trinetra_ref":"` + pad + `","trinetra_commit":"abc","go":"` + strings.Repeat("g", 1000) + `"}`}
+	doc := `{"trinetra_ref":"` + pad + `","trinetra_commit":"abc","go":"` + strings.Repeat("g", 1000) + `"}`
+	f := &fakeGH{view: trailerView(doc), tgz: buildTgz(t, cosignManifest, pluginKey(1)), buildInfo: doc}
 	f.install(t)
 	var out bytes.Buffer
 	tg, _ := classifyTarget("uptime-v0.1.0")
@@ -254,15 +208,15 @@ func TestBuildInfoLabelFirstAndBounded(t *testing.T) {
 	if !strings.HasPrefix(line, "built from (reported by CI, unsigned): trinetra ") {
 		t.Fatalf("label not first: %q", out.String())
 	}
-	if len(line) > len(buildInfoLabel)+len("trinetra  (), ")+3*64 || strings.Contains(line, "  ") {
+	if len(line) > len(buildInfoLabel)+len("trinetra  (), ")+3*64+2*len("...")+len(legacySuffix) || strings.Contains(line, "  ") {
 		t.Fatalf("not bounded/clean (%d): %q", len(line), line)
 	}
 }
 
 func TestBuildInfoMissingFields(t *testing.T) {
 	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
-	view := `{"isDraft":true,"assets":[{"name":"uptime-0.1.0-build.tgz"},{"name":"build-info.json"}]}`
-	f := &fakeGH{view: view, tgz: buildTgz(t, cosignManifest, pluginKey(1)), buildInfo: `{"go":"go1.27.5"}`}
+	doc := `{"go":"go1.27.5"}`
+	f := &fakeGH{view: trailerView(doc), tgz: buildTgz(t, cosignManifest, pluginKey(1)), buildInfo: doc}
 	f.install(t)
 	var out bytes.Buffer
 	tg, _ := classifyTarget("uptime-v0.1.0")
@@ -291,21 +245,6 @@ func TestShellQuoteManualCommand(t *testing.T) {
 	}
 	if got := shellQuote("tag=x-v1.0.0+b"); got != "tag=x-v1.0.0+b" {
 		t.Fatalf("got %s", got)
-	}
-}
-
-func TestSingleReleaseTargetStartsRegistryThroughCosignSingle(t *testing.T) {
-	calls := recordRun(t, nil)
-	origFn := cosignReleaseFn
-	t.Cleanup(func() { cosignReleaseFn = origFn })
-	cosignReleaseFn = func(cosignOpts, string, update.KeySet, *keySession) error { return nil }
-	tg, _ := classifyTarget("v0.7.0")
-	o := cosignOpts{target: "v0.7.0", repo: defaultReleaseRepo, keyFile: "k"}
-	if err := cosignSingle(o, tg, pluginKeys(), newSess(), io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if len(*calls) != 1 || (*calls)[0] != "workflow run release.yml -R InfoDiveLabs/trinetra-plugins" {
-		t.Fatalf("calls: %v", *calls)
 	}
 }
 
@@ -384,7 +323,7 @@ func TestFlushKeepsFailedEntries(t *testing.T) {
 	fail := true
 	calls := recordRun(t, func(string) bool { return fail })
 	q := &sweepQueue{}
-	q.add("r", "a-v1.0.0", true)
+	q.add("r", "a-v1.0.0")
 	if err := q.flush(io.Discard); err == nil {
 		t.Fatal("expected error")
 	}
@@ -489,5 +428,344 @@ func TestInterruptAtConfirmPromptAbortsWithoutSigning(t *testing.T) {
 	}
 	if len(dispatches) != 1 || !strings.HasSuffix(dispatches[0], "-f tag=alpha-v0.1.0") {
 		t.Fatalf("dispatches %v", dispatches)
+	}
+}
+
+func viewWithBody(body string) string {
+	b, _ := json.Marshal(body)
+	return `{"isDraft":true,"body":` + string(b) + `,"assets":[{"name":"uptime-0.1.0-build.tgz"},{"name":"build-info.json"}]}`
+}
+
+func trailerView(doc string) string {
+	sum := sha256.Sum256([]byte(doc))
+	return viewWithBody("x\n\ntrinetra-build: " + hex.EncodeToString(sum[:]) + "\n")
+}
+
+func cosignWithBuildInfo(t *testing.T, view, doc string) (string, *fakeGH, error) {
+	t.Helper()
+	f := &fakeGH{view: view, tgz: buildTgz(t, cosignManifest, pluginKey(1)), buildInfo: doc}
+	f.install(t)
+	var out bytes.Buffer
+	tg, _ := classifyTarget("uptime-v0.1.0")
+	err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out)
+	return out.String(), f, err
+}
+
+func buildInfoOutput(t *testing.T, doc string) string {
+	t.Helper()
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+	out, _, err := cosignWithBuildInfo(t, trailerView(doc), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, buildInfoLabel) {
+			return l
+		}
+	}
+	t.Fatalf("no build-info line in %q", out)
+	return ""
+}
+
+func schema2Fixture(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "build-info-schema2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+const legacySuffix = " (schema 1: no sdk or origin recorded)"
+
+func TestBuildInfoLineSchema1Unchanged(t *testing.T) {
+	cases := []struct{ doc, want string }{
+		{`{"trinetra_ref":"v0.7.0","trinetra_commit":"abc123","go":"go1.27.5"}`,
+			"built from (reported by CI, unsigned): trinetra v0.7.0 (abc123), go1.27.5" + legacySuffix},
+		{`{"schema":1,"origin":"trinetra","trinetra_ref":"v0.7.0","trinetra_commit":"abc123","go":"go1.27.5","sdk":"v9.9.9"}`,
+			"built from (reported by CI, unsigned): trinetra v0.7.0 (abc123), go1.27.5" + legacySuffix},
+		{`{"trinetra_ref":"v0.7.0","trinetra_commit":"abc123"}`,
+			"built from (reported by CI, unsigned): trinetra v0.7.0 (abc123)" + legacySuffix},
+		{`{"trinetra_commit":"abc123","go":"go1.27.5"}`,
+			"built from (reported by CI, unsigned): not recorded (fields missing)"},
+	}
+	for _, c := range cases {
+		if got := buildInfoOutput(t, c.doc); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.doc, got, c.want)
+		}
+	}
+}
+
+func TestBuildInfoLineSchema2(t *testing.T) {
+	fixture := schema2Fixture(t)
+	want := "built from (reported by CI, unsigned): sdk v0.1.0, go1.27.5, origin first-party; signing tool trinetra v0.7.0 (abc123)"
+	if got := buildInfoOutput(t, fixture); got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+
+	hostile := strings.Replace(fixture, `"sdk":"v0.1.0"`, `"sdk":"v0.1.0\u001b[31m; rm"`, 1)
+	want = "built from (reported by CI, unsigned): sdk v0.1.0??31m??rm, go1.27.5, origin first-party; signing tool trinetra v0.7.0 (abc123)"
+	if got := buildInfoOutput(t, hostile); got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+
+	long := strings.Replace(fixture, `"sdk":"v0.1.0"`, `"sdk":"v0.1.0\u001b[31m; rm`+strings.Repeat("x", 100)+`"`, 1)
+	want = "built from (reported by CI, unsigned): sdk v0.1.0??31m??rm" + strings.Repeat("x", 49) + "..., go1.27.5, origin first-party; signing tool trinetra v0.7.0 (abc123)"
+	got := buildInfoOutput(t, long)
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	if strings.ContainsRune(got, 0x1b) {
+		t.Fatal("raw control byte printed")
+	}
+
+	exact := strings.Replace(fixture, `"sdk":"v0.1.0"`, `"sdk":"`+strings.Repeat("y", 64)+`"`, 1)
+	if got := buildInfoOutput(t, exact); !strings.Contains(got, "sdk "+strings.Repeat("y", 64)+", ") {
+		t.Fatalf("64-byte value marked truncated: %q", got)
+	}
+}
+
+func TestBuildInfoLineSchema2OriginAllowlist(t *testing.T) {
+	fixture := schema2Fixture(t)
+	for origin, shown := range map[string]string{
+		`"community"`:                     "origin community;",
+		`"trinetra"`:                      "origin unrecognised;",
+		`"First-Party"`:                   "origin unrecognised;",
+		`"first-party\r\u001b]0;x\u0007"`: "origin unrecognised;",
+		`"first-party first-party"`:       "origin unrecognised;",
+	} {
+		doc := strings.Replace(fixture, `"origin":"first-party"`, `"origin":`+origin, 1)
+		if got := buildInfoOutput(t, doc); !strings.Contains(got, ", "+shown+" signing tool") {
+			t.Errorf("%s: got %q", origin, got)
+		}
+	}
+}
+
+func TestBuildInfoLineAmbiguousKeys(t *testing.T) {
+	fixture := schema2Fixture(t)
+	docs := []string{
+		`{"schema":2,"SDK":"v9.9.9","sdk":"v0.1.0","go":"go1.27.5","origin":"first-party","trinetra_ref":"v0.7.0","trinetra_commit":"abc123"}`,
+		`{"SCHEMA":1,"schema":2,"sdk":"v0.1.0","go":"go1.27.5","Origin":"community","origin":"first-party","trinetra_ref":"v0.7.0","trinetra_commit":"abc123"}`,
+		`{"Schema":2,"Sdk":"v0.1.0","Go":"go1.27.5","Origin":"first-party","Trinetra_Ref":"v0.7.0","Trinetra_Commit":"abc123"}`,
+		strings.Replace(fixture, `"sdk":"v0.1.0"`, `"sdk":"v0.1.0","sdk":"v9.9.9"`, 1),
+		`{"trinetra_ref":"v0.7.0","trinetra_commit":"abc123","trinetra_commit":"def456"}`,
+		`{"trinetra_ref":"v0.7.0","trinetra_commit":"abc123","GO":"go1.27.5"}`,
+		`{"schema":2,"sdk":"v0.1.0","go":"go1.27.5","origin":"first-party","trinetra_ref":"v0.7.0","trinetra_commit":"abc123","ſdk":"v9"}`,
+	}
+	for _, d := range docs {
+		if got := buildInfoOutput(t, d); got != "built from (reported by CI, unsigned): unavailable (ambiguous keys)" {
+			t.Errorf("%s: got %q", d, got)
+		}
+	}
+	for _, d := range []string{fixture + "{}", `[]`, `null`} {
+		if got := buildInfoOutput(t, d); got != "built from (reported by CI, unsigned): unavailable (not valid JSON)" {
+			t.Errorf("%s: got %q", d, got)
+		}
+	}
+}
+
+func TestBuildInfoLineSchema2AbsentFields(t *testing.T) {
+	got := buildInfoOutput(t, `{"schema":2,"id":"uptime","version":"0.1.0","sdk":"","origin":null}`)
+	want := "built from (reported by CI, unsigned): sdk absent, go absent, origin absent; signing tool trinetra absent (commit absent)"
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestBuildInfoLineUnknownSchema(t *testing.T) {
+	got := buildInfoOutput(t, `{"schema":3,"sdk":"v0.1.0","go":"go1.27.5","origin":"first-party","trinetra_ref":"v0.7.0","trinetra_commit":"abc123"}`)
+	if got != "built from (reported by CI, unsigned): unavailable (unsupported schema 3)" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+const fixtureSHA = "e6c86bd5446c87ce55173ec257a1c4959ee077175805f33dd4ada5632f2d388c"
+
+func lineAfterBuildInfo(t *testing.T, out string) string {
+	t.Helper()
+	lines := strings.Split(out, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, buildInfoLabel) && i+1 < len(lines) {
+			return lines[i+1]
+		}
+	}
+	t.Fatalf("no build-info line in %q", out)
+	return ""
+}
+
+func TestBuildInfoTrailerMatch(t *testing.T) {
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+	body := "Plugin uptime 0.1.0, CI-signed.\n\ntrinetra-build: " + fixtureSHA + "\ntrinetra-source: " + strings.Repeat("a", 64) + "\n"
+	out, f, err := cosignWithBuildInfo(t, viewWithBody(body), schema2Fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lineAfterBuildInfo(t, out); got != "build-info matches trailer" {
+		t.Fatalf("got %q in %q", got, out)
+	}
+	if strings.Contains(out, "warning") || !f.ran("release upload") {
+		t.Fatalf("out = %q", out)
+	}
+	if !f.ran("--json isDraft,assets,body") {
+		t.Fatalf("release body not requested: %v", f.calls)
+	}
+}
+
+func assertRefusedMismatch(t *testing.T, out string, f *fakeGH, err error) {
+	t.Helper()
+	if !strings.Contains(out, "\nwarning: ") {
+		t.Fatalf("no warning line: %q", out)
+	}
+	if err == nil || f.ran("release upload") {
+		t.Fatalf("automation co-signed a mismatched draft: err=%v out=%q", err, out)
+	}
+}
+
+func TestBuildInfoTrailerUnrecognisedFailsClosed(t *testing.T) {
+	cases := map[string]string{
+		"empty body":   "",
+		"no trailer":   "Plugin uptime 0.1.0, CI-signed.\n",
+		"indented":     "x\n\n  trinetra-build: " + fixtureSHA + "\n",
+		"quoted":       "x\n\n\"trinetra-build: " + fixtureSHA + "\"\n",
+		"capitalised":  "x\n\nTrinetra-Build: " + fixtureSHA + "\n",
+		"tab":          "x\n\ntrinetra-build:\t" + fixtureSHA + "\n",
+		"two trailers": "x\n\ntrinetra-build: " + fixtureSHA + "\ntrinetra-build: " + fixtureSHA + "\n",
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+			out, f, err := cosignWithBuildInfo(t, viewWithBody(body), schema2Fixture(t))
+			want := "no trailer"
+			if name == "two trailers" {
+				want = "build-info DOES NOT MATCH trailer"
+			}
+			if got := lineAfterBuildInfo(t, out); got != want {
+				t.Fatalf("got %q in %q", got, out)
+			}
+			assertRefusedMismatch(t, out, f, err)
+		})
+	}
+}
+
+func TestBuildInfoTrailerMismatch(t *testing.T) {
+	bodies := []string{
+		"x\n\ntrinetra-build: " + strings.Repeat("0", 64) + "\n",
+		"x\n\ntrinetra-build: " + strings.ToUpper(fixtureSHA) + "\n",
+		"x\n\ntrinetra-build: " + fixtureSHA + "\ntrinetra-build: " + strings.Repeat("0", 64) + "\n",
+		"x\n\ntrinetra-build: not-a-hash\n",
+	}
+	for _, body := range bodies {
+		t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+		out, f, err := cosignWithBuildInfo(t, viewWithBody(body), schema2Fixture(t))
+		if got := lineAfterBuildInfo(t, out); got != "build-info DOES NOT MATCH trailer" {
+			t.Fatalf("%q: got %q in %q", body, got, out)
+		}
+		assertRefusedMismatch(t, out, f, err)
+	}
+}
+
+func TestBuildInfoMissingFileWithTrailerFailsClosed(t *testing.T) {
+	body := "x\n\ntrinetra-build: " + fixtureSHA + "\n"
+	noAsset := `{"isDraft":true,"body":` + strconv.Quote(body) + `,"assets":[{"name":"uptime-0.1.0-build.tgz"}]}`
+	cases := []struct {
+		name, view, doc, failRun, line string
+	}{
+		{"absent", noAsset, "", "", "not recorded"},
+		{"download failed", viewWithBody(body), schema2Fixture(t), "--pattern build-info.json", "unavailable (download failed)"},
+		{"too large", viewWithBody(body), strings.Repeat(" ", maxBuildFileBytes+1), "", "unavailable (unreadable or too large)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+			f := &fakeGH{view: c.view, tgz: buildTgz(t, cosignManifest, pluginKey(1)), buildInfo: c.doc, failRun: c.failRun}
+			f.install(t)
+			var out bytes.Buffer
+			tg, _ := classifyTarget("uptime-v0.1.0")
+			err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out)
+			if !strings.Contains(out.String(), buildInfoLabel+c.line+"\n") {
+				t.Fatalf("out = %q", out.String())
+			}
+			if got := lineAfterBuildInfo(t, out.String()); got != "build-info DOES NOT MATCH trailer" {
+				t.Fatalf("got %q in %q", got, out.String())
+			}
+			assertRefusedMismatch(t, out.String(), f, err)
+		})
+	}
+}
+
+func TestBuildInfoMismatchRequiresTypedIDVersion(t *testing.T) {
+	body := "x\n\ntrinetra-build: " + strings.Repeat("0", 64) + "\n"
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "")
+	orig := openConfirmTTY
+	t.Cleanup(func() { openConfirmTTY = orig })
+	for _, in := range []string{"\n", "y\n", "yes\n", "Y\n", "uptime\n", "0.1.0\n"} {
+		var tty bytes.Buffer
+		openConfirmTTY = func() (io.ReadWriteCloser, error) {
+			return fakeTTY{r: strings.NewReader(in), w: &tty}, nil
+		}
+		_, f, err := cosignWithBuildInfo(t, viewWithBody(body), schema2Fixture(t))
+		if !errors.Is(err, errDeclined) || f.ran("release upload") {
+			t.Fatalf("%q: err=%v", in, err)
+		}
+		if !strings.Contains(tty.String(), "uptime@0.1.0") || !strings.Contains(tty.String(), "[N]") {
+			t.Fatalf("prompt = %q", tty.String())
+		}
+	}
+	openConfirmTTY = func() (io.ReadWriteCloser, error) {
+		return fakeTTY{r: strings.NewReader("uptime@0.1.0\n"), w: io.Discard}, nil
+	}
+	_, f, err := cosignWithBuildInfo(t, viewWithBody(body), schema2Fixture(t))
+	if err != nil || !f.ran("release upload") {
+		t.Fatalf("typed id@version refused: %v", err)
+	}
+}
+
+func TestBuildInfoMatchStillAcceptsY(t *testing.T) {
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "")
+	orig := openConfirmTTY
+	t.Cleanup(func() { openConfirmTTY = orig })
+	openConfirmTTY = func() (io.ReadWriteCloser, error) {
+		return fakeTTY{r: strings.NewReader("y\n"), w: io.Discard}, nil
+	}
+	body := "x\n\ntrinetra-build: " + fixtureSHA + "\n"
+	if _, f, err := cosignWithBuildInfo(t, viewWithBody(body), schema2Fixture(t)); err != nil || !f.ran("release upload") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestTrinetraReleaseDoesNotDispatchRegistry(t *testing.T) {
+	calls := recordRun(t, nil)
+	origFn := cosignReleaseFn
+	t.Cleanup(func() { cosignReleaseFn = origFn })
+	cosignReleaseFn = func(cosignOpts, string, update.KeySet, *keySession) error { return nil }
+	tg, _ := classifyTarget("v0.7.0")
+	o := cosignOpts{target: "v0.7.0", repo: defaultReleaseRepo, keyFile: "k"}
+	if err := cosignSingle(o, tg, pluginKeys(), newSess(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("release co-sign ran: %v", *calls)
+	}
+	q := &sweepQueue{}
+	o.sweeps = q
+	if err := cosignOne(o, tg, pluginKeys(), newSess(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(q.order) != 0 {
+		t.Fatalf("release co-sign queued: %v", q.order)
+	}
+
+	pcalls, err := runBatch(t, []string{"alpha", "beta"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dispatches []string
+	for _, c := range *pcalls {
+		if strings.HasPrefix(c, "workflow run") {
+			dispatches = append(dispatches, c)
+		}
+	}
+	if len(dispatches) != 1 || dispatches[0] != "workflow run release.yml -R InfoDiveLabs/trinetra-plugins -f tag=beta-v0.1.0" {
+		t.Fatalf("plugin dispatches: %v", dispatches)
 	}
 }
