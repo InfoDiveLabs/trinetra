@@ -8,6 +8,21 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+### Changed
+
+- Plugin pages and container drawers no longer show an action button whose target Trinetra would refuse as protected: its own container, a container sharing its network or process namespace, a name in `plugins.control_deny`, or a Compose project holding one of these. The check at the click still decides.
+- The web audit line of a plugin action the plugin reported as failed now ends `[sent; plugin reported failure]` instead of `[sent]`.
+- The targets picker clears the ticked names when you choose **All** or **Only labelled**, and picks **Only the names below** when you tick a name.
+
+### Fixed
+
+- `trinetra plugin enable <id> --consent <digest>` takes the digest as a separate argument, before or after the id. The usage lines list `--consent`.
+- The handbook said Compose files for `docker.update` may be owned by root or the daemon's user, and that build contexts and Dockerfiles are checked. Files must be owned by root, and build contexts are not read, since `up` runs with `--no-build`. The refusal now reads `is owned by uid N, not root`.
+
+### Documentation
+
+- The security chapter states the remaining container-control limits: Docker error lines and Compose output can name host paths, containers Trinetra depends on without sharing a namespace are not protected (list them in `plugins.control_deny`), one bind-mounted, joined-network layout hides the network owner, and docker-in-docker or unrecognised cgroup v1 layouts turn container control off.
+
 ## [0.8.0-beta.1] - 2026-12-11
 
 ### Added
