@@ -22,6 +22,7 @@ var exempt = map[string]allow{
 	"cmd/trinetra-release/keyfile.go":                       {"cli", 2},
 	"internal/errlog/journal.go":                            {"self", 1},
 	"internal/icmpecho/echo_linux.go":                       {"afterfunc under safego.Catch", 1},
+	"internal/trinetra/crash_daemon.go":                     {"crash-path exit timer", 1},
 	"internal/trinetra/exec_kill.go":                        {"afterfunc under safego.Catch", 1},
 	"internal/trinetra/logfollow.go":                        {"afterfunc under safego.Catch", 2},
 	"internal/plugin/plugintest/testdata/e2eplugin/main.go": {"cli", 1},
