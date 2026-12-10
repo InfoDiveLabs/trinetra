@@ -41,8 +41,13 @@ func globAny(pats []string, name string) string {
 	return ""
 }
 
+// ContainerFacts is what the daemon's own docker inspect reports about a target container.
+type ContainerFacts struct {
+	ID, HostnamePath, HostsPath, ResolvConfPath, NetworkMode string
+}
+
 // Protected reports whether an action on name may proceed; when it may not, reason names the rule. The deny list applies to every kind.
-func Protected(kind TargetKind, name, id, hostnamePath string, own Own, deny []string) (reason string, ok bool) {
+func Protected(kind TargetKind, name string, f ContainerFacts, own Own, deny []string) (reason string, ok bool) {
 	if p := globAny(deny, name); p != "" {
 		return "plugins.control_deny lists " + p, false
 	}
@@ -59,10 +64,17 @@ func Protected(kind TargetKind, name, id, hostnamePath string, own Own, deny []s
 		if own.Unknown {
 			return "Trinetra cannot identify its own container or rule one out; container control is off", false
 		}
-		if !IsContainerID(id) {
+		if !IsContainerID(f.ID) {
 			return "the container id is not a full 64-character id", false
 		}
-		if own.ContainerID != "" && (id == own.ContainerID || hostnamePath == "" || underContainer(hostnamePath, own.ContainerID)) {
+		if own.ContainerID == "" {
+			break
+		}
+		if f.HostnamePath == "" && f.HostsPath == "" && f.ResolvConfPath == "" {
+			return "Docker reports no hostname, hosts or resolv.conf file for this container; cannot rule out that it shares Trinetra's network", false
+		}
+		if f.ID == own.ContainerID || f.NetworkMode == "container:"+own.ContainerID ||
+			underContainer(f.HostnamePath, own.ContainerID) || underContainer(f.HostsPath, own.ContainerID) || underContainer(f.ResolvConfPath, own.ContainerID) {
 			return "this container shares Trinetra's network or is Trinetra's own container", false
 		}
 	}
