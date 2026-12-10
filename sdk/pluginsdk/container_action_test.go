@@ -61,7 +61,7 @@ func TestFakeContainerActionRechecks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := brokerCall(p, res.Message, "restart", target); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "not among") {
+		if err := brokerCall(p, res.Message, "restart", target); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "is not a container this plugin may control") {
 			t.Fatalf("%s: %v", target, err)
 		}
 	}
