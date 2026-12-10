@@ -156,7 +156,7 @@ func composeInspectLine(id, name string, labels map[string]string, netMode strin
 	}
 	b.WriteString("}")
 	dir := "/var/lib/docker/containers/" + id
-	return strings.Join([]string{id, fmt.Sprintf("%q", "/"+name), b.String(), dir + "/hostname", dir + "/hosts", dir + "/resolv.conf", netMode}, "\t")
+	return strings.Join([]string{id, fmt.Sprintf("%q", "/"+name), b.String(), dir + "/hostname", dir + "/hosts", dir + "/resolv.conf", netMode, ""}, "\t")
 }
 
 func withLabel(m map[string]string, k, v string) map[string]string {

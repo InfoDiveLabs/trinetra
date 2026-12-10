@@ -25,7 +25,7 @@ const (
 	maxProjectContainers = 256
 )
 
-const dockerComposeFormat = `{{.Id}}	{{json .Name}}	{{json .Config.Labels}}	{{.HostnamePath}}	{{.HostsPath}}	{{.ResolvConfPath}}	{{.HostConfig.NetworkMode}}`
+const dockerComposeFormat = `{{.Id}}	{{json .Name}}	{{json .Config.Labels}}	{{.HostnamePath}}	{{.HostsPath}}	{{.ResolvConfPath}}	{{.HostConfig.NetworkMode}}	{{.HostConfig.PidMode}}`
 
 var errDockerAnswer = errors.New("docker inspect gave an unexpected answer")
 
@@ -63,7 +63,7 @@ func (a dockerAccess) composeProject(x Exec, name string) (pluginhost.ComposePro
 		f := strings.Split(l, "\t")
 		var cname string
 		var labels map[string]string
-		if len(f) != 7 || f[0] != ids[i] || json.Unmarshal([]byte(f[1]), &cname) != nil || json.Unmarshal([]byte(f[2]), &labels) != nil ||
+		if len(f) != 8 || f[0] != ids[i] || json.Unmarshal([]byte(f[1]), &cname) != nil || json.Unmarshal([]byte(f[2]), &labels) != nil ||
 			labels["com.docker.compose.project"] != name {
 			return p, errDockerAnswer
 		}
@@ -73,7 +73,7 @@ func (a dockerAccess) composeProject(x Exec, name string) (pluginhost.ComposePro
 		}
 		files, wd, envFile = cf, cw, ce
 		p.Containers = append(p.Containers, pluginhost.ProjectContainer{Name: strings.TrimPrefix(cname, "/"),
-			ContainerFacts: pluginhost.ContainerFacts{ID: f[0], HostnamePath: f[3], HostsPath: f[4], ResolvConfPath: f[5], NetworkMode: f[6]}})
+			ContainerFacts: pluginhost.ContainerFacts{ID: f[0], HostnamePath: f[3], HostsPath: f[4], ResolvConfPath: f[5], NetworkMode: f[6], PidMode: f[7]}})
 	}
 	if files == "" || wd == "" {
 		return p, fmt.Errorf("Compose project %s has no compose file labels", name)

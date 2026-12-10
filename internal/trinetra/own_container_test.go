@@ -7,6 +7,7 @@
 //	  -v /var/lib/docker/containers/$P/hostname:/peer-hostname:ro ubuntu:24.04 sh -c '...'   (extra-mounts)
 //	docker run -d --network container:$P ubuntu:24.04 sh -c '...'   (netpeer)
 //	docker run --rm --privileged --pid=host ubuntu:24.04 nsenter -t 1 -m cat /proc/self/mountinfo   (lxc: OrbStack's LXC machine)
+//	docker run -d --pid container:$X ubuntu:24.04 sleep 300, then /proc/self and /proc/1 (pidpeer: pid1-* are $X's)
 //
 // and edited from those for docker-v1, disagree, cgroup-mismatch, podman, dockerenv, badhex and resolv-only;
 // bare is an Ubuntu 24.04 host and containerd-pod a Kubernetes pod on containerd.
@@ -30,6 +31,12 @@ func (f ownFixture) Read(path string) ([]byte, error) {
 		return os.ReadFile(filepath.Join(f.dir, "mountinfo"))
 	case "/proc/self/cgroup":
 		return os.ReadFile(filepath.Join(f.dir, "cgroup"))
+	case "/proc/1/mountinfo", "/proc/1/cgroup":
+		base := filepath.Base(path)
+		if b, err := os.ReadFile(filepath.Join(f.dir, "pid1-"+base)); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return b, err
+		}
+		return os.ReadFile(filepath.Join(f.dir, base))
 	}
 	return nil, os.ErrNotExist
 }
@@ -199,5 +206,57 @@ func TestPathExistsOnlyNotExistIsAbsent(t *testing.T) {
 	}
 	if !pathExists(filepath.Join(dir, "f", "under-a-file")) {
 		t.Fatal("ENOTDIR reported absent")
+	}
+}
+
+func TestOwnContainerPidNamespaceHost(t *testing.T) {
+	wantOwn(t, "pidpeer", pluginhost.Own{ContainerID: "153bfdefac441d89eefba2b1f2bcf387cd0772adee69a86ff4d566aff8368df8",
+		PIDHost: "66abfc291bb537f947909530dc945903356cdd53f93ce4a5c5be43af876f294b"})
+}
+
+type pid1FS struct {
+	ownFixture
+	mountinfo, cgroup error
+	cg                string
+}
+
+func (f pid1FS) Read(path string) ([]byte, error) {
+	switch path {
+	case "/proc/1/mountinfo":
+		if f.mountinfo != nil {
+			return nil, f.mountinfo
+		}
+	case "/proc/1/cgroup":
+		if f.cgroup != nil {
+			return nil, f.cgroup
+		}
+		if f.cg != "" {
+			return []byte(f.cg), nil
+		}
+	}
+	return f.ownFixture.Read(path)
+}
+
+func TestOwnContainerPidNamespaceFromCgroup(t *testing.T) {
+	dir := ownFixture{filepath.Join("testdata", "own", "pidpeer")}
+	dockerenv := func(p string) bool { return p == "/.dockerenv" }
+	self := "153bfdefac441d89eefba2b1f2bcf387cd0772adee69a86ff4d566aff8368df8"
+	host := "66abfc291bb537f947909530dc945903356cdd53f93ce4a5c5be43af876f294b"
+	for _, c := range []struct {
+		name string
+		fs   pid1FS
+		want pluginhost.Own
+	}{
+		{"cgroupfs driver", pid1FS{ownFixture: dir, mountinfo: os.ErrPermission}, pluginhost.Own{ContainerID: self, PIDHost: host}},
+		{"systemd driver", pid1FS{ownFixture: dir, mountinfo: os.ErrPermission, cg: "0::/../docker-" + host + ".scope\n"}, pluginhost.Own{ContainerID: self, PIDHost: host}},
+		{"same namespace", pid1FS{ownFixture: dir, mountinfo: os.ErrPermission, cg: "0::/\n"}, pluginhost.Own{ContainerID: self}},
+		{"host pid namespace", pid1FS{ownFixture: dir, mountinfo: os.ErrPermission, cg: "0::/../../init.scope\n"}, pluginhost.Own{ContainerID: self}},
+		{"cgroup v1 own", pid1FS{ownFixture: dir, mountinfo: os.ErrPermission, cg: "12:pids:/docker/" + self + "\n"}, pluginhost.Own{ContainerID: self}},
+		{"two others", pid1FS{ownFixture: dir, mountinfo: os.ErrPermission, cg: "0::/../" + host + "/" + strings.Repeat("e", 64) + "\n"}, pluginhost.Own{Unknown: true}},
+		{"unreadable", pid1FS{ownFixture: dir, mountinfo: os.ErrPermission, cgroup: os.ErrPermission}, pluginhost.Own{Unknown: true}},
+	} {
+		if got := ownContainer(c.fs, dockerenv); got != c.want {
+			t.Errorf("%s: %+v", c.name, got)
+		}
 	}
 }

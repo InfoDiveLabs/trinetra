@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -110,6 +111,9 @@ func wireHost(d *pluginDeps) {
 		ContainerExec: func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error) {
 			return d.docker.control(cancelExec{ctx}, verb, timeoutS, id)
 		},
+		ContainerVerify: func(ctx context.Context, id, name string) error {
+			return d.docker.verify(cancelExec{ctx}, id, name)
+		},
 		DockerPrune: func(ctx context.Context, what string, out io.Writer) error {
 			return d.docker.prune(cancelExec{ctx}, what, out)
 		},
@@ -119,7 +123,7 @@ func wireHost(d *pluginDeps) {
 			}
 			return d.docker.composeProject(cancelExec{ctx}, name)
 		},
-		ComposeCheck: func(p pluginhost.ComposeProject) error { return composeCheck(p, os.Geteuid()) },
+		ComposeCheck: func(p pluginhost.ComposeProject) error { return composeCheck(p, composeOwnerUID(os.Geteuid())) },
 		ComposeRun: func(ctx context.Context, p pluginhost.ComposeProject, step string, out io.Writer) error {
 			return d.docker.composeRun(combinedExec{ctx}, p, step, out)
 		},
@@ -269,10 +273,14 @@ func (e cancelExec) Run(name string, args ...string) ([]byte, error) {
 type combinedExec struct{ ctx context.Context }
 
 func (e combinedExec) Run(name string, args ...string) ([]byte, error) {
-	cmd := timedCmd(e.ctx, name, args...)
+	cmd, k := killableCmd(e.ctx, name, args...)
+	var mu sync.Mutex
 	var out lastBytes
-	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
+	so, se := &tailWriter{max: traceTail}, &tailWriter{max: traceTail}
+	cmd.Stdout, cmd.Stderr = lockedWriter{&mu, &out, so}, lockedWriter{&mu, &out, se}
+	rec, err := runKillable(e.ctx, cmd, k)
+	rec.Stdout, rec.Stderr = so.String(), se.String()
+	pluginhost.ExecTraceOf(e.ctx).Set(rec)
 	b := out.b[max(0, len(out.b)-keepOutput):]
 	if t := bytes.TrimSpace(b); err != nil && len(t) > 0 {
 		err = fmt.Errorf("%w: %s", err, t[bytes.LastIndexByte(t, '\n')+1:])
@@ -281,6 +289,19 @@ func (e combinedExec) Run(name string, args ...string) ([]byte, error) {
 }
 
 const keepOutput = 64 << 10
+
+type lockedWriter struct {
+	mu   *sync.Mutex
+	out  *lastBytes
+	tail *tailWriter
+}
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, _ = w.out.Write(p)
+	return w.tail.Write(p)
+}
 
 type lastBytes struct{ b []byte }
 

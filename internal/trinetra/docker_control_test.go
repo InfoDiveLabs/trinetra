@@ -81,7 +81,11 @@ func TestControlRejectsNonHexID(t *testing.T) {
 }
 
 func resolveLine(id, name, label, hostname, hosts, resolv, net string) string {
-	return id + "\t" + name + "\t" + label + "\t" + hostname + "\t" + hosts + "\t" + resolv + "\t" + net + "\n"
+	return resolveLinePid(id, name, label, hostname, hosts, resolv, net, "")
+}
+
+func resolveLinePid(id, name, label, hostname, hosts, resolv, net, pid string) string {
+	return id + "\t" + name + "\t" + label + "\t" + hostname + "\t" + hosts + "\t" + resolv + "\t" + net + "\t" + pid + "\n"
 }
 
 func TestResolveArgv(t *testing.T) {
@@ -106,7 +110,7 @@ func TestResolveArgv(t *testing.T) {
 			t.Fatalf("%+v %q %v", f, canon, labelled)
 		}
 	}
-	for _, a := range []string{".Id", ".Name", `index .Config.Labels "trinetra.control"`, ".HostnamePath", ".HostsPath", ".ResolvConfPath", ".HostConfig.NetworkMode"} {
+	for _, a := range []string{".Id", ".Name", `index .Config.Labels "trinetra.control"`, ".HostnamePath", ".HostsPath", ".ResolvConfPath", ".HostConfig.NetworkMode", ".HostConfig.PidMode"} {
 		if !strings.Contains(dockerResolveFormat, a) {
 			t.Errorf("format lacks %s", a)
 		}

@@ -45,6 +45,7 @@ type Call struct {
 	HostsPath                string
 	ResolvConfPath           string
 	NetworkMode              string
+	PidMode                  string
 	HostWide                 bool
 }
 
@@ -68,6 +69,12 @@ type Actions struct {
 	inflight   map[string]int
 	busy       map[string]bool
 	windows    map[string]*auditWindow
+	pre        map[string]*preBucket
+}
+
+type preBucket struct {
+	tokens float64
+	at     time.Time
 }
 
 // NewActions returns an Actions over d; it starts no goroutine.
@@ -76,7 +83,7 @@ func NewActions(d ActionDeps) *Actions {
 		d.Now = time.Now
 	}
 	return &Actions{d: d, tickets: map[string]liveTicket{}, calls: map[string][]time.Time{}, unattended: map[string][]time.Time{},
-		inflight: map[string]int{}, busy: map[string]bool{}, windows: map[string]*auditWindow{}}
+		inflight: map[string]int{}, busy: map[string]bool{}, windows: map[string]*auditWindow{}, pre: map[string]*preBucket{}}
 }
 
 // Mint returns a single-use ticket for t, valid for plugin.TicketTTL.
@@ -124,6 +131,7 @@ func (a *Actions) Forget(id string) {
 	a.mu.Lock()
 	delete(a.calls, id)
 	delete(a.inflight, id)
+	delete(a.pre, id)
 	var dropped int
 	if w := a.windows[id]; w != nil {
 		dropped = w.dropped
@@ -236,14 +244,47 @@ func (a *Actions) Begin(c Call) (*Run, error) {
 	return r, nil
 }
 
-// Precheck refuses, without spending a ticket, taking a slot or counting a call, what Begin would refuse on the grant, the ticket, the targets as an upper bound, the deny list or the unattended caps; Begin stays the authority.
+// Precheck refuses, without spending a ticket, taking a slot or counting a call, what Begin would refuse on the grant, the ticket, the targets as an upper bound, the deny list or the unattended caps; Begin stays the authority. A call it admits takes a token from the plugin's pre-Begin bucket, which refills ActionsPerMinute a minute.
 func (a *Actions) Precheck(c Call) error {
 	now := a.d.Now()
 	user, via, err := a.precheck(c, now)
+	if err == nil && !a.takePre(c.Plugin, now) {
+		err = fmt.Errorf("%w: at most %d actions a minute", protocol.ErrRateLimited, protocol.ActionsPerMinute)
+	}
 	if err != nil {
 		a.refused(c, user, via, err, now)
 	}
 	return err
+}
+
+func (a *Actions) takePre(id string, now time.Time) bool {
+	const capacity = float64(protocol.ActionsPerMinute)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	b := a.pre[id]
+	if b == nil {
+		b = &preBucket{tokens: capacity, at: now}
+		a.pre[id] = b
+	}
+	if d := now.Sub(b.at); d > 0 {
+		b.tokens = min(capacity, b.tokens+d.Minutes()*capacity)
+	}
+	b.at = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+func targetRefusal(c Call, name string, targets string) error {
+	switch c.Kind {
+	case KindContainer:
+		return denied("%s is not a container this plugin may control", show(name))
+	case KindProject:
+		return denied("%s is not a Compose project this plugin may update", show(name))
+	}
+	return denied("%s is not among the %s this plugin was granted", name, targets)
 }
 
 func (a *Actions) precheck(c Call, now time.Time) (user, via string, err error) {
@@ -282,7 +323,7 @@ func (a *Actions) precheck(c Call, now time.Time) (user, via string, err error) 
 	}
 	name := c.matchName()
 	if info.Targets != "" && !manifest.TargetMatch(granted.Targets, name, true) {
-		return user, via, denied("%s is not among the %s this plugin was granted", name, info.Targets)
+		return user, via, targetRefusal(c, name, info.Targets)
 	}
 	kind := c.Kind
 	if kind == KindContainer {
@@ -348,10 +389,10 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 	}
 	name := c.matchName()
 	if info.Targets != "" && !manifest.TargetMatch(granted.Targets, name, c.Labelled) {
-		return user, via, denied("%s is not among the %s this plugin was granted", name, info.Targets)
+		return user, via, targetRefusal(c, name, info.Targets)
 	}
 	for _, n := range []string{name, c.Target} {
-		if reason, ok := a.protect(c.Kind, n, ContainerFacts{ID: c.ID, HostnamePath: c.HostnamePath, HostsPath: c.HostsPath, ResolvConfPath: c.ResolvConfPath, NetworkMode: c.NetworkMode}); !ok {
+		if reason, ok := a.protect(c.Kind, n, ContainerFacts{ID: c.ID, HostnamePath: c.HostnamePath, HostsPath: c.HostsPath, ResolvConfPath: c.ResolvConfPath, NetworkMode: c.NetworkMode, PidMode: c.PidMode}); !ok {
 			return user, via, denied("%s is protected: %s", n, reason)
 		}
 	}

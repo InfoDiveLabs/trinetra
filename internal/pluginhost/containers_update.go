@@ -43,14 +43,14 @@ func (h *Host) ComposeUpdate(id string, r protocol.ComposeUpdateRequest) (protoc
 		return none, protocol.ErrUnavailable
 	}
 	if !ComposeProjectRE.MatchString(r.Project) {
-		return none, denied("no Compose project named %s", show(r.Project))
+		return none, notUpdatable(r.Project)
 	}
 	c := Call{Plugin: id, Perm: manifest.PermDockerUpdate, Verb: "update", Target: r.Project, Ticket: r.Ticket, Kind: KindProject,
 		Event: protocol.EventContainerAction, HostWide: true}
 	if err := h.d.Actions.Precheck(c); err != nil {
 		return none, err
 	}
-	p, err := h.composeProject(r.Project)
+	p, err := h.composeProject(c)
 	if err != nil {
 		h.d.Actions.Refused(c, err)
 		return none, err
@@ -62,10 +62,12 @@ func (h *Host) ComposeUpdate(id string, r protocol.ComposeUpdateRequest) (protoc
 	jid, err := h.d.Jobs.Start(id, KindProject, p.Name, JobOpts{Timeout: composeJobTimeout, Done: run.End},
 		func(ctx context.Context, out io.Writer) (any, error) {
 			for _, step := range []string{"pull", "up"} {
-				if err := h.d.ComposeCheck(p); err != nil {
-					return nil, dockerErr(err)
+				if raw := h.d.ComposeCheck(p); raw != nil {
+					err := dockerErr(raw)
+					h.brokerFail(context.Background(), c, 0, raw, err, nil)
+					return nil, err
 				}
-				if err := h.composeStep(ctx, p, step, out); err != nil {
+				if err := h.composeStep(ctx, c, p, step, out); err != nil {
 					return nil, err
 				}
 			}
@@ -78,19 +80,26 @@ func (h *Host) ComposeUpdate(id string, r protocol.ComposeUpdateRequest) (protoc
 	return protocol.ComposeUpdateResponse{Job: jid}, nil
 }
 
-func (h *Host) composeProject(name string) (ComposeProject, error) {
+func notUpdatable(name string) error {
+	return targetRefusal(Call{Kind: KindProject}, name, "")
+}
+
+func (h *Host) composeProject(c Call) (ComposeProject, error) {
+	name := c.Target
 	if !h.composeListed(name) {
-		return ComposeProject{}, denied("no Compose project named %s", name)
+		return ComposeProject{}, notUpdatable(name)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), containerInlineDeadline)
-	p, err := h.d.ComposeProject(ctx, name)
-	err = deadlineErr(ctx, err)
+	ctx, tr := WithExecTrace(ctx)
+	p, raw := h.d.ComposeProject(ctx, name)
+	err := deadlineErr(ctx, raw)
+	h.brokerFail(ctx, c, containerInlineDeadline, raw, err, tr)
 	cancel()
 	switch {
 	case err != nil:
 		return p, denied("%v", err)
 	case p.Name != name:
-		return p, denied("no Compose project named %s", name)
+		return p, notUpdatable(name)
 	case len(p.Containers) == 0:
 		return p, denied("Compose project %s has no containers", name)
 	}
@@ -99,8 +108,10 @@ func (h *Host) composeProject(name string) (ComposeProject, error) {
 			return p, denied("%s is protected: container %s: %s", name, show(ct.Name), reason)
 		}
 	}
-	if err := h.d.ComposeCheck(p); err != nil {
-		return p, denied("%v", dockerErr(err))
+	if raw := h.d.ComposeCheck(p); raw != nil {
+		err := dockerErr(raw)
+		h.brokerFail(context.Background(), c, 0, raw, err, nil)
+		return p, denied("%v", err)
 	}
 	return p, nil
 }
@@ -114,13 +125,18 @@ func (h *Host) composeListed(name string) bool {
 	return false
 }
 
-func (h *Host) composeStep(ctx context.Context, p ComposeProject, step string, out io.Writer) error {
+func (h *Host) composeStep(ctx context.Context, c Call, p ComposeProject, step string, out io.Writer) error {
 	d := composeStepTimeout[step]
 	sctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	err := h.d.ComposeRun(sctx, p, step, out)
-	if err != nil && errors.Is(sctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-		return fmt.Errorf("docker compose %s timed out after %s", step, d)
+	sctx, tr := WithExecTrace(sctx)
+	raw := h.d.ComposeRun(sctx, p, step, out)
+	var err error
+	if raw != nil && errors.Is(sctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		err = fmt.Errorf("docker compose %s timed out after %s", step, d)
+	} else {
+		err = jobErr(ctx, raw, composeJobTimeout)
 	}
-	return dockerErr(err)
+	h.brokerFail(sctx, c, d, raw, err, tr)
+	return err
 }

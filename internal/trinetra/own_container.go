@@ -54,14 +54,14 @@ func detectOwn(fs FileSource, exists func(string) bool) (pluginhost.Own, string)
 				return unknown, inContainer
 			}
 		}
-		return pluginhost.Own{ContainerID: id}, "Trinetra uses the hostname file of container " + id + " (its own, or the owner of the network it joined)"
+		return withPIDHost(fs, pluginhost.Own{ContainerID: id}, "Trinetra uses the hostname file of container "+id+" (its own, or the owner of the network it joined)")
 	}
 	dockerenv := exists("/.dockerenv")
 	for cid := range cids {
 		if len(anchors) == 0 && !dockerenv {
 			return unknown, inContainer
 		}
-		return pluginhost.Own{ContainerID: cid}, "Trinetra runs in container " + cid
+		return withPIDHost(fs, pluginhost.Own{ContainerID: cid}, "Trinetra runs in container "+cid)
 	}
 	if anchors["/etc/hostname"] || dockerenv || exists("/run/.containerenv") {
 		return unknown, inContainer
@@ -70,6 +70,49 @@ func detectOwn(fs FileSource, exists func(string) bool) (pluginhost.Own, string)
 		return unknown, doubt
 	}
 	return pluginhost.Own{}, "Trinetra is not in a container"
+}
+
+// withPIDHost names the container whose process namespace Trinetra joined (docker run --pid container:X), read from the container of pid 1.
+func withPIDHost(fs FileSource, own pluginhost.Own, msg string) (pluginhost.Own, string) {
+	var ids map[string]bool
+	if mi, err := fs.Read("/proc/1/mountinfo"); err == nil {
+		ids, _, _ = mountinfoIDs(string(mi))
+	} else if cg, err := fs.Read("/proc/1/cgroup"); err == nil {
+		ids = pid1CgroupIDs(string(cg))
+	}
+	if ids == nil {
+		return pluginhost.Own{Unknown: true}, "could not tell whose process namespace Trinetra runs in; container control is off"
+	}
+	delete(ids, own.ContainerID)
+	switch len(ids) {
+	case 0:
+		return own, msg
+	case 1:
+		for id := range ids {
+			own.PIDHost = id
+		}
+		return own, msg + "; it runs in the process namespace of container " + own.PIDHost
+	}
+	return pluginhost.Own{Unknown: true}, "could not tell whose process namespace Trinetra runs in; container control is off"
+}
+
+func pid1CgroupIDs(s string) map[string]bool {
+	ids := map[string]bool{}
+	for line := range strings.Lines(s) {
+		parts := strings.SplitN(strings.TrimRight(line, "\n"), ":", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		for _, seg := range strings.Split(parts[2], "/") {
+			if id, ok := strings.CutPrefix(seg, "docker-"); ok {
+				seg = strings.TrimSuffix(id, ".scope")
+			}
+			if pluginhost.IsContainerID(seg) {
+				ids[seg] = true
+			}
+		}
+	}
+	return ids
 }
 
 func mountinfoIDs(s string) (ids, anchors map[string]bool, ok bool) {
