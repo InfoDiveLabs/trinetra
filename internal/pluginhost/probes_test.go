@@ -428,7 +428,26 @@ func checkProbeRow(p Probe) error {
 	if p.Docker && !slices.ContainsFunc(probeDockerOK, func(a []string) bool { return slices.Equal(p.Argv[:min(len(a), len(p.Argv))], a) }) {
 		return fmt.Errorf("docker argv %q is not on the read-only list", p.Argv)
 	}
+	if p.Docker && slices.Equal(p.Argv[:min(2, len(p.Argv))], []string{"system", "df"}) && slices.ContainsFunc(p.Argv, func(a string) bool { return a == "-v" || a == "--verbose" }) {
+		return fmt.Errorf("docker argv %q lists objects", p.Argv)
+	}
+	if p.Docker && isContainerListing(p.Argv) && jsonFormat(p.Argv) {
+		return fmt.Errorf("docker argv %q prints per-container JSON", p.Argv)
+	}
 	return nil
+}
+
+func isContainerListing(argv []string) bool {
+	return argv[0] == "ps" || len(argv) > 1 && argv[0] == "container" && (argv[1] == "ls" || argv[1] == "list")
+}
+
+func jsonFormat(argv []string) bool {
+	for i, a := range argv {
+		if strings.HasPrefix(a, "--format=") && strings.Contains(a, "json") || a == "--format" && i+1 < len(argv) && strings.Contains(argv[i+1], "json") {
+			return true
+		}
+	}
+	return false
 }
 
 func realProbe(t *testing.T, name string) (Probe, manifest.Permission) {
@@ -453,7 +472,7 @@ func TestDockerDfProbeRow(t *testing.T) {
 	if _, err := r.h.Probe("p", protocol.ProbeRequest{Name: "docker.df"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(r.argv[0], " "); got != "sudo -n docker system df -v --format json" {
+	if got := strings.Join(r.argv[0], " "); got != "sudo -n docker system df --format json" {
 		t.Fatalf("argv %q", got)
 	}
 }
@@ -482,7 +501,8 @@ func TestProbeCacheIsCallerIndependent(t *testing.T) {
 
 func TestNoProbeRowInspectsContainers(t *testing.T) {
 	ok := Probe{Name: "docker.x", Docker: true, Timeout: time.Second}
-	for _, argv := range [][]string{{"inspect", "web"}, {"inspect", "--type", "container"}, {"inspect"}} {
+	for _, argv := range [][]string{{"inspect", "web"}, {"inspect", "--type", "container"}, {"inspect"},
+		{"container", "inspect", "web"}, {"image", "inspect", "nginx"}, {"ps", "--format", "json"}} {
 		p := ok
 		p.Argv = argv
 		if checkProbeRow(p) == nil {
@@ -499,6 +519,27 @@ func TestNoProbeRowInspectsContainers(t *testing.T) {
 	for _, p := range probeTable {
 		if p.Docker && len(p.Argv) > 0 && p.Argv[0] == "inspect" {
 			t.Errorf("%s inspects containers", p.Name)
+		}
+	}
+}
+
+func TestDockerRowsEmitNoPerObjectDetail(t *testing.T) {
+	ok := Probe{Name: "docker.x", Docker: true, Timeout: time.Second}
+	for _, argv := range [][]string{
+		{"system", "df", "-v"}, {"system", "df", "--verbose", "--format", "json"}, {"system", "df", "--format", "json", "-v"},
+		{"ps", "--format", "json"}, {"ps", "-a", "--format=json"}, {"container", "ls", "--format", "json"}, {"container", "list", "--format", "json"},
+	} {
+		p := ok
+		p.Argv = argv
+		if checkProbeRow(p) == nil {
+			t.Errorf("accepted %q", argv)
+		}
+	}
+	for _, argv := range [][]string{{"system", "df", "--format", "json"}, {"system", "df"}, {"ps", "-q"}} {
+		p := ok
+		p.Argv = argv
+		if err := checkProbeRow(p); err != nil {
+			t.Errorf("%q: %v", argv, err)
 		}
 	}
 }

@@ -3,8 +3,8 @@
 ## v0.2.0
 
 - host_api 1.3
-- `protocol.ContainerView` gains `ID`, `Image`, `ImageID`, `Health`, `Restarts`, `StartedAt`, `ComposeProject` and `Labels`. `Labels` holds only keys starting `com.docker.compose.`, `trinetra.` or `org.opencontainers.image.`, at most 32, values cut at 256 bytes.
-- Probe `docker.df` (`docker system df -v --format json`, cached 60 s) needs `docker.read`.
+- `protocol.ContainerView` gains `ID`, `Image`, `ImageID`, `Health`, `Restarts`, `StartedAt`, `ComposeProject` and `Labels`. `Labels` holds only keys starting `com.docker.compose.`, `trinetra.` or `org.opencontainers.image.`, at most 32 (the first in sorted order); keys over 128 bytes and keys or values with control characters are dropped; values are cut at 256 bytes on a rune boundary.
+- Probe `docker.df` (`docker system df --format json`: per-type totals, size and reclaimable space, cached 60 s) needs `docker.read`.
 - The `docker.read` consent line names images and health.
 
 ## v0.1.1

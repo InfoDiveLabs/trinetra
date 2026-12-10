@@ -1,6 +1,7 @@
 package trinetra
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -73,5 +74,17 @@ func TestDetailsSkipInspectWithoutContainers(t *testing.T) {
 	}
 	if _, err := (dockerAccess{}).details(x); err == nil || runs != 1 {
 		t.Fatalf("unavailable docker: %v runs %d", err, runs)
+	}
+}
+
+func TestCtxExecKeepsStderrOutOfOutput(t *testing.T) {
+	x := ctxExec{context.Background()}
+	out, err := x.Run("sh", "-c", "echo out; echo noise >&2")
+	if err != nil || string(out) != "out\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+	_, err = x.Run("sh", "-c", "echo boom >&2; exit 1")
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("%v", err)
 	}
 }

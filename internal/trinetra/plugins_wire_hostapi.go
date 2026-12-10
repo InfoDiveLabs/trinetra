@@ -224,7 +224,7 @@ func readHostProbeFile(ctx context.Context, path string, max int) ([]byte, error
 	}
 }
 
-// ctxExec runs each command under the time left on ctx.
+// ctxExec runs each command under the time left on ctx and returns its stdout only.
 type ctxExec struct{ ctx context.Context }
 
 func (e ctxExec) Run(name string, args ...string) ([]byte, error) {
@@ -235,7 +235,7 @@ func (e ctxExec) Run(name string, args ...string) ([]byte, error) {
 	if d <= 0 {
 		return nil, context.DeadlineExceeded
 	}
-	return runWithTimeout(d, name, args...)
+	return runStdout(d, name, args...)
 }
 
 func dockerPrefix(da dockerAccess) []string {

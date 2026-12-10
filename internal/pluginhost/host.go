@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/hostlog"
@@ -494,6 +495,7 @@ func (h *Host) Containers(id string) ([]protocol.ContainerView, error) {
 const (
 	detailTTL      = 10 * time.Second
 	maxLabels      = 32
+	maxLabelKey    = 128
 	maxLabelValue  = 256
 	detailLogEvery = time.Minute
 )
@@ -529,14 +531,14 @@ func (h *Host) containerDetails() []ContainerDetail {
 			h.d.Logf("plugins: container details: %v", err)
 		}
 	}
-	c.list, c.exp = list, now.Add(detailTTL)
+	c.list, c.exp = list, h.d.Now().Add(detailTTL)
 	return list
 }
 
 func allowedLabels(in map[string]string) map[string]string {
 	keys := make([]string, 0, len(in))
-	for k := range in {
-		if slices.ContainsFunc(labelPrefixes, func(p string) bool { return strings.HasPrefix(k, p) }) {
+	for k, v := range in {
+		if len(k) <= maxLabelKey && !hasControl(k) && !hasControl(v) && slices.ContainsFunc(labelPrefixes, func(p string) bool { return strings.HasPrefix(k, p) }) {
 			keys = append(keys, k)
 		}
 	}
@@ -548,11 +550,19 @@ func allowedLabels(in map[string]string) map[string]string {
 	for _, k := range keys[:min(len(keys), maxLabels)] {
 		v := in[k]
 		if len(v) > maxLabelValue {
-			v = strings.ToValidUTF8(v[:maxLabelValue], "")
+			cut := maxLabelValue
+			for cut > 0 && !utf8.RuneStart(v[cut]) {
+				cut--
+			}
+			v = v[:cut]
 		}
 		out[k] = v
 	}
 	return out
+}
+
+func hasControl(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f })
 }
 
 // ContainerLogs returns up to 2000 recent log lines of a container.

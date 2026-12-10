@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -88,11 +89,52 @@ func TestLabelCaps(t *testing.T) {
 	if n := len(cs[0].Labels); n != 32 {
 		t.Fatalf("%d labels", n)
 	}
-	r.ret[0].Labels = map[string]string{"trinetra.big": strings.Repeat("v", 1024)}
+	if _, ok := cs[0].Labels["trinetra.k30"]; !ok {
+		t.Fatalf("sorted-first key dropped: %v", cs[0].Labels)
+	}
+	if _, ok := cs[0].Labels["trinetra.k31"]; ok {
+		t.Fatalf("kept past the first 32 sorted keys: %v", cs[0].Labels)
+	}
+	r.ret[0].Labels = map[string]string{"trinetra.big": strings.Repeat("v", 1024), "trinetra.euro": strings.Repeat("€", 100)}
 	r.now = r.now.Add(11 * time.Second)
 	cs, _ = r.h.Containers("a")
 	if n := len(cs[0].Labels["trinetra.big"]); n != 256 {
 		t.Fatalf("value %d bytes", n)
+	}
+	if e := cs[0].Labels["trinetra.euro"]; len(e) != 255 || !utf8.ValidString(e) {
+		t.Fatalf("euro cut to %d bytes, valid %v", len(e), utf8.ValidString(e))
+	}
+}
+
+func TestLabelKeyLengthAndControlChars(t *testing.T) {
+	r := newDetailRig(t)
+	long := "trinetra." + strings.Repeat("k", 119)
+	r.ret[0].Labels = map[string]string{
+		long: "ok", long + "x": "too long",
+		"trinetra.c0\x01": "v", "trinetra.tab": "a\tb", "trinetra.del": "a\x7fb", "trinetra.c1": "a\u0085b", "trinetra.nl": "a\nb",
+		"trinetra.fine": "café",
+	}
+	cs, err := r.h.Containers("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := cs[0].Labels
+	if len(l) != 2 || l[long] != "ok" || l["trinetra.fine"] != "café" {
+		t.Fatalf("%q", l)
+	}
+}
+
+func TestDetailsExpiryCountsFromReturn(t *testing.T) {
+	r := newDetailRig(t)
+	r.h.d.ContainerDetails = func(context.Context) ([]ContainerDetail, error) {
+		r.runs++
+		r.now = r.now.Add(10 * time.Second)
+		return r.ret, nil
+	}
+	r.h.Containers("a")
+	r.h.Containers("a")
+	if r.runs != 1 {
+		t.Fatalf("runs %d", r.runs)
 	}
 }
 
