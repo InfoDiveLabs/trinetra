@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -162,6 +163,9 @@ func validateLinks(l *protocol.LinkWidget) error {
 	if err := checkStrings(l.Text); err != nil {
 		return err
 	}
+	if strings.ContainsFunc(l.Text, unsafeRune) {
+		return errors.New("link text has a bidi or C1 control character")
+	}
 	if len(l.Links) == 0 || len(l.Links) > protocol.MaxLinksPerWidget {
 		return fmt.Errorf("link widget needs 1-%d links", protocol.MaxLinksPerWidget)
 	}
@@ -173,6 +177,9 @@ func validateLinks(l *protocol.LinkWidget) error {
 			if c := k.Label[j]; c < 0x20 || c == 0x7f {
 				return fmt.Errorf("link %d: label has a control character", i)
 			}
+		}
+		if strings.ContainsFunc(k.Label, unsafeRune) {
+			return fmt.Errorf("link %d: label has a bidi or C1 control character", i)
 		}
 		if _, err := linkURLHost(k.URL); err != nil {
 			return fmt.Errorf("link %d: %w", i, err)

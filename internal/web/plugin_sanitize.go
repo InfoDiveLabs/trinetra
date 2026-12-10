@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 	"golang.org/x/net/idna"
 )
@@ -108,7 +109,7 @@ func safeHTTPS(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.Host != ""
 }
 
-// linkURLHost returns the host a link widget URL opens, or an error unless it is an absolute https URL with no credentials, spaces or control characters.
+// linkURLHost returns the punycode host a link widget URL opens, or an error unless it is an absolute https URL to a DNS name with no credentials, secrets, spaces or control characters.
 func linkURLHost(raw string) (string, error) {
 	if len(raw) > protocol.MaxLinkURL {
 		return "", fmt.Errorf("url exceeds %d bytes", protocol.MaxLinkURL)
@@ -129,16 +130,45 @@ func linkURLHost(raw string) (string, error) {
 		return "", errors.New("url has credentials")
 	}
 	host := u.Hostname()
-	if net.ParseIP(host) == nil {
-		if host, err = idna.Lookup.ToASCII(host); err != nil || host == "" {
-			return "", errors.New("url host is not a valid domain name")
-		}
+	if strings.Contains(host, ":") || net.ParseIP(host) != nil {
+		return "", errors.New("url host is an ip address")
+	}
+	if host, err = idna.Lookup.ToASCII(host); err != nil || host == "" {
+		return "", errors.New("url host is not a valid domain name")
+	}
+	if len(host) > 253 {
+		return "", errors.New("url host exceeds 253 bytes")
+	}
+	if numericLabel(host) {
+		return "", errors.New("url host is an ip address")
+	}
+	if carriesSecret(raw) {
+		return "", errors.New("url carries a secret")
 	}
 	if p := u.Port(); p != "" {
 		return net.JoinHostPort(host, p), nil
 	}
-	if strings.Contains(host, ":") {
-		return "[" + host + "]", nil
-	}
 	return host, nil
+}
+
+func numericLabel(host string) bool {
+	host = strings.TrimSuffix(host, ".")
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	if h, ok := strings.CutPrefix(strings.ToLower(last), "0x"); ok {
+		return strings.Trim(h, "0123456789abcdef") == ""
+	}
+	return last != "" && strings.Trim(last, "0123456789") == ""
+}
+
+func carriesSecret(raw string) bool {
+	if errlog.RedactSecrets(raw) != raw {
+		return true
+	}
+	dec, err := url.QueryUnescape(raw)
+	return err == nil && errlog.RedactSecrets(dec) != dec
+}
+
+// unsafeRune reports C1 controls and the bidi controls that can reorder displayed text.
+func unsafeRune(r rune) bool {
+	return r >= 0x80 && r <= 0x9f || r == 0x200e || r == 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069
 }

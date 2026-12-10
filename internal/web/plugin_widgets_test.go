@@ -154,7 +154,7 @@ func TestLinkWidgetRefusedURLs(t *testing.T) {
 }
 
 func TestLinkWidgetAccepts8192ByteURL(t *testing.T) {
-	u := "https://github.com/" + strings.Repeat("a", protocol.MaxLinkURL-len("https://github.com/"))
+	u := "https://github.com/?q=" + strings.Repeat("a+", (protocol.MaxLinkURL-len("https://github.com/?q="))/2)
 	if len(u) != 8192 {
 		t.Fatalf("len %d", len(u))
 	}
@@ -211,5 +211,69 @@ func TestLinkWidgetNeedsOnlyItsPayload(t *testing.T) {
 		if err := validateRender(protocol.RenderResult{Widgets: []protocol.Widget{w}}, st); err == nil {
 			t.Errorf("%+v accepted", w)
 		}
+	}
+}
+
+func TestLinkWidgetRefusesIPAndLongHosts(t *testing.T) {
+	label := "abcdefgh."
+	for _, u := range []string{
+		"https://127.0.0.1/", "https://[::1]/", "https://[::ffff:7f00:1]:8443/", "https://3232235521/",
+		"https://0x7f.1/", "https://0x7F000001/", "https://127.1/", "https://example.0x10/", "https://example.123./",
+		"https://" + strings.Repeat(label, 27) + "example.com/",
+	} {
+		if _, err := linkURLHost(u); err == nil {
+			t.Errorf("%q accepted", u)
+		}
+	}
+	for _, u := range []string{"https://" + strings.Repeat(label, 26) + "example.com/", "https://1password.com/", "https://x.123abc/"} {
+		if _, err := linkURLHost(u); err != nil {
+			t.Errorf("%q refused: %v", u, err)
+		}
+	}
+}
+
+func TestLinkWidgetRefusesBidiAndC1(t *testing.T) {
+	st := testStatus()
+	for _, bad := range []string{"‮", "‪", "⁦", "⁩", "‎", "‏", "\u0085", "\u009b"} {
+		for _, w := range []protocol.Widget{
+			linkW("", protocol.Link{Label: "a" + bad + "b", URL: "https://github.com/"}),
+			linkW("text"+bad, ghLink()),
+		} {
+			if err := validateRender(protocol.RenderResult{Widgets: []protocol.Widget{w}}, st); err == nil {
+				t.Errorf("%U accepted in %+v", []rune(bad)[0], w.Link)
+			}
+		}
+	}
+	if err := validateRender(protocol.RenderResult{Widgets: []protocol.Widget{linkW("line one\nline two — ok", protocol.Link{Label: "Fïle it", URL: "https://github.com/"})}}, st); err != nil {
+		t.Errorf("plain text refused: %v", err)
+	}
+}
+
+func TestLinkWidgetCapsEncodedURL(t *testing.T) {
+	base := "https://github.com/?q="
+	enc := base + strings.Repeat("%41", (protocol.MaxLinkURL-len(base))/3+1)
+	if len(enc) <= protocol.MaxLinkURL {
+		t.Fatal("bad fixture")
+	}
+	if _, err := linkURLHost(enc); err == nil {
+		t.Error("over-length encoded url accepted")
+	}
+}
+
+func TestLinkWidgetRefusesSecrets(t *testing.T) {
+	for _, u := range []string{
+		"https://github.com/o/r/issues/new?body=ghp_" + strings.Repeat("A1b2", 9),
+		"https://github.com/o/r/issues/new?body=token%3A%20ghp_" + strings.Repeat("A1b2", 9),
+		"https://github.com/o/r/issues/new?body=AKIA" + strings.Repeat("ABCD1234", 2),
+		"https://github.com/o/r/issues/new?body=Authorization%3A+Bearer+abcdefghijklmnop123456",
+	} {
+		if _, err := linkURLHost(u); err == nil {
+			t.Errorf("%q accepted", u)
+		}
+	}
+	ok := "https://github.com/InfoDiveLabs/trinetra/issues/new?title=panic%20in%20sampler&body=" +
+		"err_id%3A%20a1b2c3d4%0Acomponent%3A%20sampler%0Aversion%3A%200.8.0-beta.2%20linux%2Famd64&labels=bug"
+	if _, err := linkURLHost(ok); err != nil {
+		t.Errorf("ordinary issue url refused: %v", err)
 	}
 }
