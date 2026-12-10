@@ -428,21 +428,18 @@ key lives only in the `release` environment, the pointer key only in
 
 ### Publishing a plugin version (plugin registry)
 
-Plugins are published through the separate registry repository,
-[InfoDiveLabs/trinetra-plugins](https://github.com/InfoDiveLabs/trinetra-plugins),
-and signed with the **same release keys** -- there is no extra registry key.
-The flow mirrors a release.
+Plugins, first-party ones included, live in and are published from the
+separate registry repository,
+[InfoDiveLabs/trinetra-plugins](https://github.com/InfoDiveLabs/trinetra-plugins).
+They are signed with the **same release keys**; there is no extra registry
+key. A Trinetra release does not trigger the registry. The registry's
+[MAINTAINING.md](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/MAINTAINING.md)
+is the full runbook: review criteria, version bumps, `.go-version` moves,
+revocation, the index re-sign and key rotation.
 
-First-party plugins are published from Trinetra releases. They are not
-submitted to the registry by pull request. A plugin whose files changed since
-its last published version needs a higher `version`; CI enforces this
-(`scripts/check-plugin-versions.sh`, job `plugin-versions`). After a Go bump,
-every plugin is rebuilt, so run `scripts/bump-plugins.sh` to raise their
-versions.
-
-1. After a Trinetra release is published, the registry's `release.yml` builds
-   each plugin from that release, CI-signs its `plugin.json` and creates a
-   draft release `<id>-vX.Y.Z`.
+1. A merge to the registry's `main` starts its `release.yml`. It builds each
+   new plugin version, CI-signs its `plugin.json` and uploads a draft release
+   `<id>-vX.Y.Z` with a `build-info.json`.
 2. A maintainer co-signs the drafts with the same `trinetra-release` tool:
 
    ```bash
@@ -453,44 +450,40 @@ versions.
    ```
 
    Without a target it lists Trinetra release drafts and registry plugin
-   drafts and you pick one (`1`), several (`1,3`) or all (`a`). Each item shows
-   what it will sign, including the build info the CI reported (labelled
-   unsigned), and asks `Co-sign <target>? [y/N]`; the passphrase is asked
-   once. Releases picked from the menu default to the rebuild check. Plugin
-   targets do not support `--rebuild` yet. Plugin signatures are batched: each
-   is uploaded as `plugin.json.maint.sig`, and the registry's `release.yml`
-   starts once per invocation. A release co-sign also starts it. Ctrl-C
-   abandons the current item and still starts `release.yml` for the signatures
+   drafts and you pick one (`1`), several (`1,3`) or all (`a`). For a plugin
+   draft it shows what it will sign and the build info CI reported, labelled
+   unsigned: SDK version, Go version and origin. It checks that
+   `build-info.json` is the file named by the `trinetra-build:` line of the
+   release notes. On a match it asks `Co-sign <target>? [y/N]`. If the file is
+   missing, unreadable or does not match, it warns and accepts only the typed
+   `<id>@<version>`, and it refuses outright when
+   `TRINETRA_MAINT_PASSPHRASE_FILE` is set. Plugin targets do not support
+   `--rebuild`. Each signature is uploaded as `plugin.json.maint.sig`, and the
+   registry's `release.yml` starts once per invocation, after the last upload.
+   Ctrl-C abandons the current item and still starts it for the signatures
    already uploaded.
-3. The registry has one workflow, `release.yml`. It packages every plugin
-   whose two signatures verify against the release keys, refuses the rest,
-   publishes, and signs a new `index.json` with the **pointer** key. It also
-   re-signs the index before it goes stale (at least weekly; the index expires
+3. That run publishes every draft whose two signatures verify against the
+   release keys and signs a new `index.json` with the **pointer** key. It runs
+   daily too and re-signs the index before it goes stale (the index expires
    after 21 days).
 
-Once the registry update lands, to retry anything that stalled -- a missed dispatch, a failed publish, an
-index that needs re-signing -- start the same workflow by hand:
+To retry anything that stalled, start the same workflow by hand. It is safe
+to repeat:
 
 ```bash
 gh workflow run release.yml -R InfoDiveLabs/trinetra-plugins
 ```
 
-It is safe to repeat; it only does what is still missing.
-
-CI checks the plugins in this repository in two ways. The plugin smoke test
-uses plugins built from the checkout. A daily `registry-live` job checks the
-live registry. A weekly `go-latest` workflow checks `go.mod` against the
-latest stable Go.
-Scheduled runs start once these workflows reach `main`; until then run them
-with `gh workflow run <file> --ref develop`.
+This repository checks plugins in three ways: the plugin smoke test builds
+`uptime` and `prometheus` from the registry's `main`, a daily `registry-live`
+job checks the live registry, and a weekly `go-latest` workflow checks
+`go.mod` against the latest stable Go.
 
 The registry repository has its own `registry` environment, limited to `main`,
 holding the CI and pointer seeds (`TRINETRA_CI_SIGNING_KEY` and
 `TRINETRA_POINTER_SIGNING_KEY`, the same values as the `release` and
 `channels` environments above). When the release keys rotate, update those two
-secrets at the same time. Review criteria, revocation, the weekly re-sign and
-key rotation are in the registry's
-[MAINTAINING.md](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/MAINTAINING.md).
+secrets at the same time.
 
 ## Troubleshooting
 

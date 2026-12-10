@@ -35,9 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     steps:
-      # Reject the run before anything else executes (build, signing, etc.)
-      # if the tag isn't a plain semver "vX.Y.Z(-pre)" (review M2/controller
-      # R12). The tag reaches the shell only through the TAG env var, never
+      # Reject the run before this job builds or signs anything if the tag
+      # isn't a plain semver "vX.Y.Z(-pre)" (review M2/controller R12);
+      # registry-e2e, which holds no secrets, runs first. The tag reaches the shell only through the TAG env var, never
       # spliced inline into the script, so a ref name containing shell
       # metacharacters can't be interpreted as anything but a literal string
       # here.

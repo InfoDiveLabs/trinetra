@@ -6,7 +6,7 @@
 
 Every pull request to `develop` or `main`, and every push to `develop`, runs `.github/workflows/ci.yml` on GitHub-hosted runners:
 
-- `gofmt -l internal cmd test` (must print nothing), `go vet ./...`, `go build ./...`
+- `gofmt -l internal cmd test sdk` (must print nothing), `go vet ./...`, `go build ./...`
 - `make cross`: the nine release binaries (linux amd64, arm64, arm)
 - `go test -race -count=1 ./...`, with the registry's `main` checked out into `registry/` and `TRINETRA_REGISTRY_DIR` set, so `TestUptimePluginEndToEnd` and `TestPrometheusPluginEndToEnd` build those plugins against this checkout's SDK. Locally they skip unless `TRINETRA_REGISTRY_DIR` names a `trinetra-plugins` checkout; `scripts/test-all.sh` uses `./registry` when it exists (ignored by git).
 - `scripts/test-all-signals.sh`: the Ctrl-C handling of the test runner (stub suites, no Docker)
@@ -41,5 +41,5 @@ Ctrl-C (or SIGTERM) on `scripts/test-all.sh` stops every running stage, lets eac
 
 - **Tag before release.** A Trinetra release tag is refused (`scripts/check-sdk-tag.sh`) while non-test Go files or `sdk/go.mod` have changed since the newest `sdk/vX.Y.Z` tag, or while the root `go.mod` does not require that version. Tag the SDK, set the `require` line to the new version, then tag the release.
 - **Deprecate, do not break.** To remove or change exported API, add the new form, tag, migrate the registry's plugins, and remove the old form in a later minor.
-- **`plugins-compat`.** A pull request that touches `sdk/`, `internal/plugin*/`, `internal/registry/`, `cmd/trinetra-registry/` or `go.mod`, plus a daily run, checks out the registry's `main` and runs `trinetra-plugin check --all --sdk-dir sdk` (each plugin's vet, tests and build against the SDK in the pull request), the registry's script tests, and `trinetra-registry catalog`. A red run names the registry plugin your change breaks; keep the old API until that plugin is migrated. `plugins-systemd / smoke` builds the registry's `uptime` and `prometheus` the same way and installs them under systemd.
+- **`plugins-compat`.** A pull request that touches `sdk/`, `internal/plugin*/`, `internal/registry/`, `internal/update/`, `cmd/trinetra-registry/`, `go.mod` or `go.sum`, plus a daily run, checks out the registry's `main` and runs `trinetra-plugin check --all --sdk-dir sdk` (each plugin's vet, tests and build against the SDK in the pull request), the registry's script tests, and `trinetra-registry catalog`. A red run names the registry plugin your change breaks; keep the old API until that plugin is migrated. `plugins-systemd / smoke` builds the registry's `uptime` and `prometheus` the same way and installs them under systemd.
 - `sdk/` imports nothing from Trinetra outside `sdk/`, and `sdk/go.mod` has no `require` or `replace` lines (`scripts/check-sdk-module.sh`).

@@ -23,11 +23,14 @@ branch; stable releases are tagged on `main`.
 
 - Plugins, first-party ones included, are built, checked and published from the [registry](https://github.com/InfoDiveLabs/trinetra-plugins), no longer from this repository. The plugin author handbook moved to the registry's [`docs/`](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/docs); [`docs/plugins`](docs/plugins/README.md) here points to it.
 - Behaviour change: `go install github.com/InfoDiveLabs/trinetra/cmd/trinetra@<version>` no longer works, because the root `go.mod` replaces the SDK with `./sdk`. Use a release binary or build from a checkout.
+- `trinetra-release cosign` shows the SDK version, Go version and origin a plugin draft was built with, and checks its `build-info.json` against the `trinetra-build:` line of the release notes. A missing, unreadable or mismatched file needs the typed `<id>@<version>` and is refused when `TRINETRA_MAINT_PASSPHRASE_FILE` is set.
 - Behaviour change: `plugins.*` config keys can be changed only on the host (config file plus `SIGHUP`, or `sudo trinetra config set`). The web UI, the control socket and fleet pushes now refuse to change them.
 
 ### Removed
 
 - Behaviour change: `trinetra plugin lint`. It now prints where the check moved and exits 2; use `trinetra-plugin check`.
+- `trinetra-registry check`, `source-digest` and `bump-check`. The registry runs `trinetra-plugin check`, `digest` and `bump` instead.
+- A Trinetra release co-sign no longer starts the registry's `release.yml`.
 
 ## [0.7.0-beta.4] - 2026-12-09
 
