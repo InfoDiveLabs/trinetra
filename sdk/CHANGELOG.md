@@ -1,5 +1,11 @@
 # SDK changelog
 
+## v0.2.1
+
+- host_api 1.3
+- `manifest.DescribeVerbs` names only the verbs the permission has, once each; given none of them, it names every verb.
+- `manifest.ScopeDetails` drops verbs and flags the permission does not have, names its name rule refuses (and any past the rule's limit), and `unattended` where the permission cannot act unattended.
+
 ## v0.2.0
 
 - host_api 1.3
