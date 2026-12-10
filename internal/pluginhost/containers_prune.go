@@ -38,8 +38,11 @@ func (h *Host) DockerPrune(id string, r protocol.DockerPruneRequest) (protocol.D
 	jid, err := h.d.Jobs.Start(id, KindHost, c.Target, JobOpts{Timeout: pruneJobTimeout, Done: run.End},
 		func(ctx context.Context, out io.Writer) (any, error) {
 			tail := &tailBuf{max: 4 << 10}
-			if err := h.d.DockerPrune(ctx, r.What, io.MultiWriter(out, tail)); err != nil {
-				return nil, dockerErr(err)
+			ctx, tr := WithExecTrace(ctx)
+			if raw := h.d.DockerPrune(ctx, r.What, io.MultiWriter(out, tail)); raw != nil {
+				err := jobErr(ctx, raw, pruneJobTimeout)
+				err = h.brokerFail(ctx, c, pruneJobTimeout, raw, err, tr)
+				return nil, err
 			}
 			return protocol.PruneResult{ReclaimedBytes: reclaimedBytes(tail.String())}, nil
 		})

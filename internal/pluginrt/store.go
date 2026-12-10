@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"sync"
+	"syscall"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
@@ -267,7 +269,7 @@ func (s *Store) PruneVersions(id, keep string) error {
 	return errors.Join(errs...)
 }
 
-// AppendAudit appends e to <stateDir>/plugins/audit.jsonl.
+// AppendAudit appends e to <stateDir>/plugins/audit.jsonl, first rotating the file when the line would take it past plugin.AuditMaxBytes.
 func (s *Store) AppendAudit(e plugin.AuditEntry) error {
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -275,7 +277,25 @@ func (s *Store) AppendAudit(e plugin.AuditEntry) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, err := os.OpenFile(filepath.Join(s.root(), plugin.AuditFileName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	lk, err := os.OpenFile(filepath.Join(s.root(), auditLockName), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lk.Close()
+	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	p := filepath.Join(s.root(), plugin.AuditFileName)
+	fi, err := os.Stat(p)
+	switch {
+	case err == nil && fi.Size() > 0 && fi.Size()+int64(len(b))+1 > plugin.AuditMaxBytes:
+		if err := rotateAudit(p); err != nil {
+			return fmt.Errorf("rotating the audit log: %w", err)
+		}
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -284,6 +304,17 @@ func (s *Store) AppendAudit(e plugin.AuditEntry) error {
 		werr = cerr
 	}
 	return werr
+}
+
+const auditLockName = "audit.lock"
+
+func rotateAudit(p string) error {
+	for i := plugin.AuditKeep - 1; i >= 1; i-- {
+		if err := os.Rename(p+"."+strconv.Itoa(i), p+"."+strconv.Itoa(i+1)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return os.Rename(p, p+".1")
 }
 
 // ReadFile reads a file from the installed version directory, capped at max bytes.

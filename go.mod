@@ -42,6 +42,6 @@ require (
 	golang.org/x/text v0.14.0 // indirect
 )
 
-require github.com/InfoDiveLabs/trinetra/sdk v0.2.0
+require github.com/InfoDiveLabs/trinetra/sdk v0.2.1
 
 replace github.com/InfoDiveLabs/trinetra/sdk => ./sdk

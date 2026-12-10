@@ -15,6 +15,10 @@ branch; stable releases are tagged on `main`.
 - `docker.read` plugins see each container's image, health, restarts, start time, Compose project and allow-listed labels, and can read the `docker.df` disk-usage summary.
 - Plugin tables can carry per-row action buttons; the confirm line names the target the host bound into the click.
 - Trinetra detects whether it runs in a container and logs the result at start.
+- The `containers` plugin (registry, 0.1.0): Start, Stop and Restart buttons in the container drawer and a Containers page for the containers an admin picks. Needs Trinetra 0.8.0-beta.1.
+- `trinetra doctor` prints `Trinetra's own container:`, a `plugin docker` line for each plugin Docker path (read, control, prune, compose) naming the sudoers rule it still needs, a `plugin unisolated:` warning that unisolated plugins are not a security boundary and what the daemon's user reaches (Docker by sudo or socket), `docker compose plugin:` and `plugin audit log:`. `sudo trinetra doctor` shows the running daemon's own report, and otherwise checks sudo (including NOPASSWD) and the Docker socket (`DOCKER_HOST`) as the unit's user, or says `unknown`.
+- The plugin audit log rotates at 8 MiB and keeps three old files, under a file lock shared by the daemon and the command line; a rotation that fails refuses the action.
+- A plugin that provides a capability and holds unattended use of a ticketed permission shows a `shared:` line at consent.
 - Plugin SDK v0.1.1: `trinetra-plugin check --changed --list` and `check --build-only`, `new` regenerates CODEOWNERS, the placeholder maintainer is refused, and `go.mod` is read exactly. See `sdk/CHANGELOG.md`.
 - host_api 1.3 groundwork for plugin permissions: risk tiers, scoped grants with admin-picked targets, click tickets, an action and audit framework, a job runner and a probe runner. No new grantable permission yet; each lands with its broker in a later release.
 - Plugin consent is grouped by tier. Unverified plugins are capped at `high` and need the plugin id typed. Critical permissions are registry-only unless `plugins.unverified_max_risk` is raised.
@@ -27,6 +31,7 @@ branch; stable releases are tagged on `main`.
 
 ### Changed
 
+- Plugins that run unisolated under a non-root daemon start with `no_new_privs`, and the daemon makes itself non-dumpable before the first one starts, so they cannot use `sudo` or ptrace the daemon. They still run as the daemon's user and are not a security boundary.
 - Plugins, first-party ones included, are built, checked and published from the [registry](https://github.com/InfoDiveLabs/trinetra-plugins), no longer from this repository. The plugin author handbook moved to the registry's [`docs/`](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/docs); [`docs/plugins`](docs/plugins/README.md) here points to it.
 - Behaviour change: `go install github.com/InfoDiveLabs/trinetra/cmd/trinetra@<version>` no longer works, because the root `go.mod` replaces the SDK with `./sdk`. Use a release binary or build from a checkout.
 - `trinetra-release cosign` shows the SDK version, Go version and origin a plugin draft was built with, and checks its `build-info.json` against the `trinetra-build:` line of the release notes. A missing, unreadable or mismatched file needs the typed `<id>@<version>` and is refused when `TRINETRA_MAINT_PASSPHRASE_FILE` is set.

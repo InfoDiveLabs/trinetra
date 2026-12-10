@@ -407,6 +407,11 @@ func startUnisolated(rec plugin.Installed, binPath, hostSock, tokenPath string) 
 	if err != nil {
 		return nil, fmt.Errorf("not started: cannot audit the unisolated start: %w", err)
 	}
+	if !pluginIsRoot() {
+		if err := makeNotDumpable(); err != nil {
+			return nil, fmt.Errorf("not started: %w", err)
+		}
+	}
 	return startProc(rec, binPath, hostSock, tokenPath, procUnisolated)
 }
 
@@ -548,22 +553,19 @@ var doctorPluginsFn = func() []plugin.Installed {
 }
 
 // pluginControlLines reports the plugin control policy and the plugins granted above the unverified cap.
-func pluginControlLines(c *config.Config, recs []plugin.Installed, root bool) []string {
+func pluginControlLines(c *config.Config, recs []plugin.Installed, daemonUser string) []string {
 	cap, err := manifest.ParseTier(c.PluginsUnverifiedMaxRisk())
 	if err != nil {
 		cap = manifest.TierLow
 	}
-	pushed, deny, user := "refused", "none", "does not run as root"
+	pushed, deny := "refused", "none"
 	if c.PluginsAcceptPushedControl() {
 		pushed = "accepted"
 	}
 	if d := c.PluginsControlDeny(); len(d) > 0 {
 		deny = strings.Join(d, ", ")
 	}
-	if root {
-		user = "runs as root"
-	}
-	out := []string{fmt.Sprintf("unverified plugins up to %s; pushed control %s; deny list: %s; daemon %s", cap, pushed, deny, user)}
+	out := []string{fmt.Sprintf("unverified plugins up to %s; pushed control %s; deny list: %s; daemon %s", cap, pushed, deny, daemonUser)}
 	for _, r := range recs {
 		if r.Trust != plugin.TrustUnverified {
 			continue

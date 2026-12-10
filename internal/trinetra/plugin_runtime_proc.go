@@ -499,7 +499,9 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 		if err != nil {
 			return nil, err
 		}
-		cmd = exec.Command(binPath)
+		if cmd, err = unisolatedUserCommand(binPath); err != nil {
+			return nil, err
+		}
 		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
 		setParentDeathSignal(cmd)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

@@ -194,7 +194,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 		}
 		sess, _ := sessionFromContext(r)
 		if ticketed && (sess == nil || !actionNonces.take(r.PostForm.Get("nonce"), nonceBind{CSRF: sess.CSRF, Plugin: pid, Action: aid, Perm: string(decl.Permission), Verb: decl.Verb,
-			Node: r.PostForm.Get("node"), Container: r.PostForm.Get("container"), Target: r.PostForm.Get("param.target")})) {
+			Node: r.PostForm.Get("node"), Container: r.PostForm.Get("container"), Target: r.PostForm.Get("param.target")}, sess.UserID)) {
 			http.Error(w, "this page is out of date or the action was already sent; reload it and try again", http.StatusConflict)
 			return
 		}

@@ -169,6 +169,17 @@ type DoctorReport struct {
 	PluginLogRoots string `json:"plugin_log_roots,omitempty"`
 	// PluginControl lists the plugin control policy line and any plugin granted above the current cap.
 	PluginControl []string `json:"plugin_control,omitempty"`
+	// OwnContainer is the container the daemon runs in, as plugin container control sees it; OwnContainerNote is why it is unknown.
+	OwnContainer     string `json:"own_container,omitempty"`
+	OwnContainerNote string `json:"own_container_note,omitempty"`
+	// PluginUnisolated warns that plugins run unisolated as the daemon's user, and what that user reaches.
+	PluginUnisolated string `json:"plugin_unisolated,omitempty"`
+	// PluginDocker says, per plugin Docker path (read, control, prune, compose), whether its Docker commands may run.
+	PluginDocker []string `json:"plugin_docker,omitempty"`
+	// ComposePlugin is whether the Docker Compose plugin is installed.
+	ComposePlugin string `json:"compose_plugin,omitempty"`
+	// PluginAuditLog is the plugin audit log's size and rotated file count.
+	PluginAuditLog string `json:"plugin_audit_log,omitempty"`
 }
 
 // Event is one live daemon event pushed to a core.API.Subscribe stream.

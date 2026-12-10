@@ -1143,7 +1143,7 @@ var brokerCalls = map[string]func(params json.RawMessage) (perm manifest.Permiss
 			return manifest.PermDockerUpdate, "", "", err
 		}
 		if !composeProjectRE.MatchString(r.Project) {
-			return manifest.PermDockerUpdate, "update", r.Project, fmt.Errorf("%w: no Compose project named %.40q", protocol.ErrPermissionDenied, r.Project)
+			return manifest.PermDockerUpdate, "update", r.Project, fmt.Errorf("%w: %.40q is not a Compose project this plugin may update", protocol.ErrPermissionDenied, r.Project)
 		}
 		return manifest.PermDockerUpdate, "update", r.Project, nil
 	},
@@ -1163,7 +1163,7 @@ func containerActionShape(r protocol.ContainerActionRequest) error {
 	case r.TimeoutS != 0 && !job:
 		return fmt.Errorf("%w: timeout_s applies only to stop and restart", protocol.ErrPermissionDenied)
 	case !containerNameRE.MatchString(r.Name):
-		return fmt.Errorf("%w: no container named %.40q", protocol.ErrPermissionDenied, r.Name)
+		return fmt.Errorf("%w: %.40q is not a container this plugin may control", protocol.ErrPermissionDenied, r.Name)
 	}
 	return nil
 }
@@ -1211,6 +1211,12 @@ func (h *FakeHost) spend(req protocol.Request) error {
 		return denied("%s needs an admin's click; this plugin was not granted unattended use", perm)
 	}
 	if info.Targets != "" && !manifest.TargetMatch(granted.Targets, target, h.labelled(target)) {
+		switch perm {
+		case manifest.PermDockerControl:
+			return denied("%s is not a container this plugin may control", target)
+		case manifest.PermDockerUpdate:
+			return denied("%s is not a Compose project this plugin may update", target)
+		}
 		return denied("%s is not among the %s this plugin was granted", target, info.Targets)
 	}
 	return nil

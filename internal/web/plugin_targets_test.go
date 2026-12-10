@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -14,13 +15,14 @@ type targetsManager struct {
 	*fakeManager
 	mu   sync.Mutex
 	sets []plugin.SetTargetsRequest
+	err  error
 }
 
 func (m *targetsManager) SetTargets(r plugin.SetTargetsRequest) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sets = append(m.sets, r)
-	return nil
+	return m.err
 }
 
 func enabledDockerStatus() plugin.Status {
@@ -115,5 +117,36 @@ func TestTargetsRoundTripFromAllToNames(t *testing.T) {
 	}
 	if got := tm.sets[0].Targets[manifest.PermDockerControl]; len(got) != 1 || got[0] != "db" {
 		t.Errorf("targets = %v", got)
+	}
+}
+
+func TestTargetsRestartFailureSaysSaved(t *testing.T) {
+	e, tm := targetsEnv(t)
+	tm.err = &plugin.ScopeRestartError{ID: "demo", Err: errors.New("sandbox missing")}
+	rr := e.post(RoleAdmin, "/integrations/demo/targets", map[string][]string{"targets.docker.control": {"db"}})
+	body := rr.Body.String()
+	if !strings.Contains(body, "The targets were saved, but the plugin could not be restarted with them and is now marked failed: sandbox missing. Re-enable it to retry.") ||
+		strings.Contains(body, "were not saved") {
+		t.Fatalf("%d: %s", rr.Code, body)
+	}
+	if a := readAuditActions(t, e.d.StateDir); !strings.Contains(a, "plugin.scope") {
+		t.Errorf("no scope audit line: %s", a)
+	}
+}
+
+func TestTargetsUnchangedWritesNoAudit(t *testing.T) {
+	e, tm := targetsEnv(t)
+	if rr := e.post(RoleAdmin, "/integrations/demo/targets", map[string][]string{"targets.docker.control": {"web-*"}}); rr.Code != http.StatusSeeOther || len(tm.sets) != 1 {
+		t.Fatalf("%d sets %d", rr.Code, len(tm.sets))
+	}
+	if a := readAuditActions(t, e.d.StateDir); strings.Contains(a, "plugin.scope") {
+		t.Errorf("unchanged targets audited: %s", a)
+	}
+}
+
+func TestTargetsFormSaysSavingRestarts(t *testing.T) {
+	e, _ := targetsEnv(t)
+	if body := e.get(RoleAdmin, "/integrations/demo").Body.String(); !strings.Contains(body, "Saving restarts the plugin") {
+		t.Errorf("no restart note on the targets form")
 	}
 }

@@ -21,7 +21,10 @@ const maxJobTail = 64 << 10
 // ErrUnknownJob is returned for a job id that does not exist, expired, or belongs to another plugin.
 var ErrUnknownJob = protocol.ErrUnknownJob
 
-var errJobTimeout = errors.New("job timed out")
+var (
+	errJobTimeout   = errors.New("job timed out")
+	errJobForgotten = errors.New("job's plugin went away")
+)
 
 // JobFunc is the work of a job; whatever it writes to out keeps its last bytes.
 type JobFunc func(ctx context.Context, out io.Writer) (result any, err error)
@@ -67,7 +70,7 @@ type job struct {
 	running  bool
 	gone     bool
 	detached bool
-	cancel   context.CancelFunc
+	cancel   context.CancelCauseFunc
 	out      *tailBuf
 	endedAt  time.Time
 }
@@ -121,7 +124,7 @@ func (j *Jobs) Start(pluginID string, kind TargetKind, target string, o JobOpts,
 		j.mu.Unlock()
 		return "", fmt.Errorf("%w: target busy or job limit reached", protocol.ErrBusy)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	jb := &job{st: protocol.JobStatus{ID: id, State: protocol.JobRunning, Started: now.Unix()}, owner: pluginID, key: key, running: true,
 		detached: o.Detached, cancel: cancel, out: &tailBuf{max: min(tail, maxJobTail)}}
 	j.jobs[id] = jb
@@ -147,7 +150,7 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 			}
 			j.mu.Unlock()
 			if !jb.detached {
-				jb.cancel()
+				jb.cancel(errJobTimeout)
 			}
 		})
 	}
@@ -167,7 +170,7 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 	if t != nil {
 		t.Stop()
 	}
-	jb.cancel()
+	jb.cancel(nil)
 	var ee *exec.ExitError
 	code := 0
 	switch {
@@ -247,7 +250,7 @@ func (j *Jobs) StopAll() {
 	j.closed = true
 	for _, jb := range j.jobs {
 		if jb.running && !jb.detached {
-			jb.cancel()
+			jb.cancel(nil)
 		}
 	}
 	j.mu.Unlock()
@@ -271,7 +274,7 @@ func (j *Jobs) Forget(id string) {
 		default:
 			jb.gone = true
 			if !jb.detached {
-				jb.cancel()
+				jb.cancel(errJobForgotten)
 			}
 		}
 	}

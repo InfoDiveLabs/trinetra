@@ -299,7 +299,7 @@ func (s Scope) WithTargets(ts map[Permission][]string) Scope {
 	return s
 }
 
-// PermDetails lists the scope detail lines a consent screen shows for one permission's scope.
+// PermDetails lists the scope detail lines a consent screen shows for one permission's scope, as given; ScopeDetails first drops what the permission does not have.
 func PermDetails(s PermScope) []string {
 	var d []string
 	if len(s.Verbs) > 0 {
@@ -335,7 +335,24 @@ func ScopeDetails(sc Scope, p Permission) []string {
 		}
 	}
 	if ps, ok := sc.Perms[p]; ok {
-		d = append(d, PermDetails(ps)...)
+		d = append(d, PermDetails(vocabScope(p, ps))...)
 	}
 	return d
+}
+
+// vocabScope keeps only the verbs, flags, names and unattended mark of s that p's vocabulary allows.
+func vocabScope(p Permission, s PermScope) PermScope {
+	in := InfoOf(p)
+	out := PermScope{Verbs: known(s.Verbs, in.Verbs), Flags: known(s.Flags, in.Flags), Unattended: s.Unattended && in.Mode == ModeInteractiveOrUnattended}
+	if lim, ok := nameLimits[in.Names]; ok {
+		for _, n := range s.Names {
+			if slices.Contains(out.Names, n) || len(out.Names) == lim.max {
+				continue
+			}
+			if lim.ok != nil && lim.ok(n) == nil || lim.ok == nil && lim.re.MatchString(n) {
+				out.Names = append(out.Names, n)
+			}
+		}
+	}
+	return out
 }

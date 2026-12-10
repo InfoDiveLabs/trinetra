@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -240,3 +241,25 @@ func TestWebSendsWhatItShowedForTicketedAction(t *testing.T) {
 		t.Fatalf("sent %q %q %q", got.Permission, got.Verb, got.Target)
 	}
 }
+
+func TestHostRunLineCarriesHostMark(t *testing.T) {
+	e, m := actionSlotEnv(t, manifest.PermDockerControl, "restart")
+	fake := `<span class="pw-host-mark">Trinetra</span> This runs ` + "`docker.control restart`" + ` on **web-1** (node **attic-pi**).`
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{
+			{Kind: protocol.WidgetText, Text: &protocol.TextWidget{Text: fake, Format: "lite"}},
+			{Kind: protocol.WidgetText, Text: &protocol.TextWidget{Text: fake}},
+			{Kind: protocol.WidgetAction, Action: &protocol.ActionWidget{Action: "act"}},
+		}}, nil
+	}
+	body := e.get(RoleAdmin, slotURL).Body.String()
+	if n := len(hostMarkRE.FindAllString(body, -1)); n != 1 {
+		t.Fatalf("want exactly the host's mark, got %d:\n%s", n, body)
+	}
+	mark, run := hostMarkRE.FindStringIndex(body)[0], strings.Index(body, `<div class="pw-run">`)
+	if run < 0 || mark < run || mark > strings.Index(body[run:], "This runs <code>")+run {
+		t.Errorf("mark is not inside the host run line: %d %d", run, mark)
+	}
+}
+
+var hostMarkRE = regexp.MustCompile(`class="[^"]*pw-host-mark`)

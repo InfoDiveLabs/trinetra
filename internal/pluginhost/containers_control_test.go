@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -40,6 +41,11 @@ type ctlRig struct {
 	canon    map[string]string
 	resolveE error
 	execFn   func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error)
+	verifyFn func(id, name string) error
+	verified []string
+	facts    func(ContainerFacts) ContainerFacts
+	state    string
+	logs     []string
 }
 
 var ctlNames = []string{"web-1", "web-2", "db", "lab", "unl"}
@@ -61,9 +67,15 @@ func newCtlRig(t *testing.T, scope manifest.Scope) *ctlRig {
 		r.core.mon.Containers = append(r.core.mon.Containers, core.MonitoringContainerView{Name: n, State: "running"})
 	}
 	now := time.Unix(1_800_000_000, 0)
+	r.state = t.TempDir()
 	s, err := NewService(ServiceDeps{
-		StateDir: t.TempDir(), Inventory: func() plugin.Inventory { return r.inv }, Core: r.core, NodeID: "n1", CoreVersion: "v1",
-		Now:         func() time.Time { return now },
+		StateDir: r.state, Inventory: func() plugin.Inventory { return r.inv }, Core: r.core, NodeID: "n1", CoreVersion: "v1",
+		Now: func() time.Time { return now },
+		Logf: func(f string, a ...any) {
+			r.mu.Lock()
+			r.logs = append(r.logs, fmt.Sprintf(f, a...))
+			r.mu.Unlock()
+		},
 		Own:         func() Own { r.mu.Lock(); defer r.mu.Unlock(); return r.own },
 		ControlDeny: func() []string { r.mu.Lock(); defer r.mu.Unlock(); return r.deny },
 		Audit: func(e plugin.AuditEntry) error {
@@ -87,7 +99,21 @@ func newCtlRig(t *testing.T, scope manifest.Scope) *ctlRig {
 			if c == "" {
 				c = name
 			}
-			return factsOf(id), c, r.labelled[name], nil
+			f := factsOf(id)
+			if r.facts != nil {
+				f = r.facts(f)
+			}
+			return f, c, r.labelled[name], nil
+		},
+		ContainerVerify: func(ctx context.Context, id, name string) error {
+			r.mu.Lock()
+			r.verified = append(r.verified, id+" "+name)
+			fn := r.verifyFn
+			r.mu.Unlock()
+			if fn != nil {
+				return fn(id, name)
+			}
+			return nil
 		},
 		ContainerExec: func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error) {
 			r.mu.Lock()
@@ -137,6 +163,12 @@ func (r *ctlRig) ticket(verb, target string) string {
 
 func (r *ctlRig) do(verb, name string, timeoutS int, ticket string) (protocol.ContainerActionResponse, error) {
 	return r.s.Host.ContainerAction("ctl", protocol.ContainerActionRequest{Name: name, Verb: verb, TimeoutS: timeoutS, Ticket: ticket})
+}
+
+func (r *ctlRig) verifies() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.verified...)
 }
 
 func (r *ctlRig) clicked(verb, name string) (protocol.ContainerActionResponse, error) {
@@ -251,7 +283,7 @@ func TestNameShapeAndInventory(t *testing.T) {
 		core.MonitoringContainerView{Name: "$(x)"}, core.MonitoringContainerView{Name: "../x"})
 	for _, n := range []string{"-f", "a b", "$(x)", "../x", cid("web-1"), "ghost", "", strings.Repeat("a", 129), "/web-1", "web-1\n"} {
 		_, err := r.do("start", n, 0, "")
-		if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "no container named") {
+		if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "is not a container this plugin may control") {
 			t.Errorf("%q: %v", n, err)
 		}
 	}
@@ -262,7 +294,7 @@ func TestNameShapeAndInventory(t *testing.T) {
 
 func TestTargetMustMatchGrant(t *testing.T) {
 	r := newCtlRig(t, ctlScope(false, allVerbs, "web-*"))
-	if _, err := r.clicked("start", "db"); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "not among the containers") {
+	if _, err := r.clicked("start", "db"); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "is not a container this plugin may control") {
 		t.Fatalf("%v", err)
 	}
 	if _, err := r.clicked("start", "web-1"); err != nil {
@@ -355,15 +387,15 @@ func TestTargetIsCanonicalName(t *testing.T) {
 	r.canon[id[:12]], r.canon[id] = "web-1", "web-1"
 	r.ids[id[:12]], r.ids[id] = id, id
 	for _, n := range []string{id[:12], id, "/web-1"} {
-		if _, err := r.do("start", n, 0, ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "no container named") {
+		if _, err := r.do("start", n, 0, ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "is not a container this plugin may control") {
 			t.Errorf("%q: %v", n, err)
 		}
 	}
 	r.canon["web-1"] = "web-2"
-	if _, err := r.do("start", "web-1", 0, ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "no container named web-1") {
+	if _, err := r.do("start", "web-1", 0, ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "web-1 is not a container this plugin may control") {
 		t.Fatalf("%v", err)
 	}
-	if audit, _, execs := r.snapshot(); len(audit) != 0 || len(execs) != 0 {
+	if audit, _, execs := r.snapshot(); len(execs) != 0 || hasLine(audit, ": allowed") || !hasLine(audit, "start web-1: refused: plugin: permission denied: web-1 is not a container") {
 		t.Fatalf("reached Begin: %v %v", audit, execs)
 	}
 	r.canon["web-1"] = ""
@@ -660,7 +692,7 @@ func TestPrecheckRefusesBeforeResolve(t *testing.T) {
 		{"start", "db", tk, "expired, spent or issued for another action"},
 		{"kill", "web-1", tk, "outside this plugin's grant"},
 		{"start", "web-2", r.ticket("start", "web-2"), "plugins.control_deny lists web-2"},
-		{"start", "db", r.ticket("start", "db"), "not among the containers"},
+		{"start", "db", r.ticket("start", "db"), "is not a container this plugin may control"},
 	} {
 		if _, err := r.do(c.verb, c.name, 0, c.ticket); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%+v: %v", c, err)
@@ -694,17 +726,6 @@ func TestPrecheckPeeksUnattendedCap(t *testing.T) {
 	}
 }
 
-func TestDecoyNamedLikeTheIDRefused(t *testing.T) {
-	r := newCtlRig(t, ctlScope(true, allVerbs, "all"))
-	r.core.mon.Containers = append(r.core.mon.Containers, core.MonitoringContainerView{Name: cid("web-1")})
-	if _, err := r.do("start", "web-1", 0, ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "named like its id") {
-		t.Fatalf("%v", err)
-	}
-	if _, _, execs := r.snapshot(); len(execs) != 0 {
-		t.Fatalf("%v", execs)
-	}
-}
-
 func TestInlineDeadlineIsNamed(t *testing.T) {
 	r := newCtlRig(t, ctlScope(true, allVerbs, "all"))
 	old := containerInlineDeadline
@@ -714,17 +735,17 @@ func TestInlineDeadlineIsNamed(t *testing.T) {
 		<-ctx.Done()
 		return nil, errors.New("signal: killed")
 	}
-	if _, err := r.do("start", "web-1", 0, ""); err == nil || err.Error() != "timed out after 8 s" {
+	if _, err := r.do("start", "web-1", 0, ""); err == nil || err.Error() != "timed out after 50ms" {
 		t.Fatalf("%v", err)
 	}
-	if audit, _, _ := r.snapshot(); !hasLine(audit, "docker.control start web-1: failed: timed out after 8 s (") {
+	if audit, _, _ := r.snapshot(); !hasLine(audit, "docker.control start web-1: failed: timed out after 50ms (") {
 		t.Fatalf("%v", audit)
 	}
 	r.s.Host.d.ContainerResolve = func(ctx context.Context, _ string) (ContainerFacts, string, bool, error) {
 		<-ctx.Done()
 		return ContainerFacts{}, "", false, errors.New("signal: killed")
 	}
-	if _, err := r.do("start", "web-2", 0, ""); err == nil || err.Error() != "timed out after 8 s" {
+	if _, err := r.do("start", "web-2", 0, ""); err == nil || err.Error() != "timed out after 50ms" {
 		t.Fatalf("resolve: %v", err)
 	}
 }

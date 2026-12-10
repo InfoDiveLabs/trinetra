@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -190,10 +191,19 @@ func buildPlanCards(plan plugin.InstallPlan) []planCard {
 			if !ok {
 				continue
 			}
+			info := manifest.InfoOf(manifest.Permission(name))
+			v, isVerbs := vocabDetail(detail, "verbs: ", info.Verbs)
+			if !isVerbs {
+				v, _ = vocabDetail(detail, "flags: ", info.Flags)
+			}
+			detail = v
+			if detail == "" {
+				continue
+			}
 			for j := range c.Perms {
 				if c.Perms[j].Name == name {
-					if v, ok := strings.CutPrefix(detail, "verbs: "); ok {
-						c.Perms[j].Desc = manifest.DescribeVerbs(manifest.Permission(name), strings.Split(v, ", "))
+					if isVerbs {
+						c.Perms[j].Desc = manifest.DescribeVerbs(manifest.Permission(name), strings.Split(strings.TrimPrefix(detail, "verbs: "), ", "))
 					}
 					c.Perms[j].Details = append(c.Perms[j].Details, detail)
 				}
@@ -202,6 +212,24 @@ func buildPlanCards(plan plugin.InstallPlan) []planCard {
 		cards[i] = c
 	}
 	return cards
+}
+
+// vocabDetail rewrites a "<prefix>a, b" detail line to keep only entries in vocab, or "" when none is; ok reports whether line has prefix.
+func vocabDetail(line, prefix string, vocab []string) (string, bool) {
+	v, ok := strings.CutPrefix(line, prefix)
+	if !ok {
+		return line, false
+	}
+	var keep []string
+	for _, e := range strings.Split(v, ", ") {
+		if slices.Contains(vocab, e) && !slices.Contains(keep, e) {
+			keep = append(keep, e)
+		}
+	}
+	if len(keep) == 0 {
+		return "", true
+	}
+	return prefix + strings.Join(keep, ", "), true
 }
 
 type planChoiceView struct {

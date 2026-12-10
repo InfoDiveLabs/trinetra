@@ -63,7 +63,7 @@ func TestFakeComposeUpdateRechecks(t *testing.T) {
 		t.Fatalf("no ticket: %v", err)
 	}
 	for _, name := range []string{"../x", "-f", "A", "", strings.Repeat("a", 65)} {
-		if _, err := p.ComposeUpdate(name, ""); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "no Compose project named") {
+		if _, err := p.ComposeUpdate(name, ""); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "is not a Compose project this plugin may update") {
 			t.Errorf("%q: %v", name, err)
 		}
 	}
@@ -80,7 +80,7 @@ func TestFakeComposeUpdateRechecks(t *testing.T) {
 		ucalled++
 		return protocol.ComposeUpdateResponse{}, nil
 	})
-	if _, err := up.ComposeUpdate("blog", ""); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "not among the projects") {
+	if _, err := up.ComposeUpdate("blog", ""); !errors.Is(err, pluginsdk.ErrPermissionDenied) || !strings.Contains(err.Error(), "is not a Compose project this plugin may update") {
 		t.Fatalf("project outside the grant: %v", err)
 	}
 	if _, err := up.ComposeUpdate("shop", ""); err != nil || ucalled != 1 {

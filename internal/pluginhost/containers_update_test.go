@@ -39,9 +39,11 @@ type updRig struct {
 	checks   []string
 	steps    []string
 	checkFn  func(p ComposeProject) error
+	projErr  error
 	runFn    func(ctx context.Context, p ComposeProject, step string, out io.Writer) error
 	pruneFn  func(ctx context.Context) error
 	events   []protocol.EventNotice
+	state    string
 }
 
 func updScope(unattended bool, targets ...string) manifest.Scope {
@@ -66,8 +68,9 @@ func newUpdRig(t *testing.T, scope manifest.Scope) *updRig {
 				Containers: []ProjectContainer{{Name: "blog-web-1", ContainerFacts: shopFacts(blogID)}}},
 		},
 	}
+	r.state = t.TempDir()
 	s, err := NewService(ServiceDeps{
-		StateDir: t.TempDir(), Inventory: func() plugin.Inventory { return r.inv }, Core: &fakeCore{}, NodeID: "n1", CoreVersion: "v1",
+		StateDir: r.state, Inventory: func() plugin.Inventory { return r.inv }, Core: &fakeCore{}, NodeID: "n1", CoreVersion: "v1",
 		Now: func() time.Time { return time.Unix(1_800_000_000, 0) },
 		Own: func() Own { r.mu.Lock(); defer r.mu.Unlock(); return r.own },
 		Audit: func(e plugin.AuditEntry) error {
@@ -85,6 +88,9 @@ func newUpdRig(t *testing.T, scope manifest.Scope) *updRig {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.lookups = append(r.lookups, name)
+			if r.projErr != nil {
+				return ComposeProject{}, r.projErr
+			}
 			p, ok := r.projects[name]
 			if !ok {
 				return ComposeProject{}, fmt.Errorf("no Compose project named %s", name)
@@ -196,14 +202,14 @@ func TestUpdateNeedsPermission(t *testing.T) {
 func TestUpdateProjectMustBeGrantedAndKnown(t *testing.T) {
 	r := newUpdRig(t, updScope(true, "shop", "gone"))
 	for _, c := range []struct{ project, want string }{
-		{"blog", "not among the projects"},
-		{"gone", "no Compose project named gone"},
-		{"../x", "no Compose project named"},
-		{"-f", "no Compose project named"},
-		{"A", "no Compose project named"},
-		{"", "no Compose project named"},
-		{"shop ", "no Compose project named"},
-		{strings.Repeat("a", 65), "no Compose project named"},
+		{"blog", "blog is not a Compose project this plugin may update"},
+		{"gone", "gone is not a Compose project this plugin may update"},
+		{"../x", "is not a Compose project this plugin may update"},
+		{"-f", "is not a Compose project this plugin may update"},
+		{"A", "is not a Compose project this plugin may update"},
+		{"", "is not a Compose project this plugin may update"},
+		{"shop ", "is not a Compose project this plugin may update"},
+		{strings.Repeat("a", 65), "is not a Compose project this plugin may update"},
 	} {
 		if _, err := r.update(c.project, ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: %v", c.project, err)
@@ -241,7 +247,7 @@ func TestUpdateProjectIsCanonical(t *testing.T) {
 	p := r.projects["shop"]
 	p.Name = "shop2"
 	r.projects["shop"] = p
-	if _, err := r.update("shop", ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "no Compose project named shop") {
+	if _, err := r.update("shop", ""); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "shop is not a Compose project this plugin may update") {
 		t.Fatalf("%v", err)
 	}
 	if _, _, checks, steps := r.snapshot(); len(checks)+len(steps) != 0 {
@@ -410,7 +416,7 @@ func TestFilesRecheckedBeforeUp(t *testing.T) {
 	}
 	st := r.wait(res.Job)
 	audit, _, checks, steps := r.snapshot()
-	if st.State != protocol.JobFailed || len(steps) != 1 || len(checks) != 3 || !strings.Contains(st.Output, "/srv/shop/compose.yaml is writable by group or others") {
+	if st.State != protocol.JobFailed || len(steps) != 1 || len(checks) != 3 || !strings.Contains(st.Output, "project shop does not pass the Compose file check; see the audit log") || strings.Contains(st.Output, "/") {
 		t.Fatalf("%+v %v %v", st, steps, checks)
 	}
 	if !hasLine(audit, "docker.update update shop: failed: compose file /srv/shop/compose.yaml is writable by group or others") {
@@ -424,11 +430,12 @@ func TestComposeCheckRefusesBeforeBegin(t *testing.T) {
 		return errors.New("compose file /srv/shop/compose.yaml was not found")
 	}
 	tk := r.ticket("shop")
-	if _, err := r.update("shop", tk); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "compose file /srv/shop/compose.yaml was not found") {
+	_, err := r.update("shop", tk)
+	if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "project shop does not pass the Compose file check; see the audit log") || strings.Contains(err.Error(), "/") {
 		t.Fatalf("%v", err)
 	}
 	audit, _, _, steps := r.snapshot()
-	if len(steps) != 0 || hasLine(audit, "allowed") || !hasLine(audit, "alice docker.update update shop: refused:") {
+	if len(steps) != 0 || hasLine(audit, "allowed") || !hasLine(audit, "alice docker.update update shop: refused: compose file /srv/shop/compose.yaml was not found") {
 		t.Fatalf("%v %v", steps, audit)
 	}
 	r.checkFn = nil
@@ -549,5 +556,51 @@ func TestUpdateEvent(t *testing.T) {
 	defer r.mu.Unlock()
 	if len(r.events) != 1 || r.events[0].Kind != protocol.EventContainerAction || !strings.Contains(string(r.events[0].Payload), "target:shop") || !strings.Contains(string(r.events[0].Payload), "verb:update") {
 		t.Fatalf("%+v", r.events)
+	}
+}
+
+type markedCheckErr struct{ error }
+
+func (markedCheckErr) ComposeCheckFailed() {}
+
+func TestComposeProjectPathsStayInAudit(t *testing.T) {
+	r := newUpdRig(t, updScope(true, "all"))
+	r.projErr = markedCheckErr{errors.New("label com.docker.compose.project.environment_file /srv/shop/prod.env is not /srv/shop/.env")}
+	_, err := r.update("shop", "")
+	if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "does not pass the Compose file check") || strings.Contains(err.Error(), "/") {
+		t.Fatalf("%v", err)
+	}
+	var m markedCheckErr
+	if !errors.As(err, &m) {
+		t.Fatalf("the check error is not reachable for the error report: %v", err)
+	}
+	if audit, _, _, _ := r.snapshot(); !hasLine(audit, "refused: label com.docker.compose.project.environment_file /srv/shop/prod.env") {
+		t.Fatalf("%v", audit)
+	}
+}
+
+type exitErr struct{ error }
+
+func (exitErr) ComposeExit() int { return 3 }
+
+func TestComposeFailureOutputStaysInAudit(t *testing.T) {
+	r := newUpdRig(t, updScope(true, "all"))
+	r.runFn = func(ctx context.Context, p ComposeProject, step string, out io.Writer) error {
+		if step == "up" {
+			return exitErr{errors.New("docker compose up exited 3: reading /srv/shop/secret.env | Error: bad")}
+		}
+		_, _ = io.WriteString(out, "pulled\n")
+		return nil
+	}
+	res, err := r.update("shop", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.wait(res.Job)
+	if st.State != protocol.JobFailed || !strings.Contains(st.Output, "pulled") || !strings.Contains(st.Output, "compose up failed for project shop (exit 3); see the audit log") || strings.Contains(st.Output, "/") {
+		t.Fatalf("%+v", st)
+	}
+	if audit, _, _, _ := r.snapshot(); !hasLine(audit, "failed: docker compose up exited 3: reading /srv/shop/secret.env | Error: bad") {
+		t.Fatalf("%v", audit)
 	}
 }
