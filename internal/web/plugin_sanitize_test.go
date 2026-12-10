@@ -67,7 +67,10 @@ var tagWithClass = regexp.MustCompile(`<[a-z]+[^>]*\sclass=`)
 func TestLinkURLHost(t *testing.T) {
 	for raw, want := range map[string]string{
 		"https://github.com/x":          "github.com",
-		"https://GitHub.com:443/x?q=\"": "GitHub.com:443",
+		"https://GitHub.com:443/x?q=\"": "github.com:443",
+		"https://g\u0456thub.com/x":     "xn--gthub-n2e.com",
+		"https://[::1]:8443/":           "[::1]:8443",
+		"https://1.2.3.4/":              "1.2.3.4",
 		"http://github.com/":            "",
 		"https://u@github.com/":         "",
 		"https://github.com/a b":        "",

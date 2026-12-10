@@ -211,3 +211,19 @@ func TestLinkWidgetRendersEveryLinkWithItsHost(t *testing.T) {
 		t.Errorf("unexpected output:\n%s", out)
 	}
 }
+
+func TestLinkWidgetShowsLookalikeHostAsPunycode(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{
+			Links: []protocol.Link{{Label: "File on GitHub", URL: "https://g\u0456thub.com/o/r/issues/new"}},
+		}}}}, nil
+	}
+	out := renderWith(t, m, slotReq("main"))
+	if !strings.Contains(out, `<span class="note pw-link-host">xn--gthub-n2e.com</span>`) {
+		t.Errorf("punycode host not shown:\n%s", out)
+	}
+	if strings.Contains(out, ">g\u0456thub.com<") || strings.Contains(out, ">github.com<") {
+		t.Errorf("lookalike host shown as unicode:\n%s", out)
+	}
+}

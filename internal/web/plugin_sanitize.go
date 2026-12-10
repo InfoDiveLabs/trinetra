@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"net"
 	"net/url"
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
+	"golang.org/x/net/idna"
 )
 
 // sanitizeText renders the "lite" subset: paragraphs, **bold**, *em*, `code`, "- " lists and https links; everything else is escaped.
@@ -126,5 +128,17 @@ func linkURLHost(raw string) (string, error) {
 	if u.User != nil {
 		return "", errors.New("url has credentials")
 	}
-	return u.Host, nil
+	host := u.Hostname()
+	if net.ParseIP(host) == nil {
+		if host, err = idna.Lookup.ToASCII(host); err != nil || host == "" {
+			return "", errors.New("url host is not a valid domain name")
+		}
+	}
+	if p := u.Port(); p != "" {
+		return net.JoinHostPort(host, p), nil
+	}
+	if strings.Contains(host, ":") {
+		return "[" + host + "]", nil
+	}
+	return host, nil
 }
