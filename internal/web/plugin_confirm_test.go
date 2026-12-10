@@ -216,8 +216,12 @@ func TestTicketedAuditRecordsOutcome(t *testing.T) {
 		return protocol.ActionResult{}, protocol.ErrBusy
 	}
 	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}, "container": {"web-1"}})
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
+		return protocol.ActionResult{OK: false, Message: "web-1 is protected"}, nil
+	}
+	a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "nonce": {nonceFrom(t, a.get(slotURL))}, "container": {"web-1"}})
 	au := readAuditActions(t, e.d.StateDir)
-	mustContain(t, au, "[sent]", "[refused]")
+	mustContain(t, au, "[sent]", "[refused]", "[sent; plugin reported failure]")
 }
 
 func TestWebInstallPassesTypedID(t *testing.T) {
