@@ -319,10 +319,10 @@ func TestProbeCacheEvictsAndForgetClears(t *testing.T) {
 
 func TestCheckProbeRow(t *testing.T) {
 	ok := []Probe{
-		{Name: "host.a", Argv: []string{"uptime"}},
-		{Name: "host.b", File: "/proc/meminfo"},
-		{Name: "docker.a", Argv: []string{"system", "df"}, Docker: true},
-		{Name: "docker.b", Argv: []string{"network", "ls", "-q"}, Docker: true},
+		{Name: "host.a", Argv: []string{"uptime"}, Timeout: time.Second},
+		{Name: "host.b", File: "/proc/meminfo", Timeout: time.Second},
+		{Name: "docker.a", Argv: []string{"system", "df"}, Docker: true, Timeout: time.Second},
+		{Name: "docker.b", Argv: []string{"network", "ls", "-q"}, Docker: true, Timeout: time.Second},
 	}
 	for _, p := range ok {
 		if err := checkProbeRow(p); err != nil {
@@ -351,8 +351,17 @@ func TestCheckProbeRow(t *testing.T) {
 		{Name: "docker.a", Argv: []string{"network", "rm"}, Docker: true},
 		{Name: "docker.a", Argv: []string{"sh"}, Docker: true},
 		{Name: "BAD", Argv: []string{"ls"}},
+		{Name: "host.a", Argv: []string{"ls", "a b"}},
+		{Name: "host.a", Argv: []string{"ls", "{{.Config.Env}}"}},
+		{Name: "host.a", Argv: []string{"ls"}, Instances: inst, Cache: time.Second},
+		{Name: "host.a", Argv: []string{"ls"}, MaxOut: protocol.MaxProbeOutput + 1},
+		{Name: "host.a", Argv: []string{"ls"}, Timeout: 21 * time.Second},
+		{Name: "host.a", Argv: []string{"ls"}, Timeout: time.Millisecond},
 	}
 	for _, p := range bad {
+		if p.Timeout == 0 {
+			p.Timeout = time.Second
+		}
 		if checkProbeRow(p) == nil {
 			t.Errorf("accepted %+v", p)
 		}
@@ -370,20 +379,6 @@ func TestProbeTableShape(t *testing.T) {
 		if !ok || manifest.InfoOf(perm).Mode != manifest.ModeRead {
 			t.Errorf("%s: permission %q missing or not read", p.Name, perm)
 		}
-		for _, a := range p.Argv {
-			if strings.ContainsAny(a, "%{$` \t\n") {
-				t.Errorf("%s: argv element %q", p.Name, a)
-			}
-		}
-		if p.Timeout < time.Second || p.Timeout > 20*time.Second {
-			t.Errorf("%s: timeout %v", p.Name, p.Timeout)
-		}
-		if p.MaxOut > protocol.MaxProbeOutput {
-			t.Errorf("%s: max out", p.Name)
-		}
-		if p.Instances != nil && p.Cache < 5*time.Second {
-			t.Errorf("%s: instances need cache >= 5s", p.Name)
-		}
 	}
 	for name := range protocol.ProbePerm {
 		if !seen[name] {
@@ -395,7 +390,7 @@ func TestProbeTableShape(t *testing.T) {
 var (
 	probeFileRoots = []string{"/proc/", "/sys/", "/etc/", "/run/"}
 	probeNoArgv0   = []string{"sh", "bash", "env", "sudo", "xargs"}
-	probeDockerOK  = [][]string{{"ps"}, {"inspect"}, {"images"}, {"info"}, {"version"}, {"system", "df"}, {"stats", "--no-stream"},
+	probeDockerOK  = [][]string{{"ps"}, {"images"}, {"info"}, {"version"}, {"system", "df"}, {"stats", "--no-stream"},
 		{"top"}, {"port"}, {"network", "ls"}, {"network", "inspect"}, {"volume", "ls"}, {"volume", "inspect"}}
 )
 
@@ -406,6 +401,15 @@ func checkProbeRow(p Probe) error {
 	if (len(p.Argv) == 0) == (p.File == "") {
 		return errors.New("want exactly one of Argv and File")
 	}
+	if p.Timeout < time.Second || p.Timeout > 20*time.Second {
+		return fmt.Errorf("timeout %v", p.Timeout)
+	}
+	if p.MaxOut > protocol.MaxProbeOutput {
+		return fmt.Errorf("max out %d", p.MaxOut)
+	}
+	if p.Instances != nil && p.Cache < 5*time.Second {
+		return errors.New("instances need cache >= 5s")
+	}
 	if p.File != "" {
 		if p.Docker || p.Instances != nil {
 			return errors.New("a File row takes no Docker or Instances")
@@ -415,11 +419,130 @@ func checkProbeRow(p Probe) error {
 		}
 		return nil
 	}
+	if slices.ContainsFunc(p.Argv, func(a string) bool { return strings.ContainsAny(a, "%{$` \t\n") }) {
+		return fmt.Errorf("argv %q", p.Argv)
+	}
 	if strings.Contains(p.Argv[0], "/") || slices.Contains(probeNoArgv0, p.Argv[0]) || slices.Contains(p.Argv, "--") {
 		return fmt.Errorf("argv %q", p.Argv)
 	}
 	if p.Docker && !slices.ContainsFunc(probeDockerOK, func(a []string) bool { return slices.Equal(p.Argv[:min(len(a), len(p.Argv))], a) }) {
 		return fmt.Errorf("docker argv %q is not on the read-only list", p.Argv)
 	}
+	if p.Docker && slices.Equal(p.Argv[:min(2, len(p.Argv))], []string{"system", "df"}) && slices.ContainsFunc(p.Argv, func(a string) bool {
+		return a == "-v" || a == "--verbose" || strings.HasPrefix(a, "-v=") || strings.HasPrefix(a, "--verbose=")
+	}) {
+		return fmt.Errorf("docker argv %q lists objects", p.Argv)
+	}
+	if p.Docker && isObjectListing(p.Argv) && jsonFormat(p.Argv) {
+		return fmt.Errorf("docker argv %q prints per-object JSON", p.Argv)
+	}
 	return nil
+}
+
+func isObjectListing(argv []string) bool {
+	return argv[0] == "ps" || len(argv) > 1 && (argv[0] == "container" && (argv[1] == "ls" || argv[1] == "list") || argv[0] == "volume" && argv[1] == "ls")
+}
+
+func jsonFormat(argv []string) bool {
+	for i, a := range argv {
+		if strings.HasPrefix(a, "--format=") && strings.Contains(a, "json") || a == "--format" && i+1 < len(argv) && strings.Contains(argv[i+1], "json") {
+			return true
+		}
+	}
+	return false
+}
+
+func realProbe(t *testing.T, name string) (Probe, manifest.Permission) {
+	t.Helper()
+	i := slices.IndexFunc(probeTable, func(p Probe) bool { return p.Name == name })
+	perm, ok := protocol.ProbePerm[name]
+	if i < 0 || !ok {
+		t.Fatalf("no %s row", name)
+	}
+	return probeTable[i], perm
+}
+
+func TestDockerDfProbeRow(t *testing.T) {
+	df, perm := realProbe(t, "docker.df")
+	if perm != manifest.PermDockerRead || !df.Docker || df.Timeout != 20*time.Second || df.MaxOut != 1<<20 || df.Cache != 60*time.Second {
+		t.Fatalf("%+v %s", df, perm)
+	}
+	r := newProbeRig(t, df)
+	protocol.ProbePerm["docker.df"] = perm
+	r.h.d.DockerPrefix = func() []string { return []string{"sudo", "-n", "docker"} }
+	r.enable(t, "p", manifest.PermDockerRead)
+	if _, err := r.h.Probe("p", protocol.ProbeRequest{Name: "docker.df"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.argv[0], " "); got != "sudo -n docker system df --format json" {
+		t.Fatalf("argv %q", got)
+	}
+}
+
+func TestProbeCacheIsCallerIndependent(t *testing.T) {
+	df, perm := realProbe(t, "docker.df")
+	r := newProbeRig(t, df)
+	protocol.ProbePerm["docker.df"] = perm
+	r.h.d.DockerPrefix = func() []string { return []string{"docker"} }
+	r.out = []byte(`{"Images":[]}`)
+	r.enable(t, "a", manifest.PermDockerRead)
+	r.enable(t, "b", manifest.PermDockerRead)
+	r.enable(t, "c", manifest.PermMetricsRead)
+	a, err := r.h.Probe("a", protocol.ProbeRequest{Name: "docker.df"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.h.Probe("b", protocol.ProbeRequest{Name: "docker.df"})
+	if err != nil || !bytes.Equal(a.Output, b.Output) || r.count() != 1 {
+		t.Fatalf("%q %q %v runs %d", a.Output, b.Output, err, r.count())
+	}
+	if _, err := r.h.Probe("c", protocol.ProbeRequest{Name: "docker.df"}); !errors.Is(err, protocol.ErrPermissionDenied) || r.count() != 1 {
+		t.Fatalf("c: %v runs %d", err, r.count())
+	}
+}
+
+func TestNoProbeRowInspectsContainers(t *testing.T) {
+	ok := Probe{Name: "docker.x", Docker: true, Timeout: time.Second}
+	for _, argv := range [][]string{{"inspect", "web"}, {"inspect", "--type", "container"}, {"inspect"},
+		{"container", "inspect", "web"}, {"image", "inspect", "nginx"}, {"ps", "--format", "json"}} {
+		p := ok
+		p.Argv = argv
+		if checkProbeRow(p) == nil {
+			t.Errorf("accepted %q", argv)
+		}
+	}
+	for _, argv := range [][]string{{"network", "inspect", "bridge"}, {"volume", "inspect", "data"}} {
+		p := ok
+		p.Argv = argv
+		if err := checkProbeRow(p); err != nil {
+			t.Errorf("%q: %v", argv, err)
+		}
+	}
+	for _, p := range probeTable {
+		if p.Docker && len(p.Argv) > 0 && p.Argv[0] == "inspect" {
+			t.Errorf("%s inspects containers", p.Name)
+		}
+	}
+}
+
+func TestDockerRowsEmitNoPerObjectDetail(t *testing.T) {
+	ok := Probe{Name: "docker.x", Docker: true, Timeout: time.Second}
+	for _, argv := range [][]string{
+		{"system", "df", "-v"}, {"system", "df", "--verbose", "--format", "json"}, {"system", "df", "--format", "json", "-v"},
+		{"system", "df", "-v=true", "--format", "json"}, {"system", "df", "--verbose=true"}, {"volume", "ls", "--format", "json"}, {"volume", "ls", "--format=json"},
+		{"ps", "--format", "json"}, {"ps", "-a", "--format=json"}, {"container", "ls", "--format", "json"}, {"container", "list", "--format", "json"},
+	} {
+		p := ok
+		p.Argv = argv
+		if checkProbeRow(p) == nil {
+			t.Errorf("accepted %q", argv)
+		}
+	}
+	for _, argv := range [][]string{{"system", "df", "--format", "json"}, {"system", "df"}, {"ps", "-q"}} {
+		p := ok
+		p.Argv = argv
+		if err := checkProbeRow(p); err != nil {
+			t.Errorf("%q: %v", argv, err)
+		}
+	}
 }

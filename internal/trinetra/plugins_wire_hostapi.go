@@ -100,6 +100,9 @@ func wireHost(d *pluginDeps) {
 
 		ProbeRun: runHostProbe, ProbeRead: readHostProbeFile,
 		DockerPrefix: func() []string { return dockerPrefix(d.docker) },
+		ContainerDetails: func(ctx context.Context) ([]pluginhost.ContainerDetail, error) {
+			return d.docker.details(ctxExec{ctx})
+		},
 	})
 	if err != nil {
 		logf("plugins: host API unavailable: %v", err)
@@ -219,6 +222,20 @@ func readHostProbeFile(ctx context.Context, path string, max int) ([]byte, error
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// ctxExec runs each command under the time left on ctx and returns its stdout only.
+type ctxExec struct{ ctx context.Context }
+
+func (e ctxExec) Run(name string, args ...string) ([]byte, error) {
+	d := execTimeout
+	if dl, ok := e.ctx.Deadline(); ok {
+		d = time.Until(dl)
+	}
+	if d <= 0 {
+		return nil, context.DeadlineExceeded
+	}
+	return runStdout(d, name, args...)
 }
 
 func dockerPrefix(da dockerAccess) []string {

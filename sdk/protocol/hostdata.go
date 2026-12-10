@@ -99,6 +99,15 @@ type ContainerView struct {
 	State  string  `json:"state"`
 	CPUPct float64 `json:"cpu_pct"`
 	MemMiB float64 `json:"mem_mib"`
+
+	ID             string            `json:"id,omitempty"`
+	Image          string            `json:"image,omitempty"`
+	ImageID        string            `json:"image_id,omitempty"`
+	Health         string            `json:"health,omitempty"`
+	Restarts       int               `json:"restarts,omitempty"`
+	StartedAt      int64             `json:"started_at,omitempty"`
+	ComposeProject string            `json:"compose_project,omitempty"`
+	Labels         map[string]string `json:"labels,omitempty"`
 }
 
 // DiskView is one mounted filesystem's usage plus whatever DiskDetail the

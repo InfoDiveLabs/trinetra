@@ -2,6 +2,7 @@ package pluginhost
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -253,5 +255,30 @@ func TestServiceOwnReachesActions(t *testing.T) {
 	}
 	if err := begin(nil, cid("def")); err == nil || !strings.Contains(err.Error(), "cannot identify") {
 		t.Fatalf("no Own given: %v", err)
+	}
+}
+
+func TestServiceContainerDetailsReachHost(t *testing.T) {
+	inv := newFakeInv()
+	fc := &fakeCore{mon: core.MonitoringView{Containers: []core.MonitoringContainerView{{Name: "web"}}}}
+	s, err := NewService(ServiceDeps{StateDir: t.TempDir(), Inventory: func() plugin.Inventory { return inv }, Core: fc,
+		ContainerDetails: func(context.Context) ([]ContainerDetail, error) {
+			return []ContainerDetail{{Name: "web", Image: "nginx"}}, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	p := enabledPlugin("d", manifest.PermDockerRead)
+	inv.add(p)
+	if _, err := s.Registrar.Register("d", []manifest.Permission{manifest.PermDockerRead}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Host.Hello("d", identityReq(t, p.Manifest)); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := s.Host.Containers("d")
+	if err != nil || len(cs) != 1 || cs[0].Image != "nginx" {
+		t.Fatalf("%+v %v", cs, err)
 	}
 }

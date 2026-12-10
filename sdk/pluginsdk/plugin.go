@@ -377,7 +377,7 @@ func (p *Plugin) ActiveAlerts() ([]protocol.AlertRecord, error) {
 	return out, err
 }
 
-// Containers returns this node's Docker containers with their resource use; it needs docker.read.
+// Containers returns this node's Docker containers with their images, health and resource use; it needs docker.read.
 func (p *Plugin) Containers() ([]protocol.ContainerView, error) {
 	var out []protocol.ContainerView
 	err := p.hostCall(protocol.MethodContainers, struct{}{}, &out)

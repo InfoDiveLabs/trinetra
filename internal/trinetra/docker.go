@@ -1,8 +1,14 @@
 package trinetra
 
 import (
+	"encoding/json"
+	"errors"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 )
 
 type dockerAccess struct {
@@ -288,4 +294,62 @@ func parseDecimalSize(s string) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+const dockerDetailFormat = "{{.Id}}\t{{.Name}}\t{{.Config.Image}}\t{{.Image}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{json .Config.Labels}}"
+
+// details reports each container's image, health, restarts, start time and labels through one fixed inspect template.
+func (a dockerAccess) details(x Exec) ([]pluginhost.ContainerDetail, error) {
+	pre := dockerPrefix(a)
+	if pre == nil {
+		return nil, errors.New("docker is not available")
+	}
+	out, err := x.Run(pre[0], append(slices.Clone(pre[1:]), "ps", "-aq", "--no-trunc")...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, l := range strings.Fields(string(out)) {
+		if isContainerID(l) {
+			ids = append(ids, l)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	args := append(slices.Clone(pre[1:]), "inspect", "--type", "container", "--format", dockerDetailFormat)
+	out, err = x.Run(pre[0], append(args, ids...)...)
+	ds := parseDockerDetails(string(out))
+	if err != nil && len(ds) == 0 {
+		return nil, err
+	}
+	return ds, nil
+}
+
+func isContainerID(s string) bool {
+	return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+func parseDockerDetails(s string) []pluginhost.ContainerDetail {
+	var out []pluginhost.ContainerDetail
+	for _, line := range strings.Split(s, "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) != 8 || !isContainerID(f[0]) {
+			continue
+		}
+		restarts, err := strconv.Atoi(f[5])
+		if err != nil {
+			continue
+		}
+		var labels map[string]string
+		if json.Unmarshal([]byte(f[7]), &labels) != nil {
+			continue
+		}
+		d := pluginhost.ContainerDetail{ID: f[0], Name: strings.TrimPrefix(f[1], "/"), Image: f[2], ImageID: f[3], Health: f[4], Restarts: restarts, Labels: labels}
+		if t, err := time.Parse(time.RFC3339Nano, f[6]); err == nil && t.Year() > 1 {
+			d.StartedAt = t.Unix()
+		}
+		out = append(out, d)
+	}
+	return out
 }
