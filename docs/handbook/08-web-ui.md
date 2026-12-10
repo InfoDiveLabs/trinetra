@@ -230,9 +230,40 @@ Signed in, the UI is a handful of routes.
   from it.
 
   ![Alerts](../assets/screenshots/alerts.webp)
+- **`/errors`.** The error journal, for admins. See [The Errors page](#the-errors-page)
+  below.
 - **`/public`.** The anonymous status page, described in its own section below.
   It is the only route an unauthenticated visitor can reach, and only when it
   is enabled.
+
+## The Errors page
+
+**Errors**, in the sidebar after Updates, shows the [error
+journal](09-storage-and-data-model.md#the-error-journal-what-went-wrong-inside-trinetra):
+every warning, error and panic of the daemon, `trinetra-web`, the plugin
+brokers, the plugins and, on a fleet master, the children. It is admin only: a
+viewer or responder who opens `/errors` gets the "Admin only" page with a
+`403`, and the sidebar does not show the item to them.
+
+- **`/errors`** lists error groups, newest first, 50 a page: when it was last
+  seen (hover for the exact time), a level badge (`panic`, `error` or
+  `warning`), how many times it happened, the component, the hosts and the
+  message. Filters choose the window (last hour, 24 hours, the default, 7 days,
+  or everything), a component and, when the journal holds more than one host,
+  a host. Below the groups is the list of crash reports.
+- **`/errors/<err_id>`** shows one group: the full message, occurrences, first
+  and last seen, component and hosts, the stack of the latest occurrence that
+  has one, the fields of the latest occurrence (with command output such as
+  `stderr_tail` in its own box), and the 5 most recent occurrences.
+- **`/errors/crash/<name>`** shows a crash report: the process, the source,
+  the version, the uptime, the config hash, the crashing record with its
+  stack, and every goroutine's stack behind a toggle.
+
+The page reads the journal through the daemon and caches the unfiltered list
+for 5 seconds. Everything on it is escaped as text. Against an older daemon
+without a journal the page says `The error journal is not available on this
+daemon.` The same data is on the command line as `trinetra errors` (see
+[Operations: Reading errors](10-operations.md#reading-errors)).
 
 ## Layouts and themes
 

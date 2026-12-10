@@ -494,15 +494,6 @@ anything else:
 sudo trinetra doctor
 ```
 
-When a plugin's Docker action fails (a container start or stop, an image prune, a Compose update, a refused Compose check or a sudo refusal), the plugin sees a short message and the full detail goes to the error journal as a record with component `broker:<permission>`: the plugin, verb and target, the kind of failure, the Docker command, its exit code, how long it ran, any kill attempts, and the last lines of its output. The record's message is a fixed summary (permission, verb, target, kind and exit status); Docker's own error text is kept with the output. Secrets in the command and output are redacted. Failures of the same verb and kind share one `err_id`, and repeats within a minute are counted rather than written again. Read them with:
-
-```bash
-sudo trinetra errors --component broker
-sudo trinetra errors show <err_id>
-```
-
-Plugins with `errors.read` see the summary but never the command, its output or Docker's error text. A broker error report left by an earlier version is imported into the journal at the next daemon start and then removed.
-
 `doctor` runs the same probes the daemon runs and prints what actually works on
 this host: the Docker access method it found (`socket`, `group`, `sudo`, or
 `unavailable`), whether `smartctl` responds, how many thermal zones exist, the
@@ -528,6 +519,8 @@ plugin docker prune: needs a sudoers rule for docker image prune, builder prune
 plugin docker compose: needs a sudoers rule for docker inspect, compose
 docker compose plugin: unknown: the sudoers rule does not allow docker compose
 plugin audit log: 412.3 KiB, 0 rotated files
+errors: 3 in the last 24 h, 1 crash reports (latest 2026-12-11T09:12:44Z)
+  journal: /var/lib/trinetra/errors, 1.2 MiB in 2 files
 time-series: 14 series, 2.3 MB on disk (raw+1m)
 ```
 
@@ -544,10 +537,46 @@ The container lines are about plugins that control Docker ([Container control](1
 - A sudo rule that needs a password shows as `needs a NOPASSWD rule for docker ...`.
 - `docker compose plugin:` is `available`, `not installed`, or `unknown: ...` when sudo does not allow `docker compose`.
 - `plugin audit log:` is the size of the plugin audit log and how many rotated files sit beside it.
+- `errors:` counts the error journal's occurrences in the last 24 hours and the crash reports kept, with the time of the newest. The indented lines give the journal's size and anything wrong with the directory, each with its fix: a missing directory, a mode other than `0700` on it or `0600` on its files, a symlink in its place (crash reports cannot be written then), or a directory doctor cannot read (`run doctor as root: sudo trinetra doctor`). Doctor reads the files itself, so the line is there even when the daemon is down.
 
 `sudo trinetra doctor` prints the running daemon's own report when it can reach it over the control socket, so the Docker and sudo lines are checked as the daemon's user. With the daemon stopped, a root doctor checks the user from the unit (`systemctl show -p User trinetra`; empty, `root` or `0` is root): it asks `sudo -n -l -U <user>`, checks that user's write access to the Docker socket (the unit's `DOCKER_HOST` when it is `unix://`; TCP and rootless Docker show `unknown`), and shows `(as <user>)` on the `docker:` line. Without a loaded unit it says `daemon user unknown` rather than assume root.
 
 **The plugin audit log.** Plugin installs, consents, settings changes, every action the host runs, and the refusals made by the grant, the ticket, the protected set and the limits are lines in `/var/lib/trinetra/plugins/audit.jsonl` (`0600`). Every writer, daemon or command line, takes a lock on `audit.lock` beside it first. When the next line would take it past 8 MiB it is rotated: `audit.jsonl.2` becomes `.3`, `.1` becomes `.2` and `audit.jsonl` becomes `.1`, so at most three old files are kept and the oldest is dropped. If the rotation or the write fails, the action is refused: nothing runs that is not in the log.
+
+### Reading errors
+
+Every warning, error and panic of the daemon, `trinetra-web`, the plugin brokers and the plugins goes to the error journal under `/var/lib/trinetra/errors/` (see [Storage: The error journal](09-storage-and-data-model.md#the-error-journal-what-went-wrong-inside-trinetra)). Repeats of the same error are grouped under one `err_id`. Three ways to read it:
+
+```bash
+sudo trinetra errors                         # groups from the last 24 h, newest first
+sudo trinetra errors --since 7d --component plugin
+sudo trinetra errors --host web1             # on a fleet master: one child's errors
+sudo trinetra errors show <err_id>           # one group: fields, stack, 5 recent occurrences
+sudo trinetra errors --json
+```
+
+`--component plugin` matches `plugin:<id>` too, and `--component broker` every `broker:<permission>`. The command asks the daemon over the control socket. When the daemon is down it says `daemon not reachable; reading /var/lib/trinetra/errors` and reads the files itself, which needs root. That is the case it matters most: a daemon that will not stay up.
+
+- **The Errors page** (`/errors`, admins only) shows the same groups with filters for time, component and host, one page per error with its stack and the fields of the latest occurrence, and the crash reports. See [The web UI](08-web-ui.md#the-errors-page).
+- **`trinetra doctor`** prints the `errors:` line above.
+
+Components you will see: `daemon` and the daemon's parts (`config`, `control`, `notifier`, `store`, `telegram`, `update`, `statuspage`), `fleet`, `rollout`, `web`, `plugins`, `registry`, `plugin:<id>` for one plugin, `broker:<permission>` for a plugin's Docker action, and `stdlog` for a line logged through Go's `log` package. A panic is filed under the name of the goroutine it happened in, such as `collector`, `watchdog` or `fleet:ship`.
+
+**A plugin's Docker action failed.** When a container start or stop, an image prune, a Compose update, a Compose check or a sudo rule refuses or fails, the plugin sees a short message and the full detail goes to the journal under `broker:<permission>`: the plugin, verb and target, the kind of failure, the Docker command (`argv`), its exit code, how long it ran, any kill attempts, and the last lines of its output (`stderr_tail`, `stdout_tail`). The record's message is a fixed summary (permission, verb, target, kind and exit status); Docker's own error text is kept with the output. Secrets in the command and output are redacted, and so are container ids, which look like secrets to the redactor; the container's name is in `target`. Failures of the same verb and kind share one `err_id`, and repeats within a minute are counted, not written again, so only the first and the last keep the target and output; the plugin audit log keeps every action. Plugins with `errors.read` see the summary but never the command, its output or Docker's error text. The `broker-errors.jsonl` files of 0.8.0-beta.1 are imported into the journal at the next daemon start, oldest first, and then removed.
+
+**A component stopped.** A panic in a daemon goroutine is caught, journaled with its stack and the goroutine is started again after 1 s, then 2 s, doubling up to 5 minutes. After 5 panics in 10 minutes it stays stopped and you get one warning alert, `component <name> stopped after repeated panics`. The control socket listener, the fleet listener and the plugin host socket are not restarted: one panic stops them, with the alert `component <name> stopped after a panic`. Monitoring and alerting carry on either way; `sudo systemctl restart trinetra` brings the component back. Attach `trinetra errors show <err_id>` for the panic to a bug report.
+
+### Crash reports
+
+When the daemon or `trinetra-web` dies, it leaves a crash report in `/var/lib/trinetra/errors/crash-<time>.json`, and the newest 10 are kept. They come from three places (the `source` field):
+
+- `panic`: a panic reached the daemon's main goroutine. The report is written, the stack printed to stderr, and the daemon exits with code 2; systemd restarts it.
+- `fatal`: the daemon gave up on purpose, for example a panic during shutdown. Exit code 1.
+- `runtime`: the Go runtime killed the process (an unrecovered panic in a goroutine, `fatal error: concurrent map writes`, `SIGQUIT`). A process killed with `SIGKILL`, by the kernel's out-of-memory killer for example, leaves no report. The runtime writes its output to `crash-output-trinetra.txt` (or `crash-output-trinetra-web.txt`); the next daemon start, or the web supervisor when `trinetra-web` exits, turns it into a report and empties the file.
+
+Each crash also adds an `ERROR` record to the journal (`previous run crashed` for a runtime crash), so `trinetra errors` and doctor show it. A report holds the time, the process, the Trinetra version, how long the process had been up, the SHA-256 of `/etc/trinetra/config.json`, the crashing record with its stack, and every goroutine's stack (at most 1 MiB). It never holds the config itself or the environment, and its stacks and message go through the secret redactor. Read the list and each report on the Errors page, or with `sudo ls /var/lib/trinetra/errors` and `sudo cat` the file. When the first line of a runtime crash (`fatal error: ...`) went only to stderr, the report says so; `journalctl -u trinetra` has it.
+
+**What to attach to a bug report.** `trinetra version`, the output of `sudo trinetra doctor`, `sudo trinetra errors show <err_id> --json` for the error, and for a crash the `crash-*.json` file. Read them first: redaction is best effort, and they name your host, paths, containers and plugins. Compare the config hash with `sha256sum /etc/trinetra/config.json` rather than sending the config.
 
 A few specific things worth knowing:
 
@@ -591,7 +620,7 @@ then restart, since `web.*` needs a restart rather than a SIGHUP.
 
 **Plugins are installed but not started.** Run `doctor`. If `plugin isolation:` says `none`, this host cannot isolate plugins (no usable systemd, and no namespace support for the user the daemon runs as), so they are refused with "not started: this host cannot isolate plugins". The lines under it say why: for example `install systemd`, run the daemon as root, or on Ubuntu 23.10 and later run `sudo trinetra apparmor-install` so a non-root daemon may create user namespaces. Restart `trinetra` after the fix. As a last resort, `sudo trinetra config set plugins.allow_unisolated true` runs them without isolation (see [Isolation](15-plugins.md#isolation)).
 
-**A plugin's container button does nothing.** Run `doctor` and read the container lines above: own container unknown (all control off), a missing sudoers rule or a missing Compose plugin each stop it. Then look at the plugin's `plugin.action` lines in the plugin audit log: a refusal recorded there names the rule, such as a container outside the granted targets, one in `plugins.control_deny`, Trinetra's own container, or `already running on <name>`. Failed or timed-out Docker commands are also recorded in the error journal under component `broker:<permission>` (see the start of Troubleshooting). See [Plugins: Troubleshooting](15-plugins.md#troubleshooting).
+**A plugin's container button does nothing.** Run `doctor` and read the container lines above: own container unknown (all control off), a missing sudoers rule or a missing Compose plugin each stop it. Then look at the plugin's `plugin.action` lines in the plugin audit log: a refusal recorded there names the rule, such as a container outside the granted targets, one in `plugins.control_deny`, Trinetra's own container, or `already running on <name>`. Failed or timed-out Docker commands are also recorded in the error journal under component `broker:<permission>` (see [Reading errors](#reading-errors)). See [Plugins: Troubleshooting](15-plugins.md#troubleshooting).
 
 **Docker is not being monitored.** Run `doctor`. If it reports docker
 `unavailable`, either add the service user to the `docker` group or make sure

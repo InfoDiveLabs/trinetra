@@ -308,6 +308,70 @@ machinery, kept for the `rollup_retention` window (720h by default) exactly like
 the 1-minute series. It is the one case where an event and a time-series share a
 home.
 
+## The error journal: what went wrong inside Trinetra
+
+Beside the three shapes about your server, Trinetra keeps one record of its own
+failures: the **error journal** under `/var/lib/trinetra/errors/`. Every
+warning and error the daemon, `trinetra-web`, the plugin brokers, the plugins
+and (on a fleet master) the children log, and every panic, lands here. Read it
+with `trinetra errors` or the admin Errors page rather than parsing the file
+(see [Operations: Troubleshooting](10-operations.md#reading-errors)).
+
+- **Files.** The directory is `0700` and every file in it `0600`, owned by the
+  daemon's user. `journal.jsonl` is the live file. When the next line would take
+  it past 8 MiB it is rotated: `.2` becomes `.3`, `.1` becomes `.2`, the live
+  file becomes `.1`, so at most 32 MiB is kept and the oldest file is dropped.
+  The directory also holds up to 10 crash reports (`crash-<time>.json`) and two
+  crash-output files, `crash-output-trinetra.txt` and
+  `crash-output-trinetra-web.txt`, which are empty unless a process crashed (see
+  [Crash reports](10-operations.md#crash-reports)).
+- **Only `WARN` and `ERROR`.** Info lines stay on stderr and in the systemd
+  journal. The text on stderr is unchanged; the journal is a second copy with
+  structure.
+- **One writer.** The daemon is the only process that writes the journal.
+  `trinetra-web`, plugins and fleet children send their records to it. A write
+  never blocks the code that logged: records go through a queue of 1,024, and
+  when it is full they are dropped and counted in a `journal: N records dropped`
+  record. A full or read-only disk prints one line to stderr and the daemon
+  carries on; writes resume when space returns.
+
+Each line is one JSON record:
+
+| Field | Meaning |
+|---|---|
+| `time` | When it happened, RFC 3339 in UTC. |
+| `level` | `WARN` or `ERROR`. |
+| `component` | Who logged it: `daemon`, `config`, `notifier`, `collector`, `control`, `fleet`, `rollout`, `web`, `plugins`, `registry`, `plugin:<id>`, `broker:<permission>` and so on. |
+| `err_id` | 12 hex characters naming the error, the same every time it happens (see below). |
+| `msg` | The message, at most 2,048 bytes. |
+| `fields` | Up to 24 key and value strings (keys at most 64 bytes, values at most 4,096). Command output is kept only under keys ending `_tail`, a command line only under `argv`. |
+| `stack` | A goroutine stack for a panic, at most 16 KiB. |
+| `host` | The host it happened on. On a fleet master, a child's records carry the node's name. |
+| `version` | The Trinetra version that wrote it. |
+| `count` | How many occurrences this line stands for (see folding). |
+
+**`err_id` and folding.** The id is a hash of the component, the message with
+its numbers and long hex runs blanked out, and the function that logged it, so
+`send failed after 3 tries` and `send failed after 5 tries` from the same
+place share an id. The first occurrence of an id on a host is written at once with `count`
+1. Repeats within the next 60 seconds are only counted, and when the window
+closes one more line is written with `count` set to the number of repeats. A
+component that fails in a loop therefore writes at most two lines a minute.
+Readers add up `count`. A broken or hand-edited line (a crash mid-write, a
+binary blob, a line over 256 KiB) is skipped by every reader.
+
+**Redaction.** Records that come from outside the daemon's own code (plugins,
+`trinetra-web`, fleet children, broker command lines and output, crash reports)
+are put through a secret redactor before they are written. The daemon's own log
+lines are journaled as they appear on stderr. The redactor knows common token
+and credential shapes (GitHub, GitLab, Slack, AWS, Google and Telegram tokens,
+JWTs, PEM blocks, `Authorization` and cookie headers, `user:password@` in URLs,
+`password=` and similar keys, and long random-looking strings) and replaces
+them with `[redacted]`. It is best effort: a secret with no recognisable shape
+or name, or one a writer split across two fields, can survive. Treat the journal
+like the rest of `/var/lib/trinetra`: root-only data that may hold host names,
+paths and, rarely, a secret.
+
 ## The on-disk layout
 
 Putting it all together, here is what lives under `/var/lib/trinetra`:
@@ -324,6 +388,12 @@ Putting it all together, here is what lives under `/var/lib/trinetra`:
   alerts.json           active-alert state (fire-once + recovery dedup)
   alertlog.jsonl        alert notification history (shape #3), pruned to ~30d
   alertlog-deliveries.jsonl  per-channel delivery outcomes, appended, pruned with the log
+  errors/               the error journal and crash reports, 0700
+    journal.jsonl       WARN and ERROR records, rotated at 8 MiB to .1, .2 and .3
+    crash-*.json        crash reports, the newest 10
+    crash-output-trinetra.txt      the Go runtime's fatal output for the daemon (empty unless it crashed)
+    crash-output-trinetra-web.txt  the same for trinetra-web
+  outbox-errors/        fleet children only: journal records waiting for the master, 4 MiB at most
 ```
 
 A note on the `<metric>` filenames: the metric id is used directly as the

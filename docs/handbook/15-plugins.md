@@ -358,11 +358,28 @@ The `plugins.*` keys change only on the host: edit the config file and send `SIG
 
 Each plugin's own settings are separate: use `trinetra plugin set` or its Integrations page.
 
+## Errors and crashes
+
+A plugin's failures go to Trinetra's [error journal](09-storage-and-data-model.md#the-error-journal-what-went-wrong-inside-trinetra) under the component `plugin:<id>`, next to the daemon's own. Read them with `sudo trinetra errors --component plugin:<id>` (or `--component plugin` for every plugin) and on the Errors page.
+
+- **Panics.** A plugin built with SDK v0.3.0 or later catches a panic in any of its handlers, answers the host with an error as before, and reports `panic: <value>` with the stack and the handler's name (field `call`) to the journal. The plugin keeps running and only that panel shows an error card.
+- **Error reports.** A plugin can report an error itself with `ReportError`. It needs no permission and is accepted from any plugin that has connected, whatever host API it declares. A daemon older than 0.8.0-beta.2 refuses the report and the SDK drops it quietly.
+- **Log lines.** A plugin's `warn` and `error` log lines are journaled too, at `WARN` and `ERROR`; its `info` lines stay in `trinetra plugin status` and the system log only.
+- **Exits.** When a plugin's process exits without being asked to, the daemon journals `plugin exited: <cause>` at `ERROR` with the restart count, the plugin's version and the last 4 KiB of its output (`stderr_tail`, cleaned of terminal escapes and redacted). On the systemd tier the output comes from `journalctl -u trinetra-plugin@<id>`. Repeated crashes fold into one group, and the crash-loop stop is its own `ERROR` record.
+
+Reports and log lines from one plugin share a budget of 60 records and 256 KiB a minute; what is over is counted in one `plugin <id>: N records dropped (rate or size budget)` record. Each record carries the `plugin_version` field. Details are in [Security: The error journal and plugins](14-security.md#the-error-journal-and-plugins).
+
+**Plugins that read the journal.** The `errors.read` permission (tier medium, host API 1.4) lets a plugin read the journal, for example to draft a bug report. Its consent line reads "can read Trinetra's error reports from all components, which may include host names and file paths; secrets are redacted on a best-effort basis". It sees every component's errors, other plugins' included, redacted and without command lines or command output. Grant it only to a plugin you would show your error messages to.
+
+**Link widgets.** With host API 1.4 a plugin's panel can show up to 4 links as buttons, each opening an `https://` page in a new tab and showing the destination host. A link the web UI considers unsafe (not `https`, an IP address, a user name in the URL, bidi controls in the label, or a URL that seems to carry a secret) turns the panel into an error card instead.
+
+Host API 1.4 comes with Trinetra 0.8.0-beta.2 and SDK v0.3.0. A plugin that needs it shows as `incompatible` on an older Trinetra.
+
 ## Troubleshooting
 
 **Start with `trinetra plugin status <id>`.** It prints the state and reason, whether the process is running and how often it restarted, the plugin's own health message, the permissions granted, the consent history and its last ten log lines. The Integrations page shows the same, plus the recent log.
 
-**A plugin keeps crashing.** The daemon restarts a crashed plugin. After 5 crashes within 10 minutes it stops trying, marks the plugin `failed` with the reason (`crash loop: 5 crashes in 10 minutes; last error: ...`) and raises an alert through your notification channels, titled `Plugin <name> stopped after repeated crashes; re-enable it to retry`. Fix the cause (usually its settings), then `sudo trinetra plugin enable <id>` to try again.
+**A plugin keeps crashing.** The daemon restarts a crashed plugin. After 5 crashes within 10 minutes it stops trying, marks the plugin `failed` with the reason (`crash loop: 5 crashes in 10 minutes; last error: ...`) and raises an alert through your notification channels, titled `Plugin <name> stopped after repeated crashes; re-enable it to retry`. Fix the cause (usually its settings), then `sudo trinetra plugin enable <id>` to try again. Each crash is in the error journal with the end of the plugin's output: `sudo trinetra errors --component plugin:<id>`, then `trinetra errors show <err_id>` (see [Errors and crashes](#errors-and-crashes)).
 
 **An error card in a panel.** The plugin returned an error, was too slow or sent something invalid. Only that card is affected. See [slots and widgets](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/slots-and-widgets.md#error-cards) for the cases, and check the plugin's logs and health message.
 
