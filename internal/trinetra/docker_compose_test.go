@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -621,5 +623,26 @@ func TestWireHostPassesComposeSeams(t *testing.T) {
 	}
 	if _, err := svc.Host.ComposeUpdate("c", protocol.ComposeUpdateRequest{Project: "shop"}); errors.Is(err, protocol.ErrUnavailable) || !errors.Is(err, protocol.ErrPermissionDenied) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestOwnRuleNamesOnlyRootWhenRootIsRequired(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a file not owned by root")
+	}
+	p := filepath.Join(t.TempDir(), "compose.yaml")
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("is owned by uid %d, not root", os.Geteuid())
+	if got := ownRule(fi, false, false, 0); got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	if got := ownRule(fi, false, false, os.Geteuid()); got != "" {
+		t.Fatalf("%q", got)
 	}
 }
