@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,17 @@ type HostDeps struct {
 	ProbeRun     func(ctx context.Context, argv []string, max int) (out []byte, exit int, err error)
 	ProbeRead    func(ctx context.Context, path string, max int) ([]byte, error)
 	DockerPrefix func() []string
+
+	ContainerDetails func(ctx context.Context) ([]ContainerDetail, error)
+	Logf             func(format string, args ...any)
+}
+
+// ContainerDetail is what one fixed docker inspect reports about a container.
+type ContainerDetail struct {
+	ID, Name, Image, ImageID, Health string
+	Restarts                         int
+	StartedAt                        int64
+	Labels                           map[string]string
 }
 
 type watcher struct{ ch chan protocol.ConfigResponse }
@@ -67,6 +79,7 @@ type Host struct {
 	capCalls  capLimiter
 	logRead   logLimiter
 	probes    probeState
+	details   detailCache
 }
 
 var _ plugin.Host = (*Host)(nil)
@@ -461,11 +474,85 @@ func (h *Host) Containers(id string) ([]protocol.ContainerView, error) {
 	if err != nil {
 		return nil, err
 	}
+	byName := map[string]ContainerDetail{}
+	for _, d := range h.containerDetails() {
+		byName[d.Name] = d
+	}
 	out := make([]protocol.ContainerView, 0, len(m.Containers))
 	for _, c := range m.Containers {
-		out = append(out, protocol.ContainerView{Name: c.Name, State: c.State, CPUPct: c.CPUPct, MemMiB: c.MemMiB})
+		v := protocol.ContainerView{Name: c.Name, State: c.State, CPUPct: c.CPUPct, MemMiB: c.MemMiB}
+		if d, ok := byName[c.Name]; ok {
+			v.ID, v.Image, v.ImageID, v.Health, v.Restarts, v.StartedAt = d.ID, d.Image, d.ImageID, d.Health, d.Restarts, d.StartedAt
+			v.Labels = allowedLabels(d.Labels)
+			v.ComposeProject = v.Labels["com.docker.compose.project"]
+		}
+		out = append(out, v)
 	}
 	return out, nil
+}
+
+const (
+	detailTTL      = 10 * time.Second
+	maxLabels      = 32
+	maxLabelValue  = 256
+	detailLogEvery = time.Minute
+)
+
+var labelPrefixes = []string{"com.docker.compose.", "trinetra.", "org.opencontainers.image."}
+
+type detailCache struct {
+	mu      sync.Mutex
+	exp     time.Time
+	list    []ContainerDetail
+	lastLog time.Time
+}
+
+// containerDetails returns the shared, unfiltered details; callers must not modify them.
+func (h *Host) containerDetails() []ContainerDetail {
+	if h.d.ContainerDetails == nil {
+		return nil
+	}
+	c := &h.details
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := h.d.Now()
+	if now.Before(c.exp) {
+		return c.list
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), detailTTL)
+	defer cancel()
+	list, err := h.d.ContainerDetails(ctx)
+	if err != nil {
+		list = nil
+		if h.d.Logf != nil && !now.Before(c.lastLog.Add(detailLogEvery)) {
+			c.lastLog = now
+			h.d.Logf("plugins: container details: %v", err)
+		}
+	}
+	c.list, c.exp = list, now.Add(detailTTL)
+	return list
+}
+
+func allowedLabels(in map[string]string) map[string]string {
+	keys := make([]string, 0, len(in))
+	for k := range in {
+		if slices.ContainsFunc(labelPrefixes, func(p string) bool { return strings.HasPrefix(k, p) }) {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	slices.Sort(keys)
+	out := make(map[string]string, min(len(keys), maxLabels))
+	for _, k := range keys[:min(len(keys), maxLabels)] {
+		v := in[k]
+		if len(v) > maxLabelValue {
+			v = strings.ToValidUTF8(v[:maxLabelValue], "")
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // ContainerLogs returns up to 2000 recent log lines of a container.

@@ -88,7 +88,7 @@ var permDescriptions = map[Permission]string{
 	PermMetricsPublish: "can add its own metrics to Trinetra's charts and history",
 	PermAlertsRead:     "can see active and past alerts",
 	PermAlertsRaise:    "can raise and resolve its own alerts through your notification channels",
-	PermDockerRead:     "can see your Docker containers and their resource use",
+	PermDockerRead:     "can see your Docker containers, their images, health and resource use",
 	PermLogsRead:       "can read container logs, which may contain secrets",
 	PermFleetRead:      "can see the fleet's nodes and their status",
 	PermNetOutbound:    "can make outbound network connections",
