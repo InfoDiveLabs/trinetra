@@ -20,6 +20,7 @@ import (
 // outboxTee appends local writes to the fleet outbox.
 type outboxTee struct {
 	ob       *fleet.Outbox
+	errs     *fleet.Outbox
 	log      errlog.Logger
 	failures atomic.Int64
 	lastLog  atomic.Int64
@@ -29,10 +30,12 @@ func newOutboxTee(ob *fleet.Outbox, log errlog.Logger) *outboxTee {
 	return &outboxTee{ob: ob, log: log}
 }
 
-func (t *outboxTee) put(kind string, ts int64, v any) {
+func (t *outboxTee) put(kind string, ts int64, v any) { t.putTo(t.ob, kind, ts, v) }
+
+func (t *outboxTee) putTo(ob *fleet.Outbox, kind string, ts int64, v any) {
 	b, err := json.Marshal(v)
 	if err == nil {
-		_, err = t.ob.Append(kind, ts, b)
+		_, err = ob.Append(kind, ts, b)
 	}
 	if err != nil {
 		t.failures.Add(1)
@@ -54,7 +57,11 @@ func (t *outboxTee) Event(e DownEvent) {
 
 func (t *outboxTee) Alert(ev AlertEvent) { t.put(fleet.KindAlert, ev.Time, ev) }
 
-func (t *outboxTee) Errors(ts int64, d fleet.ErrorsData) { t.put(fleet.KindErrors, ts, d) }
+func (t *outboxTee) Errors(ts int64, d fleet.ErrorsData) {
+	if t.errs != nil {
+		t.putTo(t.errs, fleet.KindErrors, ts, d)
+	}
+}
 
 func (t *outboxTee) Failures() int64 { return t.failures.Load() }
 

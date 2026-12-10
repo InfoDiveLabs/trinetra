@@ -247,6 +247,8 @@ type ShipperConfig struct {
 	Pin       string
 	Identity  *Identity
 	Outbox    *Outbox
+	// Errors, if set, is a separate spool of KindErrors records sent by backfill.
+	Errors    *Outbox
 	Gaps      GapFiller
 	Live      func() (LiveUpdate, error)
 	LiveEvery time.Duration
@@ -730,6 +732,10 @@ func (s *Shipper) shipOnce(ctx context.Context) (bool, error) {
 		prioritySent = true
 	}
 
+	if s.shipErrors(ctx) {
+		prioritySent = true
+	}
+
 	recs, err := s.cfg.Outbox.Read(s.cfg.Outbox.Acked(), MaxBatchBytes, MaxBatchRecords)
 	if err != nil {
 		// The priority send made durable progress even though the backlog read failed,
@@ -772,6 +778,25 @@ func batchSize(recs []Record) int {
 		n++
 	}
 	return n
+}
+
+// shipErrors sends one batch from the errors spool; a failure is retried on the next pass.
+func (s *Shipper) shipErrors(ctx context.Context) bool {
+	ob := s.cfg.Errors
+	if ob == nil {
+		return false
+	}
+	for _, g := range ob.Gaps() {
+		_ = ob.ResolveGap(g.FirstSeq)
+	}
+	recs, err := ob.Read(ob.Acked(), MaxBatchBytes, 16)
+	if err != nil || len(recs) == 0 {
+		return false
+	}
+	if _, err := s.post(ctx, PathBackfill, recs); err != nil {
+		return false
+	}
+	return ob.Ack(recs[len(recs)-1].Seq) == nil
 }
 
 func (s *Shipper) post(ctx context.Context, path string, recs []Record) ([]byte, error) {

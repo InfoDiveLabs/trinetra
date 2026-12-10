@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
+	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
@@ -147,7 +148,7 @@ func TestMasterSanitizesRecord(t *testing.T) {
 	if r.Component != "unknown" || r.Level != errlog.LevelWarn || r.Count != 1 || len(r.Stack) != errlog.MaxStack || len(r.Version) > 64 {
 		t.Errorf("record %+v", r)
 	}
-	if r.ErrID != errlog.ErrID("unknown", errlog.Template(r.Msg), "") || len(r.ErrID) != 12 {
+	if r.ErrID != nodeErrID(nodeA, "unknown", "", r.Msg) || len(r.ErrID) != 12 {
 		t.Errorf("err_id %q", r.ErrID)
 	}
 	if r.Time != masterNow.Format(time.RFC3339Nano) {
@@ -233,7 +234,7 @@ func TestFoldRecordAfterOtherErrorIsKept(t *testing.T) {
 	ingestChildErrors(j, reg, lim, nodeA, fleet.ErrorsData{Records: []json.RawMessage{at(1, 30, 7)}}, masterNow.Add(time.Minute))
 	n := 0
 	for _, r := range byHost(stored(t, j), "web-1") {
-		if r.ErrID == fmt.Sprintf("%012x", 1) {
+		if r.ErrID == nodeErrID(nodeA, "collector", fmt.Sprintf("%012x", 1), "") {
 			n += r.Count
 		}
 	}
@@ -260,7 +261,7 @@ func TestChildRecordsFilteredForPlugins(t *testing.T) {
 	}
 	ingestChildErrors(daemonJournal, fakeNamer{nodeA: "web-1"}, newNodeLimiter("m"), nodeA, batch(1, 1, tails), masterNow)
 	daemonJournal.Flush(5 * time.Second)
-	id := fmt.Sprintf("%012x", 1)
+	id := nodeErrID(nodeA, "collector", fmt.Sprintf("%012x", 1), "")
 	if d, err := daemonErrorsAPI(daemonJournal).Get(id); err != nil || d.Latest.Fields["command"] != "CMD-LINE" {
 		t.Fatalf("admin detail %+v %v", d, err)
 	}
@@ -333,16 +334,22 @@ func TestChildBatchesOncePerMinute(t *testing.T) {
 	defer ob.Close()
 	log, _ := errlogtest.New(t)
 	tee := newOutboxTee(ob, log)
+	errs, err := fleet.OpenOutbox(t.TempDir(), 4<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer errs.Close()
+	tee.errs = errs
 	s := newErrorShipper("child-1", tee.Errors, func() time.Time { return masterNow })
 	for i := 0; i < 500; i++ {
 		s.add(localRec(i, nil))
 	}
-	if recs, _ := ob.Read(0, 1<<20, 10); len(recs) != 0 {
+	if recs, _ := errs.Read(0, 1<<20, 10); len(recs) != 0 {
 		t.Fatalf("shipped before the minute: %d", len(recs))
 	}
 	s.ship()
 	s.ship()
-	recs, err := ob.Read(0, 1<<20, 10)
+	recs, err := errs.Read(0, 1<<20, 10)
 	if err != nil || len(recs) != 1 || recs[0].Kind != fleet.KindErrors {
 		t.Fatalf("outbox %+v %v", recs, err)
 	}
@@ -357,7 +364,7 @@ func TestChildBatchesOncePerMinute(t *testing.T) {
 	}
 	s.add(localRec(900, nil))
 	s.ship()
-	recs, _ = ob.Read(0, 1<<20, 10)
+	recs, _ = errs.Read(0, 1<<20, 10)
 	d = fleet.ErrorsData{}
 	if len(recs) != 2 || json.Unmarshal(recs[1].Data, &d) != nil || len(d.Records) != 1 || d.Dropped != 0 {
 		t.Fatalf("second batch %+v", recs)
@@ -448,5 +455,116 @@ func TestFleetErrorsOnWriteReachesShipper(t *testing.T) {
 	s.ship()
 	if len(*sent) != 1 || len((*sent)[0].d.Records) != 1 {
 		t.Fatalf("sent %+v", *sent)
+	}
+}
+
+func TestChildCannotUseMasterErrID(t *testing.T) {
+	j := masterJournal(t)
+	const id = "0123456789ab"
+	j.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", ErrID: id, Msg: "local trouble"})
+	j.Flush(5 * time.Second)
+	forge := func(r *errlog.Record) {
+		r.ErrID, r.Component, r.Msg, r.Host = id, "daemon", "forged trouble", "master-1"
+	}
+	ingestChildErrors(j, fakeNamer{nodeA: "web-1"}, newNodeLimiter("master-1"), nodeA, batch(1, 1, forge), masterNow.Add(time.Hour))
+	j.Flush(5 * time.Second)
+	d, ok, err := errlog.Get(j.Dir(), id)
+	if err != nil || !ok || d.Msg != "local trouble" || d.Count != 1 || len(d.Hosts) != 1 || d.Hosts[0] != "master-1" {
+		t.Fatalf("master group touched: %+v %v %v", d, ok, err)
+	}
+	rs := byHost(stored(t, j), "web-1")
+	if len(rs) != 1 || rs[0].ErrID == id || rs[0].ErrID != nodeErrID(nodeA, "daemon", id, "") {
+		t.Fatalf("child record %+v", rs)
+	}
+}
+
+func TestChildDaemonComponentStaysUnderNodeHost(t *testing.T) {
+	j := masterJournal(t)
+	daemon := func(r *errlog.Record) { r.Component, r.Host = "daemon", "master-1" }
+	ingestChildErrors(j, fakeNamer{nodeA: "web-1"}, newNodeLimiter("master-1"), nodeA, batch(1, 1, daemon), masterNow)
+	j.Flush(5 * time.Second)
+	if gs, _ := errlog.Groups(j.Dir(), errlog.Query{Host: "master-1"}); len(gs) != 0 {
+		t.Fatalf("child record shown as the master's: %+v", gs)
+	}
+	gs, _ := errlog.Groups(j.Dir(), errlog.Query{Component: "daemon"})
+	if len(gs) != 1 || gs[0].Component != "daemon" || len(gs[0].Hosts) != 1 || gs[0].Hosts[0] != "web-1" {
+		t.Fatalf("groups %+v", gs)
+	}
+}
+
+func TestSameIDFromTwoNodesDoesNotCollide(t *testing.T) {
+	j := masterJournal(t)
+	lim := newNodeLimiter("master-1")
+	reg := fakeNamer{nodeA: "web-1", nodeB: "web-2"}
+	ingestChildErrors(j, reg, lim, nodeA, batch(1, 1, nil), masterNow)
+	ingestChildErrors(j, reg, lim, nodeB, batch(1, 1, nil), masterNow)
+	j.Flush(5 * time.Second)
+	gs, err := errlog.Groups(j.Dir(), errlog.Query{})
+	if err != nil || len(gs) != 2 || gs[0].ErrID == gs[1].ErrID {
+		t.Fatalf("groups %+v %v", gs, err)
+	}
+	for _, g := range gs {
+		if len(g.Hosts) != 1 {
+			t.Errorf("group spans nodes: %+v", g)
+		}
+	}
+}
+
+func TestErrorRecordsStayOutOfMainOutbox(t *testing.T) {
+	ob, err := fleet.OpenOutbox(t.TempDir(), 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ob.Close()
+	errs, err := fleet.OpenOutbox(t.TempDir(), 4<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer errs.Close()
+	log, _ := errlogtest.New(t)
+	tee := newOutboxTee(ob, log)
+	tee.Samples(100, MetricSet{"cpu": 1})
+	tee.Errors(101, batch(1, 3, nil))
+	tee.Alert(AlertEvent{Time: 102, Key: "cpu"})
+	tee.errs = errs
+	tee.Errors(103, batch(4, 3, nil))
+	tee.Samples(104, MetricSet{"cpu": 2})
+	old := map[string]bool{fleet.KindSamples: true, fleet.KindDownEvent: true, fleet.KindAlert: true}
+	recs, err := ob.Read(0, 1<<20, 100)
+	if err != nil || len(recs) != 3 {
+		t.Fatalf("main outbox %+v %v", recs, err)
+	}
+	for _, r := range recs {
+		if !old[r.Kind] {
+			t.Fatalf("an old binary cannot read kind %q in the main outbox", r.Kind)
+		}
+	}
+	if er, _ := errs.Read(0, 1<<20, 100); len(er) != 1 || er[0].Kind != fleet.KindErrors {
+		t.Fatalf("errors outbox %+v", er)
+	}
+}
+
+func TestErrorsAPIGroupsPerNodeAndError(t *testing.T) {
+	j := masterJournal(t)
+	lim := newNodeLimiter("master-1")
+	reg := fakeNamer{nodeA: "web-1", nodeB: "web-2"}
+	same := func(r *errlog.Record) { r.ErrID, r.Msg = "abcdefabcdef", "disk full" }
+	ingestChildErrors(j, reg, lim, nodeA, batch(1, 1, same), masterNow)
+	ingestChildErrors(j, reg, lim, nodeA, batch(2, 1, same), masterNow)
+	ingestChildErrors(j, reg, lim, nodeB, batch(1, 1, same), masterNow)
+	j.Flush(5 * time.Second)
+	gs, err := daemonErrorsAPI(j).Groups(core.ErrorQuery{})
+	if err != nil || len(gs) != 2 {
+		t.Fatalf("groups %+v %v", gs, err)
+	}
+	hosts := map[string]int{}
+	for _, g := range gs {
+		if len(g.Hosts) != 1 || g.Msg != "disk full" {
+			t.Fatalf("group %+v", g)
+		}
+		hosts[g.Hosts[0]] = g.Count
+	}
+	if hosts["web-1"] != 2 || hosts["web-2"] != 1 {
+		t.Fatalf("groups by host %v", hosts)
 	}
 }

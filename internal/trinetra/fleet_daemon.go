@@ -68,6 +68,9 @@ func fleetMasterDir(stateDir string) string { return filepath.Join(stateDir, "fl
 func fleetPKIDir(stateDir string) string    { return filepath.Join(stateDir, "fleet", "pki") }
 func fleetChildDir(stateDir string) string  { return filepath.Join(stateDir, "fleet-child") }
 func fleetOutboxDir(stateDir string) string { return filepath.Join(stateDir, "outbox") }
+func fleetErrorsOutboxDir(stateDir string) string {
+	return filepath.Join(stateDir, "outbox-errors")
+}
 
 // fleetInitPKI creates (or reuses) the master CA and issues a fresh server leaf for hosts..
 func fleetInitPKI(stateDir string, hosts []string, caName string, now time.Time) error {
@@ -785,6 +788,12 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 		return fmt.Errorf("open outbox: %w", err)
 	}
 	tee := newOutboxTee(ob, d.log)
+	errOB, err := fleet.OpenOutbox(fleetErrorsOutboxDir(d.stateDir), errorsOutboxBytes)
+	if err != nil {
+		d.log.Warnf("fleet: errors outbox not opened, journal records stay local: %v", err)
+		errOB = nil
+	}
+	tee.errs = errOB
 	// managedState is this child's managed-config state, restored from its sidecar.
 	managedState := loadManagedChild(managedChildPath(d.stateDir), d.getCfg, d.self, time.Now)
 	// Reconcile once, right after restoring managedState and before the shipper starts.
@@ -832,7 +841,7 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	})
 	reporter.offer = agent.Report
 	sh = fleet.NewShipper(fleet.ShipperConfig{
-		MasterURL: cfg.Fleet.MasterURL, Pin: cfg.Fleet.CAPin, Identity: id, Outbox: ob,
+		MasterURL: cfg.Fleet.MasterURL, Pin: cfg.Fleet.CAPin, Identity: id, Outbox: ob, Errors: errOB,
 		Gaps: &localGapFiller{store: d.store, alog: d.alog, rawRetention: configuredRawRetention(cfg), now: time.Now},
 		Live: func() (fleet.LiveUpdate, error) {
 			u, err := live.Build()
@@ -913,6 +922,9 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 		// closes under it (bounded, so a hung dial cannot stall shutdown).
 		waitBounded(shipDone, time.Now().Add(5*time.Second))
 		_ = ob.Close()
+		if errOB != nil {
+			_ = errOB.Close()
+		}
 	}
 	d.log.Infof("fleet: child %s shipping to %s", id.NodeID(), cfg.Fleet.MasterURL)
 	return nil

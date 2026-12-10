@@ -31,6 +31,8 @@ const (
 	ingestMaxCount   = 1_000_000
 	ingestMaxIDs     = 4096
 	ingestWarnEvery  = time.Minute
+
+	errorsOutboxBytes = 4 << 20
 )
 
 var (
@@ -265,9 +267,11 @@ func sanitizeChildRecord(r errlog.Record, host, nodeID string, now time.Time) (e
 	}
 	r.Msg = errlog.RedactSecrets(r.Msg)
 	r.Stack = errlog.RedactSecrets(r.Stack)
-	if !childErrIDRE.MatchString(r.ErrID) {
-		r.ErrID = errlog.ErrID(r.Component, errlog.Template(r.Msg), "")
+	childID := r.ErrID
+	if !childErrIDRE.MatchString(childID) {
+		childID = ""
 	}
+	r.ErrID = nodeErrID(nodeID, r.Component, childID, r.Msg)
 	t, err := time.Parse(time.RFC3339Nano, r.Time)
 	if err != nil || t.After(now.Add(ingestMaxAhead)) {
 		t = now
@@ -293,4 +297,11 @@ func sanitizeChildRecord(r errlog.Record, host, nodeID string, now time.Time) (e
 	fields["node_id"] = nodeID
 	r.Fields = fields
 	return errlog.Clean(r), t
+}
+
+func nodeErrID(nodeID, component, childID, msg string) string {
+	if childID != "" {
+		return errlog.ErrID(nodeID+"\x00"+component, childID, "")
+	}
+	return errlog.ErrID(nodeID+"\x00"+component, errlog.Template(msg), "")
 }

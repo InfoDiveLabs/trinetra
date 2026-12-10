@@ -638,3 +638,40 @@ func TestShipperCatchingUpWhileDataLaneRetries(t *testing.T) {
 		t.Fatalf("status after drain %+v", st)
 	}
 }
+
+func TestShipperSendsErrorsOutboxByBackfill(t *testing.T) {
+	f := newMasterFixture(t)
+	ob, _ := OpenOutbox(t.TempDir(), 64<<20)
+	errs, _ := OpenOutbox(t.TempDir(), 4<<20)
+	appendN(t, ob, 1, 3)
+	for i := 0; i < 2; i++ {
+		if _, err := errs.Append(KindErrors, int64(10+i), []byte(`{"records":[]}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "fleet-child")
+	if _, err := Join(context.Background(), joinCode(f, t, 1), "box", "v1", nil, dir); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := LoadIdentity(dir)
+	sh := NewShipper(ShipperConfig{
+		MasterURL: f.srv.URL, Pin: f.pin, Identity: id, Outbox: ob, Errors: errs,
+		Live:      func() (LiveUpdate, error) { return LiveUpdate{Version: "v1", Snapshot: json.RawMessage(`{}`)}, nil },
+		LiveEvery: 50 * time.Millisecond,
+	})
+	sh.backoff = func(int) time.Duration { return 5 * time.Millisecond }
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go sh.Run(ctx)
+	waitFor(t, "both outboxes acked", func() bool { return ob.Acked() == 3 && errs.Acked() == 2 })
+	nodeID := nodeIDFromOutbox(t, f, ob)
+	bf := f.sink.BackfillFor(nodeID)
+	if len(bf) != 2 || bf[0].Kind != KindErrors || bf[1].Kind != KindErrors {
+		t.Fatalf("backfilled %+v", bf)
+	}
+	for _, r := range f.sink.AppliedRecsFor(nodeID) {
+		if r.Kind == KindErrors {
+			t.Fatalf("errors record on the sequenced lane: %+v", r)
+		}
+	}
+}
