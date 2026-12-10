@@ -512,3 +512,36 @@ func TestCrashDirFollowsDaemon(t *testing.T) {
 		t.Fatalf("default errorsDir = %q", cc.errorsDir)
 	}
 }
+
+func TestCheckErrorsDir(t *testing.T) {
+	base := t.TempDir()
+	loose := filepath.Join(base, "loose")
+	if err := os.Mkdir(loose, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(loose, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(base, "private")
+	if err := os.Mkdir(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		dir string
+		ok  bool
+	}{
+		{"relative/errors", false},
+		{"", false},
+		{loose, false},
+		{private, true},
+		{filepath.Join(base, "new"), true},
+	}
+	for _, c := range cases {
+		if err := checkErrorsDir(c.dir); (err == nil) != c.ok {
+			t.Errorf("checkErrorsDir(%q) = %v", c.dir, err)
+		}
+	}
+	if fi, _ := os.Stat(loose); fi.Mode().Perm() != 0o755 {
+		t.Fatalf("loose dir re-moded to %v", fi.Mode().Perm())
+	}
+}

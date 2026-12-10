@@ -1,7 +1,9 @@
 package control
 
 import (
+	"bufio"
 	"errors"
+	"net"
 	"os"
 	"reflect"
 	"strings"
@@ -165,5 +167,47 @@ func TestErrorsUnavailableWithoutProvider(t *testing.T) {
 	defer c.Close()
 	if _, err := c.Errors().Crashes(); err == nil {
 		t.Fatal("Crashes without a provider succeeded")
+	}
+}
+
+func TestCallWriteDeadline(t *testing.T) {
+	path := shortSocketPath(t)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	stuck := make(chan struct{})
+	defer close(stuck)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		r := bufio.NewReader(c)
+		var h hello
+		if readFrame(r, &h) != nil || writeFrame(c, hello{Hello: helloMagic, Version: ProtocolVersion}) != nil {
+			return
+		}
+		<-stuck
+	}()
+	c, err := Dial(path, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	big := strings.Repeat("x", 32<<20)
+	start := time.Now()
+	err = c.callWithin(200*time.Millisecond, "Errors.Report", map[string]any{"records": []core.ErrorRecord{{Msg: big}}}, nil)
+	if err == nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("write to a stalled daemon: err=%v after %v", err, time.Since(start))
+	}
+	locked := make(chan struct{})
+	go func() { c.mu.Lock(); c.mu.Unlock(); close(locked) }()
+	select {
+	case <-locked:
+	case <-time.After(time.Second):
+		t.Fatal("client mutex still held")
 	}
 }

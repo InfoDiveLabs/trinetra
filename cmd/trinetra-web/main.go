@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -104,7 +105,9 @@ func resolveConnConfig(args []string, getenv func(string) string) (connConfig, e
 	if cc.stateDir == "" {
 		cc.stateDir = defaultStateDir
 	}
-	cc.errorsDir = getenv("TRINETRA_ERRORS_DIR")
+	if d := getenv("TRINETRA_ERRORS_DIR"); d != "" {
+		cc.errorsDir = filepath.Clean(d)
+	}
 	if cc.errorsDir == "" {
 		cc.errorsDir = errlog.Dir(cc.stateDir)
 	}
@@ -220,6 +223,27 @@ func lastGoodConfig(fetch func() (*config.Config, error)) func() *config.Config 
 	}
 }
 
+// checkErrorsDir refuses a relative crash directory or an existing one that is not private.
+func checkErrorsDir(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("errors dir %q is not absolute", dir)
+	}
+	fi, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s: not a directory", dir)
+	}
+	if perm := fi.Mode().Perm(); perm != 0o700 {
+		return fmt.Errorf("%s: mode %#o, want 0700", dir, perm)
+	}
+	return nil
+}
+
 var initSafego sync.Once
 
 // startLogging makes stderr plus the daemon's journal the log destination and puts goroutines under safego.
@@ -253,7 +277,10 @@ func runTo(args []string, getenv func(string) string, stdout io.Writer, stderr *
 		return 2
 	}
 
-	armErr := errlog.ArmCrashOutput(cc.errorsDir, "trinetra-web")
+	armErr := checkErrorsDir(cc.errorsDir)
+	if armErr == nil {
+		armErr = errlog.ArmCrashOutput(cc.errorsDir, "trinetra-web")
+	}
 
 	token := func() (string, error) {
 		again, err := resolveConnConfig(args, getenv)

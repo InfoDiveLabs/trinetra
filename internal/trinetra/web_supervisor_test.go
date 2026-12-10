@@ -1,7 +1,9 @@
 package trinetra
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -420,5 +422,32 @@ func TestStartWebPassesErrorsDir(t *testing.T) {
 	stop()
 	if call := h.lastSpawn(); !containsEnv(call.env, "TRINETRA_ERRORS_DIR="+errlog.Dir(dir)) {
 		t.Fatalf("spawn env missing TRINETRA_ERRORS_DIR, got %v", call.env)
+	}
+}
+
+func TestStartWebAdoptsCrashOutputOnExit(t *testing.T) {
+	h := setupWebTest(t)
+	prev := daemonJournal
+	daemonJournal = errlog.Open(errlog.Options{Dir: errlog.Dir(t.TempDir())})
+	t.Cleanup(func() { daemonJournal.Close(); daemonJournal = prev })
+	dir := daemonJournal.Dir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "crash-output-trinetra-web.txt"), []byte("fatal error: concurrent map writes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := startWeb("/run/trinetra/control.sock", "tok")
+	h.nextSpawn(t).exit(errors.New("exit status 2"))
+	h.nextSpawn(t)
+	stop()
+
+	crashes, err := errlog.Crashes(dir)
+	if err != nil || len(crashes) != 1 || crashes[0].Process != "trinetra-web" {
+		t.Fatalf("crashes %+v %v", crashes, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "crash-output-trinetra-web.txt")); len(b) != 0 {
+		t.Fatalf("crash output not emptied: %q", b)
 	}
 }

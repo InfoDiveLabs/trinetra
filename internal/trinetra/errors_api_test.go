@@ -2,8 +2,6 @@ package trinetra
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -175,15 +173,23 @@ func TestGroupsCachedForFiveSeconds(t *testing.T) {
 	}
 }
 
-func TestWebExitAdoptsCrashOutput(t *testing.T) {
-	_, j, _ := newTestErrorsAPI(t)
-	if err := os.WriteFile(filepath.Join(j.Dir(), "crash-output-trinetra-web.txt"), []byte("fatal error: concurrent map writes\n"), 0o600); err != nil {
-		t.Fatal(err)
+func TestReportRewrittenComponentGetsNewErrID(t *testing.T) {
+	api, j, _ := newTestErrorsAPI(t)
+	for _, c := range []string{"stdlog", "daemon"} {
+		id := errlog.ErrID(c, "lib line", "")
+		if err := api.Report([]core.ErrorRecord{{Level: errlog.LevelWarn, Component: c, Msg: "lib line", ErrID: id}}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	adoptWebCrash(j)
-	adoptWebCrash(nil)
-	crashes, err := errlog.Crashes(j.Dir())
-	if err != nil || len(crashes) != 1 || crashes[0].Process != "trinetra-web" {
-		t.Fatalf("crashes %+v %v", crashes, err)
+	want := errlog.ErrID("web", "lib line", "")
+	total := 0
+	for _, r := range closedRecords(t, j) {
+		if r.ErrID != want || r.Component != "web" {
+			t.Fatalf("record %+v, want web id %s", r, want)
+		}
+		total += r.Count
+	}
+	if total != 2 {
+		t.Fatalf("count %d", total)
 	}
 }

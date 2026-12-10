@@ -200,10 +200,15 @@ func (c *Client) callWithin(timeout time.Duration, method string, params any, re
 	id := c.nextID
 
 	req := request{ID: id, Method: method, Params: rawParams, Node: c.node}
+	if err := c.conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		c.poison()
+		return err
+	}
 	if err := writeFrame(c.conn, req); err != nil {
 		c.poison()
 		return err
 	}
+	c.conn.SetWriteDeadline(time.Time{})
 
 	if err := c.conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 		c.poison()

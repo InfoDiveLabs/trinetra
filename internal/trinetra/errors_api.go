@@ -124,10 +124,11 @@ func (a *errorsAPI) admit(now time.Time, n int) int {
 func (a *errorsAPI) forwarded(r core.ErrorRecord, now time.Time) core.ErrorRecord {
 	r = errlog.Clean(errlog.ForPlugin(errlog.Clean(r)))
 	r.Host, r.Version, r.Count = a.host, "", 1
-	if r.Component != "web" && !strings.HasPrefix(r.Component, "web:") {
+	rewritten := r.Component != "web" && !strings.HasPrefix(r.Component, "web:")
+	if rewritten {
 		r.Component = "web"
 	}
-	if !errIDRE.MatchString(r.ErrID) {
+	if rewritten || !errIDRE.MatchString(r.ErrID) {
 		r.ErrID = errlog.ErrID(r.Component, errlog.Template(r.Msg), "")
 	}
 	t, err := time.Parse(time.RFC3339Nano, r.Time)
