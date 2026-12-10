@@ -350,6 +350,13 @@ func TestComposeWalk(t *testing.T) {
 		if err := c.check(c.project("compose.yaml")); err != nil {
 			t.Fatal(err)
 		}
+		c = newComposeTree(t)
+		a = c.write("a.yaml", "include: [c.yaml]\nservices:\n  web:\n    image: nginx\n")
+		b := c.write("b.yaml", "include: [a.yaml]\n")
+		c.write("c.yaml", "services:\n  web:\n    image: nginx\n")
+		wantCheckError(t, c.check(c.project("a.yaml", "b.yaml")), a, "include", "", "included or extended")
+		_ = b
+		wantCheckError(t, c.check(c.project("b.yaml", "a.yaml")), a, "include", "", "included or extended")
 	})
 	t.Run("include project_directory", func(t *testing.T) {
 		c := newComposeTree(t)
@@ -418,7 +425,7 @@ func TestComposeWalk(t *testing.T) {
 		c.write("sub/inc.yaml", plainCompose)
 		wantCheckError(t, c.check(c.project("sub/compose.yaml")), f, "include[0]", filepath.Join(c.root, "inc.yaml"), "was not found")
 	})
-	t.Run("cycle and same-file extends", func(t *testing.T) {
+	t.Run("extends cycles: same base passes for Compose to reject, a revisit under another base is refused", func(t *testing.T) {
 		c := newComposeTree(t)
 		f := c.write("compose.yaml", "services:\n  web:\n    extends: {file: compose.yaml, service: base}\n  base:\n    image: x\n")
 		if err := c.check(c.project("compose.yaml")); err != nil {
@@ -435,7 +442,16 @@ func TestComposeWalk(t *testing.T) {
 		c.write("sub/compose.yaml", "services:\n  web:\n    extends: {file: sub/a.yaml, service: s}\n")
 		a := c.write("sub/a.yaml", "services:\n  s:\n    extends: {file: compose.yaml, service: web}\n")
 		wantCheckError(t, c.check(c.project("sub/compose.yaml")), a, "services.s.extends.file", filepath.Join(c.root, "sub/compose.yaml"), "cycle")
+		c.write("x.yaml", "services:\n  s:\n    extends: {file: y.yaml, service: s}\n")
+		c.write("y.yaml", "services:\n  s:\n    extends: {file: x.yaml, service: s}\n    env_file: y.env\n")
+		c.write("y.env", "")
 		_ = f
+		c.write("compose.yaml", "services:\n  web:\n    extends: {file: x.yaml, service: s}\n")
+		if err := c.check(c.project("compose.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		c.chmod("y.env", 0o666)
+		wantCheckError(t, c.check(c.project("compose.yaml")), filepath.Join(c.root, "y.yaml"), "services.s.env_file", filepath.Join(c.root, "y.env"), "writable")
 	})
 	t.Run("depth", func(t *testing.T) {
 		c := newComposeTree(t)

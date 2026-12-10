@@ -212,7 +212,7 @@ func composeCheck(p pluginhost.ComposeProject, euid int) error {
 	if len(p.Files) == 0 || len(p.Files) > maxComposeFiles {
 		return &ComposeCheckError{Rule: fmt.Sprintf("Compose project %s names %d compose files; at most %d are allowed", p.Name, len(p.Files), maxComposeFiles)}
 	}
-	w := &composeWalk{euid: euid, read: map[string]bool{}, done: map[string]bool{}}
+	w := &composeWalk{euid: euid, read: map[string]bool{}, done: map[string]bool{}, includes: map[string]bool{}}
 	if err := w.own("", "working directory", p.WorkingDir, true); err != nil {
 		return err
 	}
@@ -228,10 +228,10 @@ func composeCheck(p pluginhost.ComposeProject, euid int) error {
 }
 
 type composeWalk struct {
-	euid          int
-	read, done    map[string]bool
-	stack         []string
-	steps, parses int
+	euid                 int
+	read, done, includes map[string]bool
+	stack                []string
+	steps, parses        int
 }
 
 type yPair struct {
@@ -243,6 +243,8 @@ type yPair struct {
 func (w *composeWalk) file(from, key, f, base string, depth int) error {
 	fail := func(rule string) error { return &ComposeCheckError{File: from, Key: key, Path: f, Rule: rule} }
 	switch i := slices.Index(w.stack, f); {
+	case depth > 0 && w.includes[f]:
+		return &ComposeCheckError{File: f, Key: "include", Rule: nestedInclude}
 	case w.done[f+"\x00"+base]:
 		return nil
 	case depth > maxComposeDepth:
@@ -304,9 +306,13 @@ func (w *composeWalk) file(from, key, f, base string, depth int) error {
 	return nil
 }
 
+const nestedInclude = "is in an included or extended file; only the project's own compose files may include, as Compose versions resolve nested includes differently"
+
 func (w *composeWalk) top(f string, top yPair, base string, depth int) error {
-	if top.k == "include" && depth > 0 && (top.v.kind != 's' || top.v.s != "") && (top.v.kind != 'l' || len(top.v.items) > 0) {
-		return &ComposeCheckError{File: f, Key: "include", Rule: "is in an included or extended file; only the project's own compose files may include, as Compose versions resolve nested includes differently"}
+	if top.k == "include" && (top.v.kind != 's' || top.v.s != "") && (top.v.kind != 'l' || len(top.v.items) > 0) {
+		if w.includes[f] = true; depth > 0 {
+			return &ComposeCheckError{File: f, Key: "include", Rule: nestedInclude}
+		}
 	}
 	if top.k == "include" {
 		return w.include(f, top.v, base, depth)
