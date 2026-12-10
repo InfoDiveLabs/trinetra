@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -783,11 +784,24 @@ func (m *Manager) SetTargets(req plugin.SetTargetsRequest) error {
 	for i, p := range perms {
 		detail[i] = string(p) + "=" + strings.Join(req.Targets[p], ",")
 	}
-	rec.GrantedScope, rec.UpdatedAt = rec.GrantedScope.WithTargets(req.Targets), m.now()
+	next := rec.GrantedScope.WithTargets(req.Targets)
+	if reflect.DeepEqual(next, rec.GrantedScope) {
+		return nil
+	}
+	rec.GrantedScope, rec.UpdatedAt = next, m.now()
 	if err := m.d.Store.Save(rec); err != nil {
 		return err
 	}
 	m.audit(req.Actor, req.Via, "plugin.scope", rec.ID, rec.Version, strings.Join(detail, ";"))
+	if _, started := m.token(rec.ID); !started || rec.State != plugin.StateEnabled {
+		return nil
+	}
+	m.stopLocked(rec.ID)
+	if err := m.startLocked(&rec); err != nil {
+		m.setStateLocked(rec, plugin.StateFailed, "start: "+err.Error(), "plugin.failed")
+		return fmt.Errorf("plugin %s: restart for the new scope: %w", rec.ID, err)
+	}
+	m.audit(req.Actor, req.Via, "plugin.restart", rec.ID, rec.Version, "scope changed")
 	return nil
 }
 
