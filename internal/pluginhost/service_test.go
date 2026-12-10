@@ -231,7 +231,7 @@ func TestServiceOwnReachesActions(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { s.Close() })
-		c := Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: "web", ID: id, Kind: KindContainer}
+		c := Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: "web", ID: id, HostnamePath: hostnameOf(id), Kind: KindContainer}
 		if c.Ticket, err = s.Actions.Mint(Ticket{Plugin: "p", Perm: c.Perm, Verb: c.Verb, Target: c.Target, User: "alice"}); err != nil {
 			t.Fatal(err)
 		}
@@ -241,17 +241,17 @@ func TestServiceOwnReachesActions(t *testing.T) {
 		}
 		return err
 	}
-	mine := func() Own { return Own{ContainerID: "abc"} }
-	if err := begin(mine, "abc"); err == nil || !strings.Contains(err.Error(), "this is the container Trinetra runs in") {
+	mine := func() Own { return Own{ContainerID: cid("abc")} }
+	if err := begin(mine, cid("abc")); err == nil || !strings.Contains(err.Error(), "is Trinetra's own container") {
 		t.Fatalf("own container: %v", err)
 	}
-	if err := begin(mine, "def"); err != nil {
+	if err := begin(mine, cid("def")); err != nil {
 		t.Fatalf("other container: %v", err)
 	}
-	if err := begin(func() Own { return Own{} }, "def"); err != nil {
+	if err := begin(func() Own { return Own{} }, cid("def")); err != nil {
 		t.Fatalf("bare host: %v", err)
 	}
-	if err := begin(nil, "def"); err == nil || !strings.Contains(err.Error(), "cannot identify") {
+	if err := begin(nil, cid("def")); err == nil || !strings.Contains(err.Error(), "cannot identify") {
 		t.Fatalf("no Own given: %v", err)
 	}
 }

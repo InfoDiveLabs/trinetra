@@ -1,6 +1,7 @@
 package trinetra
 
 import (
+	"errors"
 	"os"
 	"path"
 	"strings"
@@ -10,72 +11,89 @@ import (
 
 var ownAnchors = map[string]bool{"/etc/hostname": true, "/etc/hosts": true, "/etc/resolv.conf": true}
 
-var detectOwnContainer = func() pluginhost.Own { return ownContainer(osFS{}, pathExists) }
+var detectOwnContainer = func() (pluginhost.Own, string) { return detectOwn(osFS{}, pathExists) }
 
 func pathExists(p string) bool {
 	_, err := os.Lstat(p)
-	return err == nil
+	return !errors.Is(err, os.ErrNotExist)
 }
 
-// ownContainer identifies the Docker container the daemon runs in; any doubt gives Unknown, never a guessed id.
+// ownContainer identifies the Docker container whose hostname file the daemon uses; any doubt gives Unknown, never a guessed id.
 func ownContainer(fs FileSource, exists func(string) bool) pluginhost.Own {
+	own, _ := detectOwn(fs, exists)
+	return own
+}
+
+func detectOwn(fs FileSource, exists func(string) bool) (pluginhost.Own, string) {
+	const off = "; container control is off"
 	unknown := pluginhost.Own{Unknown: true}
+	inContainer := "Trinetra runs in a container it cannot identify" + off
+	doubt := "could not tell whether Trinetra runs in a container" + off
 	mi, err := fs.Read("/proc/self/mountinfo")
 	if err != nil {
-		return unknown
+		return unknown, doubt + ": " + err.Error()
 	}
-	mids, anchored, ok := mountinfoIDs(string(mi))
-	if !ok || len(mids) > 1 {
-		return unknown
+	mids, anchors, ok := mountinfoIDs(string(mi))
+	if !ok {
+		return unknown, doubt + ": unreadable mountinfo"
+	}
+	if len(mids) > 1 {
+		return unknown, inContainer
 	}
 	cg, err := fs.Read("/proc/self/cgroup")
 	if err != nil {
-		return unknown
+		return unknown, doubt + ": " + err.Error()
 	}
 	cids, ok := cgroupIDs(string(cg))
 	if !ok || len(cids) > 1 {
-		return unknown
+		return unknown, inContainer
 	}
 	for id := range mids {
 		for cid := range cids {
 			if cid != id {
-				return unknown
+				return unknown, inContainer
 			}
 		}
-		return pluginhost.Own{ContainerID: id}
+		return pluginhost.Own{ContainerID: id}, "Trinetra uses the hostname file of container " + id + " (its own, or the owner of the network it joined)"
 	}
+	dockerenv := exists("/.dockerenv")
 	for cid := range cids {
-		return pluginhost.Own{ContainerID: cid}
+		if len(anchors) == 0 && !dockerenv {
+			return unknown, inContainer
+		}
+		return pluginhost.Own{ContainerID: cid}, "Trinetra runs in container " + cid
 	}
-	if anchored || exists("/.dockerenv") || exists("/run/.containerenv") {
-		return unknown
+	if anchors["/etc/hostname"] || dockerenv || exists("/run/.containerenv") {
+		return unknown, inContainer
 	}
-	return pluginhost.Own{}
+	if len(anchors) > 0 {
+		return unknown, doubt
+	}
+	return pluginhost.Own{}, "Trinetra is not in a container"
 }
 
-func mountinfoIDs(s string) (ids map[string]bool, anchored, ok bool) {
-	ids = map[string]bool{}
+func mountinfoIDs(s string) (ids, anchors map[string]bool, ok bool) {
+	ids, anchors = map[string]bool{}, map[string]bool{}
 	for line := range strings.Lines(s) {
 		f := strings.Fields(line)
 		if len(f) == 0 {
 			continue
 		}
 		if len(f) < 5 {
-			return nil, false, false
+			return nil, nil, false
 		}
 		mp := f[4]
 		if !ownAnchors[mp] {
 			continue
 		}
-		anchored = true
-		root := f[3]
-		dir, file := path.Split(root)
+		anchors[mp] = true
+		dir, file := path.Split(f[3])
 		dir, id := path.Split(strings.TrimSuffix(dir, "/"))
-		if file == path.Base(mp) && isContainerID(id) && path.Base(dir) == "containers" {
+		if file == path.Base(mp) && pluginhost.IsContainerID(id) && path.Base(dir) == "containers" {
 			ids[id] = true
 		}
 	}
-	return ids, anchored, true
+	return ids, anchors, true
 }
 
 func cgroupIDs(s string) (map[string]bool, bool) {
@@ -91,27 +109,20 @@ func cgroupIDs(s string) (map[string]bool, bool) {
 		}
 		segs := strings.Split(parts[2], "/")
 		for i, seg := range segs {
-			if seg == "docker" && i+1 < len(segs) && isContainerID(segs[i+1]) {
-				ids[segs[i+1]] = true
+			id, isDocker := "", false
+			if seg == "docker" && i+1 < len(segs) {
+				id, isDocker = segs[i+1], true
+			} else if rest, ok := strings.CutPrefix(seg, "docker-"); ok && strings.HasSuffix(rest, ".scope") {
+				id, isDocker = strings.TrimSuffix(rest, ".scope"), true
 			}
-			if id, ok := strings.CutPrefix(seg, "docker-"); ok {
-				if id, ok = strings.CutSuffix(id, ".scope"); ok && isContainerID(id) {
-					ids[id] = true
-				}
+			if !isDocker {
+				continue
 			}
+			if !pluginhost.IsContainerID(id) {
+				return nil, false
+			}
+			ids[id] = true
 		}
 	}
 	return ids, true
-}
-
-func isContainerID(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for _, c := range []byte(s) {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
 }

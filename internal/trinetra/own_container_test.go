@@ -1,12 +1,15 @@
 // Fixtures under testdata/own were captured with
 //
-//	docker run --rm ubuntu:24.04 sh -c 'cat /proc/self/mountinfo; echo ===; cat /proc/self/cgroup'                                          (docker-v2)
-//	docker run --rm --privileged -v /var/run/docker.sock:/var/run/docker.sock ubuntu:24.04 sh -c '...'                                      (socket)
-//	docker run --rm --cgroupns=host -v /var/lib/docker/containers:/host-containers:ro ubuntu:24.04 sh -c '...'                             (hostns)
+//	docker run --rm ubuntu:24.04 sh -c 'cat /proc/self/mountinfo; echo ===; cat /proc/self/cgroup'   (docker-v2)
+//	docker run --rm --privileged -v /var/run/docker.sock:/var/run/docker.sock ubuntu:24.04 sh -c '...'   (socket)
+//	docker run --rm --cgroupns=host -v /var/lib/docker/containers:/host-containers:ro ubuntu:24.04 sh -c '...'   (hostns)
 //	docker run --rm -v /var/lib/docker/containers:/host-containers:ro -v /var/lib/docker/containers/$P:/peer:ro \
-//	  -v /var/lib/docker/containers/$P/hostname:/peer-hostname:ro ubuntu:24.04 sh -c '...'                                                  (extra-mounts)
+//	  -v /var/lib/docker/containers/$P/hostname:/peer-hostname:ro ubuntu:24.04 sh -c '...'   (extra-mounts)
+//	docker run -d --network container:$P ubuntu:24.04 sh -c '...'   (netpeer)
+//	docker run --rm --privileged --pid=host ubuntu:24.04 nsenter -t 1 -m cat /proc/self/mountinfo   (lxc: OrbStack's LXC machine)
 //
-// and edited from those for docker-v1, disagree, cgroup-mismatch, podman, dockerenv, badhex; bare is an Ubuntu 24.04 host.
+// and edited from those for docker-v1, disagree, cgroup-mismatch, podman, dockerenv, badhex and resolv-only;
+// bare is an Ubuntu 24.04 host and containerd-pod a Kubernetes pod on containerd.
 package trinetra
 
 import (
@@ -94,7 +97,7 @@ func TestBareHost(t *testing.T) {
 	wantOwn(t, "bare", pluginhost.Own{})
 }
 
-func TestUppercaseOrShortHexIgnored(t *testing.T) {
+func TestUppercaseOrShortHexIsUnknown(t *testing.T) {
 	wantOwn(t, "badhex", pluginhost.Own{Unknown: true})
 	mi, err := os.ReadFile(filepath.Join("testdata", "own", "bare", "mountinfo"))
 	if err != nil {
@@ -105,7 +108,7 @@ func TestUppercaseOrShortHexIgnored(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := ownContainer(fakeFS{files: map[string]string{"/proc/self/mountinfo": string(mi), "/proc/self/cgroup": string(cg)}}, func(string) bool { return false })
-	if got != (pluginhost.Own{}) {
+	if got != (pluginhost.Own{Unknown: true}) {
 		t.Fatalf("cgroup with bad hex: %+v", got)
 	}
 }
@@ -136,5 +139,65 @@ func TestOwnContainerLive(t *testing.T) {
 	got := ownContainer(osFS{}, pathExists)
 	if got.Unknown || len(host) != 12 || !strings.HasPrefix(got.ContainerID, host) {
 		t.Fatalf("hostname %q, got %+v", host, got)
+	}
+}
+
+func TestOwnContainerNetworkPeerNamesTheAnchor(t *testing.T) {
+	wantOwn(t, "netpeer", pluginhost.Own{ContainerID: "28a4c8b5300fc24a6f7946deac46cd1b739fbad07d10f07a859e9cd0f37017fd"})
+}
+
+func TestOwnContainerdPodIsUnknown(t *testing.T) {
+	wantOwn(t, "containerd-pod", pluginhost.Own{Unknown: true})
+}
+
+func TestOwnContainerLXCIsZero(t *testing.T) {
+	wantOwn(t, "lxc", pluginhost.Own{})
+}
+
+func TestOwnContainerCgroupOnlyNeedsDockerenv(t *testing.T) {
+	dir := filepath.Join("testdata", "own", "docker-v1")
+	got := ownContainer(ownFixture{dir}, func(string) bool { return false })
+	if got != (pluginhost.Own{Unknown: true}) {
+		t.Fatalf("cgroup id without anchors or /.dockerenv: %+v", got)
+	}
+}
+
+func TestOwnContainerDescribe(t *testing.T) {
+	for name, want := range map[string]string{
+		"docker-v2":   "444f2254d870b008082f7eae74f7b5b779c4f9ff9aea5b8e4e1d5207144c53d9",
+		"bare":        "not in a container",
+		"lxc":         "not in a container",
+		"dockerenv":   "runs in a container it cannot identify",
+		"disagree":    "runs in a container it cannot identify",
+		"resolv-only": "could not tell whether Trinetra runs in a container",
+	} {
+		dir := filepath.Join("testdata", "own", name)
+		b, err := os.ReadFile(filepath.Join(dir, "exists"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, msg := detectOwn(ownFixture{dir}, func(p string) bool { return strings.Contains(string(b), p) })
+		if !strings.Contains(msg, want) {
+			t.Errorf("%s: %q, want %q", name, msg, want)
+		}
+	}
+	if own := ownOf(t, "resolv-only"); own != (pluginhost.Own{Unknown: true}) {
+		t.Fatalf("resolv-only: %+v", own)
+	}
+}
+
+func TestPathExistsOnlyNotExistIsAbsent(t *testing.T) {
+	dir := t.TempDir()
+	if pathExists(filepath.Join(dir, "missing")) {
+		t.Fatal("missing path reported present")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !pathExists(filepath.Join(dir, "f")) {
+		t.Fatal("file reported absent")
+	}
+	if !pathExists(filepath.Join(dir, "f", "under-a-file")) {
+		t.Fatal("ENOTDIR reported absent")
 	}
 }

@@ -1,0 +1,11 @@
+1520 1301 0:412 / / rw,relatime master:612 - overlay overlay rw,lowerdir=/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/871/fs,upperdir=/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/903/fs,workdir=/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/903/work
+1521 1520 0:414 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+1522 1520 0:415 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+1526 1520 0:416 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs ro
+1527 1526 0:27 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw,nsdelegate,memory_recursiveprot
+1528 1520 252:1 /var/lib/kubelet/pods/7d3c1a2e-5b4f-4e8a-9c6d-0f1e2d3c4b5a/etc-hosts /etc/hosts rw,relatime - ext4 /dev/vda1 rw,discard,errors=remount-ro
+1529 1520 252:1 /var/lib/kubelet/pods/7d3c1a2e-5b4f-4e8a-9c6d-0f1e2d3c4b5a/containers/app/1c9e5a7b /dev/termination-log rw,relatime - ext4 /dev/vda1 rw,discard,errors=remount-ro
+1530 1520 252:1 /var/lib/containerd/io.containerd.grpc.v1.cri/sandboxes/5f0d2c7e9a1b3c4d6e8f0a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e2f4a6b8c0d/hostname /etc/hostname rw,relatime - ext4 /dev/vda1 rw,discard,errors=remount-ro
+1531 1520 252:1 /var/lib/containerd/io.containerd.grpc.v1.cri/sandboxes/5f0d2c7e9a1b3c4d6e8f0a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e2f4a6b8c0d/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/vda1 rw,discard,errors=remount-ro
+1532 1522 0:411 / /dev/shm rw,nosuid,nodev,noexec,relatime - tmpfs shm rw,size=65536k
+1533 1520 0:409 / /var/run/secrets/kubernetes.io/serviceaccount ro,relatime - tmpfs tmpfs rw,size=262144k

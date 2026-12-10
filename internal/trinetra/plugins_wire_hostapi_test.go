@@ -2,8 +2,10 @@ package trinetra
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -262,19 +264,20 @@ func TestWireHostOwnContainerReachesActions(t *testing.T) {
 	calls := 0
 	own := pluginhost.Own{ContainerID: "8f2c4e6a1b3d5f7092846a1c3e5b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b"}
 	oldDetect, oldAudit := detectOwnContainer, pluginActionAudit
-	detectOwnContainer = func() pluginhost.Own { calls++; return own }
+	detectOwnContainer = func() (pluginhost.Own, string) { calls++; return own, "own-container-detected" }
 	pluginActionAudit = func(plugin.AuditEntry) error { return nil }
 	t.Cleanup(func() { detectOwnContainer, pluginActionAudit = oldDetect, oldAudit })
 	p := enabledInstalled("p", manifest.PermDockerControl)
 	p.GrantedScope = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
 		manifest.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"all"}},
 	}}
-	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(p), now: time.Now}
+	var logs []string
+	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(p), now: time.Now, logf: func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }}
 	wireHost(d)
 	t.Cleanup(func() { d.stops[0]() })
 	acts := d.hostReg.(*pluginhost.Service).Actions
 	begin := func(id string) error {
-		c := pluginhost.Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: "web", ID: id, Kind: pluginhost.KindContainer}
+		c := pluginhost.Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: "web", ID: id, HostnamePath: "/var/lib/docker/containers/" + id + "/hostname", Kind: pluginhost.KindContainer}
 		var err error
 		if c.Ticket, err = acts.Mint(pluginhost.Ticket{Plugin: "p", Perm: c.Perm, Verb: c.Verb, Target: c.Target, User: "alice"}); err != nil {
 			t.Fatal(err)
@@ -285,7 +288,7 @@ func TestWireHostOwnContainerReachesActions(t *testing.T) {
 		}
 		return err
 	}
-	if err := begin(own.ContainerID); err == nil || !strings.Contains(err.Error(), "this is the container Trinetra runs in") {
+	if err := begin(own.ContainerID); err == nil || !strings.Contains(err.Error(), "is Trinetra's own container") {
 		t.Fatalf("own container: %v", err)
 	}
 	if err := begin("0000000000000000000000000000000000000000000000000000000000000000"); err != nil {
@@ -293,5 +296,8 @@ func TestWireHostOwnContainerReachesActions(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("detected %d times, want once at wiring", calls)
+	}
+	if !slices.Contains(logs, "plugins: own-container-detected") {
+		t.Fatalf("detection not logged: %q", logs)
 	}
 }

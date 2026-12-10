@@ -1,6 +1,8 @@
 package pluginhost
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -59,7 +61,7 @@ func dockerScope(unattended bool, targets ...string) manifest.Scope {
 }
 
 func (e *actEnv) call(target string) Call {
-	return Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: target, Kind: KindContainer}
+	return Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: target, ID: cid(target), HostnamePath: hostnameOf(cid(target)), Kind: KindContainer}
 }
 
 func (e *actEnv) mint(c Call) string {
@@ -241,7 +243,7 @@ func TestNarrowedTargetsApplyToNextCall(t *testing.T) {
 
 func TestProtectedBuiltins(t *testing.T) {
 	e := newActEnv(t)
-	e.own = Own{ContainerID: "abc123"}
+	e.own = Own{ContainerID: cid("trinetra")}
 	e.scope["p"] = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
 		manifest.PermSystemdControl: {Verbs: []string{"restart"}, Targets: []string{"all"}},
 		manifest.PermProcSignal:     {Verbs: []string{"TERM"}, Targets: []string{"all"}},
@@ -267,7 +269,6 @@ func TestProtectedBuiltins(t *testing.T) {
 	}
 	var c Call
 	c = e.call("trinetra")
-	c.ID = "abc123"
 	c.Ticket = e.mint(c)
 	if _, err := e.a.Begin(c); !errors.Is(err, protocol.ErrPermissionDenied) {
 		t.Fatalf("own container: %v", err)
@@ -278,14 +279,14 @@ func TestProtectedBuiltins(t *testing.T) {
 }
 
 func TestProtectedReasonNamesRule(t *testing.T) {
-	r, ok := Protected(KindUnit, "sshd.service", "", Own{}, nil)
+	r, ok := Protected(KindUnit, "sshd.service", "", "", Own{}, nil)
 	if ok || !strings.Contains(r, "ssh*") {
 		t.Fatalf("%q %v", r, ok)
 	}
-	if _, ok := Protected(KindUnit, "nginx.service", "", Own{}, nil); !ok {
+	if _, ok := Protected(KindUnit, "nginx.service", "", "", Own{}, nil); !ok {
 		t.Fatal("nginx refused")
 	}
-	if r, ok := Protected(KindHost, "host", "", Own{}, []string{"host"}); ok || r == "" {
+	if r, ok := Protected(KindHost, "host", "", "", Own{}, []string{"host"}); ok || r == "" {
 		t.Fatal("deny list not applied to host kind")
 	}
 }
@@ -624,4 +625,57 @@ func TestInteractiveOnlyPermissionNeverRunsWithoutTicket(t *testing.T) {
 	if !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "needs an admin's click") {
 		t.Fatalf("got %v", err)
 	}
+}
+
+func cid(name string) string {
+	s := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(s[:])
+}
+
+func hostnameOf(id string) string { return "/var/lib/docker/containers/" + id + "/hostname" }
+
+func TestProtectedNetworkPeer(t *testing.T) {
+	peer, self, other := cid("peer"), cid("self"), cid("other")
+	own := Own{ContainerID: peer}
+	const shares = "this container shares Trinetra's network or is Trinetra's own container"
+	for _, c := range []struct {
+		name, id, hn string
+		own          Own
+		want         string
+	}{
+		{"peer", peer, hostnameOf(peer), own, shares},
+		{"self", self, hostnameOf(peer), own, shares},
+		{"self under another data root", self, "/srv/docker/containers/" + peer + "/hostname", own, shares},
+		{"no hostname path", other, "", own, shares},
+		{"short id", other[:12], hostnameOf(other), own, "64"},
+		{"empty id", "", hostnameOf(other), own, "64"},
+		{"uppercase id", strings.ToUpper(other), hostnameOf(other), own, "64"},
+		{"short id on a bare host", other[:12], hostnameOf(other), Own{}, "64"},
+		{"unrelated", other, hostnameOf(other), own, ""},
+		{"near miss", other, "/var/lib/docker/containers/" + peer + "x/hostname", own, ""},
+		{"bare host, no hostname path", other, "", Own{}, ""},
+	} {
+		r, ok := Protected(KindContainer, "web", c.id, c.hn, c.own, nil)
+		if c.want == "" {
+			if !ok {
+				t.Errorf("%s: refused: %s", c.name, r)
+			}
+			continue
+		}
+		if ok || !strings.Contains(r, c.want) {
+			t.Errorf("%s: got %q %v, want refusal with %q", c.name, r, ok, c.want)
+		}
+	}
+}
+
+func TestBeginPassesHostnamePath(t *testing.T) {
+	e := newActEnv(t)
+	e.own = Own{ContainerID: cid("peer")}
+	c := e.call("web")
+	c.HostnamePath = hostnameOf(cid("peer"))
+	c.Ticket = e.mint(c)
+	if _, err := e.a.Begin(c); !errors.Is(err, protocol.ErrPermissionDenied) || !strings.Contains(err.Error(), "shares Trinetra's network") {
+		t.Fatalf("got %v", err)
+	}
+	e.begin(e.ticketed("web")).End(nil)
 }

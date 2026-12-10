@@ -99,7 +99,7 @@ func TestTicketedActionMintsTicket(t *testing.T) {
 	if len(ar.Ticket) != 32 {
 		t.Fatalf("ticket %q", ar.Ticket)
 	}
-	run, err := r.e.a.Begin(Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: "web-1", Kind: KindContainer, Ticket: ar.Ticket})
+	run, err := r.e.a.Begin(Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: "web-1", ID: cid("web-1"), Kind: KindContainer, Ticket: ar.Ticket})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestTargetResolutionOrder(t *testing.T) {
 			t.Fatalf("%s: %v", want, err)
 		}
 		ar := r.mustGet(t)
-		b, err := r.e.a.Begin(Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: want, Kind: KindContainer, Ticket: ar.Ticket})
+		b, err := r.e.a.Begin(Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: want, ID: cid(want), Kind: KindContainer, Ticket: ar.Ticket})
 		if err != nil {
 			t.Fatalf("%s: %v", want, err)
 		}
@@ -276,7 +276,7 @@ func TestViaIsRecordedOnTicket(t *testing.T) {
 			t.Fatal(err)
 		}
 		ar := r.mustGet(t)
-		b, err := r.e.a.Begin(Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: "web-1", Kind: KindContainer, Ticket: ar.Ticket})
+		b, err := r.e.a.Begin(Call{Plugin: "p", Perm: manifest.PermDockerControl, Verb: "restart", Target: "web-1", ID: cid("web-1"), Kind: KindContainer, Ticket: ar.Ticket})
 		if err != nil {
 			t.Fatal(err)
 		}
