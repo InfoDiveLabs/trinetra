@@ -75,6 +75,12 @@ type widgetView struct {
 	TextHTML  template.HTML
 	TextPlain string
 	Items     []statusItemView
+	LinkText  string
+	Links     []linkView
+}
+
+type linkView struct {
+	Label, Href, Host string
 }
 
 type tableRowView struct {
@@ -361,6 +367,13 @@ func buildWidgetView(st plugin.Status, w protocol.Widget, c widgetCtx, idx int) 
 			v.TextHTML = sanitizeText(w.Text.Text)
 		} else {
 			v.TextPlain = w.Text.Text
+		}
+	case protocol.WidgetLink:
+		v.LinkText = w.Link.Text
+		for _, l := range w.Link.Links {
+			if host, err := linkURLHost(l.URL); err == nil {
+				v.Links = append(v.Links, linkView{Label: l.Label, Href: l.URL, Host: host})
+			}
 		}
 	case protocol.WidgetStatus:
 		for _, it := range w.Status.Items {

@@ -124,3 +124,92 @@ func TestValidateRenderExactlyOnePayload(t *testing.T) {
 		t.Error("unknown kind accepted")
 	}
 }
+
+func linkW(text string, links ...protocol.Link) protocol.Widget {
+	return protocol.Widget{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{Text: text, Links: links}}
+}
+
+func ghLink() protocol.Link {
+	return protocol.Link{Label: "File on GitHub", URL: "https://github.com/InfoDiveLabs/trinetra/issues/new?title=x"}
+}
+
+func TestLinkWidgetRefusedURLs(t *testing.T) {
+	st := testStatus()
+	for _, u := range []string{
+		"http://github.com/", "javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,x",
+		"//github.com/x", "/x", "https://", "https://u:p@github.com/", "https://u@github.com/", "https://github.com/\nx",
+		" https://github.com/", "https://github.com/\x7f", "https:github.com", "HTTPS://github.com/",
+		"https://github.com\\@evil.example/", "https://github.com/" + strings.Repeat("a", protocol.MaxLinkURL-len("https://github.com/")+1),
+	} {
+		res := protocol.RenderResult{Widgets: []protocol.Widget{statW("1"), linkW("", protocol.Link{Label: "Go", URL: u})}}
+		err := validateRender(res, st)
+		if err == nil {
+			t.Errorf("%q accepted", u)
+			continue
+		}
+		if !strings.Contains(err.Error(), "widget 1") {
+			t.Errorf("%q: error lacks widget index: %v", u, err)
+		}
+	}
+}
+
+func TestLinkWidgetAccepts8192ByteURL(t *testing.T) {
+	u := "https://github.com/" + strings.Repeat("a", protocol.MaxLinkURL-len("https://github.com/"))
+	if len(u) != 8192 {
+		t.Fatalf("len %d", len(u))
+	}
+	if err := validateRender(protocol.RenderResult{Widgets: []protocol.Widget{linkW("", protocol.Link{Label: "Go", URL: u})}}, testStatus()); err != nil {
+		t.Fatalf("8192-byte url refused: %v", err)
+	}
+}
+
+func TestLinkWidgetLinkCount(t *testing.T) {
+	st := testStatus()
+	for n, ok := range map[int]bool{0: false, 1: true, 4: true, 5: false} {
+		links := make([]protocol.Link, n)
+		for i := range links {
+			links[i] = ghLink()
+		}
+		err := validateRender(protocol.RenderResult{Widgets: []protocol.Widget{linkW("t", links...)}}, st)
+		if (err == nil) != ok {
+			t.Errorf("%d links: err=%v", n, err)
+		}
+	}
+}
+
+func TestLinkWidgetLabelBounds(t *testing.T) {
+	st := testStatus()
+	for label, ok := range map[string]bool{
+		"":  false,
+		"x": true,
+		strings.Repeat("x", protocol.MaxLinkLabel):   true,
+		strings.Repeat("x", protocol.MaxLinkLabel+1): false,
+		"a\nb":  false,
+		"a\tb":  false,
+		"a\x00": false,
+		"a\x7f": false,
+	} {
+		err := validateRender(protocol.RenderResult{Widgets: []protocol.Widget{linkW("", protocol.Link{Label: label, URL: "https://github.com/"})}}, st)
+		if (err == nil) != ok {
+			t.Errorf("label %q: err=%v", label, err)
+		}
+	}
+	long := linkW(strings.Repeat("x", protocol.MaxWidgetString+1), ghLink())
+	if err := validateRender(protocol.RenderResult{Widgets: []protocol.Widget{long}}, st); err == nil {
+		t.Error("oversized text accepted")
+	}
+}
+
+func TestLinkWidgetNeedsOnlyItsPayload(t *testing.T) {
+	st := testStatus()
+	for _, w := range []protocol.Widget{
+		{Kind: protocol.WidgetLink, Text: &protocol.TextWidget{Text: "x"}},
+		{Kind: protocol.WidgetLink},
+		func() protocol.Widget { w := linkW("", ghLink()); w.Text = &protocol.TextWidget{Text: "x"}; return w }(),
+		{Kind: protocol.WidgetText, Link: &protocol.LinkWidget{Links: []protocol.Link{ghLink()}}},
+	} {
+		if err := validateRender(protocol.RenderResult{Widgets: []protocol.Widget{w}}, st); err == nil {
+			t.Errorf("%+v accepted", w)
+		}
+	}
+}

@@ -165,3 +165,49 @@ func TestRenderSlotPassesUserAndNode(t *testing.T) {
 		t.Errorf("node not passed: %+v", m.renders)
 	}
 }
+
+func TestLinkWidgetRendersSafely(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{
+			Text:  `<img src=x onerror=alert(1)> panic in sampler`,
+			Links: []protocol.Link{{Label: `<script>x</script>`, URL: `https://github.com/o/r/issues/new?title="a"&body=b<c>`}},
+		}}}}, nil
+	}
+	out := renderWith(t, m, slotReq("main"))
+	for _, bad := range []string{"<script>", "<img", `"a"`, "&body", "<c>", "javascript:", "ZgotmplZ"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("unescaped %q in:\n%s", bad, out)
+		}
+	}
+	for _, want := range []string{
+		"&lt;script&gt;x&lt;/script&gt;", "&lt;img src=x onerror=alert(1)&gt; panic in sampler",
+		`href="https://github.com/o/r/issues/new?title=%22a%22&amp;body=b%3cc%3e"`,
+		`target="_blank" rel="noopener noreferrer nofollow"`, ">github.com<",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if n, m := strings.Count(out, `target="_blank"`), strings.Count(out, `rel="noopener noreferrer nofollow"`); n != 1 || m != 1 {
+		t.Errorf("target=%d rel=%d", n, m)
+	}
+}
+
+func TestLinkWidgetRendersEveryLinkWithItsHost(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{
+			Links: []protocol.Link{{Label: "One", URL: "https://github.com/a"}, {Label: "Two", URL: "https://docs.example.org:8443/b"}},
+		}}}}, nil
+	}
+	out := renderWith(t, m, slotReq("main"))
+	for _, want := range []string{">One<", ">Two<", ">github.com<", ">docs.example.org:8443<"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, `rel="noopener noreferrer nofollow"`) != 2 || strings.Contains(out, "pw-link-text") {
+		t.Errorf("unexpected output:\n%s", out)
+	}
+}

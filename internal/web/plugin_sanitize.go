@@ -1,10 +1,14 @@
 package web
 
 import (
+	"errors"
+	"fmt"
 	"html"
 	"html/template"
 	"net/url"
 	"strings"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // sanitizeText renders the "lite" subset: paragraphs, **bold**, *em*, `code`, "- " lists and https links; everything else is escaped.
@@ -100,4 +104,27 @@ func safeHTTPS(raw string) bool {
 	}
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme == "https" && u.Host != ""
+}
+
+// linkURLHost returns the host a link widget URL opens, or an error unless it is an absolute https URL with no credentials, spaces or control characters.
+func linkURLHost(raw string) (string, error) {
+	if len(raw) > protocol.MaxLinkURL {
+		return "", fmt.Errorf("url exceeds %d bytes", protocol.MaxLinkURL)
+	}
+	if !strings.HasPrefix(raw, "https://") {
+		return "", errors.New("url is not https")
+	}
+	for i := 0; i < len(raw); i++ {
+		if c := raw[i]; c <= ' ' || c == 0x7f || c == '\\' {
+			return "", errors.New("url has a space, backslash or control character")
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Opaque != "" || u.Host == "" || u.Hostname() == "" {
+		return "", errors.New("url is not an absolute https url")
+	}
+	if u.User != nil {
+		return "", errors.New("url has credentials")
+	}
+	return u.Host, nil
 }

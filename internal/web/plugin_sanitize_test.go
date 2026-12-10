@@ -63,3 +63,19 @@ func TestSanitizeCannotEmitHostMark(t *testing.T) {
 }
 
 var tagWithClass = regexp.MustCompile(`<[a-z]+[^>]*\sclass=`)
+
+func TestLinkURLHost(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://github.com/x":          "github.com",
+		"https://GitHub.com:443/x?q=\"": "GitHub.com:443",
+		"http://github.com/":            "",
+		"https://u@github.com/":         "",
+		"https://github.com/a b":        "",
+		"https://github.com/\t":         "",
+		"https:///x":                    "",
+	} {
+		if got, err := linkURLHost(raw); got != want || (err == nil) != (want != "") {
+			t.Errorf("%q: got %q, %v", raw, got, err)
+		}
+	}
+}

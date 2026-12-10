@@ -867,6 +867,11 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .pw-kv dt{color:var(--muted); font-size:12px} .pw-kv dd{margin:0; overflow-wrap:anywhere}
 .plugin-log{margin:0; max-height:320px; overflow:auto; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere}
 .pw-text p{margin:0 0 8px} .pw-plain{white-space:pre-wrap}
+.pw-link-text{margin:0 0 10px; overflow-wrap:anywhere}
+.pw-links{display:flex; flex-wrap:wrap; gap:8px}
+.pw-links .btn{max-width:100%; min-width:0; text-decoration:none; overflow-wrap:anywhere}
+.pw-link-host{font-family:var(--font-mono); font-size:11.5px; font-weight:400}
+@media (max-width:640px){.pw-links .btn{flex:1 1 100%; justify-content:space-between}}
 .pw-form,.pw-action{display:grid; gap:8px; justify-items:start}
 .pw-form label.field{width:100%; max-width:420px; margin-bottom:6px}
 .pw-form input[type=text],.pw-form input[type=number],.pw-form input[type=password],.pw-form select,#integration-page input[type=text],#integration-page input[type=number],#integration-page input[type=password],#integration-page select,#integration-page textarea{width:100%; max-width:420px}

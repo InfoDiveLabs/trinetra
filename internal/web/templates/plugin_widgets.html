@@ -2,7 +2,7 @@
 
 {{define "pw-slot"}}<div class="plugin-slot" data-plugin="{{.PluginID}}">{{range .Widgets}}{{template "pw-widget" .}}{{end}}</div>{{end}}
 
-{{define "pw-widget"}}<div class="panel plugin-widget pw-{{.Kind}}">{{if .Title}}<div class="head"><span class="eyebrow">{{.Title}}</span></div>{{end}}{{if eq .Kind "timeseries"}}{{template "pw-timeseries" .}}{{else if eq .Kind "stat"}}{{template "pw-stat" .}}{{else if eq .Kind "table"}}{{template "pw-table" .}}{{else if eq .Kind "kv"}}{{template "pw-kv" .}}{{else if eq .Kind "log"}}{{template "pw-log" .}}{{else if eq .Kind "form"}}{{template "pw-form" .Form}}{{else if eq .Kind "action"}}{{template "pw-action" .Action}}{{else if eq .Kind "text"}}{{template "pw-text" .}}{{else if eq .Kind "status"}}{{template "pw-status" .}}{{end}}</div>{{end}}
+{{define "pw-widget"}}<div class="panel plugin-widget pw-{{.Kind}}">{{if .Title}}<div class="head"><span class="eyebrow">{{.Title}}</span></div>{{end}}{{if eq .Kind "timeseries"}}{{template "pw-timeseries" .}}{{else if eq .Kind "stat"}}{{template "pw-stat" .}}{{else if eq .Kind "table"}}{{template "pw-table" .}}{{else if eq .Kind "kv"}}{{template "pw-kv" .}}{{else if eq .Kind "log"}}{{template "pw-log" .}}{{else if eq .Kind "form"}}{{template "pw-form" .Form}}{{else if eq .Kind "action"}}{{template "pw-action" .Action}}{{else if eq .Kind "text"}}{{template "pw-text" .}}{{else if eq .Kind "status"}}{{template "pw-status" .}}{{else if eq .Kind "link"}}{{template "pw-link" .}}{{end}}</div>{{end}}
 
 {{define "pw-timeseries"}}<div class="u-chart plugin-chart" id="{{.ChartID}}" data-plugin-chart data-metrics="{{.Metrics}}" data-labels="{{.Labels}}" data-range="{{.Range}}"{{if .Unit}} data-unit="{{.Unit}}"{{end}}></div>{{end}}
 
@@ -17,6 +17,8 @@
 {{define "pw-text"}}{{if .TextHTML}}<div class="pw-text">{{.TextHTML}}</div>{{else}}<div class="pw-text pw-plain">{{.TextPlain}}</div>{{end}}{{end}}
 
 {{define "pw-status"}}{{range .Items}}<div class="row"><span class="led {{.Led}}"></span><div class="name"><b>{{.Name}}</b>{{if .Detail}}<div class="note">{{.Detail}}</div>{{end}}</div></div>{{end}}{{end}}
+
+{{define "pw-link"}}{{if .LinkText}}<p class="pw-link-text pw-plain">{{.LinkText}}</p>{{end}}<div class="pw-links">{{range .Links}}<a class="btn" href="{{.Href}}" target="_blank" rel="noopener noreferrer nofollow">{{.Label}}<span class="note pw-link-host">{{.Host}}</span></a>{{end}}</div>{{end}}
 
 {{define "pw-hidden"}}<input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="plugin" value="{{.PluginID}}"><input type="hidden" name="action" value="{{.ID}}">{{if .Node}}<input type="hidden" name="node" value="{{.Node}}">{{end}}{{if .Container}}<input type="hidden" name="container" value="{{.Container}}">{{end}}{{if .Nonce}}<input type="hidden" name="nonce" value="{{.Nonce}}">{{end}}{{end}}
 

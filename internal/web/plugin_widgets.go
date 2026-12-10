@@ -33,7 +33,7 @@ func validateWidget(w protocol.Widget, st plugin.Status) error {
 		protocol.WidgetTimeseries: w.Timeseries != nil, protocol.WidgetStat: w.Stat != nil,
 		protocol.WidgetTable: w.Table != nil, protocol.WidgetKV: w.KV != nil, protocol.WidgetLog: w.Log != nil,
 		protocol.WidgetForm: w.Form != nil, protocol.WidgetAction: w.Action != nil,
-		protocol.WidgetText: w.Text != nil, protocol.WidgetStatus: w.Status != nil,
+		protocol.WidgetText: w.Text != nil, protocol.WidgetStatus: w.Status != nil, protocol.WidgetLink: w.Link != nil,
 	}
 	known, ok := set[w.Kind]
 	if !ok {
@@ -143,6 +143,8 @@ func validateWidget(w protocol.Widget, st plugin.Status) error {
 		if f := w.Text.Format; f != "" && f != "plain" && f != "lite" {
 			return fmt.Errorf("bad text format %q", f)
 		}
+	case protocol.WidgetLink:
+		return validateLinks(w.Link)
 	case protocol.WidgetStatus:
 		for _, it := range w.Status.Items {
 			if !widgetStates[it.State] {
@@ -151,6 +153,29 @@ func validateWidget(w protocol.Widget, st plugin.Status) error {
 			if err := checkStrings(it.Name, it.Detail); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func validateLinks(l *protocol.LinkWidget) error {
+	if err := checkStrings(l.Text); err != nil {
+		return err
+	}
+	if len(l.Links) == 0 || len(l.Links) > protocol.MaxLinksPerWidget {
+		return fmt.Errorf("link widget needs 1-%d links", protocol.MaxLinksPerWidget)
+	}
+	for i, k := range l.Links {
+		if len(k.Label) == 0 || len(k.Label) > protocol.MaxLinkLabel {
+			return fmt.Errorf("link %d: label needs 1-%d bytes", i, protocol.MaxLinkLabel)
+		}
+		for j := 0; j < len(k.Label); j++ {
+			if c := k.Label[j]; c < 0x20 || c == 0x7f {
+				return fmt.Errorf("link %d: label has a control character", i)
+			}
+		}
+		if _, err := linkURLHost(k.URL); err != nil {
+			return fmt.Errorf("link %d: %w", i, err)
 		}
 	}
 	return nil
