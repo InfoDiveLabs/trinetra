@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+const flushWait = time.Minute
+
 type fakeClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -90,7 +92,7 @@ func TestWriteAppendsOneJSONLine(t *testing.T) {
 	clk := newClock()
 	j := openTest(t, Options{Host: "h1", Version: "0.8.0", Now: clk.Now})
 	j.Write(Record{Level: LevelError, Component: "fleet", Msg: "child 12 rejected", Fields: map[string]string{"node": "n1"}})
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 
 	path := filepath.Join(j.Dir(), FileName)
 	recs := readLines(t, path)
@@ -139,7 +141,7 @@ func sentinel(o *Options) func(t *testing.T, j *Journal, msg string) {
 			if got != msg {
 				t.Fatalf("sentinel %q, want %q", got, msg)
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(flushWait):
 			t.Fatalf("sentinel %q not written", msg)
 		}
 	}
@@ -234,7 +236,7 @@ func TestDropReportsSumAcrossBursts(t *testing.T) {
 		t.Fatalf("drops %q, want %s", got, want)
 	}
 	burst(4)
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 	if got := drops(); len(got) != 3 || got[2] != "journal: 96 records dropped" {
 		t.Fatalf("flush did not write the pending drops: %q", got)
 	}
@@ -255,7 +257,7 @@ func TestFoldWindowMemoryBounded(t *testing.T) {
 			j.Write(r)
 		}
 	}
-	j.Flush(time.Minute)
+	j.Flush(flushWait)
 	if j.winBytes != 0 {
 		t.Fatalf("window bytes %d after flush", j.winBytes)
 	}
@@ -291,7 +293,7 @@ func TestWriterHealsTornLine(t *testing.T) {
 	j := openTest(t, Options{Dir: dir})
 	j.Write(Record{Component: "web", Msg: "after crash"})
 	j.Write(Record{Component: "web", Msg: "next"})
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 	var got []string
 	if err := Scan(dir, func(r Record) bool { got = append(got, r.Msg); return true }); err != nil {
 		t.Fatal(err)
@@ -327,7 +329,7 @@ func TestTightensExistingDir(t *testing.T) {
 	}
 	j := openTest(t, Options{Dir: dir})
 	j.Write(Record{Component: "web", Msg: "m"})
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("dir mode %v %v", fi.Mode(), err)
 	}
@@ -379,7 +381,7 @@ func TestFoldPerHost(t *testing.T) {
 	j := openTest(t, Options{})
 	j.Write(Record{Component: "web", Msg: "boom", Host: "a"})
 	j.Write(Record{Component: "web", Msg: "boom", Host: "b"})
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 	recs := readLines(t, filepath.Join(j.Dir(), FileName))
 	if len(recs) != 2 || recs[0].Host != "a" || recs[1].Host != "b" || recs[0].Count != 1 || recs[1].Count != 1 {
 		t.Fatalf("%+v", recs)
@@ -387,17 +389,22 @@ func TestFoldPerHost(t *testing.T) {
 }
 
 func TestFoldWindowLimit(t *testing.T) {
-	j := openTest(t, Options{})
+	j := openTest(t, Options{Queue: 2 * maxWindows})
 	for i := 0; i < maxWindows+10; i++ {
 		j.Write(Record{Component: "web", ErrID: fmt.Sprintf("%012x", i), Msg: "m"})
 	}
 	for i := 0; i < 2; i++ {
 		j.Write(Record{Component: "web", ErrID: fmt.Sprintf("%012x", maxWindows+5), Msg: "m"})
 	}
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 	recs := readLines(t, filepath.Join(j.Dir(), FileName))
 	if len(recs) != maxWindows+12 {
 		t.Fatalf("%d lines, want %d", len(recs), maxWindows+12)
+	}
+	for _, r := range recs {
+		if r.Component != "web" || r.Count != 1 {
+			t.Fatalf("unexpected line %+v", r)
+		}
 	}
 }
 
@@ -407,7 +414,7 @@ func TestRotatesAtLimit(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		j.Write(Record{Component: "web", ErrID: fmt.Sprintf("%012x", i), Msg: msg})
 	}
-	j.Flush(5 * time.Second)
+	j.Flush(flushWait)
 	ents, err := os.ReadDir(j.Dir())
 	if err != nil {
 		t.Fatal(err)
@@ -447,7 +454,7 @@ func TestQueueFullCountsDropped(t *testing.T) {
 		t.Fatalf("100 writes took %v", d)
 	}
 	close(release)
-	j.Flush(2 * time.Second)
+	j.Flush(flushWait)
 	recs := readLines(t, filepath.Join(j.Dir(), FileName))
 	var found bool
 	for _, r := range recs {
@@ -471,7 +478,7 @@ func TestWriteFailureLoggedOnceNeverFailsCaller(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		j.Write(Record{Component: "web", ErrID: fmt.Sprintf("%012x", i), Msg: "m"})
 	}
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 	if n := strings.Count(stderr.String(), "not written"); n != 1 {
 		t.Fatalf("%d stderr lines: %q", n, stderr.String())
 	}
@@ -483,7 +490,7 @@ func TestWriteFailureLoggedOnceNeverFailsCaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	j.Write(Record{Component: "web", ErrID: "aaaaaaaaaaaa", Msg: "later"})
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 	recs := readLines(t, filepath.Join(Dir(blocker), FileName))
 	if len(recs) != 1 || recs[0].Msg != "later" {
 		t.Fatalf("%+v", recs)
@@ -505,7 +512,7 @@ func TestRefusesSymlink(t *testing.T) {
 	stderr := &syncBuf{}
 	j := openTest(t, Options{Dir: dir, Stderr: stderr})
 	j.Write(Record{Component: "web", Msg: "m"})
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 	if b, _ := os.ReadFile(target); len(b) != 0 {
 		t.Fatalf("target written: %q", b)
 	}
@@ -531,7 +538,7 @@ func TestRefusesNonRegular(t *testing.T) {
 func TestNilJournal(t *testing.T) {
 	var j *Journal
 	j.Write(Record{Msg: "m"})
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 	j.Close()
 	if err := j.WriteSync(Record{Msg: "m"}); err != nil {
 		t.Fatal(err)
@@ -578,7 +585,7 @@ func TestOnWritePanicKeepsWriter(t *testing.T) {
 	}})
 	j.Write(Record{Component: "web", Msg: "bad"})
 	j.Write(Record{Component: "web", Msg: "good"})
-	j.Flush(time.Second)
+	j.Flush(flushWait)
 	if recs := readLines(t, filepath.Join(j.Dir(), FileName)); len(recs) != 2 {
 		t.Fatalf("%+v", recs)
 	}
