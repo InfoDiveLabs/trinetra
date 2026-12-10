@@ -179,6 +179,12 @@ func TestPruneReclaimedBytes(t *testing.T) {
 		{"ID\tRECLAIMABLE\tSIZE\nabc\ttrue\t1MB\nTotal:\t2.5MB\n", 2_500_000},
 		{"nothing to say\n", 0},
 		{"Total reclaimed space: lots\n", 0},
+		{"Total reclaimed space: -1GB\n", 0},
+		{"Total reclaimed space: NaNGB\n", 0},
+		{"Total reclaimed space: InfGB\n", 0},
+		{"Total reclaimed space: 10000PB\n", 0},
+		{"Total reclaimed space: 1.5TB\n", 1_500_000_000_000},
+		{"Total reclaimed space: 2PB\n", 2_000_000_000_000_000},
 		{"", 0},
 	} {
 		r := newPruneRig(t, pruneScope(true, "dangling"))

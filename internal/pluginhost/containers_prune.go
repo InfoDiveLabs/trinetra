@@ -15,7 +15,7 @@ import (
 
 var pruneJobTimeout = 10 * time.Minute
 
-// DockerPrune starts a job that prunes dangling images, the build cache, or images unused for 24 hours.
+// DockerPrune starts a job that prunes dangling images, the build cache, or images no container uses that were created more than 24 hours ago.
 func (h *Host) DockerPrune(id string, r protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error) {
 	var none protocol.DockerPruneResponse
 	if err := h.need(id, protocol.MethodDockerPrune, manifest.PermDockerPrune); err != nil {
@@ -74,13 +74,15 @@ var decimalSizeUnits = []struct {
 	suffix string
 	toMB   float64
 }{
+	{"PB", 1000 * 1000 * 1000},
+	{"TB", 1000 * 1000},
 	{"GB", 1000},
 	{"MB", 1},
 	{"kB", 1.0 / 1000},
 	{"B", 1.0 / (1000 * 1000)},
 }
 
-// ParseDecimalSize parses a Docker decimal (1000-based) size such as "2.1MB", "500kB", "1.2GB" or "900B" into MB.
+// ParseDecimalSize parses a Docker decimal (1000-based) size such as "2.1MB", "500kB", "1.2GB", "1.5TB" or "900B" into MB.
 func ParseDecimalSize(s string) (float64, bool) {
 	for _, u := range decimalSizeUnits {
 		if strings.HasSuffix(s, u.suffix) {

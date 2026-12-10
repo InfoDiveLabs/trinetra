@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +51,14 @@ func TestPruneArgv(t *testing.T) {
 				t.Errorf("%s: out %q", what, out.String())
 			}
 		}
+	}
+}
+
+func TestPruneArgsCoverExactlyTheVerbs(t *testing.T) {
+	keys := slices.Sorted(maps.Keys(pruneArgs))
+	want := slices.Sorted(slices.Values(manifest.InfoOf(manifest.PermDockerPrune).Verbs))
+	if !slices.Equal(keys, want) {
+		t.Fatalf("pruneArgs %v, verbs %v", keys, want)
 	}
 }
 
