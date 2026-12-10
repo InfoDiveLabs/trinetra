@@ -130,9 +130,9 @@ func TestRefusedPermissionMessage(t *testing.T) {
 
 func TestNewNamesAreNotGrantableYet(t *testing.T) {
 	m := validManifest()
-	m.Permissions = []Permission{PermDockerUpdate}
+	m.Permissions = []Permission{PermSystemdRead}
 	err := m.Validate()
-	if err == nil || !strings.Contains(err.Error(), `unknown permission "docker.update"`) {
+	if err == nil || !strings.Contains(err.Error(), `unknown permission "systemd.read"`) {
 		t.Fatalf("got %v", err)
 	}
 }

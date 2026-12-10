@@ -41,6 +41,8 @@ func globAny(pats []string, name string) string {
 	return ""
 }
 
+const ownUnknown = "Trinetra cannot identify its own container or rule one out; container control is off"
+
 // ContainerFacts is what the daemon's own docker inspect reports about a target container.
 type ContainerFacts struct {
 	ID, HostnamePath, HostsPath, ResolvConfPath, NetworkMode string
@@ -60,9 +62,13 @@ func Protected(kind TargetKind, name string, f ContainerFacts, own Own, deny []s
 		if p := globAny(protectedProcs, name); p != "" {
 			return "processes matching " + p + " are protected", false
 		}
+	case KindProject:
+		if own.Unknown {
+			return ownUnknown, false
+		}
 	case KindContainer:
 		if own.Unknown {
-			return "Trinetra cannot identify its own container or rule one out; container control is off", false
+			return ownUnknown, false
 		}
 		if !IsContainerID(f.ID) {
 			return "the container id is not a full 64-character id", false

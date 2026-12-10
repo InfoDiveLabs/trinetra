@@ -43,6 +43,7 @@ var sdkMethods = map[string]string{
 
 	"ContainerAction": protocol.MethodContainerAction,
 	"DockerPrune":     protocol.MethodDockerPrune,
+	"ComposeUpdate":   protocol.MethodComposeUpdate,
 
 	"LogFiles":          protocol.MethodLogFiles,
 	"ReadLogFile":       protocol.MethodReadLogFile,

@@ -32,7 +32,7 @@ type ActionDeps struct {
 	Now   func() time.Time
 }
 
-// Call describes one action a plugin asks the host to run; Match, when set, is what the grant and the deny list see instead of Target.
+// Call describes one action a plugin asks the host to run; Match, when set, is what the grant and the deny list see instead of Target. A HostWide call also holds the host, so no KindHost action runs beside it.
 type Call struct {
 	Plugin                   string
 	Perm                     manifest.Permission
@@ -45,6 +45,7 @@ type Call struct {
 	HostsPath                string
 	ResolvConfPath           string
 	NetworkMode              string
+	HostWide                 bool
 }
 
 type liveTicket struct {
@@ -162,8 +163,16 @@ type Run struct {
 	c    Call
 	via  string
 	at   time.Time
-	busy string
+	busy []string
 	done bool
+}
+
+func (c Call) busyKeys() []string {
+	keys := []string{string(c.Kind) + "\x00" + c.Target}
+	if c.HostWide && c.Kind != KindHost {
+		keys = append(keys, string(KindHost)+"\x00host")
+	}
+	return keys
 }
 
 func (c Call) matchName() string {
@@ -219,7 +228,7 @@ func (a *Actions) Begin(c Call) (*Run, error) {
 		a.refused(c, user, via, err, now)
 		return nil, err
 	}
-	r := &Run{User: user, a: a, c: c, via: via, at: now, busy: string(c.Kind) + "\x00" + c.Target}
+	r := &Run{User: user, a: a, c: c, via: via, at: now, busy: c.busyKeys()}
 	if err := a.audit(c, user, via, "allowed", now); err != nil {
 		a.release(r)
 		return nil, fmt.Errorf("the action was not run: the audit log could not be written: %w", err)
@@ -275,13 +284,13 @@ func (a *Actions) precheck(c Call, now time.Time) (user, via string, err error) 
 	if info.Targets != "" && !manifest.TargetMatch(granted.Targets, name, true) {
 		return user, via, denied("%s is not among the %s this plugin was granted", name, info.Targets)
 	}
-	var deny []string
-	if a.d.Deny != nil {
-		deny = a.d.Deny()
+	kind := c.Kind
+	if kind == KindContainer {
+		kind = ""
 	}
 	for _, n := range []string{name, c.Target} {
-		if p := globAny(deny, n); p != "" {
-			return user, via, denied("%s is protected: plugins.control_deny lists %s", n, p)
+		if reason, ok := a.protect(kind, n, ContainerFacts{}); !ok {
+			return user, via, denied("%s is protected: %s", n, reason)
 		}
 	}
 	if c.Ticket == "" && hour >= protocol.UnattendedPerTargetHour {
@@ -341,16 +350,8 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 	if info.Targets != "" && !manifest.TargetMatch(granted.Targets, name, c.Labelled) {
 		return user, via, denied("%s is not among the %s this plugin was granted", name, info.Targets)
 	}
-	var deny []string
-	if a.d.Deny != nil {
-		deny = a.d.Deny()
-	}
-	var own Own
-	if a.d.Own != nil {
-		own = a.d.Own()
-	}
 	for _, n := range []string{name, c.Target} {
-		if reason, ok := Protected(c.Kind, n, ContainerFacts{ID: c.ID, HostnamePath: c.HostnamePath, HostsPath: c.HostsPath, ResolvConfPath: c.ResolvConfPath, NetworkMode: c.NetworkMode}, own, deny); !ok {
+		if reason, ok := a.protect(c.Kind, n, ContainerFacts{ID: c.ID, HostnamePath: c.HostnamePath, HostsPath: c.HostsPath, ResolvConfPath: c.ResolvConfPath, NetworkMode: c.NetworkMode}); !ok {
 			return user, via, denied("%s is protected: %s", n, reason)
 		}
 	}
@@ -369,11 +370,14 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 	if len(a.calls[c.Plugin]) >= protocol.ActionsPerMinute {
 		return user, via, fmt.Errorf("%w: at most %d actions a minute", protocol.ErrRateLimited, protocol.ActionsPerMinute)
 	}
-	bkey := string(c.Kind) + "\x00" + c.Target
-	switch {
-	case a.busy[bkey]:
-		return user, via, fmt.Errorf("%w: already running on %s", protocol.ErrBusy, c.Target)
-	case a.inflight[c.Plugin] >= protocol.MaxActionInflight:
+	keys := c.busyKeys()
+	for _, k := range keys {
+		if a.busy[k] {
+			_, t, _ := strings.Cut(k, "\x00")
+			return user, via, fmt.Errorf("%w: already running on %s", protocol.ErrBusy, t)
+		}
+	}
+	if a.inflight[c.Plugin] >= protocol.MaxActionInflight {
 		return user, via, fmt.Errorf("%w: at most %d actions at once", protocol.ErrBusy, protocol.MaxActionInflight)
 	}
 	a.calls[c.Plugin] = append(a.calls[c.Plugin], now)
@@ -387,9 +391,30 @@ func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 		}
 		a.unattended[ukey] = append(a.unattended[ukey], now)
 	}
-	a.busy[bkey] = true
+	for _, k := range keys {
+		a.busy[k] = true
+	}
 	a.inflight[c.Plugin]++
 	return user, via, nil
+}
+
+// Refused audits a refusal a broker reached after Precheck admitted c.
+func (a *Actions) Refused(c Call, err error) {
+	now := a.d.Now()
+	user, via, _ := a.precheck(c, now)
+	a.refused(c, user, via, err, now)
+}
+
+func (a *Actions) protect(kind TargetKind, name string, f ContainerFacts) (string, bool) {
+	var deny []string
+	if a.d.Deny != nil {
+		deny = a.d.Deny()
+	}
+	var own Own
+	if a.d.Own != nil {
+		own = a.d.Own()
+	}
+	return Protected(kind, name, f, own, deny)
 }
 
 func (a *Actions) release(r *Run) bool {
@@ -399,7 +424,9 @@ func (a *Actions) release(r *Run) bool {
 		return false
 	}
 	r.done = true
-	delete(a.busy, r.busy)
+	for _, k := range r.busy {
+		delete(a.busy, k)
+	}
 	if a.inflight[r.c.Plugin] > 0 {
 		a.inflight[r.c.Plugin]--
 	}
