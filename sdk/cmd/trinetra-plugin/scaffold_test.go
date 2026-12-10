@@ -79,15 +79,77 @@ func TestNewPlaceholderLeavesOwnersAndFailsCheck(t *testing.T) {
 }
 
 func TestNewOwnersFailureKeepsFiles(t *testing.T) {
-	noTidy(t)
+	old := tidyCmd
+	t.Cleanup(func() { tidyCmd = old })
+	tidied := 0
+	tidyCmd = func(dir string, stderr *bytes.Buffer) error { tidied++; return nil }
 	root := registryWith(t, "v0.1.0\n")
 	chdir(t, root)
 	code, _, se := do("new", "diskwatch", "--sdk-version", "v0.1.0", "--maintainer", "octocat")
 	if code != 1 || !strings.Contains(se, "was not regenerated") {
 		t.Fatalf("%d %q", code, se)
 	}
+	if tidied != 1 {
+		t.Fatalf("tidy ran %d times", tidied)
+	}
 	if _, err := os.Stat(filepath.Join(root, "plugins", "diskwatch", "plugin.json")); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".github", "CODEOWNERS")); !os.IsNotExist(err) {
+		t.Fatalf("CODEOWNERS created: %v", err)
+	}
+}
+
+func TestCodeownersRefusesBadShape(t *testing.T) {
+	const b, e = "# BEGIN generated from plugins/*/meta.json", "# END generated"
+	for _, c := range []struct{ name, body, msg string }{
+		{"begin not whole line", "* @core\nx " + b + "\n" + e + "\n", "whole line"},
+		{"end not whole line", "* @core\n" + b + "\n" + e + " here\n", "whole line"},
+		{"begin twice", "* @core\n" + b + "\n" + b + "\n" + e + "\n", "exactly once"},
+		{"end twice", "* @core\n" + b + "\n" + e + "\n" + e + "\n", "exactly once"},
+		{"end before begin", "* @core\n" + e + "\n" + b + "\n", "before"},
+		{"tail before begin", "* @core\n/capabilities/ @core\n" + b + "\n" + e + "\n", "before the generated block"},
+		{"two heads", "* @core\n* @other\n" + b + "\n" + e + "\n", "before the generated block"},
+		{"crlf", "* @core\r\n" + b + "\r\n" + e + "\r\n", "whole line"},
+	} {
+		root := registryWith(t, "v0.1.0\n", "alpha")
+		put(t, root, "plugins/alpha/meta.json", metaFor(`"ann"`))
+		put(t, root, ".github/CODEOWNERS", c.body)
+		chdir(t, root)
+		code, _, se := do("codeowners")
+		if code != 1 || !strings.Contains(se, c.msg) {
+			t.Fatalf("%s: %d %q", c.name, code, se)
+		}
+		if got, _ := os.ReadFile(filepath.Join(root, ".github", "CODEOWNERS")); string(got) != c.body {
+			t.Fatalf("%s: file changed: %q", c.name, got)
+		}
+	}
+	root := registryWith(t, "v0.1.0\n", "alpha")
+	put(t, root, "plugins/alpha/meta.json", metaFor(`"ann"`))
+	put(t, root, ".github/CODEOWNERS", "# owners\n\n* @core\n# note\n"+b+"\n"+e+"\n/capabilities/ @core\n")
+	chdir(t, root)
+	if code, _, se := do("codeowners"); code != 0 {
+		t.Fatal(se)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, ".github", "CODEOWNERS")); string(got) != "# owners\n\n* @core\n# note\n"+b+"\n/plugins/alpha/ @ann\n"+e+"\n/capabilities/ @core\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestCodeownersRefusesSymlinkedGithubDir(t *testing.T) {
+	root := registryWith(t, "v0.1.0\n", "alpha")
+	put(t, root, "plugins/alpha/meta.json", metaFor(`"ann"`))
+	outside := t.TempDir()
+	put(t, outside, "CODEOWNERS", codeownersHead)
+	if err := os.Symlink(outside, filepath.Join(root, ".github")); err != nil {
+		t.Skip(err)
+	}
+	chdir(t, root)
+	if code, _, se := do("codeowners"); code != 1 || !strings.Contains(se, ".github") {
+		t.Fatalf("%d %q", code, se)
+	}
+	if got, _ := os.ReadFile(filepath.Join(outside, "CODEOWNERS")); string(got) != codeownersHead {
+		t.Fatal("symlinked .github written")
 	}
 }
 
