@@ -46,7 +46,7 @@ The tier is checked by a real trial launch, not assumed, and it never drops sile
 sudo trinetra config set plugins.allow_unisolated true
 ```
 
-This is weak mode: a root daemon drops each plugin to the shared `trinetra-plugin` user with rlimits and `no_new_privs`, a non-root daemon runs it as itself, and there is no filesystem, network or system call sandbox. Every start is written to the audit log, and the Integrations page and `doctor` show a standing warning. It is off by default.
+This is weak mode: a root daemon drops each plugin to the shared `trinetra-plugin` user with rlimits and `no_new_privs`, a non-root daemon runs it as itself with `no_new_privs` (on Linux) and makes itself non-dumpable, and there is no filesystem, network or system call sandbox. An unisolated plugin runs as the daemon's user and is not a security boundary: it can use anything that user can reach, including the Docker socket or Docker sudo rules, the control token, the state directory and the plugin grants (so it can grant itself more). `no_new_privs` and the non-dumpable daemon only block sudo and ptrace. Every start is written to the audit log, and the Integrations page and `doctor` show a standing warning (`plugin unisolated: WARNING ...`). It is off by default.
 
 `trinetra doctor` prints the isolation tier and what it found. On a host where plugins do not start it adds the reasons, for example:
 
@@ -152,7 +152,68 @@ sudo trinetra plugin scope <id> --containers none
 
 `plugin info` lists each permission with its tier, scope and targets. `plugin scope` changes the targets of an enabled plugin; `none` clears them. `--confirm-id` is the typed plugin id for an unverified plugin with a high permission.
 
-`trinetra doctor` prints a `plugin control:` line with the unverified cap, whether pushed control is accepted, the deny list and whether the daemon runs as root. A second line names any unverified plugin granted above the cap.
+`trinetra doctor` prints a `plugin control:` line with the unverified cap, whether pushed control is accepted, the deny list and whether the daemon runs as root. A second line names any unverified plugin granted above the cap. For containers it also prints `Trinetra's own container:`, one `plugin docker` line per Docker path plugins use (read, control, prune, compose), `docker compose plugin:`, and a `plugin unisolated:` warning when plugins run unisolated as the daemon's user (see [Container control](#container-control)).
+
+**Shared providers.** A plugin that provides a capability (see [Plugins that use other plugins](#plugins-that-use-other-plugins)) and holds unattended use of a ticketed permission can be made to act by any plugin that uses that capability, with no admin click. Its consent shows one more detail line, `shared: other plugins that use this plugin's capabilities can make it act`. Nothing is refused: grant it only if you trust every plugin you bind to it.
+
+## Container control
+
+Three permissions act on Docker. The plugin never sees the Docker socket: it asks Trinetra, and Trinetra runs one fixed `docker` command after checking the grant, the click ticket and the protected set.
+
+- **`docker.control`** (high): `start`, `stop`, `restart`, `pause`, `unpause` and `kill` (SIGKILL only) on the containers you pick: `all`, `label` (containers with the label `trinetra.control=true`), or up to 64 names or `prefix*` patterns. Nothing removes, creates, renames or execs into a container. `stop` and `restart` run as jobs, so they finish even if the page that asked is closed.
+- **`docker.prune`** (high): `dangling` (untagged images), `build-cache`, and `unused`. `unused` removes every image no container uses that was **created** more than 24 hours ago, tagged ones included, and so the old copy you would roll back to. The 24 hours count from when the image was built, not from when you pulled it. Consent shows the line `unused: including every image no container uses`. Volumes, containers and networks are never pruned.
+- **`docker.update`** (high): `docker compose pull` then `docker compose up -d --no-build` on the Compose projects you pick (`--projects`).
+
+What Trinetra holds to:
+
+- **Names, never ids.** A target is always the container's or the project's own name. Trinetra looks the name up, acts on the id it found at that moment, and refuses a name that is not Docker's own spelling. A 12-character id is not a name.
+- **Trinetra is never a target.** Its own container, any container sharing its network namespace (`--network container:...`, `network_mode: service:...`) and any Compose project containing one are refused. If Trinetra runs in a container it cannot identify, all container control and Compose updates are off; `docker.prune` stays available, since it cannot remove a running container's image. While Trinetra runs in a container it has identified, a container that was created but never started cannot be controlled through a plugin, and a Compose project containing one cannot be updated: Docker reports none of its hostname, hosts or resolv.conf files, so Trinetra cannot rule out that it shares Trinetra's network. (In a container Trinetra cannot identify, all control is off anyway.)
+- **No environment.** No probe and no plugin call returns a container's environment variables. Plugins with `docker.read` get the image, health, restarts, start time, Compose project and labels under `com.docker.compose.`, `trinetra.` and `org.opencontainers.image.`.
+- **Compose files are checked before anything runs.** The compose files come from the project's own container labels, and every file Compose would read must pass the ownership rule (owned by root or the daemon's user, not writable by group or others, and the same for every directory above it): the compose files, `.env`, every `include`, `extends`, `env_file` and `label_file`, every secret and config `file:`, and local build contexts and Dockerfiles. A project is refused only when a path cannot be resolved ahead of time: `${...}` in a path, a remote include, includes or extends nested deeper than 4, any YAML tag (`!reset`, `!override`, ...), or `$` or a file reference in `security_opt`. The refusal names the path or key.
+- **Labels are trusted.** Trinetra reads the compose files and working directory from `com.docker.compose.project.*` labels. Whoever can set those labels can already run containers as root.
+- **`up -d` is plain `up -d`.** It starts services of the project that were stopped, and leaves orphan containers in place (no `--remove-orphans`). Nothing is built (`--no-build`).
+- **One at a time.** Updates run one at a time per host, and never while a prune runs, so a prune cannot delete an image an update just pulled.
+
+### The `containers` plugin
+
+The first-party `containers` plugin (see [First-party plugins](#first-party-plugins)) is the user of `docker.control`. Prune and Compose update have no first-party plugin yet.
+
+```bash
+sudo trinetra plugin install containers
+sudo trinetra plugin enable containers --containers web,db
+sudo trinetra plugin scope containers --containers label   # containers labelled trinetra.control=true
+```
+
+### Docker through sudo
+
+When Trinetra reaches Docker through `sudo` (`trinetra doctor` shows `docker: available=true method=sudo`), each Docker path plugins use needs its own sudoers rule, and runs `sudo -n`, so a missing rule fails at once. `trinetra doctor` asks `sudo -n -l` for the exact commands each path runs, without running them (the one command it does run is `docker compose version`). A rule that needs a password is reported as `needs a NOPASSWD rule for docker ...`. When the daemon is running, `sudo trinetra doctor` prints the daemon's own report, so the checks are made as the daemon's user; when it is not, a root doctor asks for the unit's user with `sudo -n -l -U <user>` and checks that user's access to the Docker socket (from the unit's `DOCKER_HOST` when it is `unix://`; `unknown` for TCP or rootless Docker). It prints for example:
+
+```text
+plugin docker read: needs a sudoers rule for docker inspect, system df
+plugin docker control: needs a sudoers rule for docker inspect, start, stop, restart, pause, unpause, kill
+plugin docker prune: available
+plugin docker compose: needs a sudoers rule for docker inspect, compose
+docker compose plugin: unknown: the sudoers rule does not allow docker compose
+```
+
+**Give Docker sudoers rules or Docker socket access to the daemon's user only when no plugin runs unisolated.** An unisolated plugin runs as the daemon's user and is not a security boundary: it can use anything that user can reach, including the Docker socket or Docker sudo rules, the control token, the state directory and the plugin grants (so it can grant itself more). `no_new_privs` and the non-dumpable daemon only block sudo and ptrace. Docker access for that user is root for its plugins too, past every check Trinetra makes. `trinetra doctor` prints `plugin unisolated: WARNING ...` whenever plugins run unisolated, naming Docker when the daemon's user reaches it by sudo or through the socket, and `unknown` when it cannot tell (a root doctor with the daemon stopped).
+
+These rules let the daemon's user run those Docker commands as root with any arguments. `docker compose *` **is** root-equivalent: a compose file can mount `/` and run anything. `docker inspect *` prints every container's environment variables. Grant them only to a daemon user you would trust with root; Trinetra's checks limit what plugins can ask the daemon to run, not what the daemon's user can run itself.
+
+Add only the lines for the permissions you grant, in `/etc/sudoers.d/trinetra` (`visudo -f`; use the path `command -v docker` prints, and the daemon's user):
+
+```text
+# monitoring (already needed for the container list)
+trinetra ALL=(root) NOPASSWD: /usr/bin/docker ps *, /usr/bin/docker stats *, /usr/bin/docker logs *, /usr/bin/docker info *
+# docker.read for plugins (container details and the docker.df summary)
+trinetra ALL=(root) NOPASSWD: /usr/bin/docker inspect *, /usr/bin/docker system df *
+# docker.control
+trinetra ALL=(root) NOPASSWD: /usr/bin/docker inspect *, /usr/bin/docker start *, /usr/bin/docker stop *, /usr/bin/docker restart *, /usr/bin/docker pause *, /usr/bin/docker unpause *, /usr/bin/docker kill *
+# docker.prune
+trinetra ALL=(root) NOPASSWD: /usr/bin/docker image prune *, /usr/bin/docker builder prune *
+# docker.update (also needs ps and inspect)
+trinetra ALL=(root) NOPASSWD: /usr/bin/docker compose *
+```
 
 ## Updating
 
@@ -192,6 +253,8 @@ These plugins are written by the Trinetra team and live in the registry next to 
 **channels** adds alert channels for Microsoft Teams (Workflows webhook), Matrix, PagerDuty, Opsgenie and Pushover. Add one with a channel of type `plugin:channels/<kind>` (kinds `teams`, `matrix`, `pagerduty`, `opsgenie`, `pushover`); recoveries resolve the PagerDuty incident or close the Opsgenie alert that the fire opened. Permissions: `alerts.deliver`, `net.outbound`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/channels) for where to get each token and webhook.
 
 **gpu** reads your graphics cards: NVIDIA through `nvidia-smi`, AMD through `/sys/class/drm` (utilisation, memory, temperature, power) and Intel by clock frequency only, since Intel utilisation needs perf. It adds a dashboard panel, a GPUs section on the host overview and graphs, and raises an alert when a card reaches `temp_warn` (default 85 C). Permissions: `hw.gpu` (opens only the NVIDIA and DRM device nodes), `metrics.publish`, `alerts.raise`. Needs host API 1.1. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/gpu) for how each vendor is read and the series names.
+
+**containers** (Container control) adds Start, Stop and Restart buttons to the container drawer for the containers you picked, and a Containers page: `N running, M stopped`, a table (name, state, health, image, Compose project, restarts, started) with the same buttons per row, and the last 10 actions. A button shows only when the verb is granted, the container is among your targets and its state fits. Stop and restart confirm first; the stop timeout is a setting (default 10 s). It cannot remove, create or exec into a container. With no targets picked the page says so and shows no buttons. Permissions: `docker.read`, `docker.control` (verbs `start`, `stop`, `restart`). Needs host API 1.3 and Trinetra 0.8.0-beta.1. See [Container control](#container-control) and its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/containers).
 
 **noise** finds the alerts that cry wolf. From the last 7 days of alert history it lists each alert with its fire count, whether it flaps (4 fire and recover cycles within an hour), its median time to recover and the share that recover within 2 minutes, and suggests a higher threshold (with the value, for built-in cpu, memory, swap, temperature and disk alerts), a for-duration, or a quiet window when most fires land in the same 3 hours of the day. It only suggests; it changes nothing. Needs host API 1.1. Permissions: `alerts.read`. See its [README](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/noise).
 
@@ -235,7 +298,7 @@ sudo trinetra plugin dev ./plugins/<id>            # binary at bin/<os>-<arch>/t
 sudo trinetra plugin dev ./plugins/<id> --bin PATH
 ```
 
-Plugin authors normally reach it through `trinetra-plugin run`, which builds the plugin first. Dev mode asks you to allow each permission in the directory's `plugin.json`, with the same lines as the consent screen; answering no to any aborts, and the plugin gets only what you allowed. It needs an interactive terminal, runs the plugin unsigned and **not sandboxed**, and prints `DEV MODE: <id> is unsigned and NOT sandboxed. Do not use on production hosts.` The session ends when you stop the command. It is refused when a plugin with the same id is installed or `plugins.allow_unverified` is `false`; while it runs, the plugin shows trust `dev` in `trinetra plugin list`, and attaching it is written to the plugin audit log.
+Plugin authors normally reach it through `trinetra-plugin run`, which builds the plugin first. Dev mode asks you to allow each permission in the directory's `plugin.json`, with the same lines as the consent screen; answering no to any aborts, and the plugin gets only what you allowed. It needs an interactive terminal, runs the plugin unsigned and **not sandboxed**, with no `no_new_privs`, as the user who started it, and prints `DEV MODE: <id> is unsigned and NOT sandboxed. Do not use on production hosts.` The session ends when you stop the command. It is refused when a plugin with the same id is installed or `plugins.allow_unverified` is `false`; while it runs, the plugin shows trust `dev` in `trinetra plugin list`, and attaching it is written to the plugin audit log.
 
 Checking a plugin before it is published is not a daemon command: run `trinetra-plugin check` from the developer CLI (`go install github.com/InfoDiveLabs/trinetra/sdk/cmd/trinetra-plugin@latest`). See the [plugin author handbook](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/README.md).
 
@@ -322,6 +385,13 @@ Each plugin's own settings are separate: use `trinetra plugin set` or its Integr
 **A plugin says "waiting for checks@1".** It needs a capability no running provider supplies. Install or enable one, or choose one with `trinetra plugin bind` (see [Plugins that use other plugins](#plugins-that-use-other-plugins)).
 
 **A plugin refuses to start after an upgrade with "rebuild with pluginsdk".** It was built with an older plugin SDK and sends no identity. Update it (`trinetra plugin update <id>`).
+
+**A container button does nothing, or says it was refused.** Run `sudo trinetra doctor` and read, in order:
+- `Trinetra's own container:` `in a container it cannot identify` or `could not tell whether it runs in a container` means all container control is off; the indented line under it says why. A common cause is running Trinetra with another container's network (`--network container:...`) and the host's cgroup namespace (`--cgroupns host`); give it its own network or drop `--cgroupns host`.
+- `plugin docker control:` (or `prune:`, `compose:`) `needs a sudoers rule for ...`: add the rule shown in [Docker through sudo](#docker-through-sudo).
+- `docker compose plugin: not installed`: install the Docker Compose plugin for `docker.update`.
+
+Then check `trinetra plugin info containers`: the container must be among the targets (`plugin scope`), not in `plugins.control_deny`, and the verb granted. While Trinetra runs in a container it has identified, a container that was created but never started cannot be controlled through a plugin, and a Compose project containing one cannot be updated: Docker reports none of its hostname, hosts or resolv.conf files, so Trinetra cannot rule out that it shares Trinetra's network. (In a container Trinetra cannot identify, all control is off anyway.) Two actions on one container cannot run at once (`already running on <name>`), and a plugin runs at most 2 actions at a time. Refusals by the grant, the ticket, the protected set and the limits are written as `plugin.action` lines to the plugin audit log (see [Operations: Troubleshooting](10-operations.md#troubleshooting)); a refusal earlier than that, such as a name Docker does not know, is returned to the plugin and may not be.
 
 **No Integrations page.** It is for admins; a viewer account does not see it.
 

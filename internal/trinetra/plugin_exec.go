@@ -2,6 +2,7 @@ package trinetra
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
 )
@@ -31,8 +32,10 @@ func cmdPluginExec(args []string) int {
 		return reportExecErr(pluginsandbox.BindFilterSelf(args[0] == "--bind-filter"))
 	case len(args) == 1 && args[0] == "--bind-verify":
 		return reportExecErr(pluginsandbox.BindFilterVerify())
+	case len(args) == 2 && args[0] == "--nnp" && filepath.IsAbs(args[1]):
+		return reportExecErr(execNoNewPrivs(args[1]))
 	}
-	fmt.Fprintln(stderr, "usage: trinetra plugin-exec [--probe|--weak|--probe-noop|--bind-filter|--sock-filter|--bind-verify]")
+	fmt.Fprintln(stderr, "usage: trinetra plugin-exec [--probe|--weak|--probe-noop|--bind-filter|--sock-filter|--bind-verify|--nnp <binary>]")
 	return 2
 }
 

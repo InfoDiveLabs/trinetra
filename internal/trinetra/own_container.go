@@ -24,11 +24,15 @@ func ownContainer(fs FileSource, exists func(string) bool) pluginhost.Own {
 	return own
 }
 
+const (
+	ownOff         = "; container control is off"
+	ownInContainer = "Trinetra runs in a container it cannot identify" + ownOff
+	ownDoubt       = "could not tell whether Trinetra runs in a container" + ownOff
+)
+
 func detectOwn(fs FileSource, exists func(string) bool) (pluginhost.Own, string) {
-	const off = "; container control is off"
 	unknown := pluginhost.Own{Unknown: true}
-	inContainer := "Trinetra runs in a container it cannot identify" + off
-	doubt := "could not tell whether Trinetra runs in a container" + off
+	inContainer, doubt := ownInContainer, ownDoubt
 	mi, err := fs.Read("/proc/self/mountinfo")
 	if err != nil {
 		return unknown, doubt + ": " + err.Error()
@@ -51,7 +55,8 @@ func detectOwn(fs FileSource, exists func(string) bool) (pluginhost.Own, string)
 	for id := range mids {
 		for cid := range cids {
 			if cid != id {
-				return unknown, inContainer
+				return unknown, "Trinetra uses the hostname file of container " + id[:12] + " but its cgroup names container " + cid[:12] +
+					": most likely it shares the network of container " + id[:12] + " and the host's cgroup namespace, so it cannot tell which container it is" + ownOff
 			}
 		}
 		return withPIDHost(fs, pluginhost.Own{ContainerID: id}, "Trinetra uses the hostname file of container "+id+" (its own, or the owner of the network it joined)")
