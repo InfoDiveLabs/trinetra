@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -93,7 +94,7 @@ var composeSteps = map[string][]string{"pull": {"pull"}, "up": {"up", "-d", "--n
 
 var composeMissing = []string{"'compose' is not a docker command", "unknown command: docker compose", "unknown shorthand flag: 'p' in -p"}
 
-// composeRun runs the one fixed docker compose command for step on the project's labelled files and writes its output to out.
+// composeRun runs the one fixed docker compose command for step on the project's labelled files and writes its output to out; a failed command's output stays on its ComposeRunError.
 func (a dockerAccess) composeRun(x Exec, p pluginhost.ComposeProject, step string, out io.Writer) error {
 	pre := dockerPrefix(a)
 	if pre == nil {
@@ -111,8 +112,42 @@ func (a dockerAccess) composeRun(x Exec, p pluginhost.ComposeProject, step strin
 		args = append(args, "-f", f)
 	}
 	b, err := x.Run(pre[0], append(args, tail...)...)
-	_, _ = out.Write(b)
-	return a.composeError("compose "+step, b, err)
+	if err == nil {
+		_, _ = out.Write(b)
+		return nil
+	}
+	e := a.composeError("compose "+step, b, err)
+	var ee *exec.ExitError
+	if errors.Is(e, protocol.ErrNotAvailable) || strings.HasPrefix(e.Error(), "Trinetra reaches Docker through sudo") || !errors.As(err, &ee) {
+		return e
+	}
+	return &ComposeRunError{Verb: step, Exit: ee.ExitCode(), Output: string(b), err: e}
+}
+
+// ComposeRunError is a docker compose step that exited non-zero, with its output, which can name host paths.
+type ComposeRunError struct {
+	Verb   string
+	Exit   int
+	Output string
+	err    error
+}
+
+// ComposeExit marks the error for the broker, which shows the plugin only the step and exit code.
+func (e *ComposeRunError) ComposeExit() int { return e.Exit }
+
+func (e *ComposeRunError) Error() string {
+	t := strings.TrimSpace(e.Output)
+	if t == "" {
+		t = e.err.Error()
+	}
+	if len(t) > 400 {
+		i := len(t) - 400
+		for i < len(t) && !utf8.RuneStart(t[i]) {
+			i++
+		}
+		t = t[i:]
+	}
+	return fmt.Sprintf("docker compose %s exited %d: %s", e.Verb, e.Exit, strings.ReplaceAll(t, "\n", " | "))
 }
 
 var composeSeen atomic.Bool
@@ -193,10 +228,10 @@ func composeCheck(p pluginhost.ComposeProject, euid int) error {
 }
 
 type composeWalk struct {
-	euid       int
-	read, done map[string]bool
-	stack      []string
-	steps      int
+	euid          int
+	read, done    map[string]bool
+	stack         []string
+	steps, parses int
 }
 
 type yPair struct {
@@ -207,17 +242,20 @@ type yPair struct {
 // file checks compose file f, named by key in from, and walks it with relative paths resolved against base.
 func (w *composeWalk) file(from, key, f, base string, depth int) error {
 	fail := func(rule string) error { return &ComposeCheckError{File: from, Key: key, Path: f, Rule: rule} }
-	switch {
-	case depth > maxComposeDepth:
-		return fail(fmt.Sprintf("nests include and extends deeper than %d files", maxComposeDepth))
-	case slices.Contains(w.stack, f):
-		return fail("makes an include or extends cycle")
+	switch i := slices.Index(w.stack, f); {
 	case w.done[f+"\x00"+base]:
 		return nil
+	case depth > maxComposeDepth:
+		return fail(fmt.Sprintf("nests include and extends deeper than %d files", maxComposeDepth))
+	case i >= 0 && i != len(w.stack)-1:
+		return fail("makes an include or extends cycle")
 	case !strings.HasSuffix(f, ".yml") && !strings.HasSuffix(f, ".yaml"):
 		return fail("does not end in .yml or .yaml")
 	}
 	w.done[f+"\x00"+base] = true
+	if w.parses++; w.parses > maxComposeRead {
+		return fail(fmt.Sprintf("would make the check parse more than %d compose files", maxComposeRead))
+	}
 	if err := w.count(from, key, f); err != nil {
 		return err
 	}
@@ -227,9 +265,18 @@ func (w *composeWalk) file(from, key, f, base string, depth int) error {
 	if err := w.dotEnv(f, filepath.Dir(f)); err != nil {
 		return err
 	}
+	li, err := os.Lstat(f)
+	if err != nil {
+		return fail("cannot be read")
+	}
 	fd, err := os.OpenFile(f, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return fail("cannot be read")
+	}
+	fi, err := fd.Stat()
+	if err != nil || !os.SameFile(li, fi) {
+		fd.Close()
+		return fail("changed while it was checked")
 	}
 	b, err := io.ReadAll(io.LimitReader(fd, maxComposeBytes+1))
 	fd.Close()
@@ -258,6 +305,9 @@ func (w *composeWalk) file(from, key, f, base string, depth int) error {
 }
 
 func (w *composeWalk) top(f string, top yPair, base string, depth int) error {
+	if top.k == "include" && depth > 0 && (top.v.kind != 's' || top.v.s != "") && (top.v.kind != 'l' || len(top.v.items) > 0) {
+		return &ComposeCheckError{File: f, Key: "include", Rule: "is in an included or extended file; only the project's own compose files may include, as Compose versions resolve nested includes differently"}
+	}
 	if top.k == "include" {
 		return w.include(f, top.v, base, depth)
 	}
@@ -324,7 +374,7 @@ func (w *composeWalk) include(f string, v *yNode, base string, depth int) error 
 			}
 		}
 		for _, e := range envs {
-			if err := w.ref(f, e.k, e.v, base, true); err != nil {
+			if err := w.envRef(f, e.k, e.v, base, true); err != nil {
 				return err
 			}
 		}
@@ -352,13 +402,13 @@ func (w *composeWalk) service(f, key string, n *yNode, base string, depth int) e
 				err = w.service(f, it.k, it.v, base, depth)
 			case "env_file":
 				if it.v.kind != 'm' {
-					err = w.ref(f, it.k, it.v, base, true)
+					err = w.envRef(f, it.k, it.v, base, true)
 					break
 				}
 				rs := w.get(it.v, "required")
 				opt := len(rs) > 0 && !slices.ContainsFunc(rs, func(r *yNode) bool { return r.kind != 's' || strings.ToLower(r.s) != "false" })
 				for _, p := range w.get(it.v, "path") {
-					if err = w.ref(f, it.k+".path", p, base, !opt); err != nil {
+					if err = w.envRef(f, it.k+".path", p, base, !opt); err != nil {
 						break
 					}
 				}
@@ -395,7 +445,7 @@ func listed(k string, v *yNode) []yPair {
 // ref checks the file or directory a path node names; a missing optional file needs a directory nobody else can write to.
 func (w *composeWalk) ref(f, key string, n *yNode, base string, required bool) error {
 	p, err := w.path(f, key, n, base)
-	if err != nil || p == "" {
+	if err != nil {
 		return err
 	}
 	if err := w.count(f, key, p); err != nil {
@@ -408,6 +458,14 @@ func (w *composeWalk) ref(f, key string, n *yNode, base string, required bool) e
 	return w.own(f, key, p, err == nil && fi.IsDir())
 }
 
+// envRef is ref for an env file, which Compose skips when it is /dev/null.
+func (w *composeWalk) envRef(f, key string, n *yNode, base string, required bool) error {
+	if n.kind == 's' && n.s == "/dev/null" {
+		return nil
+	}
+	return w.ref(f, key, n, base, required)
+}
+
 // path resolves a path node against base as Compose does, refusing what cannot be resolved statically.
 func (w *composeWalk) path(f, key string, n *yNode, base string) (string, error) {
 	s := n.s
@@ -415,8 +473,8 @@ func (w *composeWalk) path(f, key string, n *yNode, base string) (string, error)
 	switch {
 	case n.kind != 's':
 		s, rule = "", "is not a path"
-	case s == "" || s == "/dev/null":
-		return "", nil
+	case s == "":
+		rule = "is empty"
 	case strings.Contains(s, "$"):
 		rule = "uses variable interpolation, which this check cannot resolve"
 	case strings.Contains(s, "://") || strings.HasPrefix(s, "github.com/") || strings.ContainsAny(s, "@:"):
@@ -556,7 +614,7 @@ func composeRefusal(s string) string {
 			return "uses a YAML directive"
 		case root && t != l:
 			return "has an indented root"
-		case t != l:
+		case t != l || isItem(l):
 			continue
 		}
 		root = false
@@ -574,15 +632,16 @@ func securityOptInterpolated(s string) bool {
 		if loc == nil {
 			continue
 		}
-		in, block := len(l)-len(strings.TrimLeft(l, " \t")), l[loc[1]:]
+		in := len(l) - len(strings.TrimLeft(l, " \t"))
+		if strings.ContainsAny(l[loc[1]:], "$*") {
+			return true
+		}
 		for _, n := range lines[i+1:] {
 			if t := strings.TrimLeft(n, " \t"); t != "" && t[0] != '#' && (len(n)-len(t) < in || len(n)-len(t) == in && t[0] != '-') {
 				break
+			} else if strings.ContainsAny(n, "$*") {
+				return true
 			}
-			block += "\n" + n
-		}
-		if strings.ContainsAny(block, "$*") {
-			return true
 		}
 	}
 	return false
@@ -656,14 +715,16 @@ func (l yamlLine) Error() string {
 }
 
 type yParser struct {
-	lines   []string
-	i       int
-	anchors map[string]*yNode
+	lines    []string
+	i, depth int
+	anchors  map[string]*yNode
 }
+
+const maxYAMLDepth = 64
 
 var (
 	yamlBlockHeaderRE = regexp.MustCompile(`^[|>][+-]?$`)
-	yamlAnchorRE      = regexp.MustCompile(`^[^\s,\[\]{}]+$`)
+	yamlAnchorRE      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	yamlEscapes       = map[byte]string{'0': "\x00", 'a': "\a", 'b': "\b", 't': "\t", '\t': "\t", 'n': "\n", 'v': "\v", 'f': "\f", 'r': "\r", 'e': "\x1b", ' ': " ", '"': "\"", '/': "/", '\\': "\\"}
 )
 
@@ -733,6 +794,10 @@ func cutWS(s string) (string, string) {
 }
 
 func (p *yParser) block(in int) (*yNode, error) {
+	if p.depth++; p.depth > maxYAMLDepth {
+		return nil, p.fail()
+	}
+	defer func() { p.depth-- }()
 	_, c := p.cur()
 	if isItem(c) {
 		return p.seq(in)
@@ -905,6 +970,10 @@ func (p *yParser) flowNode(v string) (*yNode, string, bool) {
 		s, rest, ok := scalar(v, true)
 		return &yNode{kind: 's', s: s}, rest, ok
 	}
+	if p.depth++; p.depth > maxYAMLDepth {
+		return nil, "", false
+	}
+	defer func() { p.depth-- }()
 	n, end, seen := &yNode{kind: 'l'}, byte(']'), map[string]bool{}
 	if v[0] == '{' {
 		n.kind, end = 'm', '}'

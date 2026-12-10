@@ -63,7 +63,7 @@ func (h *Host) ComposeUpdate(id string, r protocol.ComposeUpdateRequest) (protoc
 		func(ctx context.Context, out io.Writer) (any, error) {
 			for _, step := range []string{"pull", "up"} {
 				if err := h.d.ComposeCheck(p); err != nil {
-					return nil, &composeRefusal{p.Name, err}
+					return nil, checkRefusal(p.Name, err)
 				}
 				if err := h.composeStep(ctx, p, step, out); err != nil {
 					return nil, err
@@ -91,7 +91,7 @@ func (h *Host) composeProject(name string) (ComposeProject, error) {
 	cancel()
 	switch {
 	case marked != nil:
-		return p, denied("%w", &composeRefusal{name, err})
+		return p, denied("%w", checkRefusal(name, err))
 	case err != nil:
 		return p, denied("%v", err)
 	case p.Name != name:
@@ -105,19 +105,21 @@ func (h *Host) composeProject(name string) (ComposeProject, error) {
 		}
 	}
 	if err := h.d.ComposeCheck(p); err != nil {
-		return p, denied("%w", &composeRefusal{name, err})
+		return p, denied("%w", checkRefusal(name, err))
 	}
 	return p, nil
 }
 
-// composeRefusal is all the plugin sees of a failed Compose file check, as the check names host paths; the audit line and the error report get the check's own error.
+// composeRefusal is all the plugin sees of a failed Compose file check or step, as those name host paths; the audit line and the error report get the error itself.
 type composeRefusal struct {
-	name string
-	err  error
+	msg string
+	err error
 }
 
-func (e *composeRefusal) Error() string {
-	return fmt.Sprintf("project %s does not pass the Compose file check; see the audit log", e.name)
+func (e *composeRefusal) Error() string { return e.msg }
+
+func checkRefusal(name string, err error) error {
+	return &composeRefusal{fmt.Sprintf("project %s does not pass the Compose file check; see the audit log", name), err}
 }
 
 func (e *composeRefusal) Unwrap() error { return e.err }
@@ -146,6 +148,10 @@ func (h *Host) composeStep(ctx context.Context, p ComposeProject, step string, o
 	err := h.d.ComposeRun(sctx, p, step, out)
 	if err != nil && errors.Is(sctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 		return fmt.Errorf("docker compose %s timed out after %s", step, d)
+	}
+	var exit interface{ ComposeExit() int }
+	if errors.As(err, &exit) {
+		return &composeRefusal{fmt.Sprintf("compose %s failed for project %s (exit %d); see the audit log", step, p.Name, exit.ComposeExit()), err}
 	}
 	return dockerErr(err)
 }

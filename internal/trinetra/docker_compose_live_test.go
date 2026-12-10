@@ -139,6 +139,11 @@ func TestComposeUpdateLive(t *testing.T) {
 			t.Fatalf("%s: %v", rule, audit)
 		}
 	}
+	write(file, strings.Replace(body, "image: "+image, "image: trinetra-missing.invalid/none:1", 1), 0o644)
+	if st, err := update(); err != nil || st.State != protocol.JobFailed || !strings.Contains(st.Output, "compose pull failed for project "+name) || strings.Contains(st.Output, "/") ||
+		!strings.Contains(audit[len(audit)-1], "failed: docker compose pull exited") {
+		t.Fatalf("failed pull: %v %+v %v", err, st, audit)
+	}
 	write(file, body, 0o644)
 	if st, err := update(); err != nil || st.State != protocol.JobOK {
 		t.Fatalf("update after restoring: %v %+v", err, st)

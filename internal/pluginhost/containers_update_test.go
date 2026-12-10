@@ -576,3 +576,29 @@ func TestComposeProjectPathsStayInAudit(t *testing.T) {
 		t.Fatalf("%v", audit)
 	}
 }
+
+type exitErr struct{ error }
+
+func (exitErr) ComposeExit() int { return 3 }
+
+func TestComposeFailureOutputStaysInAudit(t *testing.T) {
+	r := newUpdRig(t, updScope(true, "all"))
+	r.runFn = func(ctx context.Context, p ComposeProject, step string, out io.Writer) error {
+		if step == "up" {
+			return exitErr{errors.New("docker compose up exited 3: reading /srv/shop/secret.env | Error: bad")}
+		}
+		_, _ = io.WriteString(out, "pulled\n")
+		return nil
+	}
+	res, err := r.update("shop", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.wait(res.Job)
+	if st.State != protocol.JobFailed || !strings.Contains(st.Output, "pulled") || !strings.Contains(st.Output, "compose up failed for project shop (exit 3); see the audit log") || strings.Contains(st.Output, "/") {
+		t.Fatalf("%+v", st)
+	}
+	if audit, _, _, _ := r.snapshot(); !hasLine(audit, "failed: docker compose up exited 3: reading /srv/shop/secret.env | Error: bad") {
+		t.Fatalf("%v", audit)
+	}
+}

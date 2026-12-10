@@ -273,6 +273,45 @@ func TestComposeProbesFollowed(t *testing.T) {
 	}
 }
 
+// TestComposeReviewCases holds the review's trees: files named evil are writable by others, and Compose reads them unless the check refuses.
+func TestComposeReviewCases(t *testing.T) {
+	for _, c := range []struct {
+		name, main string
+		files      map[string]string
+		pass       bool
+	}{
+		{"A", "files/compose.yaml", map[string]string{"evil:e.env": "", "files/e.env": "", "files/compose.yaml": "services:\n  web:\n    image: nginx\n    env_file: e.env\n"}, false},
+		{"C", "compose.yaml", map[string]string{"compose.yaml": "include:\n  - path: sub/i.yaml\n    project_directory: pd\n", "evil:pd/e.env": "", "pd/b.yaml": "services:\n  b:\n    image: nginx\n    env_file: e.env\n", "sub/e.env": "", "sub/i.yaml": "services:\n  i:\n    extends: {file: b.yaml, service: b}\n", "sub/b.yaml": "services:\n  b:\n    image: nginx\n    env_file: e.env\n"}, false},
+		{"C2", "compose.yaml", map[string]string{"compose.yaml": "include:\n  - path: sub/i.yaml\n    project_directory: pd\n", "pd/e.env": "", "pd/b.yaml": "services:\n  b:\n    image: nginx\n    env_file: e.env\n", "evil:sub/e.env": "", "sub/i.yaml": "services:\n  i:\n    extends: {file: b.yaml, service: b}\n", "sub/b.yaml": "services:\n  b:\n    image: nginx\n    env_file: e.env\n"}, true},
+		{"C3", "compose.yaml", map[string]string{"compose.yaml": "include:\n  - path: sub/i.yaml\n    project_directory: pd\n", "evil:pd/e.env": "", "sub/e.env": "", "sub/i.yaml": "services:\n  i:\n    image: nginx\n    env_file: e.env\n"}, false},
+		{"C4", "compose.yaml", map[string]string{"compose.yaml": "include:\n  - path: sub/i.yaml\n    project_directory: pd\n", "evil:pd/n.yaml": plainCompose, "sub/i.yaml": "include: [n.yaml]\n", "sub/n.yaml": plainCompose}, false},
+		{"devnull2", "compose.yaml", map[string]string{"compose.yaml": "include:\n  - path: [/dev/null, sub/i.yaml]\n", "sub/i.yaml": "services:\n  inc:\n    image: nginx\n    env_file: fd/0\n", "sub/fd/0": ""}, false},
+		{"E1", "compose.yaml", map[string]string{"compose.yaml": "include:\n  - path: [\"\", sub/i.yaml]\n", "evil:e.env": "", "sub/e.env": "", "sub/i.yaml": "services:\n  i:\n    image: nginx\n    env_file: e.env\n"}, false},
+		{"E2", "compose.yaml", map[string]string{"compose.yaml": "include:\n  - path: [s1/a.yaml, s2/i.yaml]\n", "evil:s1/e.env": "", "s1/a.yaml": plainCompose, "s2/e.env": "", "s2/i.yaml": "services:\n  i:\n    image: nginx\n    env_file: e.env\n"}, false},
+		{"E3", "compose.yaml", map[string]string{"compose.yaml": "include:\n  - path: sub/i.yaml\n    project_directory: /dev/null\n", "sub/e.env": "", "sub/i.yaml": "services:\n  i:\n    image: nginx\n    env_file: e.env\n"}, false},
+		{"E4", "compose.yaml", map[string]string{"compose.yaml": "services:\n  web:\n    image: nginx\n    env_file: [\"\"]\n"}, false},
+		{"E5", "compose.yaml", map[string]string{"compose.yaml": "include:\n  - path: sub/i.yaml\n    project_directory: p1\n  - path: sub/j.yaml\n    project_directory: p2\n", "evil:p2/e.env": "", "sub/e.env": "", "p1/e.env": "", "sub/i.yaml": "services:\n  i:\n    image: nginx\n    env_file: e.env\n", "sub/j.yaml": "services:\n  j:\n    image: nginx\n    env_file: e.env\n"}, false},
+		{"F", "files/compose.yaml", map[string]string{"evil:sub/b.yaml": plainCompose, "files/sub/b.yaml": plainCompose, "files/compose.yaml": "services:\n  web:\n    extends: {file: sub/b.yaml, service: b}\n"}, false},
+		{"G", "files/compose.yaml", map[string]string{"evil:i.yaml": plainCompose, "files/i.yaml": plainCompose, "files/compose.yaml": "include: [i.yaml]\n"}, false},
+		{"nk", "compose.yaml", map[string]string{"evil:e.env": "", "compose.yaml": "x-a:\n  &a: {env_file: e.env}\nservices:\n  web:\n    image: nginx\n    <<: *a\n"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ct := newComposeTree(t)
+			for rel, body := range c.files {
+				if r, ok := strings.CutPrefix(rel, "evil:"); ok {
+					ct.write(r, body)
+					ct.chmod(r, 0o666)
+				} else {
+					ct.write(rel, body)
+				}
+			}
+			if err := ct.check(ct.project(c.main)); (err == nil) != c.pass {
+				t.Fatalf("pass %v, got %v", c.pass, err)
+			}
+		})
+	}
+}
+
 func TestComposeBuildNotFollowed(t *testing.T) {
 	ct := newComposeTree(t)
 	ct.write("ctx/Dockerfile", "FROM x\n")
@@ -301,25 +340,22 @@ func TestComposeWalk(t *testing.T) {
 		c.chmod("p.env", 0o666)
 		wantCheckError(t, c.check(c.project("compose.yaml")), f, "services.web.env_file[0]", filepath.Join(c.root, "p.env"), "writable")
 	})
-	t.Run("include chain 3 deep", func(t *testing.T) {
+	t.Run("nested include refused", func(t *testing.T) {
 		c := newComposeTree(t)
 		c.write("compose.yaml", "include:\n  - a/a.yaml\n"+plainCompose)
-		c.write("a/a.yaml", "include:\n  - b/b.yaml\n")
-		c.write("a/b/b.yaml", "include:\n  - path: c/c.yaml\n")
-		leaf := c.write("a/b/c/c.yaml", "services:\n  s:\n    image: x\n    env_file: leaf.env\n")
-		c.write("a/b/c/leaf.env", "")
+		a := c.write("a/a.yaml", "include:\n  - b/b.yaml\n")
+		c.write("a/b/b.yaml", plainCompose)
+		wantCheckError(t, c.check(c.project("compose.yaml")), a, "include", "", "included or extended")
+		c.write("a/a.yaml", "include: []\n"+plainCompose)
 		if err := c.check(c.project("compose.yaml")); err != nil {
 			t.Fatal(err)
 		}
-		c.chmod("a/b/c/leaf.env", 0o664)
-		wantCheckError(t, c.check(c.project("compose.yaml")), leaf, "services.s.env_file", filepath.Join(c.root, "a/b/c/leaf.env"), "writable")
 	})
 	t.Run("include project_directory", func(t *testing.T) {
 		c := newComposeTree(t)
 		c.write("compose.yaml", "include:\n  - path: sub/inc.yaml\n    project_directory: pd\n")
-		inc := c.write("sub/inc.yaml", "include:\n  - more.yaml\nservices:\n  web:\n    image: x\n    env_file: e.env\n")
+		inc := c.write("sub/inc.yaml", "services:\n  web:\n    image: x\n    env_file: e.env\n")
 		c.write("pd/e.env", "")
-		c.write("pd/more.yaml", plainCompose)
 		if err := c.check(c.project("compose.yaml")); err != nil {
 			t.Fatal(err)
 		}
@@ -382,31 +418,79 @@ func TestComposeWalk(t *testing.T) {
 		c.write("sub/inc.yaml", plainCompose)
 		wantCheckError(t, c.check(c.project("sub/compose.yaml")), f, "include[0]", filepath.Join(c.root, "inc.yaml"), "was not found")
 	})
-	t.Run("cycle", func(t *testing.T) {
+	t.Run("cycle and same-file extends", func(t *testing.T) {
 		c := newComposeTree(t)
-		f := c.write("compose.yaml", "include:\n  - a.yaml\n")
-		a := c.write("a.yaml", "include:\n  - compose.yaml\n")
-		wantCheckError(t, c.check(c.project("compose.yaml")), a, "include[0]", f, "cycle")
-		c.write("compose.yaml", "services:\n  web:\n    extends: {file: compose.yaml, service: base}\n  base:\n    image: x\n")
-		wantCheckError(t, c.check(c.project("compose.yaml")), f, "services.web.extends.file", f, "cycle")
-	})
-	t.Run("depth", func(t *testing.T) {
-		c := newComposeTree(t)
-		c.write("compose.yaml", "include:\n  - d1.yaml\n")
-		for i := 1; i <= 4; i++ {
-			c.write(fmt.Sprintf("d%d.yaml", i), fmt.Sprintf("include:\n  - d%d.yaml\n", i+1))
-		}
-		c.write("d5.yaml", plainCompose)
-		wantCheckError(t, c.check(c.project("compose.yaml")), filepath.Join(c.root, "d4.yaml"), "include[0]", filepath.Join(c.root, "d5.yaml"), "deeper than 4")
-		c.write("d4.yaml", plainCompose)
+		f := c.write("compose.yaml", "services:\n  web:\n    extends: {file: compose.yaml, service: base}\n  base:\n    image: x\n")
 		if err := c.check(c.project("compose.yaml")); err != nil {
 			t.Fatal(err)
 		}
+		c.write("sub/compose.yaml", "services:\n  web:\n    extends: {file: "+filepath.Join(c.root, "sub/compose.yaml")+", service: base}\n  base:\n    image: x\n    env_file: e.env\n")
+		c.write("e.env", "")
+		c.write("sub/e.env", "")
+		if err := c.check(c.project("sub/compose.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		c.chmod("sub/e.env", 0o666)
+		wantCheckError(t, c.check(c.project("sub/compose.yaml")), filepath.Join(c.root, "sub/compose.yaml"), "services.base.env_file", filepath.Join(c.root, "sub/e.env"), "writable")
+		c.write("sub/compose.yaml", "services:\n  web:\n    extends: {file: sub/a.yaml, service: s}\n")
+		a := c.write("sub/a.yaml", "services:\n  s:\n    extends: {file: compose.yaml, service: web}\n")
+		wantCheckError(t, c.check(c.project("sub/compose.yaml")), a, "services.s.extends.file", filepath.Join(c.root, "sub/compose.yaml"), "cycle")
+		_ = f
+	})
+	t.Run("depth", func(t *testing.T) {
+		c := newComposeTree(t)
 		c.write("compose.yaml", "services:\n  web:\n    extends: {file: e1.yaml, service: s}\n")
 		for i := 1; i <= 5; i++ {
 			c.write(fmt.Sprintf("e%d.yaml", i), fmt.Sprintf("services:\n  s:\n    extends: {file: e%d.yaml, service: s}\n", i+1))
 		}
+		c.write("e6.yaml", plainCompose)
 		wantCheckError(t, c.check(c.project("compose.yaml")), filepath.Join(c.root, "e4.yaml"), "services.s.extends.file", filepath.Join(c.root, "e5.yaml"), "deeper than 4")
+		c.write("e4.yaml", "services:\n  s:\n    image: x\n")
+		if err := c.check(c.project("compose.yaml")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("parse cap", func(t *testing.T) {
+		c := newComposeTree(t)
+		var b strings.Builder
+		b.WriteString("include:\n")
+		for i := 0; i < 64; i++ {
+			c.write(fmt.Sprintf("p%d/x", i), "")
+			fmt.Fprintf(&b, "  - {path: inc.yaml, project_directory: p%d}\n", i)
+		}
+		c.write("inc.yaml", plainCompose)
+		f := c.write("compose.yaml", b.String())
+		wantCheckError(t, c.check(c.project("compose.yaml")), f, "include[63].path", filepath.Join(c.root, "inc.yaml"), "more than 64 compose files")
+		c.write("compose.yaml", strings.Replace(b.String(), "  - {path: inc.yaml, project_directory: p63}\n", "", 1))
+		if err := c.check(c.project("compose.yaml")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("/dev/null and empty paths", func(t *testing.T) {
+		for compose, want := range map[string][3]string{
+			"include:\n  - path: [/dev/null, sub/i.yaml]\n":                          {"include[0].path[0]", "/dev/null", "does not end in .yml or .yaml"},
+			"include:\n  - path: sub/i.yaml\n    project_directory: /dev/null\n":     {"include[0].project_directory", "/dev/null", "is not a directory"},
+			"services:\n  web:\n    extends: {file: /dev/null, service: b}\n":        {"services.web.extends.file", "/dev/null", "does not end in .yml or .yaml"},
+			"include:\n  - path: [\"\", sub/i.yaml]\n":                               {"include[0].path[0]", "", "is empty"},
+			"services:\n  web:\n    image: x\n    env_file: [\"\"]\n":                {"services.web.env_file[0]", "", "is empty"},
+			"services:\n  web:\n    image: x\nsecrets:\n  s:\n    file: /dev/null\n": {"secrets.s.file", "/dev/null", "is not a regular file"},
+		} {
+			c := newComposeTree(t)
+			c.write("sub/i.yaml", plainCompose)
+			f := c.write("compose.yaml", compose)
+			wantCheckError(t, c.check(c.project("compose.yaml")), f, want[0], want[1], want[2])
+		}
+	})
+	t.Run("alias bomb", func(t *testing.T) {
+		c := newComposeTree(t)
+		var b strings.Builder
+		b.WriteString("x-a0: &a0 [x.env, x.env]\n")
+		for i := 1; i <= 40; i++ {
+			fmt.Fprintf(&b, "x-a%d: &a%d [*a%d, *a%d]\n", i, i, i-1, i-1)
+		}
+		b.WriteString("services:\n  web:\n    image: x\n    environment: *a40\n    pre_start: *a40\n    env_file: *a40\n")
+		f := c.write("compose.yaml", b.String())
+		wantCheckError(t, c.check(c.project("compose.yaml")), f, "services.web.env_file[0]", "", "is not a path")
 	})
 	t.Run("unresolvable paths", func(t *testing.T) {
 		for ref, rule := range map[string]string{

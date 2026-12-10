@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
@@ -92,7 +94,7 @@ func TestComposeNotInstalled(t *testing.T) {
 		}}
 		var got bytes.Buffer
 		err := (dockerAccess{available: true}).composeRun(x, testProject, "pull", &got)
-		if !errors.Is(err, protocol.ErrNotAvailable) || !strings.Contains(err.Error(), "the Docker Compose plugin (docker compose) is not installed") || got.String() != out {
+		if !errors.Is(err, protocol.ErrNotAvailable) || !strings.Contains(err.Error(), "the Docker Compose plugin (docker compose) is not installed") || got.Len() != 0 {
 			t.Errorf("%q: %v", lines[0], err)
 		}
 	}
@@ -126,13 +128,33 @@ func TestComposeAvailableProbe(t *testing.T) {
 	}
 }
 
+func TestComposeRunFailureKeepsOutputOffThePlugin(t *testing.T) {
+	exit := exec.Command("sh", "-c", "exit 3").Run()
+	x := fakeExec{fn: func(string, ...string) ([]byte, error) {
+		return []byte("reading /srv/shop/secret.env\nError: bad\n"), fmt.Errorf("%w: Error: bad", exit)
+	}}
+	var out bytes.Buffer
+	err := (dockerAccess{available: true}).composeRun(x, testProject, "up", &out)
+	var re *ComposeRunError
+	if !errors.As(err, &re) || re.Verb != "up" || re.Exit != 3 || !strings.Contains(re.Output, "/srv/shop/secret.env") || out.Len() != 0 {
+		t.Fatalf("%#v %q", err, out.String())
+	}
+	if msg := err.Error(); strings.Contains(msg, "\n") || !strings.Contains(msg, "docker compose up exited 3: ") || !strings.Contains(msg, "Error: bad") || re.ComposeExit() != 3 {
+		t.Fatalf("%q", msg)
+	}
+	x = fakeExec{fn: func(string, ...string) ([]byte, error) { return []byte(strings.Repeat("é", 2000)), exit }}
+	if msg := (dockerAccess{available: true}).composeRun(x, testProject, "pull", &out).Error(); len(msg) > 512 || !utf8.ValidString(msg) {
+		t.Fatalf("%d %v", len(msg), utf8.ValidString(msg))
+	}
+}
+
 func TestComposeErrors(t *testing.T) {
 	x := fakeExec{fn: func(string, ...string) ([]byte, error) {
 		return []byte("partial\n"), errors.New("exit status 1: sudo: a password is required")
 	}}
 	var out bytes.Buffer
 	err := (dockerAccess{available: true, sudo: true}).composeRun(x, testProject, "up", &out)
-	if err == nil || err.Error() != `Trinetra reaches Docker through sudo and the sudoers rule does not allow "docker compose up"; see trinetra doctor` || out.String() != "partial\n" {
+	if err == nil || err.Error() != `Trinetra reaches Docker through sudo and the sudoers rule does not allow "docker compose up"; see trinetra doctor` || out.Len() != 0 {
 		t.Fatalf("%v %q", err, out.String())
 	}
 	x = fakeExec{fn: func(string, ...string) ([]byte, error) {
@@ -437,6 +459,12 @@ func TestComposeYAML(t *testing.T) {
 		"a: &x b: c\n",
 		"a: &x\n  b: &x 1\nc: *x\n",
 		"&x a: &x 1\n",
+		"&x: v\n",
+		"a: &a.b x\n",
+		"a: &x, y\n",
+		"a: &x y\nb: *x:\n",
+		"a:\n" + strings.Repeat("- ", 65) + "x\n",
+		"a: " + strings.Repeat("[", 65) + strings.Repeat("]", 65) + "\n",
 		"- a\n",
 		"a: 1\n- b\n",
 		"a:\n  - x\n  b: 1\n",
@@ -460,6 +488,91 @@ func TestComposeYAML(t *testing.T) {
 		"a: |\n  x\n b: 1\n",
 	} {
 		if docs, err := parseYAML(doc); err == nil {
+			var got []string
+			for _, d := range docs {
+				got = append(got, dumpYAML(d))
+			}
+			t.Errorf("%q read as %s", doc, strings.Join(got, "|"))
+		}
+	}
+}
+
+func TestComposeYAMLLimits(t *testing.T) {
+	for _, doc := range []string{
+		"x-a:\n" + strings.Repeat("- ", 63) + "x\n",
+		"x-a: " + strings.Repeat("[", 63) + strings.Repeat("]", 63) + "\n",
+		"include:\n- a.yaml\nservices: {}\n",
+	} {
+		if _, _, rule := composeParse([]byte(doc)); rule != "" {
+			t.Errorf("%.40q: %s", doc, rule)
+		}
+	}
+	var b strings.Builder
+	b.WriteString("x-a0: &a0 [x, x]\n")
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&b, "x-a%d: &a%d [*a%d, *a%d]\n", i, i, i-1, i-1)
+	}
+	b.WriteString("services:\n  web:\n    image: x\n    environment: *a40\n    env_file: *a40\n")
+	docs, _, rule := composeParse([]byte(b.String()))
+	if rule != "" || len(docs) != 1 {
+		t.Fatalf("alias bomb: %s", rule)
+	}
+}
+
+// TestComposeYAMLAnchorFuzzRows holds the review's differential fuzz finds: go-yaml reads each differently, so each must be refused.
+func TestComposeYAMLAnchorFuzzRows(t *testing.T) {
+	for _, doc := range []string{
+		"a:\n- &x:\t\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x:\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x:\r=: \n",
+		"a:\n   &x:: 0env_file\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x:\n    \n",
+		"x-k: &x\n  env_file: e.env\nb:\n  \n &x:\n  ~,  :\n\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  -  &x:\n",
+		"a:\n- &x:\n",
+		"a:\n  &x:\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x: \n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x:\n          \n\n",
+		"a:\n  &x: #'*y&x]x-k\n",
+		"a:\n  &x:\n   \n          \n\n",
+		"a:\n  &x:\n\n",
+		"a:\n  &x:\n---\n\n",
+		"a:\n- &x:\n      0x-k\n\n",
+		"a:\n  &x:\n   \\t\n  \n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x:\n   # c\n      0\\{\n\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x&x&x:\n",
+		"a:\n  &x:&x:\n   ''\n\n\n---\n\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x::\n      \n",
+		"&x:\n \n ~ :\n",
+		"a:\n    &x:\n",
+		"a:\n  \n  &x:: \\t.[\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &xenv_file: \n\n  \t\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x:\n...\n\n",
+		"a:\n  \n  &x: #  |-x-kb - \n",
+		"a:\n  -  &x: #@\n",
+		"a:\n- &x:\r\n",
+		"a:\n  &x: #\n",
+		"a:\n- &x:\n  \t\n",
+		"a: \r\n\n      &x:  \n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x:  \n",
+		"a:\n- &a.b \\ ,  ----&x:\n          \n- &x:\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x:\n    \n---\n\n",
+		"a:\n- &x:\n \n",
+		"a:\n- &x: \\/&y \\/.\n",
+		"a:\n- &x:&x:\n",
+		"a:\n  \n  #\n      -  - &x:\n          \n\n",
+		"a:\n- &x:: \n",
+		"a:\n- &x:\n\n",
+		"a:\n- &x: \n",
+		"a:\n  &x: \n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x|&x:\n    \n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x:\n  \t \n",
+		"a:\n- &x:\r\n\n\n",
+		"x-k: &x\n  env_file: e.env\nb:\n  &x|:\n",
+		"a: \n    \n      \n      &x: \n",
+		"x-k*x \\n&x:\n  &x: #\n",
+	} {
+		if docs, err := parseYAML(strings.ReplaceAll(strings.ReplaceAll(doc, "\r\n", "\n"), "\r", "\n")); err == nil {
 			var got []string
 			for _, d := range docs {
 				got = append(got, dumpYAML(d))
