@@ -94,6 +94,80 @@ func ownersLines(root string) (string, error) {
 	return b.String(), nil
 }
 
+func syncOwners(root string, check bool) (stale bool, err error) {
+	lines, err := ownersLines(root)
+	if err != nil {
+		return false, err
+	}
+	dir := filepath.Join(root, ".github")
+	path := filepath.Join(dir, "CODEOWNERS")
+	st, err := os.Lstat(dir)
+	if err == nil && !st.IsDir() {
+		err = fmt.Errorf("%s is not a plain directory", dir)
+	}
+	if err == nil {
+		st, err = os.Lstat(path)
+	}
+	if err == nil && !st.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", path)
+	}
+	var cur []byte
+	if err == nil {
+		cur, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return false, err
+	}
+	text := string(cur)
+	s, e, err := ownersBlock(text)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", path, err)
+	}
+	next := text[:s] + lines + text[e:]
+	if next == text {
+		return false, nil
+	}
+	if check {
+		return true, nil
+	}
+	return false, plugincheck.WriteFileAtomic(path, []byte(next), 0o644)
+}
+
+func ownersBlock(text string) (start, end int, err error) {
+	for _, m := range []string{ownersBegin, ownersEnd} {
+		if strings.Count(text, m) != 1 {
+			return 0, 0, fmt.Errorf("%q must appear exactly once", m)
+		}
+	}
+	start, end = -1, -1
+	heads := 0
+	off := 0
+	for _, ln := range strings.SplitAfter(text, "\n") {
+		body := strings.TrimSuffix(ln, "\n")
+		switch {
+		case body == ownersBegin:
+			start = off + len(ln)
+		case body == ownersEnd:
+			if start < 0 {
+				return 0, 0, fmt.Errorf("%q must come before %q", ownersBegin, ownersEnd)
+			}
+			end = off
+		case strings.Contains(body, ownersBegin) || strings.Contains(body, ownersEnd):
+			return 0, 0, fmt.Errorf("%q and %q must each be a whole line", ownersBegin, ownersEnd)
+		case start < 0 && strings.TrimSpace(body) != "" && !strings.HasPrefix(strings.TrimSpace(body), "#"):
+			if f := strings.Fields(body); heads > 0 || f[0] != "*" {
+				return 0, 0, fmt.Errorf("only one \"*\" rule may come before the generated block")
+			}
+			heads++
+		}
+		off += len(ln)
+	}
+	if start < 0 || end < 0 {
+		return 0, 0, fmt.Errorf("%q and %q must each be a whole line", ownersBegin, ownersEnd)
+	}
+	return start, end, nil
+}
+
 func cmdCodeowners(args []string, stdout, stderr io.Writer) int {
 	flags := newFlags("codeowners")
 	check := flags.Bool("check", false, "")
@@ -108,41 +182,13 @@ func cmdCodeowners(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return usageErr(stderr, "codeowners", err)
 	}
-	lines, err := ownersLines(root)
+	stale, err := syncOwners(root, *check)
 	if err != nil {
 		fmt.Fprintf(stderr, "trinetra-plugin codeowners: %v\n", err)
 		return 1
 	}
-	path := filepath.Join(root, ".github", "CODEOWNERS")
-	st, err := os.Lstat(path)
-	if err == nil && !st.Mode().IsRegular() {
-		err = fmt.Errorf("%s is not a regular file", path)
-	}
-	var cur []byte
-	if err == nil {
-		cur, err = os.ReadFile(path)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "trinetra-plugin codeowners: %v\n", err)
-		return 1
-	}
-	text := string(cur)
-	s := strings.Index(text, ownersBegin+"\n")
-	e := strings.Index(text, ownersEnd)
-	if s < 0 || e < s+len(ownersBegin) || strings.Count(text, ownersBegin) != 1 || strings.Count(text, ownersEnd) != 1 {
-		fmt.Fprintf(stderr, "trinetra-plugin codeowners: %s needs one %q line before one %q line\n", path, ownersBegin, ownersEnd)
-		return 1
-	}
-	next := text[:s+len(ownersBegin)+1] + lines + text[e:]
-	if next == text {
-		return 0
-	}
-	if *check {
+	if stale {
 		fmt.Fprintln(stderr, "trinetra-plugin codeowners: .github/CODEOWNERS is stale; run `trinetra-plugin codeowners`")
-		return 1
-	}
-	if err := plugincheck.WriteFileAtomic(path, []byte(next), 0o644); err != nil {
-		fmt.Fprintf(stderr, "trinetra-plugin codeowners: %v\n", err)
 		return 1
 	}
 	return 0

@@ -69,6 +69,12 @@ func (c *checker) moduleFindings(id string) (pin string) {
 		c.add("module-require", "go.mod requires %s; the only requirement allowed is %s", gm.Require[0].Path, sdkModule)
 	case !sdkVersionRe.MatchString(gm.Require[0].Version):
 		c.add("module-require", "SDK version %q must be a tagged vX.Y.Z", gm.Require[0].Version)
+	default:
+		if raw, err := os.ReadFile(filepath.Join(c.dir, "go.mod")); err != nil {
+			c.add("module-require", "go.mod: %v", err)
+		} else if _, err := SDKRequire(raw); err != nil {
+			c.add("module-require", "go.mod: %v", err)
+		}
 	}
 	for _, r := range gm.Require {
 		if r.Path == sdkModule && sdkVersionRe.MatchString(r.Version) {

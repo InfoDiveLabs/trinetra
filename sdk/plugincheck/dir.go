@@ -2,6 +2,7 @@ package plugincheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -129,6 +130,9 @@ func Dir(dir string, o Options) (Result, error) {
 
 func (c *checker) runAll() error {
 	o := c.o
+	if o.Static && o.BuildOnly {
+		return errors.New("Static and BuildOnly exclude each other")
+	}
 	var err error
 	var cleanup func()
 	if o.Static {
@@ -231,6 +235,9 @@ func (c *checker) dynamic(m manifest.Manifest) error {
 	defer cleanup()
 	c.build(m, copyDir, buildEnv)
 	if len(c.res.Findings) != 0 {
+		return nil
+	}
+	if c.o.BuildOnly {
 		return nil
 	}
 	c.embedded(m, copyDir, buildEnv)
