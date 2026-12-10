@@ -494,6 +494,12 @@ anything else:
 sudo trinetra doctor
 ```
 
+When a plugin's Docker action fails (a container start or stop, an image prune, a Compose update), the plugin sees a short message and the full detail is written to `/var/lib/trinetra/plugins/broker-errors.jsonl`, one JSON line per failure: the permission, verb and target, the Docker command, its exit code, how long it ran, any kill attempts, and the last lines of its output. The file is root-only, keeps 1 MiB and two older files, and is read with:
+
+```bash
+sudo tail -n 20 /var/lib/trinetra/plugins/broker-errors.jsonl | jq .
+```
+
 `doctor` runs the same probes the daemon runs and prints what actually works on
 this host: the Docker access method it found (`socket`, `group`, `sudo`, or
 `unavailable`), whether `smartctl` responds, how many thermal zones exist, the
