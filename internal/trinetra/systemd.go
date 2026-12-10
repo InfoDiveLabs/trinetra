@@ -18,6 +18,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
@@ -914,6 +915,7 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 	rep.PluginDocker = pluginDockerLines(x, da, user)
 	rep.ComposePlugin = composePluginLine(x, da, user)
 	rep.PluginAuditLog = auditLogLine(filepath.Join(stateDir, "plugins"))
+	rep.Errors, rep.ErrorsNotes = doctorErrors(errlog.Dir(stateDir), time.Now())
 
 	if store == nil {
 		rep.StoreStats = "unavailable"
@@ -992,6 +994,12 @@ func renderDoctorReport(w io.Writer, rep core.DoctorReport) {
 	}
 	if rep.PluginAuditLog != "" {
 		fmt.Fprintf(w, "plugin audit log: %s\n", rep.PluginAuditLog)
+	}
+	if rep.Errors != "" {
+		fmt.Fprintf(w, "errors: %s\n", rep.Errors)
+		for _, n := range rep.ErrorsNotes {
+			fmt.Fprintf(w, "  %s\n", n)
+		}
 	}
 	fmt.Fprintf(w, "time-series: %s\n", rep.StoreStats)
 	if rep.StoreWarning != "" {

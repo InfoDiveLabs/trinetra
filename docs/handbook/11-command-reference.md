@@ -57,6 +57,8 @@ column.
 | `alerts [list] [...]` | List recent alerts. | read-only |
 | `alerts ack <key>` | Acknowledge an active alert. | persists (see Notes) |
 | `alerts unack <key>` | Un-acknowledge an alert. | persists (see Notes) |
+| `errors [--since 24h] [--component C] [--host H] [--json]` | List error journal groups, newest first: id, last time, count, component, host and message. `--since` takes a Go duration or whole days (`7d`); `--component plugin` also matches `plugin:<id>`. Reads through the daemon, or the files under `/var/lib/trinetra/errors` when it is not running (needs root). | read-only |
+| `errors show <err_id> [--json]` | Show one error group: its fields, stack and up to 5 recent occurrences. | read-only |
 | `fleet <subcommand>` | Fleet mode: make this host a master, join or leave one, manage nodes and join codes. | see [`trinetra fleet`](#trinetra-fleet) |
 | `status-page <subcommand>` | Public status page: manage services and incidents. | see [`trinetra status-page`](#trinetra-status-page) |
 | `update <subcommand>` | Signed self-update: check, apply, roll back, and report status. | see [`trinetra update`](#trinetra-update) |

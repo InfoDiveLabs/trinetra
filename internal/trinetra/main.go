@@ -90,6 +90,8 @@ func Main(args []string) int {
 		return cmdDowntime(args[1:])
 	case "alerts":
 		return cmdAlerts(args[1:])
+	case "errors":
+		return cmdErrors(args[1:])
 	case "fleet":
 		return cmdFleet(args[1:])
 	case "status-page":
@@ -185,6 +187,8 @@ usage:
   trinetra alerts [list] [--since 24h] [--limit 20]
   trinetra alerts ack <key>
   trinetra alerts unack <key>
+  trinetra errors [--since 24h] [--component C] [--host H] [--json]
+  trinetra errors show <err_id> [--json]
   trinetra fleet init --address HOST[,IP] [--port 9443]
   trinetra fleet join <code> [--name NAME] | leave [--purge] | disable [--purge]
   trinetra fleet status | nodes [--tag T] [--state S] [--q TEXT]
