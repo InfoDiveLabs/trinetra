@@ -80,10 +80,14 @@ func shouldStartWeb(cfg *config.Config, socketUp bool) bool {
 // loop to exit, kills any running child, and blocks until the loop has actually exited.
 // stop is safe to call more than once.
 func startWeb(socketPath, token string) (stop func()) {
+	env := os.Environ()
+	if dir := daemonJournal.Dir(); dir != "" {
+		env = append(env, "TRINETRA_ERRORS_DIR="+dir)
+	}
 	return startCompanion(companionSpec{
 		Name:    "web",
 		Resolve: func() (string, error) { return resolveWebPlugin() },
-		Env: append(os.Environ(),
+		Env: append(env,
 			"TRINETRA_CONTROL_SOCKET="+socketPath,
 			"TRINETRA_CONTROL_TOKEN="+token,
 			// Compat: kept for one release so a pre-rename serverwatch-web binary (which only reads

@@ -2,12 +2,14 @@ package trinetra
 
 import (
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 )
 
@@ -404,4 +406,19 @@ func TestRunStops_SkipsUnsetAndToleratesDeferredStop(t *testing.T) {
 
 	runStops(&unset, &webStop)
 	stop()
+}
+
+func TestStartWebPassesErrorsDir(t *testing.T) {
+	h := setupWebTest(t)
+	dir := filepath.Join(t.TempDir(), "custom-state")
+	prev := daemonJournal
+	daemonJournal = errlog.Open(errlog.Options{Dir: errlog.Dir(dir)})
+	t.Cleanup(func() { daemonJournal.Close(); daemonJournal = prev })
+
+	stop := startWeb("/run/trinetra/control.sock", "tok123")
+	h.nextSpawn(t)
+	stop()
+	if call := h.lastSpawn(); !containsEnv(call.env, "TRINETRA_ERRORS_DIR="+errlog.Dir(dir)) {
+		t.Fatalf("spawn env missing TRINETRA_ERRORS_DIR, got %v", call.env)
+	}
 }

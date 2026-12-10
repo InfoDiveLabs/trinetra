@@ -50,6 +50,8 @@ type connConfig struct {
 	// stateDir backs web.Deps.StateDir: this plugin's OWN storage (user store, sessions,
 	// enrollment tokens).
 	stateDir string
+	// errorsDir is the daemon's error journal directory, where the crash output goes.
+	errorsDir string
 }
 
 // resolveConnConfig parses args against a fresh FlagSet and layers environment defaults: an
@@ -101,6 +103,10 @@ func resolveConnConfig(args []string, getenv func(string) string) (connConfig, e
 	}
 	if cc.stateDir == "" {
 		cc.stateDir = defaultStateDir
+	}
+	cc.errorsDir = getenv("TRINETRA_ERRORS_DIR")
+	if cc.errorsDir == "" {
+		cc.errorsDir = errlog.Dir(cc.stateDir)
 	}
 	return cc, nil
 }
@@ -247,7 +253,7 @@ func runTo(args []string, getenv func(string) string, stdout io.Writer, stderr *
 		return 2
 	}
 
-	armErr := errlog.ArmCrashOutput(errlog.Dir(cc.stateDir), "trinetra-web")
+	armErr := errlog.ArmCrashOutput(cc.errorsDir, "trinetra-web")
 
 	token := func() (string, error) {
 		again, err := resolveConnConfig(args, getenv)

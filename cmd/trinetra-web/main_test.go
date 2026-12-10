@@ -501,3 +501,14 @@ func TestStartLoggingForwardsToDaemon(t *testing.T) {
 		t.Fatalf("stderr %q", stderr.String())
 	}
 }
+
+func TestCrashDirFollowsDaemon(t *testing.T) {
+	cc, err := resolveConnConfig(nil, envLookup(map[string]string{"TRINETRA_ERRORS_DIR": "/srv/custom/errors"}))
+	if err != nil || cc.errorsDir != "/srv/custom/errors" || cc.stateDir != defaultStateDir {
+		t.Fatalf("cc = %+v, %v", cc, err)
+	}
+	cc, _ = resolveConnConfig([]string{"-state-dir", "/x"}, envLookup(nil))
+	if cc.errorsDir != errlog.Dir("/x") {
+		t.Fatalf("default errorsDir = %q", cc.errorsDir)
+	}
+}
