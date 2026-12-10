@@ -150,3 +150,14 @@ func TestTargetsFormSaysSavingRestarts(t *testing.T) {
 		t.Errorf("no restart note on the targets form")
 	}
 }
+
+func TestPickerSelectorClearsTickedNames(t *testing.T) {
+	e, _ := targetsEnv(t)
+	body := e.get(RoleAdmin, "/integrations/demo").Body.String()
+	mustContain(t, body, `<div class="target-picker" data-target-picker>`, `type="radio" name="targets.docker.control" value="all"`)
+	b, err := assetsFS.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, string(b), "closest('[data-target-picker]')", "b.checked=false")
+}

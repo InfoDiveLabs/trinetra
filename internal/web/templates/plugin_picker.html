@@ -1,4 +1,4 @@
-{{define "picker"}}{{with .}}<div class="target-picker">
+{{define "picker"}}{{with .}}<div class="target-picker" data-target-picker>
   <div class="note">Choose which {{.Kind}} this permission may act on.</div>
   {{range .Selectors}}<label class="chk"><input type="radio" name="{{$.Field}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Label}}</label>{{end}}
   {{range .Names}}<label class="chk"><input type="checkbox" name="{{$.Field}}" value="{{.Name}}"{{if .Checked}} checked{{end}}> <span class="mono">{{.Name}}</span></label>{{end}}
