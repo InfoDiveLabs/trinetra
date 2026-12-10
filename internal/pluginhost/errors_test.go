@@ -489,7 +489,7 @@ func TestFieldKeyRulesMatchErrlog(t *testing.T) {
 	r := newErrRig(t, j)
 	r.register(t, "demo", "^1.4", true)
 	keys := []string{"authorization", "Authorization", "x-api-key", "db_password", "token", "client_secret", "apikey", "key",
-		"signature", "private.key", "pwd", "credentials", "host", "count", "keyboard", "path", "user", "status"}
+		"signature", "private.key", "pwd", "credentials", "session_id", "cookie", "dsn", "host", "count", "keyboard", "path", "user", "status"}
 	for i := 0; i < len(keys); i += protocol.MaxErrorFields {
 		part := map[string]string{}
 		for _, k := range keys[i:min(i+protocol.MaxErrorFields, len(keys))] {
@@ -512,7 +512,7 @@ func TestFieldKeyRulesMatchErrlog(t *testing.T) {
 			t.Errorf("%s: ingest %q, errlog.SecretKey=%v", k, got[k], errlog.SecretKey(k))
 		}
 	}
-	for _, k := range []string{"authorization", "x-api-key", "db_password", "token", "client_secret"} {
+	for _, k := range []string{"authorization", "x-api-key", "db_password", "token", "client_secret", "session_id", "cookie", "dsn"} {
 		if !errlog.SecretKey(k) {
 			t.Errorf("errlog does not treat %s as secret", k)
 		}

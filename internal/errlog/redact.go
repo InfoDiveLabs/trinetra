@@ -93,6 +93,7 @@ func redactChunk(s string) string {
 	markAuthorization(s, l, mark)
 	markKeyValues(s, l, mark)
 	markFlags(s, l, mark)
+	markToolFlags(s, mark)
 	markBareSchemes(l, mark)
 	markTokens(s, mark)
 	covered := make([]bool, len(s))
@@ -446,12 +447,73 @@ func secretKey(key string) bool {
 	case "key", "sig", "signature", "apikey", "accesskey", "privatekey":
 		return true
 	}
-	return containsAny(key, []string{"pass", "pwd", "secret", "token", "auth", "credential"}) ||
+	return containsAny(key, []string{"pass", "pwd", "secret", "token", "auth", "credential", "session", "cookie", "dsn"}) ||
 		strings.HasSuffix(key, "_key") || strings.HasSuffix(key, "-key")
 }
 
 func secretLooking(v string) bool {
 	return len(v) >= 8 && strings.ContainsAny(v, "0123456789") && strings.IndexFunc(v, isLetter) >= 0
+}
+
+var passwordTools = map[string]string{"curl": "user", "mysql": "p", "mysqldump": "p", "mariadb": "p", "mariadb-dump": "p", "sshpass": "p"}
+
+func markToolFlags(s string, mark func(a, b int)) {
+	tool, expect := "", ""
+	for i := 0; i < len(s); {
+		if s[i] == ' ' || s[i] == '\t' {
+			i++
+			continue
+		}
+		if s[i] == '\n' || s[i] == '\r' {
+			tool, expect = "", ""
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] != ' ' && s[j] != '\t' && s[j] != '\n' && s[j] != '\r' {
+			j++
+		}
+		a, b := i, j
+		for a < b && strings.IndexByte("\"'`(", s[a]) >= 0 {
+			a++
+		}
+		for b > a && strings.IndexByte("\"'`):,;|&", s[b-1]) >= 0 {
+			b--
+		}
+		word := s[a:b]
+		switch {
+		case expect == "user":
+			markUserPass(s, a, b, mark)
+			expect = ""
+		case expect == "p":
+			if word != "" && word[0] != '-' {
+				mark(a, b)
+				tool = ""
+			}
+			expect = ""
+		case passwordTools[word[strings.LastIndexByte(word, '/')+1:]] != "":
+			tool = passwordTools[word[strings.LastIndexByte(word, '/')+1:]]
+		case tool == "user" && (word == "-u" || word == "--user"):
+			expect = "user"
+		case tool == "user" && strings.HasPrefix(word, "--user="):
+			markUserPass(s, a+len("--user="), b, mark)
+		case tool == "p" && word == "-p":
+			expect = "p"
+		case tool == "p" && strings.HasPrefix(word, "-p") && word[2] != '-':
+			mark(a+2, b)
+			tool = ""
+		}
+		if strings.IndexByte(";|&", s[j-1]) >= 0 {
+			tool, expect = "", ""
+		}
+		i = j
+	}
+}
+
+func markUserPass(s string, a, b int, mark func(a, b int)) {
+	if k := strings.IndexByte(s[a:b], ':'); k > 0 {
+		mark(a+k+1, b)
+	}
 }
 
 func markFlags(s, l string, mark func(a, b int)) {

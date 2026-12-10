@@ -547,3 +547,56 @@ func FuzzRedactSecrets(f *testing.F) {
 		ForPlugin(Record{Msg: s, Stack: s, Fields: map[string]string{s: s, "v": s}})
 	})
 }
+
+func TestSessionCookieDSNKeys(t *testing.T) {
+	for _, k := range []string{"session", "session_id", "X-Session-Token", "cookie", "set-cookie", "dsn", "database_dsn"} {
+		if !SecretKey(k) {
+			t.Errorf("%s not a secret key", k)
+		}
+	}
+	for in, want := range map[string]string{
+		"session_id=abc123def": "session_id=[redacted]",
+		"cookie=sid42":         "cookie=[redacted]",
+		"dsn=pg-main":          "dsn=[redacted]",
+	} {
+		if got := RedactSecrets(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+	for _, s := range []string{"session ended", "session: closed by peer", "cookie jar is empty", "dsn: not configured", "3 sessions open", "plugin session started"} {
+		if got := RedactSecrets(s); got != s {
+			t.Errorf("over-redacted %q to %q", s, got)
+		}
+	}
+}
+
+func TestRedactToolPasswordFlags(t *testing.T) {
+	for in, want := range map[string]string{
+		"curl -u bob:hunter2pw https://x":                   "curl -u bob:[redacted] https://x",
+		"curl -sS --user bob:hunter2pw https://x":           "curl -sS --user bob:[redacted] https://x",
+		"curl --user=bob:hunter2pw https://x":               "curl --user=bob:[redacted] https://x",
+		`exec "curl -u 'bob:hunter2pw' https://x": exit 22`: `exec "curl -u 'bob:[redacted]' https://x": exit 22`,
+		`exec "mysql -u root -phunter2pw app": exit 1`:      `exec "mysql -u root -p[redacted] app": exit 1`,
+		"/usr/bin/mysqldump -u root -p hunter2pw app":       "/usr/bin/mysqldump -u root -p [redacted] app",
+		"mariadb -h db -phunter2pw":                         "mariadb -h db -p[redacted]",
+		"sshpass -p hunter2pw ssh root@host":                "sshpass -p [redacted] ssh root@host",
+		"sshpass -phunter2pw ssh host":                      "sshpass -p[redacted] ssh host",
+		"PGPASSWORD=hunter2pw psql -h db":                   "PGPASSWORD=[redacted] psql -h db",
+		"SSHPASS=hunter2pw sshpass -e ssh host":             "SSHPASS=[redacted] sshpass -e ssh host",
+		"curl -u bob:pw1 a; mysql -pPW2 b":                  "curl -u bob:[redacted] a; mysql -p[redacted] b",
+		"sshpass -p hunter2pw ssh -p 2222 host":             "sshpass -p [redacted] ssh -p 2222 host",
+	} {
+		if got := RedactSecrets(in); got != want {
+			t.Errorf("%q:\n got %q\nwant %q", in, got, want)
+		}
+	}
+	for _, s := range []string{
+		"docker run -p 8080:80 nginx", "nc -p 8080 host", "ssh -p 2222 host", "curl -u bob https://x",
+		"docker run -u 1000:1000 img", "mysql -P 3306 -u root app", "curl -p https://x", "mysql -u root -p",
+		"mysql -h db --port 3306", "iperf -p 5201 -u", "mysql ok; nc -p 8080 host",
+	} {
+		if got := RedactSecrets(s); got != s {
+			t.Errorf("over-redacted %q to %q", s, got)
+		}
+	}
+}
