@@ -146,7 +146,9 @@ func NewService(d ServiceDeps) (*Service, error) {
 		ContainerVerify: d.ContainerVerify, BrokerErrors: brokerErrs,
 		ComposeProject: d.ComposeProject, ComposeCheck: d.ComposeCheck, ComposeRun: d.ComposeRun,
 	})
-	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg, actions, d.NodeName), Caller: caller, Registrar: reg, Alerts: book,
+	ui := NewUI(d.Inventory, caller, reg, actions, d.NodeName)
+	ui.refuses = host.wouldRefuse
+	*svc = Service{Host: host, UI: ui, Caller: caller, Registrar: reg, Alerts: book,
 		Series: series, Logs: logs, Actions: actions, Jobs: jobs, BrokerErrors: brokerErrs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
 	return svc, nil
 }

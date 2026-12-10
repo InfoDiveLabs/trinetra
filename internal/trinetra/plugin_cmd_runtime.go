@@ -135,7 +135,7 @@ func splitFlags(args []string) (pos []string, flags map[string]string) {
 			continue
 		}
 		k, v, hasV := strings.Cut(strings.TrimPrefix(a, "--"), "=")
-		if !hasV && (k == "sha256" || k == "bin" || k == "catalog" || k == "plugins" || k == "confirm-id" || slices.Contains(targetKinds, k)) && i+1 < len(args) {
+		if !hasV && (k == "sha256" || k == "bin" || k == "catalog" || k == "plugins" || k == "confirm-id" || k == "consent" || slices.Contains(targetKinds, k)) && i+1 < len(args) {
 			i++
 			v = args[i]
 		}
@@ -257,7 +257,7 @@ func installProviders(m plugin.Manager, ref string, flags map[string]string) (pi
 func pluginEnable(args []string) error {
 	pos, flags := splitFlags(args)
 	if len(pos) != 1 {
-		return usageError{"want a plugin id", "trinetra plugin enable <id> [--accept=perm1,perm2] [--i-understand-the-risk] [--containers a,b ...] [--confirm-id <id>]"}
+		return usageError{"want a plugin id", "trinetra plugin enable <id> [--accept=perm1,perm2] [--consent <digest>] [--i-understand-the-risk] [--containers a,b ...] [--confirm-id <id>]"}
 	}
 	id := pos[0]
 	in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
@@ -385,8 +385,39 @@ func pluginInfo(args []string) error {
 		for _, l := range plugin.ConsentLines(st.Manifest, st.Manifest.Permissions) {
 			fmt.Fprintf(stdout, "  %-9s %s: %s\n", l.Tier, manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(l.Desc))
 		}
+		printGrantedScope(st.GrantedScope)
 		return nil
 	})
+}
+
+// printGrantedScope prints the verbs and targets the admin granted for each permission that takes either.
+func printGrantedScope(sc manifest.Scope) {
+	perms := make([]manifest.Permission, 0, len(sc.Perms))
+	for p := range sc.Perms {
+		perms = append(perms, p)
+	}
+	sort.Slice(perms, func(i, j int) bool { return perms[i] < perms[j] })
+	for _, p := range perms {
+		in, g := manifest.InfoOf(p), sc.Perms[p]
+		if len(in.Verbs) == 0 && in.Targets == "" {
+			continue
+		}
+		var parts []string
+		if len(in.Verbs) > 0 {
+			parts = append(parts, "verbs "+orNone(g.Verbs))
+		}
+		if in.Targets != "" {
+			parts = append(parts, "targets "+orNone(g.Targets))
+		}
+		fmt.Fprintf(stdout, "  granted %s: %s\n", manifest.SanitizePrintable(string(p)), manifest.SanitizePrintable(strings.Join(parts, "; ")))
+	}
+}
+
+func orNone(l []string) string {
+	if len(l) == 0 {
+		return "none"
+	}
+	return strings.Join(l, ", ")
 }
 
 func pluginScope(args []string) error {

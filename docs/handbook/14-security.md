@@ -874,6 +874,40 @@ limits:
   and two older files, so it is a debugging aid. The plugin audit log is the
   durable record.
 
+In the user-namespace tier (a non-root daemon), the jail binds `/usr`,
+`/lib*`, `/bin` and `/sbin` with every mount below them, because the kernel
+refuses a plain bind there. Each of those mounts is read-only, nosuid and
+nodev, and the plugin does not start if one is not. Files and Unix sockets
+inside those mounts are still reachable read-only, and read-only does not
+stop a socket connect. Do not mount sockets, secrets or the host root below
+these four directories on a host that runs a non-root daemon. The root tiers
+bind only the directories themselves and do not show mounts below them.
+
+Container control has these further limits:
+
+- **Docker errors can name host paths.** When a `docker.control` action
+  fails, the plugin gets Docker's first error line, which can name a bind
+  mount's source path, such as `bind source path does not exist: /srv/...`.
+- **Compose output names Compose file paths.** A successful `docker.update`
+  returns Compose's output to the plugin, including the paths of the
+  project's compose files. Failed Compose steps return a generic line.
+- **Containers Trinetra depends on are not protected** unless they share its
+  network or process namespace. A plugin granted `all` can stop a Docker
+  socket proxy Trinetra talks through, or the reverse proxy in front of the
+  web UI, and getting them back then needs a host shell. List such
+  containers in `plugins.control_deny`.
+- **One layout hides a network owner.** If Trinetra runs with
+  `--network container:X`, the host cgroup namespace (the default on
+  cgroup v1), and `/etc/hostname`, `/etc/hosts` and `/etc/resolv.conf` all
+  bind-mounted from elsewhere, Trinetra identifies its own container but not
+  X, so a plugin may stop X and cut Trinetra's network. Add X to
+  `plugins.control_deny` in that layout.
+- **Docker-in-docker and cgroup v1 fail closed.** If Trinetra cannot match
+  its hostname file and cgroup to one container, as can happen inside
+  docker-in-docker or with a cgroup v1 layout its tests have not covered, it
+  treats its container as unknown and turns container control and Compose
+  updates off.
+
 ### Control socket
 
 Plugins reach the daemon through `/run/trinetra/control.sock`: the directory

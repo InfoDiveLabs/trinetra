@@ -31,6 +31,7 @@ const (
 	hintRunAsRoot         = "run as root"
 	hintAppArmorUserNS    = "AppArmor restricts unprivileged user namespaces: run `sudo trinetra apparmor-install`"
 	hintEnableUserNS      = "enable unprivileged user namespaces / AppArmor profile: run `sudo trinetra install`"
+	hintJailMount         = "user namespaces work, but the plugin jail could not mount a system directory; a mount below /usr, /lib, /bin or /sbin (such as the init `docker run --init` adds) may be locked: run the daemon as root, or report this with `trinetra doctor` output"
 	hintDelegateCgroup    = "the daemon enables the cgroup v2 controllers (memory, cpu, pids) at start on hosts without a systemd init; check that cgroup v2 is mounted read-write and the daemon runs as root"
 	systemdProbeTimeout   = 30 * time.Second
 	systemdProbeUnitStem  = "trinetra-plugin-probe-"
@@ -133,11 +134,20 @@ func selectTier(root, systemd bool, probe func(userNS bool) error) (pluginrt.Tie
 		return pluginrt.TierNSUser, strings.Join(why, "; ")
 	}
 	hint := hintEnableUserNS
-	if apparmorRestrictsUserNS() {
+	switch {
+	case isJailMountErr(err):
+		hint = hintJailMount
+	case apparmorRestrictsUserNS():
 		hint = hintAppArmorUserNS
 	}
 	why = append(why, "namespaces-user: "+err.Error()+" ("+hint+")")
 	return pluginrt.TierNone, strings.Join(why, "; ")
+}
+
+// isJailMountErr reports whether a probe got past namespace creation and failed binding or remounting a path into the jail.
+func isJailMountErr(err error) bool {
+	m := err.Error()
+	return strings.Contains(m, "bind /") || strings.Contains(m, "remount /") || strings.Contains(m, "not read-only, nosuid and nodev")
 }
 
 // forcedProbe makes probes fail above the forced tier.
