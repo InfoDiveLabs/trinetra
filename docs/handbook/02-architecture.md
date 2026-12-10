@@ -338,6 +338,25 @@ version floor, and the guarded self-update that rewrites `plugins.json` for the
 new build -- is set out in [Security](14-security.md), along with the trust
 boundaries of the web UI, the fleet and the control socket.
 
+### The `sdk/` module
+
+Installable plugins (see [Plugins](15-plugins.md)) are built against a second
+Go module in this repository, `sdk/`, imported as
+`github.com/InfoDiveLabs/trinetra/sdk`. It holds what a plugin and the daemon
+must agree on: the wire protocol and `host_api` version (`protocol`), the
+`plugin.json` decoder and permission table (`manifest`), capability contracts
+(`capability`), the plugin check (`plugincheck`), the author API and fake host
+(`pluginsdk`, `pluginsdktest`), and the developer CLI `trinetra-plugin`.
+
+The dependency runs one way. The daemon imports `sdk/` packages, through a
+`replace` to `./sdk` in the root `go.mod`, so a checkout always builds against
+the SDK beside it. Nothing under `sdk/` imports a Trinetra package outside
+`sdk/`, and `sdk/go.mod` has no `require` or `replace` lines;
+`scripts/check-sdk-module.sh` enforces both in CI. Plugins live in the
+[registry](https://github.com/InfoDiveLabs/trinetra-plugins) and pin a tagged
+SDK (`sdk/vX.Y.Z`). The SDK's packages and versioning rules are in
+[`sdk/README.md`](../../sdk/README.md).
+
 ## Web supervisor
 
 `web.enabled` does not start a goroutine inside the daemon: it tells the

@@ -1,4 +1,0 @@
-{"data":[
-{"upid":"UPID:pbs:0000A1B2:000000F1:00000001:6750A000:backup:main\\x3avm\\x2f101:backup@pbs:","node":"pbs","pid":41394,"pstart":241,"starttime":1733599232,"endtime":1733599290,"worker_type":"backup","worker_id":"main:vm/101","user":"backup@pbs","status":"backup finished with errors: unable to read disk"},
-{"upid":"UPID:pbs:0000A1B3:000000F1:00000002:6750A100:backup:offsite\\x3act\\x2f200:backup@pbs:","node":"pbs","pid":41395,"pstart":242,"starttime":1733599300,"endtime":1733599301,"worker_type":"backup","worker_id":"offsite:ct/200","user":"backup@pbs","status":"connection error: timed out"}
-],"total":2}

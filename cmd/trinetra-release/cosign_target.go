@@ -2,8 +2,11 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -175,7 +178,8 @@ func (s *keySession) close() {
 }
 
 type releaseView struct {
-	IsDraft bool `json:"isDraft"`
+	IsDraft bool   `json:"isDraft"`
+	Body    string `json:"body"`
 	Assets  []struct {
 		Name string `json:"name"`
 	} `json:"assets"`
@@ -196,7 +200,7 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 	if o.sweeps == nil {
 		return errors.New("cosign: internal error: no dispatch queue")
 	}
-	raw, err := ghOutput("release", "view", tg.tag, "--repo", o.repo, "--json", "isDraft,assets")
+	raw, err := ghOutput("release", "view", tg.tag, "--repo", o.repo, "--json", "isDraft,assets,body")
 	if err != nil {
 		return fmt.Errorf("cosign: look up %s in %s: %w", tg.tag, o.repo, err)
 	}
@@ -245,11 +249,32 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 		return fmt.Errorf("cosign: the draft's plugin.json is %s %s, which does not match target %s", m.ID, m.Version, tg.tag)
 	}
 
-	fmt.Fprintf(out, "%s\n", buildInfoLine(o, tg, view, dl))
+	line, biRaw, bi, unreadable := buildInfoLine(o, tg, view, dl)
+	fmt.Fprintf(out, "%s\n", line)
+	status, mismatch := trailerCheck(view.Body, biRaw)
+	var warns []string
+	if mismatch {
+		warns = append(warns, "build-info.json is not the file the release notes name")
+	}
+	switch {
+	case unreadable:
+		if !mismatch {
+			status = "build-info unreadable"
+		}
+		warns = append(warns, "build-info.json could not be read or is not schema 2")
+	case biRaw != nil && (bi.ID != tg.id || bi.Version != tg.version):
+		warns = append(warns, fmt.Sprintf("build-info.json names %s@%s, not %s@%s",
+			ciOr(bi.ID, "absent"), ciOr(bi.Version, "absent"), tg.id, tg.version))
+	}
+	mismatch = len(warns) > 0
+	fmt.Fprintln(out, status)
+	for _, w := range warns {
+		fmt.Fprintf(out, "warning: %s; type %s@%s only if you know why\n", w, tg.id, tg.version)
+	}
 	if interruptedNow() {
 		return errInterrupted
 	}
-	confirm := func(want string) error { return requireInteractiveConfirmation(want) }
+	confirm := func(want string) error { return requireConfirmation(want, mismatch) }
 	if err := pluginCosign(build, prod, out, confirm, sess.load); err != nil {
 		return err
 	}
@@ -260,7 +285,7 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 	if err := ghRun("release", "upload", tg.tag, sig, "-R", o.repo, "--clobber"); err != nil {
 		return fmt.Errorf("cosign: upload: %w", err)
 	}
-	o.sweeps.add(o.repo, tg.tag, true)
+	o.sweeps.add(o.repo, tg.tag)
 	fmt.Fprintf(out, "co-signed %s; release.yml starts once all signatures are uploaded\n", tg.tag)
 	return nil
 }
@@ -268,14 +293,84 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 const buildInfoLabel = "built from (reported by CI, unsigned): "
 
 type buildInfo struct {
-	Ref    string `json:"trinetra_ref"`
-	Commit string `json:"trinetra_commit"`
-	Go     string `json:"go"`
+	Schema  int
+	SDK     string
+	Origin  string
+	Ref     string
+	Commit  string
+	Go      string
+	ID      string
+	Version string
 }
 
-// cleanCI caps a CI-supplied value at 64 bytes and replaces anything outside [A-Za-z0-9._+-] with '?'.
+var (
+	errBuildInfoJSON      = errors.New("not valid JSON")
+	errBuildInfoAmbiguous = errors.New("ambiguous keys")
+)
+
+// decodeBuildInfo reads build-info.json by exact key; duplicate keys or case variants of a known key are ambiguous.
+func decodeBuildInfo(b []byte) (buildInfo, error) {
+	var bi buildInfo
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return bi, errBuildInfoJSON
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		t, err := dec.Token()
+		k, ok := t.(string)
+		if err != nil || !ok {
+			return bi, errBuildInfoJSON
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return bi, errBuildInfoJSON
+		}
+		if _, dup := fields[k]; dup {
+			return bi, errBuildInfoAmbiguous
+		}
+		fields[k] = v
+	}
+	if _, err := dec.Token(); err != nil {
+		return bi, errBuildInfoJSON
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return bi, errBuildInfoJSON
+	}
+	known := map[string]any{
+		"schema": &bi.Schema, "sdk": &bi.SDK, "origin": &bi.Origin,
+		"trinetra_ref": &bi.Ref, "trinetra_commit": &bi.Commit, "go": &bi.Go,
+		"id": &bi.ID, "version": &bi.Version,
+	}
+	for k := range fields {
+		for name := range known {
+			if k != name && strings.EqualFold(k, name) {
+				return bi, errBuildInfoAmbiguous
+			}
+		}
+	}
+	for name, dst := range known {
+		if raw, ok := fields[name]; ok {
+			if err := json.Unmarshal(raw, dst); err != nil {
+				return bi, errBuildInfoJSON
+			}
+		}
+	}
+	return bi, nil
+}
+
+// ciOr is cleanCI(v), or absent when CI left v empty.
+func ciOr(v, absent string) string {
+	if v == "" {
+		return absent
+	}
+	return cleanCI(v)
+}
+
+// cleanCI caps a CI-supplied value at 64 bytes, marking a cut with "...", and replaces anything outside [A-Za-z0-9._+-] with '?'.
 func cleanCI(v string) string {
-	if len(v) > 64 {
+	cut := len(v) > 64
+	if cut {
 		v = v[:64]
 	}
 	b := []byte(v)
@@ -285,38 +380,85 @@ func cleanCI(v string) string {
 			b[i] = '?'
 		}
 	}
+	if cut {
+		return string(b) + "..."
+	}
 	return string(b)
 }
 
+func originShown(v string) string {
+	switch v {
+	case "":
+		return "absent"
+	case "first-party", "community":
+		return v
+	}
+	return "unrecognised"
+}
+
 // buildInfoLine describes the CI-reported build environment; it is unsigned and shown sanitised.
-func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) string {
+// raw is the downloaded file, nil when there is none to compare with the release trailer;
+// unreadable is set when raw could not be decoded or its schema is not 2.
+func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) (line string, raw []byte, bi buildInfo, unreadable bool) {
 	if !view.has("build-info.json") {
-		return buildInfoLabel + "not recorded"
+		return buildInfoLabel + "not recorded", nil, bi, false
 	}
 	if err := ghRun("release", "download", tg.tag, "--repo", o.repo, "--pattern", "build-info.json", "--dir", dl); err != nil {
-		return buildInfoLabel + "unavailable (download failed)"
+		return buildInfoLabel + "unavailable (download failed)", nil, bi, false
 	}
 	f, err := os.Open(filepath.Join(dl, "build-info.json"))
 	if err != nil {
-		return buildInfoLabel + "unavailable (not downloaded)"
+		return buildInfoLabel + "unavailable (not downloaded)", nil, bi, false
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxBuildFileBytes+1))
 	if err != nil || len(b) > maxBuildFileBytes {
-		return buildInfoLabel + "unavailable (unreadable or too large)"
+		return buildInfoLabel + "unavailable (unreadable or too large)", nil, bi, false
 	}
-	var bi buildInfo
-	if err := json.Unmarshal(b, &bi); err != nil {
-		return buildInfoLabel + "unavailable (not valid JSON)"
+	bi, err = decodeBuildInfo(b)
+	if err != nil {
+		return buildInfoLabel + "unavailable (" + err.Error() + ")", b, bi, true
+	}
+	switch bi.Schema {
+	case 0, 1:
+	case 2:
+		return fmt.Sprintf("%ssdk %s, %s, origin %s; signing tool trinetra %s (%s)", buildInfoLabel,
+			ciOr(bi.SDK, "absent"), ciOr(bi.Go, "go absent"), originShown(bi.Origin), ciOr(bi.Ref, "absent"), ciOr(bi.Commit, "commit absent")), b, bi, false
+	default:
+		return fmt.Sprintf("%sunavailable (unsupported schema %d)", buildInfoLabel, bi.Schema), b, bi, true
 	}
 	if bi.Ref == "" || bi.Commit == "" {
-		return buildInfoLabel + "not recorded (fields missing)"
+		return buildInfoLabel + "not recorded (fields missing)", b, bi, true
 	}
-	line := fmt.Sprintf("%strinetra %s (%s)", buildInfoLabel, cleanCI(bi.Ref), cleanCI(bi.Commit))
+	line = fmt.Sprintf("%strinetra %s (%s)", buildInfoLabel, cleanCI(bi.Ref), cleanCI(bi.Commit))
 	if bi.Go != "" {
 		line += ", " + cleanCI(bi.Go)
 	}
-	return line
+	return line + " (schema 1: no sdk or origin recorded)", b, bi, true
+}
+
+// trailerCheck compares raw with the single "trinetra-build: <sha256>" line of the release body;
+// raw is nil when no build-info.json could be read; every outcome but a match is a mismatch.
+func trailerCheck(body string, raw []byte) (status string, mismatch bool) {
+	var trailers []string
+	for _, l := range strings.Split(body, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimRight(l, "\r"), "trinetra-build: "); ok {
+			trailers = append(trailers, strings.TrimSpace(v))
+		}
+	}
+	switch {
+	case len(trailers) == 0 && raw == nil:
+		return "no build-info and no trailer", true
+	case len(trailers) == 0:
+		return "no trailer", true
+	case raw == nil || len(trailers) > 1:
+		return "build-info DOES NOT MATCH trailer", true
+	}
+	sum := sha256.Sum256(raw)
+	if trailers[0] == hex.EncodeToString(sum[:]) {
+		return "build-info matches trailer", false
+	}
+	return "build-info DOES NOT MATCH trailer", true
 }
 
 // extractBuild unpacks plugin.json and its CI signature from the build tarball into dir;

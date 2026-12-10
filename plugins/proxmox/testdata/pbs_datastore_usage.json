@@ -1,4 +1,0 @@
-{"data":[
-{"store":"main","total":4000787030016,"used":1500295136256,"backend-type":"filesystem","mount-status":"nonremovable","avail":2500491893760,"gc-status":{"disk-bytes":0,"disk-chunks":0,"index-data-bytes":0,"index-file-count":0,"pending-bytes":0,"pending-chunks":0,"removed-bad":0,"removed-bytes":0,"removed-chunks":0,"still-bad":0},"history":[0.3,0.31],"history-start":1733000000,"history-delta":1800},
-{"store":"offsite","total":2000398934016,"used":1900378987520,"backend-type":"filesystem","mount-status":"nonremovable","avail":100019946496}
-]}
