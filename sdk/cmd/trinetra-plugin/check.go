@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/internal/semver"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -32,6 +33,10 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	out := flags.String("out", "", "")
 	sdk := flags.String("sdk-dir", "", "")
 	pos, perr := parseFlags(flags, args)
+	findings := stdout
+	if *listing {
+		findings = stderr
+	}
 	gr := cwdRoot()
 	if perr == nil && !*all && !*changed {
 		gr = gateRoot(pos)
@@ -42,11 +47,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 			if err == nil {
 				var msg string
 				if msg, _, err = pinCheck(gr, sha); msg != "" {
-					w := stdout
-					if *listing {
-						w = stderr
-					}
-					fmt.Fprintf(w, "registry: pin: %s\n", msg)
+					fmt.Fprintf(findings, "registry: pin: %s\n", msg)
 					return 1
 				}
 			}
@@ -75,10 +76,6 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	if *listing && (*out != "" || *sdk != "" || *buildOnly) {
 		return fail(errors.New("--list excludes --out, --sdk-dir and --build-only"))
 	}
-	findings := stdout
-	if *listing {
-		findings = stderr
-	}
 
 	failed := false
 	var dirs []string
@@ -94,7 +91,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		for _, b := range bad {
-			fmt.Fprintf(findings, "registry: plugins-entry: %s\n", b)
+			fmt.Fprintf(findings, "registry: plugins-entry: %s\n", printable(b))
 			failed = true
 		}
 	default:
@@ -111,7 +108,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	if root != "" {
 		for _, n := range nestedConfig(root) {
-			fmt.Fprintf(findings, "registry: nested-config: %s (only the registry root may hold it)\n", n)
+			fmt.Fprintf(findings, "registry: nested-config: %s (only the registry root may hold it)\n", printable(n))
 			failed = true
 		}
 	}
@@ -180,7 +177,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stderr, sdkNote(sdkAbs))
 	}
-	if *buildOnly {
+	if *buildOnly && len(dirs) > 0 {
 		fmt.Fprintln(stderr, "note: build only; tests, vet and the embedded-manifest run did not run")
 	}
 	outAbs := ""
@@ -257,6 +254,15 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, s)
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
