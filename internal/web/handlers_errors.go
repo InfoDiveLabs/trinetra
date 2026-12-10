@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 )
 
 const (
@@ -32,7 +34,8 @@ var (
 
 // ErrorGroupRow is one row of the groups table.
 type ErrorGroupRow struct {
-	ErrID, Component, Level, Msg string
+	ErrID, Component, Msg        string
+	LevelWord, LevelClass        string
 	Hosts                        string
 	HostList                     []string
 	Count                        int
@@ -56,6 +59,7 @@ type ErrorsPageData struct {
 	PageData
 	Unavailable string
 	ReadErr     string
+	CrashErr    string
 	Since       string
 	Component   string
 	Host        string
@@ -76,9 +80,10 @@ type ErrorField struct{ Key, Value string }
 
 // ErrorRecordView is one journal record formatted for display.
 type ErrorRecordView struct {
-	TimeText, Level, Host, Version, Msg, Stack string
-	Count                                      int
-	Short, Long                                []ErrorField
+	TimeText, Host, Version, Msg, Stack string
+	LevelWord, LevelClass               string
+	Count                               int
+	Short, Long                         []ErrorField
 }
 
 // ErrorDetailData is what templates/error_detail.html renders against.
@@ -132,24 +137,47 @@ func cutRunes(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
+func levelBadge(level string, panic bool) (word, class string) {
+	switch {
+	case panic:
+		return "panic", "crit"
+	case level == errlog.LevelError:
+		return "error", "warn"
+	}
+	return "warning", ""
+}
+
+func sanitizeErr(err error) string {
+	s := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, errlog.RedactSecrets(err.Error()))
+	return cutRunes(strings.TrimSpace(s), 300)
+}
+
 func newErrorGroupRow(g core.ErrorGroup) ErrorGroupRow {
+	word, class := levelBadge(g.Level, g.Panic)
 	return ErrorGroupRow{
-		ErrID:     g.ErrID,
-		Component: g.Component,
-		Level:     g.Level,
-		Msg:       cutRunes(g.Msg, errorsMsgCut),
-		Hosts:     strings.Join(g.Hosts, ", "),
-		HostList:  g.Hosts,
-		Count:     g.Count,
-		LastText:  errTimeText(g.Last),
-		LastAgo:   agoText(g.Last.Unix()),
-		FirstText: errTimeText(g.First),
-		Panic:     g.Panic,
+		ErrID:      g.ErrID,
+		Component:  g.Component,
+		LevelWord:  word,
+		LevelClass: class,
+		Msg:        cutRunes(g.Msg, errorsMsgCut),
+		Hosts:      strings.Join(g.Hosts, ", "),
+		HostList:   g.Hosts,
+		Count:      g.Count,
+		LastText:   errTimeText(g.Last),
+		LastAgo:    agoText(g.Last.Unix()),
+		FirstText:  errTimeText(g.First),
+		Panic:      g.Panic,
 	}
 }
 
 func newErrorRecordView(r core.ErrorRecord) ErrorRecordView {
-	v := ErrorRecordView{TimeText: recTimeText(r.Time), Level: r.Level, Host: r.Host, Version: r.Version, Msg: r.Msg, Stack: r.Stack, Count: r.Count}
+	v := ErrorRecordView{TimeText: recTimeText(r.Time), Host: r.Host, Version: r.Version, Msg: r.Msg, Stack: r.Stack, Count: r.Count}
+	v.LevelWord, v.LevelClass = levelBadge(r.Level, r.Stack != "")
 	keys := make([]string, 0, len(r.Fields))
 	for k := range r.Fields {
 		keys = append(keys, k)
@@ -267,7 +295,7 @@ func buildErrorsPageData(r *http.Request, d Deps) ErrorsPageData {
 		return data
 	}
 	if err != nil {
-		data.ReadErr = err.Error()
+		data.ReadErr = sanitizeErr(err)
 	}
 	facets := groups
 	if err == nil && (q.component != "" || q.host != "") {
@@ -290,7 +318,10 @@ func buildErrorsPageData(r *http.Request, d Deps) ErrorsPageData {
 		data.NextHref = q.href(q.since, data.Page+1)
 	}
 
-	crashes, _ := api.Crashes()
+	crashes, err := api.Crashes()
+	if err != nil {
+		data.CrashErr = sanitizeErr(err)
+	}
 	for _, c := range crashes {
 		data.Crashes = append(data.Crashes, CrashRow{Name: c.Name, TimeText: recTimeText(c.Time), Process: c.Process, Source: c.Source, Msg: cutRunes(c.Msg, errorsMsgCut)})
 	}

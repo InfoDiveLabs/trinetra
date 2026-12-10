@@ -1,7 +1,7 @@
 {{define "record"}}
 <dl class="kv err-kv">
   <dt>Time</dt><dd>{{.TimeText}}</dd>
-  <dt>Level</dt><dd>{{orDash .Level}}</dd>
+  <dt>Level</dt><dd><span class="badge{{if .LevelClass}} {{.LevelClass}}{{end}}">{{.LevelWord}}</span></dd>
   <dt>Host</dt><dd>{{orDash .Host}}</dd>
   <dt>Version</dt><dd>{{orDash .Version}}</dd>
   {{if gt .Count 1}}<dt>Count</dt><dd>{{.Count}}</dd>{{end}}
@@ -36,7 +36,7 @@
     </div>
   </div>
   {{if .Record.Stack}}
-  <div class="section-label"><span class="eyebrow">Stack</span></div>
+  <div class="section-label"><span class="eyebrow">Stack</span><span class="note mono">the crashing goroutine</span></div>
   <pre class="logbox err-stack">{{.Record.Stack}}</pre>
   {{end}}
   {{if .Stacks}}
@@ -49,14 +49,14 @@
   {{else}}
   {{with .Group}}
   <div class="err-headline{{if .Panic}} is-panic{{end}}">
-    {{if .Panic}}<span class="badge crit">panic</span>{{else if eq .Level "ERROR"}}<span class="badge warn">error</span>{{else}}<span class="badge">warning</span>{{end}}
+    <span class="badge{{if .LevelClass}} {{.LevelClass}}{{end}}">{{.LevelWord}}</span>
     <pre class="err-msgline">{{$.FullMsg}}</pre>
   </div>
   <div class="grid g-4 err-counts">
     <div class="count{{if .Panic}} bad{{end}}"><div class="n">{{.Count}}</div><div class="lb">Occurrences</div></div>
     <div class="count"><div class="n err-n">{{.LastAgo}}</div><div class="lb">Last seen, {{.LastText}}</div></div>
     <div class="count"><div class="n err-n">{{.Component}}</div><div class="lb">Component</div></div>
-    <div class="count"><div class="n err-n">{{.ErrID}}</div><div class="lb">First seen {{.FirstText}}{{if .Hosts}}, on {{.Hosts}}{{end}}</div></div>
+    <div class="count"><div class="n err-n">{{.ErrID}}</div><div class="lb">First seen {{.FirstText}}{{if .HostList}}, on {{range $i, $h := .HostList}}{{if $i}}, {{end}}<span class="nowrap">{{$h}}</span>{{end}}{{end}}</div></div>
   </div>
   {{end}}
   {{if .Latest.Stack}}
@@ -66,14 +66,14 @@
   <div class="section-label"><span class="eyebrow">Latest record</span></div>
   <div class="panel">{{template "record" .Latest}}</div>
   <div class="section-label"><span class="eyebrow">Recent occurrences</span><span class="note mono">newest {{len .Recent}}</span></div>
-  <div class="panel pad0 cardpanel"><div class="tablewrap"><table class="cards">
+  <div class="panel pad0 cardpanel"><div class="tablewrap"><table class="cards err-table">
     <thead><tr><th>Time</th><th>Host</th><th>Level</th><th class="num">Count</th><th>Message</th></tr></thead>
     <tbody>
       {{range .Recent}}
       <tr>
         <td class="mono note" data-label="Time">{{.TimeText}}</td>
-        <td class="mono" data-label="Host">{{orDash .Host}}</td>
-        <td class="mono note" data-label="Level">{{.Level}}</td>
+        <td class="mono nowrap" data-label="Host">{{orDash .Host}}</td>
+        <td data-label="Level"><span class="badge{{if .LevelClass}} {{.LevelClass}}{{end}}">{{.LevelWord}}</span></td>
         <td class="mono num" data-label="Count">{{.Count}}</td>
         <td class="card-title err-msg"><span class="mono">{{.Msg}}</span></td>
       </tr>

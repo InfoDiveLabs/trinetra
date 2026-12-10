@@ -914,7 +914,9 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 /* errors page */
 .err-filter{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
 .err-filter select{width:auto; min-width:150px}
-table.cards .num{text-align:right}
+.err-groups .num,.err-table .num{text-align:right}
+.err-groups td.err-lvl{width:1%; white-space:nowrap}
+.err-readfail{color:var(--warn); font-size:13px}
 #errors-page a.chip{text-decoration:none}
 #errors-page a.chip:hover{color:var(--text)}
 .err-groups th,.err-groups .nowrap{white-space:nowrap}
@@ -922,7 +924,6 @@ table.cards .num{text-align:right}
 .err-msg a{display:flex; gap:8px; align-items:baseline; text-decoration:none; color:var(--text); min-width:0}
 .err-msg a:hover .mono{text-decoration:underline; text-decoration-color:var(--faint); text-underline-offset:3px}
 .err-msg .mono{overflow-wrap:anywhere}
-.err-msg .badge{flex:none; padding:1px 7px}
 .err-headline{display:flex; gap:12px; align-items:flex-start; margin-bottom:16px; padding:14px 16px; background:var(--surface); border:1px solid var(--border); border-radius:var(--r)}
 .err-headline.is-panic{border-left:3px solid var(--crit)}
 .err-msgline{margin:0; flex:1; min-width:0; font:600 14px/1.5 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere}
@@ -937,11 +938,14 @@ table.cards .num{text-align:right}
 .err-details summary{cursor:pointer; font-size:13px; color:var(--muted)}
 .err-details[open] summary{margin-bottom:6px}
 @media (max-width:640px){
-  .err-filter,.err-filter select{width:100%}
+  .err-filter{width:100%}
+  .err-filter select{flex:1 1 0; width:auto; min-width:0}
+  .err-filter .btn{flex:none; min-height:44px}
   .err-headline{flex-direction:column; gap:8px}
   .logbox.err-stack{font-size:11px}
   .err-groups tr.is-panic td:first-child{box-shadow:none}
   .err-groups tr.is-panic{box-shadow:inset 3px 0 0 var(--crit)}
   table.cards td.err-msg{font-size:13.5px; font-weight:550}
   .err-counts .count .n.err-n{font-size:15px}
+  .err-groups td.err-lvl{width:auto}
 }

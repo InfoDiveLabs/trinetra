@@ -14,14 +14,15 @@ import (
 )
 
 type fakeErrorsAPI struct {
-	mu      sync.Mutex
-	calls   int
-	queries []core.ErrorQuery
-	groups  []core.ErrorGroup
-	details map[string]core.ErrorDetail
-	crashes []core.CrashInfo
-	reports map[string]core.CrashReport
-	err     error
+	mu       sync.Mutex
+	calls    int
+	queries  []core.ErrorQuery
+	groups   []core.ErrorGroup
+	details  map[string]core.ErrorDetail
+	crashes  []core.CrashInfo
+	reports  map[string]core.CrashReport
+	err      error
+	crashErr error
 }
 
 func (f *fakeErrorsAPI) hit() {
@@ -70,6 +71,9 @@ func (f *fakeErrorsAPI) Crashes() ([]core.CrashInfo, error) {
 	f.hit()
 	if f.err != nil {
 		return nil, f.err
+	}
+	if f.crashErr != nil {
+		return nil, f.crashErr
 	}
 	return f.crashes, nil
 }
@@ -331,5 +335,69 @@ func TestHostFilterShownOnlyWithSeveralHosts(t *testing.T) {
 	body = getAs(t, h, users, sessions, RoleAdmin, "/errors?host=beta").Body.String()
 	if !strings.Contains(body, `value="alpha"`) || !strings.Contains(body, `value="beta" selected`) {
 		t.Error("host filter should still list every host while one is selected")
+	}
+}
+
+const fakeSecret = "ghp_16C7e42F292c6912E7710c838347Ae178B4a"
+
+func TestLevelBadgeEverywhere(t *testing.T) {
+	api := sampleErrors()
+	now := time.Now()
+	api.groups = append(api.groups, core.ErrorGroup{ErrID: "cccccccccccc", Component: "web", Level: "ERROR", Msg: "plain error", Hosts: []string{"alpha"}, Count: 1, Last: now.Add(-3 * time.Hour)})
+	h, users, sessions := errorsTestServer(t, api)
+	body := getAs(t, h, users, sessions, RoleAdmin, "/errors").Body.String()
+	for _, want := range []string{`<span class="badge crit">panic</span>`, `<span class="badge warn">error</span>`, `<span class="badge">warning</span>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("list missing %s", want)
+		}
+	}
+	if n := strings.Count(body, `<td class="err-lvl"`); n != 3 {
+		t.Errorf("list has %d level cells, want one per row (3)", n)
+	}
+	body = getAs(t, h, users, sessions, RoleAdmin, "/errors/bbbbbbbbbbbb").Body.String()
+	if strings.Contains(body, ">ERROR<") || strings.Contains(body, ">WARN<") {
+		t.Error("detail shows an upper-case level")
+	}
+	if !strings.Contains(body, `<span class="badge crit">panic</span>`) {
+		t.Error("detail missing the panic badge")
+	}
+}
+
+func TestCrashListReadErrorShown(t *testing.T) {
+	api := sampleErrors()
+	api.crashErr = errors.New("open /var/lib/trinetra/errors: permission denied\x1b[31m " + fakeSecret)
+	h, users, sessions := errorsTestServer(t, api)
+	body := getAs(t, h, users, sessions, RoleAdmin, "/errors").Body.String()
+	if !strings.Contains(body, "Couldn't read crash reports") || !strings.Contains(body, "permission denied") {
+		t.Error("crash read failure not shown")
+	}
+	if strings.Contains(body, "No crash reports") {
+		t.Error("crash read failure shown as no crash reports")
+	}
+	if strings.Contains(body, fakeSecret) || strings.Contains(body, "\x1b") {
+		t.Error("crash read error not sanitized")
+	}
+}
+
+func TestErrorsPageReadErrSanitized(t *testing.T) {
+	api := &fakeErrorsAPI{err: errors.New("scan journal: bad line \x00\x1b token " + fakeSecret)}
+	h, users, sessions := errorsTestServer(t, api)
+	body := getAs(t, h, users, sessions, RoleAdmin, "/errors").Body.String()
+	if !strings.Contains(body, "scan journal: bad line") {
+		t.Error("list read error not shown")
+	}
+	if strings.Contains(body, fakeSecret) || strings.Contains(body, "\x00") || strings.Contains(body, "\x1b") {
+		t.Error("list read error not sanitized")
+	}
+}
+
+func TestErrorDetailAndCrashOnOldDaemon(t *testing.T) {
+	old := &fakeErrorsAPI{err: errors.New(`control: unknown method "Errors.Get"`)}
+	h, users, sessions := errorsTestServer(t, old)
+	for _, target := range []string{"/errors/bbbbbbbbbbbb", "/errors/crash/crash-20261211T101010.000Z.json"} {
+		rr := getAs(t, h, users, sessions, RoleAdmin, target)
+		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "The error journal is not available on this daemon.") {
+			t.Errorf("old daemon %s: status %d", target, rr.Code)
+		}
 	}
 }
