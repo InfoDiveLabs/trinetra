@@ -88,3 +88,9 @@ func TestCtxExecKeepsStderrOutOfOutput(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestDetailFormatToleratesNoHealthcheck(t *testing.T) {
+	if strings.Contains(dockerDetailFormat, ".State.Health") || !strings.Contains(dockerDetailFormat, `{{with index .State "Health"}}{{.Status}}{{end}}`) {
+		t.Fatalf("Docker 29 inspect fails the whole call on a container without a healthcheck: %s", dockerDetailFormat)
+	}
+}
