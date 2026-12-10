@@ -21,6 +21,11 @@ func TestRunArgumentRouting(t *testing.T) {
 	if code, _, e := runCLI("bogus"); code != 2 || !strings.Contains(e, "unknown command") {
 		t.Fatalf("unknown: %d %q", code, e)
 	}
+	for _, gone := range []string{"check", "source-digest", "bump-check"} {
+		if code, _, e := runCLI(gone); code != 2 || !strings.Contains(e, `unknown command "`+gone+`"`) {
+			t.Errorf("%s: %d %q", gone, code, e)
+		}
+	}
 	for name := range commands {
 		if code, _, e := runCLI(name); code != 1 || !strings.Contains(e, "required") {
 			t.Errorf("%s with no flags: %d %q", name, code, e)
@@ -107,94 +112,5 @@ func TestCatalogCommandRequiresIndexSerial(t *testing.T) {
 	code, _, e := runCLI("catalog", "-dir", "d", "-plugins", "p", "-serial", "1", "-out", filepath.Join(t.TempDir(), "o.json"))
 	if code == 0 || !strings.Contains(e, "-index-serial") {
 		t.Fatalf("%d %q", code, e)
-	}
-}
-
-func TestCheckCatalogFlag(t *testing.T) {
-	dir := t.TempDir()
-	write := func(p, s string) {
-		t.Helper()
-		p = filepath.Join(dir, p)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("plugins/hello/plugin.json", `{"schema":1,"id":"hello","name":"Hello","version":"1.0.0","publisher":"InfoDive","description":"Says hello",
- "host_api":"^1.2","permissions":[],"binaries":[],"requires":[{"capability":"checks@1"}],"contributes":{"files":[{"name":"report.txt","title":"Report","content_type":"text/plain"}]}}`)
-	write("plugins/hello/main.go", "package main\n\nfunc main() {}\n")
-	if err := os.MkdirAll(filepath.Join(dir, "capabilities"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	plug := filepath.Join(dir, "plugins", "hello")
-	code, _, e := runCLI("check", "-dir", plug, "-catalog", filepath.Join(dir, "capabilities"), "-plugins", filepath.Join(dir, "plugins"))
-	if code == 0 || !strings.Contains(e, "cap-unknown") {
-		t.Fatalf("with catalog: %d %q", code, e)
-	}
-	if _, _, e := runCLI("check", "-dir", plug); strings.Contains(e, "cap-unknown") {
-		t.Fatalf("without catalog: %q", e)
-	}
-}
-
-func TestSourceDigestCommand(t *testing.T) {
-	d := t.TempDir()
-	if err := os.WriteFile(filepath.Join(d, "main.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mod := filepath.Join(t.TempDir(), "go.mod")
-	if err := os.WriteFile(mod, []byte("module x\n\ngo 1.27.5\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	code, out, e := runCLI("source-digest", "-dir", d, "-gomod", mod)
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, e)
-	}
-	if got := strings.TrimSuffix(out, "\n"); len(got) != 64 || strings.Trim(got, "0123456789abcdef") != "" || !strings.HasSuffix(out, "\n") {
-		t.Fatalf("output %q", out)
-	}
-	if code, _, e := runCLI("source-digest", "-gomod", mod); code != 1 || !strings.Contains(e, "-dir is required") {
-		t.Fatalf("missing -dir: %d %q", code, e)
-	}
-}
-
-func TestBumpCheckCommand(t *testing.T) {
-	mk := func(version, src string) string {
-		root := t.TempDir()
-		for name, body := range map[string]string{
-			"go.mod":                   "module x\n\ngo 1.27.5\n",
-			"plugins/up/plugin.json":   `{"id":"up","version":"` + version + `"}`,
-			"plugins/up/main.go":       src,
-			"plugins/down/plugin.json": `{"id":"down","version":"0.3.9"}`,
-			"plugins/down/main.go":     "package main\n",
-		} {
-			p := filepath.Join(root, filepath.FromSlash(name))
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return root
-	}
-	base := mk("0.4.0", "package main\n")
-	head := mk("0.4.0", "package main // edit\n")
-	if err := os.WriteFile(filepath.Join(base, "plugins/down/plugin.json"), []byte(`{"id":"down","version":"0.4.0"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	code, out, _ := runCLI("bump-check", "-base", base, "-head", head)
-	want := "down: version 0.3.9 is lower than 0.4.0; set the version above 0.4.0 by hand\n" +
-		"up: source changed since 0.4.0 but the version is still 0.4.0; run scripts/bump-plugins.sh up\n"
-	if code != 1 || out != want {
-		t.Fatalf("default: %d %q", code, out)
-	}
-	code, out, _ = runCLI("bump-check", "-base", base, "-head", head, "-ids")
-	if code != 1 || out != "down\nup\n" {
-		t.Fatalf("-ids: %d %q", code, out)
-	}
-	if code, out, _ = runCLI("bump-check", "-base", base, "-head", base); code != 0 || out != "" {
-		t.Fatalf("clean: %d %q", code, out)
 	}
 }

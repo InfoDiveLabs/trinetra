@@ -2,8 +2,6 @@ package trinetra
 
 import (
 	"net"
-	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -18,9 +16,7 @@ func TestUptimePluginEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the uptime plugin binary")
 	}
-	_, self, _, _ := runtime.Caller(0)
-	src := filepath.Join(filepath.Dir(self), "..", "..", "plugins", "uptime")
-	pkg := plugintest.BuildFrom(t, t.TempDir(), src)
+	pkg := plugintest.BuildFrom(t, t.TempDir(), registryPluginSrc(t, "uptime"))
 
 	live, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
