@@ -8,6 +8,8 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+## [0.8.0-beta.1] - 2026-12-11
+
 ### Added
 
 - Plugin SDK v0.2.0: container permissions and table row actions. See `sdk/CHANGELOG.md`.
@@ -31,6 +33,10 @@ branch; stable releases are tagged on `main`.
 
 ### Changed
 
+- `docker.update` checks every file Compose reads (includes, extends, env files, label files, secret and config files) for ownership and refuses a project it cannot check statically, including nested includes. A plugin sees a generic refusal; the detail goes to the audit log.
+- A Docker command that times out under `sudo` is stopped by signalling `sudo` (SIGTERM, then SIGKILL after 5 s), and the container stays busy until the command has exited. Each failed plugin Docker action is recorded in `<state>/plugins/broker-errors.jsonl`.
+- Container actions re-inspect the container just before acting, protect the container whose process namespace Trinetra joined, refuse unknown and ungranted names with the same text, and are rate-limited before they start (admin clicks have their own limit).
+- Web click tickets cannot be replayed after a restart, a clock change or a suspend, and are capped per user. A plugin restarts when an admin changes its targets.
 - Plugins that run unisolated under a non-root daemon start with `no_new_privs`, and the daemon makes itself non-dumpable before the first one starts, so they cannot use `sudo` or ptrace the daemon. They still run as the daemon's user and are not a security boundary.
 - Plugins, first-party ones included, are built, checked and published from the [registry](https://github.com/InfoDiveLabs/trinetra-plugins), no longer from this repository. The plugin author handbook moved to the registry's [`docs/`](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/docs); [`docs/plugins`](docs/plugins/README.md) here points to it.
 - Behaviour change: `go install github.com/InfoDiveLabs/trinetra/cmd/trinetra@<version>` no longer works, because the root `go.mod` replaces the SDK with `./sdk`. Use a release binary or build from a checkout.
