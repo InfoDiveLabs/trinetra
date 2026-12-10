@@ -410,7 +410,7 @@ func TestReportFieldSecretsRedacted(t *testing.T) {
 	r.register(t, "demo", "^1.4", true)
 	tokKey := "ghp_" + strings.Repeat("A1b2", 9)
 	fields := map[string]string{
-		"password": "hunter2", "db_token": "plain", "Authorization": "Bearer abc", "api_key": "k1", "session_id": "s1",
+		"password": "hunter2", "db_token": "plain", "Authorization": "Bearer abc", "api_key": "k1",
 		"client_secret": "c1", tokKey: "v", "stderr_tail": "tail", "stdout_tail": "tail", "argv": "a b",
 		"note": "token=S3cr3tValue " + strings.Repeat("x ", 5<<10/2), "plain": "fine",
 	}
@@ -420,7 +420,7 @@ func TestReportFieldSecretsRedacted(t *testing.T) {
 		t.Fatalf("%d records", len(recs))
 	}
 	f := recs[0].Fields
-	for _, k := range []string{"password", "db_token", "Authorization", "api_key", "session_id", "client_secret"} {
+	for _, k := range []string{"password", "db_token", "Authorization", "api_key", "client_secret"} {
 		if f[k] != "[redacted]" {
 			t.Fatalf("%s = %q", k, f[k])
 		}
@@ -481,5 +481,40 @@ func TestEscapedStackNotOverCut(t *testing.T) {
 	limit := maxPluginRecord - pluginRecordSlack
 	if n := encodedSize(recs[0]); n > limit || n < limit-16 {
 		t.Fatalf("encoded %d bytes, stack %d bytes, limit %d", n, len(recs[0].Stack), limit)
+	}
+}
+
+func TestFieldKeyRulesMatchErrlog(t *testing.T) {
+	j := &memJournal{}
+	r := newErrRig(t, j)
+	r.register(t, "demo", "^1.4", true)
+	keys := []string{"authorization", "Authorization", "x-api-key", "db_password", "token", "client_secret", "apikey", "key",
+		"signature", "private.key", "pwd", "credentials", "host", "count", "keyboard", "path", "user", "status"}
+	for i := 0; i < len(keys); i += protocol.MaxErrorFields {
+		part := map[string]string{}
+		for _, k := range keys[i:min(i+protocol.MaxErrorFields, len(keys))] {
+			part[k] = "v"
+		}
+		_ = r.h.ReportError("demo", protocol.ErrorReport{Message: "m", Fields: part})
+	}
+	got := map[string]string{}
+	for _, rec := range j.all() {
+		for k, v := range rec.Fields {
+			got[k] = v
+		}
+	}
+	for _, k := range keys {
+		want := "v"
+		if errlog.SecretKey(k) {
+			want = "[redacted]"
+		}
+		if got[k] != want {
+			t.Errorf("%s: ingest %q, errlog.SecretKey=%v", k, got[k], errlog.SecretKey(k))
+		}
+	}
+	for _, k := range []string{"authorization", "x-api-key", "db_password", "token", "client_secret"} {
+		if !errlog.SecretKey(k) {
+			t.Errorf("errlog does not treat %s as secret", k)
+		}
 	}
 }

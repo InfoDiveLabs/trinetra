@@ -435,6 +435,11 @@ func trimClosers(s string, a, e int) int {
 	return e
 }
 
+// SecretKey reports whether a field or parameter named name holds a secret.
+func SecretKey(name string) bool {
+	return secretKey(strings.ToLower(name))
+}
+
 func secretKey(key string) bool {
 	key = strings.TrimLeft(key, "-")
 	switch key {

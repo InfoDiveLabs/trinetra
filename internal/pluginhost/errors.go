@@ -252,7 +252,7 @@ func pluginFields(in map[string]string) map[string]string {
 	sort.Strings(keys)
 	out := make(map[string]string, min(len(keys), protocol.MaxErrorFields)+1)
 	for _, k := range keys[:min(len(keys), protocol.MaxErrorFields)] {
-		if secretFieldKey(k) {
+		if errlog.SecretKey(k) {
 			out[k] = redactedValue
 			continue
 		}
@@ -265,20 +265,6 @@ func pluginFields(in map[string]string) map[string]string {
 func reservedKey(k string) bool {
 	l := strings.ToLower(k)
 	return l == versionField || strings.HasSuffix(l, "_tail") || strings.Contains(l, "argv")
-}
-
-func secretFieldKey(k string) bool {
-	l := strings.ToLower(k)
-	switch l {
-	case "key", "sig", "signature":
-		return true
-	}
-	for _, w := range []string{"pass", "pwd", "secret", "token", "auth", "credential", "cookie", "session", "dsn", "apikey", "privatekey", "private_key"} {
-		if strings.Contains(l, w) {
-			return true
-		}
-	}
-	return strings.HasSuffix(l, "_key") || strings.HasSuffix(l, "-key") || strings.HasSuffix(l, ".key")
 }
 
 func stripControls(s string) string {
