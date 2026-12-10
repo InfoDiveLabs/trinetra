@@ -7,6 +7,7 @@ func Reset(w io.Writer) {
 	wg.Wait()
 	mu.Lock()
 	stopped = map[string]bool{}
+	refused = map[string]bool{}
 	mu.Unlock()
 	stderr = w
 	cfg.Store(defaults(Config{}))

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 )
 
 // Policy is what Go does after a panic.
@@ -56,6 +58,7 @@ var (
 	stderr  io.Writer = os.Stderr
 	mu      sync.Mutex
 	stopped = map[string]bool{}
+	refused = map[string]bool{}
 	wg      sync.WaitGroup
 	self    = pkgPrefix()
 )
@@ -94,14 +97,10 @@ func Init(c Config) {
 	cfg.Store(defaults(c))
 }
 
-// Go runs fn in a goroutine and applies the component's policy when it panics.
+// Go runs fn in a goroutine and applies the component's policy when it panics; each loop needs its own component name.
 func Go(component string, fn func(ctx context.Context)) {
-	c := cfg.Load()
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		loop(c, component, fn)
-	}()
+	l := &loop{c: cfg.Load(), component: component, fn: fn, delay: firstDelay}
+	start(l)
 }
 
 // Once runs fn in a goroutine that reports a panic and ends.
@@ -110,7 +109,10 @@ func Once(component string, fn func(ctx context.Context)) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		if p, ok := call(c.Ctx, component, fn); ok {
+		if refuse(component) {
+			return
+		}
+		if p, ok, _ := call(c.Ctx, component, fn); ok {
 			report(c, p)
 		}
 	}()
@@ -140,46 +142,109 @@ func Stopped() []string {
 	return out
 }
 
-func loop(c *Config, component string, fn func(context.Context)) {
-	delay := firstDelay
-	var recent []time.Time
-	for {
-		p, ok := call(c.Ctx, component, fn)
-		if !ok {
-			return
-		}
-		report(c, p)
-		if c.Policies[component] == Stop {
-			stop(c, component, "component "+component+" stopped after a panic", p)
-			return
-		}
-		now := c.Now()
-		kept := recent[:0]
-		for _, t := range recent {
-			if now.Sub(t) < window {
-				kept = append(kept, t)
+type loop struct {
+	c         *Config
+	component string
+	fn        func(context.Context)
+	delay     time.Duration
+	recent    []time.Time
+	inFn      bool
+}
+
+func start(l *loop) {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		l.run()
+	}()
+}
+
+func (l *loop) run() {
+	defer func() {
+		if l.inFn {
+			l.inFn = false
+			if l.exited() {
+				start(l)
 			}
 		}
-		recent = append(kept, now)
-		if len(recent) >= maxPanics {
-			stop(c, component, "component "+component+" stopped after repeated panics", p)
+	}()
+	for {
+		if refuse(l.component) {
 			return
 		}
-		if c.Ctx.Err() != nil || !c.Sleep(c.Ctx, delay) {
+		l.inFn = true
+		p, panicked, returned := call(l.c.Ctx, l.component, l.fn)
+		l.inFn = false
+		switch {
+		case panicked:
+			report(l.c, p)
+			if !l.after(p.Value) {
+				return
+			}
+		case returned:
 			return
+		default:
+			if !l.exited() {
+				return
+			}
 		}
-		delay = min(delay*2, maxDelay)
 	}
 }
 
-func call(ctx context.Context, component string, fn func(context.Context)) (p Panic, panicked bool) {
+func (l *loop) exited() bool {
+	logf(errlog.For(l.component).Errorf, "component %s exited unexpectedly", l.component)
+	return l.after("exited unexpectedly")
+}
+
+func (l *loop) after(v any) bool {
+	if l.c.Policies[l.component] == Stop {
+		stop(l.c, l.component, "component "+l.component+" stopped after a panic", v)
+		return false
+	}
+	now := l.c.Now()
+	kept := l.recent[:0]
+	for _, t := range l.recent {
+		if now.Sub(t) < window {
+			kept = append(kept, t)
+		}
+	}
+	l.recent = append(kept, now)
+	if len(l.recent) >= maxPanics {
+		stop(l.c, l.component, "component "+l.component+" stopped after repeated panics", v)
+		return false
+	}
+	if l.c.Ctx.Err() != nil || !l.c.Sleep(l.c.Ctx, l.delay) {
+		return false
+	}
+	l.delay = min(l.delay*2, maxDelay)
+	return true
+}
+
+func refuse(component string) bool {
+	mu.Lock()
+	is, first := stopped[component], !refused[component]
+	if is {
+		refused[component] = true
+	}
+	mu.Unlock()
+	if is && first {
+		logf(errlog.For(component).Warnf, "component %s is stopped; not starting", component)
+	}
+	return is
+}
+
+func logf(f func(string, ...any), format string, args ...any) {
+	safely("log", func() { f(format, args...) })
+}
+
+func call(ctx context.Context, component string, fn func(context.Context)) (p Panic, panicked, returned bool) {
 	defer func() {
 		if v := recover(); v != nil {
 			p, panicked = capture(component, v), true
 		}
 	}()
 	fn(ctx)
-	return p, false
+	return p, false, true
 }
 
 func capture(component string, v any) Panic {
@@ -208,16 +273,22 @@ func pkgPrefix() string {
 }
 
 func report(c *Config, p Panic) {
-	safely("report", func() { c.Report(p) })
+	defer func() {
+		if v := recover(); v != nil {
+			reportStderr(p)
+			fmt.Fprintf(stderr, "safego: panic in report: %v\n", v)
+		}
+	}()
+	c.Report(p)
 }
 
-func stop(c *Config, component, title string, p Panic) {
+func stop(c *Config, component, title string, v any) {
 	mu.Lock()
 	first := !stopped[component]
 	stopped[component] = true
 	mu.Unlock()
 	if first {
-		safely("alert", func() { c.Alert(component, title, fmt.Sprint(p.Value)) })
+		safely("alert", func() { c.Alert(component, title, fmt.Sprint(v)) })
 	}
 }
 

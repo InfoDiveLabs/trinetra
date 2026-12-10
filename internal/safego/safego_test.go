@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -231,11 +233,12 @@ func TestStopPolicyStopsAtFirstPanic(t *testing.T) {
 
 func TestSecondStopOfComponentDoesNotAlertAgain(t *testing.T) {
 	r, _ := setup(t, map[string]safego.Policy{"control": safego.Stop})
+	captureLog(t)
 	for range 3 {
 		safego.Go("control", func(context.Context) { panic("accept") })
 	}
 	safego.Wait()
-	if len(r.Alerts()) != 1 || len(r.Reports()) != 3 {
+	if n := len(r.Reports()); len(r.Alerts()) != 1 || n < 1 || n > 3 {
 		t.Fatalf("alerts %v reports %d", r.Alerts(), len(r.Reports()))
 	}
 }
@@ -313,8 +316,149 @@ func TestReportPanicStillAppliesPolicy(t *testing.T) {
 	})
 	safego.Go("control", func(context.Context) { panic("accept") })
 	safego.Wait()
-	if len(r.Alerts()) != 1 || !strings.Contains(errOut.String(), "report broke") {
-		t.Fatalf("alerts %v stderr %q", r.Alerts(), errOut.String())
+	out := errOut.String()
+	if len(r.Alerts()) != 1 || !strings.Contains(out, "report broke") {
+		t.Fatalf("alerts %v stderr %q", r.Alerts(), out)
+	}
+	if !strings.Contains(out, "panic in control: accept\n") || !strings.Contains(out, "goroutine") {
+		t.Fatalf("original panic lost: %q", out)
+	}
+}
+
+type logged struct {
+	mu   sync.Mutex
+	msgs []string
+}
+
+func (l *logged) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *logged) Handle(_ context.Context, r slog.Record) error {
+	l.mu.Lock()
+	l.msgs = append(l.msgs, r.Message)
+	l.mu.Unlock()
+	return nil
+}
+
+func (l *logged) WithAttrs([]slog.Attr) slog.Handler { return l }
+func (l *logged) WithGroup(string) slog.Handler      { return l }
+
+func (l *logged) Count(msg string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, m := range l.msgs {
+		if m == msg {
+			n++
+		}
+	}
+	return n
+}
+
+func captureLog(t *testing.T) *logged {
+	t.Helper()
+	l := &logged{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(l))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return l
+}
+
+func TestStoppedComponentNeverRunsAgain(t *testing.T) {
+	r, _ := setup(t, map[string]safego.Policy{"control": safego.Stop})
+	l := captureLog(t)
+	var calls atomic.Int32
+	fn := func(context.Context) {
+		calls.Add(1)
+		panic("accept")
+	}
+	safego.Go("control", fn)
+	safego.Wait()
+	safego.Go("control", fn)
+	safego.Once("control", fn)
+	safego.Go("control", fn)
+	safego.Wait()
+	if calls.Load() != 1 || len(r.Alerts()) != 1 || len(r.Reports()) != 1 {
+		t.Fatalf("calls %d alerts %v reports %d", calls.Load(), r.Alerts(), len(r.Reports()))
+	}
+	if n := l.Count("component control is stopped; not starting"); n != 1 {
+		t.Fatalf("not-starting records = %d, want 1", n)
+	}
+}
+
+func TestRestartAfterStopByOtherLoopDoesNotRun(t *testing.T) {
+	r, _ := setup(t, nil)
+	captureLog(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	safego.Go("fleet", func(context.Context) {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		panic("hot")
+	})
+	<-started
+	safego.Go("fleet", func(context.Context) { panic("other") })
+	for len(r.Alerts()) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	safego.Wait()
+	if calls.Load() != 1 || len(r.Alerts()) != 1 {
+		t.Fatalf("calls %d alerts %v", calls.Load(), r.Alerts())
+	}
+}
+
+func TestGoexitAppliesPolicy(t *testing.T) {
+	r, _ := setup(t, map[string]safego.Policy{"control": safego.Stop})
+	l := captureLog(t)
+	safego.Go("control", func(context.Context) { runtime.Goexit() })
+	safego.Wait()
+	if l.Count("component control exited unexpectedly") != 1 {
+		t.Fatalf("logged = %v", l.msgs)
+	}
+	if got := r.Alerts(); len(got) != 1 || got[0].title != "component control stopped after a panic" {
+		t.Fatalf("alerts = %v", got)
+	}
+	if s := safego.Stopped(); len(s) != 1 || s[0] != "control" {
+		t.Fatalf("stopped = %v", s)
+	}
+}
+
+func TestGoexitRestarts(t *testing.T) {
+	r, c := setup(t, nil)
+	l := captureLog(t)
+	var calls atomic.Int32
+	safego.Go("collector", func(context.Context) {
+		if calls.Add(1) <= 4 {
+			runtime.Goexit()
+		}
+	})
+	safego.Wait()
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+	if got := c.Sleeps(); !equal(got, want) || calls.Load() != 5 {
+		t.Fatalf("sleeps %v calls %d", got, calls.Load())
+	}
+	if l.Count("component collector exited unexpectedly") != 4 || len(r.Alerts()) != 0 {
+		t.Fatalf("logged %v alerts %v", l.msgs, r.Alerts())
+	}
+}
+
+func TestNilPanicUnderPanicnilStops(t *testing.T) {
+	t.Setenv("GODEBUG", "panicnil=1")
+	r, _ := setup(t, nil)
+	l := captureLog(t)
+	var calls atomic.Int32
+	safego.Go("fleet", func(context.Context) {
+		calls.Add(1)
+		panic(nil)
+	})
+	safego.Wait()
+	if calls.Load() != 5 || l.Count("component fleet exited unexpectedly") != 5 {
+		t.Fatalf("calls %d logged %v", calls.Load(), l.msgs)
+	}
+	if got := r.Alerts(); len(got) != 1 || got[0].title != "component fleet stopped after repeated panics" {
+		t.Fatalf("alerts = %v", got)
 	}
 }
 
