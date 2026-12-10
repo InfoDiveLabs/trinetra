@@ -686,3 +686,80 @@ func TestErrorRedactsEveryStringAndDropsFreeText(t *testing.T) {
 		t.Errorf("fields = %v", got)
 	}
 }
+
+func TestErrorsSinceKeepsWholeGroups(t *testing.T) {
+	var mu sync.Mutex
+	now := fixedNow.Add(-2 * time.Hour)
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	jr := errlog.Open(errlog.Options{Dir: t.TempDir(), Host: "h1", Now: clock})
+	for i := 0; i < 3; i++ {
+		jr.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", ErrID: hexID(1), Msg: "boom", Stack: "goroutine 1"})
+		mu.Lock()
+		now = now.Add(2 * time.Minute)
+		mu.Unlock()
+	}
+	mu.Lock()
+	now = fixedNow
+	mu.Unlock()
+	jr.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", ErrID: hexID(1), Msg: "boom"})
+	jr.Close()
+	r := newReadRig(t, fileJournal{jr})
+	r.add(t, "issues", "^1.4", manifest.PermErrorsRead)
+	whole, err := r.h.Errors("issues", protocol.ErrorsQuery{})
+	if err != nil || len(whole.Groups) != 1 {
+		t.Fatalf("unfiltered %+v %v", whole, err)
+	}
+	want := whole.Groups[0]
+	if !want.Panic || want.First != fixedNow.Add(-2*time.Hour).Unix() {
+		t.Fatalf("setup: %+v", want)
+	}
+	for _, q := range []protocol.ErrorsQuery{{Since: fixedNow.Add(-time.Hour).Unix()}, {Since: fixedNow.Add(-time.Hour).Unix(), Component: "daemon"}} {
+		resp, err := r.h.Errors("issues", q)
+		if err != nil || len(resp.Groups) != 1 || !reflect.DeepEqual(resp.Groups[0], want) {
+			t.Errorf("%+v: %+v %v, want %+v", q, resp.Groups, err, want)
+		}
+	}
+	resp, err := r.h.Errors("issues", protocol.ErrorsQuery{Since: fixedNow.Unix() + 1})
+	if err != nil || len(resp.Groups) != 0 {
+		t.Errorf("since after last: %+v %v", resp, err)
+	}
+}
+
+func TestErrorNotFoundCachedBriefly(t *testing.T) {
+	j := &readJournal{details: map[string]errlog.Detail{}}
+	r := reader(t, j)
+	if _, err := r.h.Error("issues", protocol.ErrorRequest{ErrID: hexID(1)}); err == nil {
+		t.Fatal("found")
+	}
+	g := group(hexID(1), "daemon", "x", fixedNow)
+	j.mu.Lock()
+	j.details[hexID(1)] = detailOf(g, rec(hexID(1), "daemon", "x", fixedNow, nil, ""))
+	j.mu.Unlock()
+	r.advance(3 * time.Second)
+	if _, err := r.h.Error("issues", protocol.ErrorRequest{ErrID: hexID(1)}); err != nil {
+		t.Fatalf("not-found cached too long: %v", err)
+	}
+}
+
+func TestCachedDetailNotSharedWithCallers(t *testing.T) {
+	g := group(hexID(1), "daemon", "x", fixedNow)
+	j := &readJournal{details: map[string]errlog.Detail{hexID(1): detailOf(g, rec(hexID(1), "daemon", "x", fixedNow, map[string]string{"page": "/a"}, ""))}}
+	r := reader(t, j)
+	a, err := r.h.Error("issues", protocol.ErrorRequest{ErrID: hexID(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(a)
+	a.Hosts[0] = "changed"
+	a.Occurrences[0].Fields["page"] = "changed"
+	a.Occurrences[0].Host = "changed"
+	a.Occurrences = append(a.Occurrences[:0], protocol.ErrorOccurrence{Host: "x"})
+	b, err := r.h.Error("issues", protocol.ErrorRequest{ErrID: hexID(1)})
+	if got, _ := json.Marshal(b); err != nil || string(got) != string(want) || j.readCount() != 1 {
+		t.Errorf("cached detail changed by a caller:\n got %s\nwant %s (reads %d)", got, want, j.readCount())
+	}
+}

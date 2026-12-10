@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,8 +24,8 @@ func (h *Host) Errors(id string, q protocol.ErrorsQuery) (protocol.ErrorsRespons
 		return protocol.ErrorsResponse{}, err
 	}
 	jq := errlog.Query{}
-	if q.Since != 0 || q.Component != "" {
-		jq = errlog.Query{Since: time.Unix(q.Since, 0), Component: q.Component, Limit: protocol.MaxErrorGroups + 1}
+	if q.Component != "" {
+		jq = errlog.Query{Component: q.Component, Limit: protocol.MaxErrorGroups + 1}
 	}
 	var all []errlog.Group
 	err := h.jreads.scan(func() (err error) {
@@ -94,7 +96,16 @@ func (h *Host) Error(id string, r protocol.ErrorRequest) (protocol.ErrorDetail, 
 	if !c.found {
 		return protocol.ErrorDetail{}, fmt.Errorf("no error with id %s", r.ErrID)
 	}
-	return c.d, nil
+	return clonePluginDetail(c.d), nil
+}
+
+func clonePluginDetail(d protocol.ErrorDetail) protocol.ErrorDetail {
+	d.Hosts = slices.Clone(d.Hosts)
+	d.Occurrences = slices.Clone(d.Occurrences)
+	for i := range d.Occurrences {
+		d.Occurrences[i].Fields = maps.Clone(d.Occurrences[i].Fields)
+	}
+	return d
 }
 
 func pluginErrorDetail(d errlog.Detail) protocol.ErrorDetail {
@@ -115,6 +126,7 @@ func pluginErrorDetail(d errlog.Detail) protocol.ErrorDetail {
 const (
 	errorReplyBudget = protocol.MaxMessageBytes - 64<<10
 	detailCacheFor   = 30 * time.Second
+	notFoundCacheFor = 2 * time.Second
 	maxDetailCache   = 32
 	journalScanWait  = 3 * time.Second
 )
@@ -198,7 +210,11 @@ func (r *journalReads) cached(id string, now time.Time) (cachedDetail, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c, ok := r.cache[id]
-	if !ok || now.Sub(c.at) >= detailCacheFor || now.Before(c.at) {
+	ttl := detailCacheFor
+	if !c.found {
+		ttl = notFoundCacheFor
+	}
+	if !ok || now.Sub(c.at) >= ttl || now.Before(c.at) {
 		return cachedDetail{}, false
 	}
 	return c, true
