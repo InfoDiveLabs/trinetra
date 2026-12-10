@@ -403,3 +403,83 @@ func TestOtherComponentsSurviveFlood(t *testing.T) {
 		t.Fatal("daemon record rotated out by a plugin flood")
 	}
 }
+
+func TestReportFieldSecretsRedacted(t *testing.T) {
+	j := &memJournal{}
+	r := newErrRig(t, j)
+	r.register(t, "demo", "^1.4", true)
+	tokKey := "ghp_" + strings.Repeat("A1b2", 9)
+	fields := map[string]string{
+		"password": "hunter2", "db_token": "plain", "Authorization": "Bearer abc", "api_key": "k1", "session_id": "s1",
+		"client_secret": "c1", tokKey: "v", "stderr_tail": "tail", "stdout_tail": "tail", "argv": "a b",
+		"note": "token=S3cr3tValue " + strings.Repeat("x ", 5<<10/2), "plain": "fine",
+	}
+	_ = r.h.ReportError("demo", protocol.ErrorReport{Message: "m", Fields: fields})
+	recs := j.all()
+	if len(recs) != 1 {
+		t.Fatalf("%d records", len(recs))
+	}
+	f := recs[0].Fields
+	for _, k := range []string{"password", "db_token", "Authorization", "api_key", "session_id", "client_secret"} {
+		if f[k] != "[redacted]" {
+			t.Fatalf("%s = %q", k, f[k])
+		}
+	}
+	for _, k := range []string{tokKey, "stderr_tail", "stdout_tail", "argv"} {
+		if _, ok := f[k]; ok {
+			t.Fatalf("key %q kept", k)
+		}
+	}
+	note := f["note"]
+	if !strings.HasPrefix(note, "token=[redacted]") || strings.Contains(note, "S3cr3tValue") || len(note) > errlog.MaxFieldValue {
+		t.Fatalf("note %q (%d bytes)", note[:min(len(note), 30)], len(note))
+	}
+	if f["plain"] != "fine" {
+		t.Fatalf("plain %q", f["plain"])
+	}
+}
+
+func TestConcurrentReportsBoundBuilds(t *testing.T) {
+	j := &memJournal{}
+	r := newErrRig(t, j)
+	r.register(t, "demo", "^1.4", true)
+	var wg sync.WaitGroup
+	for i := range 200 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = r.h.ReportError("demo", bigReport(i))
+		}()
+	}
+	wg.Wait()
+	built := r.h.errs.built.Load()
+	if built > pluginBytesPerMin/(maxPluginRecord-pluginRecordSlack) {
+		t.Fatalf("%d full builds for 200 concurrent reports", built)
+	}
+	if n := len(j.all()); int64(n) != built {
+		t.Fatalf("%d records, %d builds", n, built)
+	}
+	for i := range 5 {
+		_ = r.h.ReportError("demo", bigReport(900+i))
+	}
+	built = r.h.errs.built.Load()
+	_ = r.h.ReportError("demo", bigReport(999))
+	if r.h.errs.built.Load() != built {
+		t.Fatal("refused report was built")
+	}
+}
+
+func TestEscapedStackNotOverCut(t *testing.T) {
+	j := &memJournal{}
+	r := newErrRig(t, j)
+	r.register(t, "demo", "^1.4", true)
+	_ = r.h.ReportError("demo", protocol.ErrorReport{Message: "panic: x", Stack: strings.Repeat("<", 16<<10), Frame: "f"})
+	recs := j.all()
+	if len(recs) != 1 {
+		t.Fatalf("%d records", len(recs))
+	}
+	limit := maxPluginRecord - pluginRecordSlack
+	if n := encodedSize(recs[0]); n > limit || n < limit-16 {
+		t.Fatalf("encoded %d bytes, stack %d bytes, limit %d", n, len(recs[0].Stack), limit)
+	}
+}

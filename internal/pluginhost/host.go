@@ -132,23 +132,26 @@ func (h *Host) schema(id string) *manifest.ConfigSchema {
 	return nil
 }
 
-func (h *Host) helloed(id string) error {
-	if _, _, ok := h.d.Registrar.Granted(id); !ok {
-		return fmt.Errorf("%w: %s is not registered", protocol.ErrPermissionDenied, id)
+func (h *Host) registration(id string) ([]manifest.Permission, bool, error) {
+	granted, dev, ok := h.d.Registrar.Granted(id)
+	if !ok {
+		return nil, false, fmt.Errorf("%w: %s is not registered", protocol.ErrPermissionDenied, id)
 	}
 	if !h.d.Registrar.Helloed(id) {
-		return fmt.Errorf("%w: %s has not completed hello", protocol.ErrPermissionDenied, id)
+		return nil, false, fmt.Errorf("%w: %s has not completed hello", protocol.ErrPermissionDenied, id)
 	}
-	return nil
+	return granted, dev, nil
+}
+
+func (h *Host) helloed(id string) error {
+	_, _, err := h.registration(id)
+	return err
 }
 
 func (h *Host) need(id, method string, perms ...manifest.Permission) error {
-	if err := h.helloed(id); err != nil {
+	granted, dev, err := h.registration(id)
+	if err != nil {
 		return err
-	}
-	granted, dev, ok := h.d.Registrar.Granted(id)
-	if !ok {
-		return fmt.Errorf("%w: %s is not registered", protocol.ErrPermissionDenied, id)
 	}
 	if missing := manifest.Missing(granted, perms); len(missing) > 0 {
 		return fmt.Errorf("%w: %s lacks %s", protocol.ErrPermissionDenied, id, missing[0])

@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
@@ -18,6 +21,7 @@ const (
 	errorWindow   = time.Minute
 	maxErrorFrame = 256
 	versionField  = "plugin_version"
+	redactedValue = "[redacted]"
 
 	maxPluginRecord   = 16 << 10
 	pluginRecordSlack = 1 << 10
@@ -59,7 +63,7 @@ func afterOnce(d time.Duration, fn func()) {
 	})
 }
 
-func (l *errorLimiter) allow(id string, now time.Time, size int) bool {
+func (l *errorLimiter) reserve(id string, now time.Time) (*errWindow, bool) {
 	l.mu.Lock()
 	w := l.win[id]
 	flush := 0
@@ -70,22 +74,24 @@ func (l *errorLimiter) allow(id string, now time.Time, size int) bool {
 		w = &errWindow{start: now}
 		l.win[id] = w
 	}
-	ok := w.n < protocol.ErrorReportsPerMinute && w.bytes+max(size, 1) <= pluginBytesPerMin
-	switch {
-	case !ok:
-		if size > 0 {
-			w.bytes = pluginBytesPerMin
-		}
-		l.drop(id, w, now)
-	case size > 0:
+	ok := w.n < protocol.ErrorReportsPerMinute && w.bytes+maxPluginRecord <= pluginBytesPerMin
+	if ok {
 		w.n++
-		w.bytes += size
+		w.bytes += maxPluginRecord
+	} else {
+		l.drop(id, w, now)
 	}
 	l.mu.Unlock()
 	if flush > 0 {
 		l.emit(id, flush)
 	}
-	return ok
+	return w, ok
+}
+
+func (l *errorLimiter) settle(w *errWindow, size int) {
+	l.mu.Lock()
+	w.bytes -= maxPluginRecord - min(size, maxPluginRecord)
+	l.mu.Unlock()
 }
 
 func (l *errorLimiter) drop(id string, w *errWindow, now time.Time) {
@@ -119,6 +125,7 @@ type errorSink struct {
 	version func(id string) string
 	now     func() time.Time
 	lim     *errorLimiter
+	built   atomic.Int64
 }
 
 func newErrorSink(j ErrorJournal, version func(string) string, now func() time.Time) *errorSink {
@@ -133,26 +140,22 @@ func (s *errorSink) report(id, level, msg, stack, frame string, fields map[strin
 	if s == nil || s.j == nil {
 		return
 	}
-	if !s.lim.allow(id, s.now(), 0) {
+	w, ok := s.lim.reserve(id, s.now())
+	if !ok {
 		return
 	}
 	r := s.build(id, level, msg, stack, frame, fields)
-	if s.lim.allow(id, s.now(), encodedSize(r)) {
-		s.j.Write(r)
-	}
+	s.lim.settle(w, encodedSize(r))
+	s.j.Write(r)
 }
 
 func (s *errorSink) build(id, level, msg, stack, frame string, fields map[string]string) errlog.Record {
+	s.built.Add(1)
 	component := "plugin:" + id
-	r := errlog.Clean(errlog.Record{Level: level, Component: component, Msg: cleanLog(msg), Stack: stack, Fields: pluginFields(fields)})
+	r := errlog.Clean(errlog.Record{Level: level, Component: component, Msg: cleanLog(cutTo(msg, 4*errlog.MaxMsg)), Stack: cutTo(stack, errlog.MaxStack+utf8.UTFMax)})
 	r.Msg = errlog.RedactSecrets(r.Msg)
 	r.Stack = errlog.RedactSecrets(r.Stack)
-	if r.Fields == nil {
-		r.Fields = map[string]string{}
-	}
-	for k, v := range r.Fields {
-		r.Fields[k] = errlog.RedactSecrets(v)
-	}
+	r.Fields = pluginFields(fields)
 	if v := s.version(id); v != "" {
 		r.Fields[versionField] = v
 	}
@@ -199,12 +202,26 @@ func fitRecord(r errlog.Record) errlog.Record {
 	if excess = encodedSize(r) - limit; excess <= 0 {
 		return r
 	}
-	r.Stack = cutTo(r.Stack, len(r.Stack)-excess)
+	r.Stack = fitString(r.Stack, excess)
 	if excess = encodedSize(r) - limit; excess <= 0 {
 		return r
 	}
-	r.Msg = cutTo(r.Msg, len(r.Msg)-excess)
+	r.Msg = fitString(r.Msg, excess)
 	return r
+}
+
+func fitString(s string, excess int) string {
+	target := quotedLen(s) - excess
+	lo, hi := 0, len(s)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if quotedLen(cutTo(s, mid)) <= target {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return cutTo(s, lo)
 }
 
 func quotedLen(s string) int {
@@ -228,19 +245,50 @@ func cutTo(s string, n int) string {
 func pluginFields(in map[string]string) map[string]string {
 	keys := make([]string, 0, len(in))
 	for k := range in {
-		if fieldKeyOK(k) && k != versionField {
+		if fieldKeyOK(k) && !reservedKey(k) && errlog.RedactSecrets(k) == k {
 			keys = append(keys, k)
 		}
 	}
-	if len(keys) == 0 {
-		return nil
-	}
 	sort.Strings(keys)
-	out := make(map[string]string, min(len(keys), protocol.MaxErrorFields))
+	out := make(map[string]string, min(len(keys), protocol.MaxErrorFields)+1)
 	for _, k := range keys[:min(len(keys), protocol.MaxErrorFields)] {
-		out[k] = in[k]
+		if secretFieldKey(k) {
+			out[k] = redactedValue
+			continue
+		}
+		v := stripControls(cutTo(in[k], 2*errlog.MaxFieldValue))
+		out[k] = cutTo(errlog.RedactSecrets(v), errlog.MaxFieldValue)
 	}
 	return out
+}
+
+func reservedKey(k string) bool {
+	l := strings.ToLower(k)
+	return l == versionField || strings.HasSuffix(l, "_tail") || strings.Contains(l, "argv")
+}
+
+func secretFieldKey(k string) bool {
+	l := strings.ToLower(k)
+	switch l {
+	case "key", "sig", "signature":
+		return true
+	}
+	for _, w := range []string{"pass", "pwd", "secret", "token", "auth", "credential", "cookie", "session", "dsn", "apikey", "privatekey", "private_key"} {
+		if strings.Contains(l, w) {
+			return true
+		}
+	}
+	return strings.HasSuffix(l, "_key") || strings.HasSuffix(l, "-key") || strings.HasSuffix(l, ".key")
+}
+
+func stripControls(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	return strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) && c != '\n' && c != '\t' || unicode.Is(unicode.Cf, c) {
+			return -1
+		}
+		return c
+	}, s)
 }
 
 func fieldKeyOK(k string) bool {
