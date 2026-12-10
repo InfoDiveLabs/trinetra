@@ -825,6 +825,22 @@ host, never around it:
 - **Audit.** Every call, allowed or refused, writes a `plugin.action` line to
   the plugin audit log before it runs. If the line cannot be written, the
   action does not run.
+- **Containers.** A plugin never sees the Docker socket. Trinetra resolves
+  the container or Compose project name itself, acts on the id it found, and
+  runs one fixed `docker` command. A target is always the container's or
+  project's own name, never an id. Trinetra's own container, any container
+  sharing its network namespace and any Compose project containing one are
+  never targets; in a container it cannot identify, container control and
+  Compose updates are off. No probe returns a container's environment
+  variables (no probe row runs `docker inspect`). `docker.update` checks
+  every file Compose will read against the ownership rule and refuses a path
+  it cannot resolve ahead of time. See
+  [Plugins: Container control](15-plugins.md#container-control).
+- **Shared providers.** A plugin that provides a capability and holds
+  unattended use of a ticketed permission can be driven, with no click, by
+  any plugin that consumes the capability. Its consent carries the line
+  `shared: other plugins that use this plugin's capabilities can make it act`,
+  and registry lint warns; nothing is refused.
 - **Policy keys.** `plugins.*` change only by a local file edit plus `SIGHUP`
   or `sudo trinetra config set`. The web, the control socket and the fleet
   are refused.
@@ -868,6 +884,9 @@ rather than crash-looping. See
   incident acks): the fleet audit log, shown at `/fleet/audit`.
 - **Updates** (apply and rollback starts, guard commits and rollbacks):
   `/var/lib/trinetra/update/audit.jsonl`, or the fleet audit log on a master.
+- **Plugins** (install, consent, settings, every action allowed or refused):
+  `/var/lib/trinetra/plugins/audit.jsonl`, rotated at 8 MiB with three old
+  files kept. A failed write or rotation refuses the action.
 
 ### A small, stdlib-only core
 

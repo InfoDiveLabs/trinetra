@@ -2,6 +2,7 @@ package trinetra
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +14,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
@@ -171,6 +173,9 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 	prevPing := doctorPingFn
 	doctorPingFn = func() string { return "" }
 	t.Cleanup(func() { doctorPingFn = prevPing })
+	prevOwn := detectOwnContainer
+	detectOwnContainer = func() (pluginhost.Own, string) { return pluginhost.Own{}, "Trinetra is not in a container" }
+	t.Cleanup(func() { detectOwnContainer = prevOwn })
 	dir := t.TempDir()
 	cfgPath = filepath.Join(dir, "config.json")
 	stateDir = filepath.Join(dir, "state")
@@ -182,8 +187,8 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 	}
 	got := out.String()
 	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
-	if len(lines) != 8 {
-		t.Fatalf("doctor printed %d lines, want 8; got:\n%s", len(lines), got)
+	if len(lines) != 14 {
+		t.Fatalf("doctor printed %d lines, want 14; got:\n%s", len(lines), got)
 	}
 	wantPrefixes := []string{
 		"docker: available=",
@@ -193,6 +198,12 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 		"targets discovered: ",
 		"collectors: container_stats=",
 		"plugin control: ",
+		"Trinetra's own container: not in a container",
+		"plugin docker control: ",
+		"plugin docker prune: ",
+		"plugin docker compose: ",
+		"docker compose plugin: ",
+		"plugin audit log: 0 B, 0 rotated files",
 		"time-series: ",
 	}
 	for i, prefix := range wantPrefixes {
@@ -342,5 +353,170 @@ func TestDoctorPluginControlLine(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func TestDoctorDockerControlLine(t *testing.T) {
+	all := []string{"control: ", "prune: ", "compose: "}
+	with := func(s string) []string {
+		var out []string
+		for _, p := range all {
+			out = append(out, p+s)
+		}
+		return out
+	}
+	noCall := fakeExec{fn: func(name string, args ...string) ([]byte, error) {
+		t.Fatalf("ran %s %q", name, args)
+		return nil, nil
+	}}
+	if got := pluginDockerLines(noCall, dockerAccess{available: true, method: "socket"}); !slices.Equal(got, with("available")) {
+		t.Fatalf("socket: %q", got)
+	}
+	if got := pluginDockerLines(noCall, dockerAccess{}); !slices.Equal(got, with("Docker is not available")) {
+		t.Fatalf("no docker: %q", got)
+	}
+
+	var probed [][]string
+	refuse := func(allow func([]string) bool) fakeExec {
+		probed = nil
+		return fakeExec{fn: func(name string, args ...string) ([]byte, error) {
+			if name != "sudo" || len(args) < 3 || args[0] != "-n" || args[1] != "-l" || args[2] != "docker" {
+				t.Fatalf("not a sudo -n -l probe: %s %q", name, args)
+			}
+			probed = append(probed, args[2:])
+			if allow(args[2:]) {
+				return []byte("/usr/bin/docker\n"), nil
+			}
+			return nil, errors.New("exit status 1")
+		}}
+	}
+	sudo := dockerAccess{available: true, method: "sudo", sudo: true}
+	got := pluginDockerLines(refuse(func([]string) bool { return false }), sudo)
+	want := []string{
+		"control: needs a sudoers rule for docker inspect, start, stop, restart, pause, unpause, kill",
+		"prune: needs a sudoers rule for docker image prune, builder prune",
+		"compose: needs a sudoers rule for docker ps, inspect, compose",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	id := strings.Repeat("0", 64)
+	for _, argv := range [][]string{
+		{"docker", "restart", "-t", "10", "--", id},
+		{"docker", "kill", "-s", "KILL", "--", id},
+		{"docker", "image", "prune", "-a", "-f", "--filter", "until=24h"},
+		{"docker", "builder", "prune", "-f"},
+		{"docker", "inspect", "--type", "container", "--format", dockerResolveFormat, "--", "x"},
+		{"docker", "compose", "-p", "x", "--project-directory", "/srv/x", "-f", "/srv/x/compose.yaml", "up", "-d", "--no-build"},
+	} {
+		if !slices.ContainsFunc(probed, func(p []string) bool { return slices.Equal(p, argv) }) {
+			t.Errorf("never probed %q", argv)
+		}
+	}
+
+	got = pluginDockerLines(refuse(func(a []string) bool { return a[1] != "compose" && a[1] != "kill" }), sudo)
+	want = []string{"control: needs a sudoers rule for docker kill", "prune: available", "compose: needs a sudoers rule for docker compose"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", PluginDocker: want, ComposePlugin: "not installed"})
+	for _, l := range []string{"plugin docker control: needs a sudoers rule for docker kill\n", "plugin docker prune: available\n", "docker compose plugin: not installed\n"} {
+		if !strings.Contains(buf.String(), l) {
+			t.Fatalf("missing %q in\n%s", l, buf.String())
+		}
+	}
+}
+
+func TestDoctorComposePluginLine(t *testing.T) {
+	answer := func(out string, err error) fakeExec {
+		return fakeExec{fn: func(name string, args ...string) ([]byte, error) {
+			if !slices.Equal(args[len(args)-2:], []string{"compose", "version"}) && !slices.Contains(args, "-l") {
+				t.Fatalf("ran %s %q", name, args)
+			}
+			return []byte(out), err
+		}}
+	}
+	sock := dockerAccess{available: true, method: "socket"}
+	if got := composePluginLine(answer("Docker Compose version v2.29.1\n", nil), sock); got != "available" {
+		t.Fatal(got)
+	}
+	if got := composePluginLine(answer("docker: 'compose' is not a docker command.\n", errors.New("exit status 1")), sock); got != "not installed" {
+		t.Fatal(got)
+	}
+	if got := composePluginLine(answer("", nil), dockerAccess{}); got != "Docker is not available" {
+		t.Fatal(got)
+	}
+	sudo := dockerAccess{available: true, method: "sudo", sudo: true}
+	if got := composePluginLine(answer("", errors.New("exit status 1")), sudo); !strings.Contains(got, "sudoers rule does not allow docker compose") {
+		t.Fatal(got)
+	}
+}
+
+func TestDoctorOwnContainerLine(t *testing.T) {
+	id := "444f2254d870b008082f7eae74f7b5b779c4f9ff9aea5b8e4e1d5207144c53d9"
+	cases := []struct {
+		own        pluginhost.Own
+		reason     string
+		line, note string
+	}{
+		{pluginhost.Own{ContainerID: id}, "Trinetra runs in container " + id, "444f2254d870", ""},
+		{pluginhost.Own{}, "Trinetra is not in a container", "not in a container", ""},
+		{pluginhost.Own{Unknown: true}, "Trinetra runs in a container it cannot identify; container control is off",
+			"in a container it cannot identify: container control is off", ""},
+		{pluginhost.Own{Unknown: true}, "could not tell whether Trinetra runs in a container; container control is off: open /proc/self/mountinfo: no such file",
+			"could not tell whether it runs in a container: container control is off", "could not tell whether Trinetra runs in a container; container control is off: open /proc/self/mountinfo: no such file"},
+	}
+	for _, c := range cases {
+		line, note := ownContainerLine(c.own, c.reason)
+		if line != c.line || note != c.note {
+			t.Errorf("%+v %q: got %q / %q, want %q / %q", c.own, c.reason, line, note, c.line, c.note)
+		}
+	}
+
+	dir := filepath.Join("testdata", "own", "cgroup-mismatch")
+	own, reason := detectOwn(ownFixture{dir}, func(p string) bool { return p == "/.dockerenv" })
+	line, note := ownContainerLine(own, reason)
+	if line != "in a container it cannot identify: container control is off" ||
+		!strings.Contains(note, "shares the network of container 52f590e3c468") || !strings.Contains(note, "host's cgroup namespace") {
+		t.Fatalf("netpeer with the host's cgroup namespace: %q / %q", line, note)
+	}
+
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", OwnContainer: line, OwnContainerNote: note})
+	if !strings.Contains(buf.String(), "Trinetra's own container: "+line+"\n  "+note+"\n") {
+		t.Fatalf("%s", buf.String())
+	}
+}
+
+func TestDoctorAuditLogLine(t *testing.T) {
+	dir := t.TempDir()
+	if got := auditLogLine(dir); got != "0 B, 0 rotated files" {
+		t.Fatal(got)
+	}
+	p := filepath.Join(dir, plugin.AuditFileName)
+	if err := os.WriteFile(p, make([]byte, 2048), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p+".1", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := auditLogLine(dir); got != "2.0 KiB, 1 rotated file" {
+		t.Fatal(got)
+	}
+	if err := os.WriteFile(p+".2", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, make([]byte, 3<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := auditLogLine(dir); got != "3.0 MiB, 2 rotated files" {
+		t.Fatal(got)
+	}
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", PluginAuditLog: "3.0 MiB, 2 rotated files"})
+	if !strings.Contains(buf.String(), "plugin audit log: 3.0 MiB, 2 rotated files\n") {
+		t.Fatalf("%s", buf.String())
 	}
 }

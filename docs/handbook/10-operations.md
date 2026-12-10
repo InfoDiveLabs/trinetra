@@ -511,10 +511,26 @@ collectors: container_stats=on net_throughput=on services=on processes=on smart_
 plugin isolation: systemd
 plugin ping: datagram
 plugin log roots: /var/log (hidden from plugins by the unit's InaccessiblePaths; read through logs.files)
+plugin control: unverified plugins up to high; pushed control refused; deny list: none; daemon runs as root
+Trinetra's own container: not in a container
+plugin docker control: needs a sudoers rule for docker inspect, start, stop, restart, pause, unpause, kill
+plugin docker prune: needs a sudoers rule for docker image prune, builder prune
+plugin docker compose: needs a sudoers rule for docker inspect, compose
+docker compose plugin: unknown: the sudoers rule does not allow docker compose
+plugin audit log: 412.3 KiB, 0 rotated files
 time-series: 14 series, 2.3 MB on disk (raw+1m)
 ```
 
 The `plugin` lines are about [plugins](15-plugins.md). `plugin isolation:` names the tier plugins run under (`systemd`, `namespaces-root`, `namespaces-user` or `none`), with a `(no cgroup limits)` label when only rlimits apply and indented lines for anything it found wrong, such as why a stronger tier was skipped. `plugin ping:` shows how the daemon sends ping for plugins (`datagram`, `raw (root)` or `unavailable: ...` with the fix), and `plugin log roots:` the directories plugins with `logs.files` may read. When the running daemon builds the report it states the tier the plugins actually use; a probe run by the command line itself is labelled `[fresh probe, not the running daemon's result]`.
+
+The container lines are about plugins that control Docker ([Container control](15-plugins.md#container-control)):
+
+- `Trinetra's own container:` the first 12 characters of the container id, `not in a container`, `in a container it cannot identify: container control is off` or `could not tell whether it runs in a container: container control is off`. When control is off for a specific reason, an indented line gives it, for example that Trinetra shares another container's network and the host's cgroup namespace.
+- `plugin docker control:`, `plugin docker prune:`, `plugin docker compose:` say whether each broker's Docker commands may run: `available`, `Docker is not available`, or, when Docker is reached through sudo, `needs a sudoers rule for docker ...` with the commands `sudo -n -l` refused. Doctor only asks sudo; it never runs a Docker action. The rules are in [Docker through sudo](15-plugins.md#docker-through-sudo).
+- `docker compose plugin:` is `available`, `not installed`, or `unknown: ...` when sudo does not allow `docker compose`.
+- `plugin audit log:` is the size of the plugin audit log and how many rotated files sit beside it.
+
+**The plugin audit log.** Every plugin install, consent, settings change and action, allowed or refused, is a line in `/var/lib/trinetra/plugins/audit.jsonl` (`0600`). When the next line would take it past 8 MiB it is rotated: `audit.jsonl.2` becomes `.3`, `.1` becomes `.2` and `audit.jsonl` becomes `.1`, so at most three old files are kept and the oldest is dropped. If the rotation or the write fails, the action is refused: nothing runs that is not in the log.
 That single output answers most "why isn't X being monitored" questions
 directly. Anything shown as unavailable is simply skipped, never a crash.
 
@@ -559,6 +575,8 @@ Look for the error with `journalctl -u trinetra` and fix the `web.*` config,
 then restart, since `web.*` needs a restart rather than a SIGHUP.
 
 **Plugins are installed but not started.** Run `doctor`. If `plugin isolation:` says `none`, this host cannot isolate plugins (no usable systemd, and no namespace support for the user the daemon runs as), so they are refused with "not started: this host cannot isolate plugins". The lines under it say why: for example `install systemd`, run the daemon as root, or on Ubuntu 23.10 and later run `sudo trinetra apparmor-install` so a non-root daemon may create user namespaces. Restart `trinetra` after the fix. As a last resort, `sudo trinetra config set plugins.allow_unisolated true` runs them without isolation (see [Isolation](15-plugins.md#isolation)).
+
+**A plugin's container button does nothing.** Run `doctor` and read the container lines above: own container unknown (all control off), a missing sudoers rule or a missing Compose plugin each stop it. Then look at the plugin's `plugin.action` lines in the plugin audit log: each refusal names the rule, such as a container outside the granted targets, one in `plugins.control_deny`, Trinetra's own container, or `already running on <name>`. Failed or timed-out Docker commands are also recorded in the broker error report (see below). See [Plugins: Troubleshooting](15-plugins.md#troubleshooting).
 
 **Docker is not being monitored.** Run `doctor`. If it reports docker
 `unavailable`, either add the service user to the `docker` group or make sure

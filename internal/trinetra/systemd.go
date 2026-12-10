@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +17,10 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const unitPath = "/etc/systemd/system/trinetra.service"
@@ -864,6 +868,10 @@ func buildDoctorReport(x Exec, fs FileSource, c *config.Config, store SampleStor
 	rep.PluginPing = doctorPingFn()
 	rep.PluginLogRoots = doctorLogRoots(c, rep.Isolation)
 	rep.PluginControl = pluginControlLines(c, doctorPluginsFn(), os.Geteuid() == 0)
+	rep.OwnContainer, rep.OwnContainerNote = ownContainerLine(detectOwnContainer())
+	rep.PluginDocker = pluginDockerLines(x, da)
+	rep.ComposePlugin = composePluginLine(x, da)
+	rep.PluginAuditLog = auditLogLine(filepath.Join(stateDir, "plugins"))
 
 	if store == nil {
 		rep.StoreStats = "unavailable"
@@ -925,6 +933,21 @@ func renderDoctorReport(w io.Writer, rep core.DoctorReport) {
 	for _, l := range rep.PluginControl {
 		fmt.Fprintf(w, "plugin control: %s\n", l)
 	}
+	if rep.OwnContainer != "" {
+		fmt.Fprintf(w, "Trinetra's own container: %s\n", rep.OwnContainer)
+	}
+	if rep.OwnContainerNote != "" {
+		fmt.Fprintf(w, "  %s\n", rep.OwnContainerNote)
+	}
+	for _, l := range rep.PluginDocker {
+		fmt.Fprintf(w, "plugin docker %s\n", l)
+	}
+	if rep.ComposePlugin != "" {
+		fmt.Fprintf(w, "docker compose plugin: %s\n", rep.ComposePlugin)
+	}
+	if rep.PluginAuditLog != "" {
+		fmt.Fprintf(w, "plugin audit log: %s\n", rep.PluginAuditLog)
+	}
 	fmt.Fprintf(w, "time-series: %s\n", rep.StoreStats)
 	if rep.StoreWarning != "" {
 		fmt.Fprintf(w, "WARNING: %s\n", rep.StoreWarning)
@@ -963,4 +986,171 @@ func cmdAppArmorInstall(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// ownContainerLine is the doctor's view of own-container detection: the id, or why container control is off.
+func ownContainerLine(own pluginhost.Own, reason string) (line, note string) {
+	const off = ": container control is off"
+	switch {
+	case own.ContainerID != "" && len(own.ContainerID) >= 12:
+		return own.ContainerID[:12], ""
+	case !own.Unknown && own.ContainerID == "":
+		return "not in a container", ""
+	case strings.HasPrefix(reason, ownDoubt):
+		return "could not tell whether it runs in a container" + off, reason
+	case reason == ownInContainer:
+		return "in a container it cannot identify" + off, ""
+	}
+	return "in a container it cannot identify" + off, reason
+}
+
+type brokerCmd struct {
+	word string
+	argv []string
+}
+
+type argvRecorder struct {
+	outs  []string
+	calls [][]string
+}
+
+func (r *argvRecorder) Run(name string, args ...string) ([]byte, error) {
+	r.calls = append(r.calls, append([]string{name}, args...))
+	if len(r.outs) > 0 {
+		o := r.outs[0]
+		r.outs = r.outs[1:]
+		return []byte(o), nil
+	}
+	return nil, errors.New("recorded")
+}
+
+// dockerBrokerCommands records, from the brokers' own code, the docker argv each container broker runs through sudo -n.
+func dockerBrokerCommands() []struct {
+	name string
+	cmds []brokerCmd
+} {
+	da := dockerAccess{available: true, sudo: true}
+	id := strings.Repeat("0", 64)
+	rec := func(outs []string, run func(Exec)) []string {
+		r := &argvRecorder{outs: outs}
+		run(r)
+		if len(r.calls) == 0 || len(r.calls[len(r.calls)-1]) < 3 {
+			return nil
+		}
+		return r.calls[len(r.calls)-1][2:]
+	}
+	control := []brokerCmd{{"inspect", rec(nil, func(x Exec) { _, _, _, _ = da.resolve(x, "x") })}}
+	for _, v := range []string{"start", "stop", "restart", "pause", "unpause", "kill"} {
+		t := 0
+		if v == "stop" || v == "restart" {
+			t = 10
+		}
+		control = append(control, brokerCmd{v, rec(nil, func(x Exec) { _, _ = da.control(x, v, t, id) })})
+	}
+	var prune []brokerCmd
+	for _, w := range []string{"dangling", "unused", "build-cache"} {
+		argv := rec(nil, func(x Exec) { _ = da.prune(x, w, io.Discard) })
+		word := "prune"
+		if len(argv) > 1 {
+			word = argv[1] + " prune"
+		}
+		prune = append(prune, brokerCmd{word, argv})
+	}
+	p := pluginhost.ComposeProject{Name: "x", WorkingDir: "/srv/x", Files: []string{"/srv/x/compose.yaml"}}
+	compose := []brokerCmd{
+		{"ps", rec(nil, func(x Exec) { _, _ = da.composeProject(x, "x") })},
+		{"inspect", rec([]string{id + "\n"}, func(x Exec) { _, _ = da.composeProject(x, "x") })},
+		{"compose", rec(nil, func(x Exec) { _ = da.composeRun(x, p, "pull", io.Discard) })},
+		{"compose", rec(nil, func(x Exec) { _ = da.composeRun(x, p, "up", io.Discard) })},
+	}
+	return []struct {
+		name string
+		cmds []brokerCmd
+	}{{"control", control}, {"prune", prune}, {"compose", compose}}
+}
+
+func sudoAllows(x Exec, argv []string) bool {
+	_, err := x.Run("sudo", append([]string{"-n", "-l"}, argv...)...)
+	return err == nil
+}
+
+// pluginDockerLines says per container broker whether its docker commands may run; under sudo it asks sudo -n -l and runs no docker command.
+func pluginDockerLines(x Exec, da dockerAccess) []string {
+	var out []string
+	for _, b := range dockerBrokerCommands() {
+		switch {
+		case !da.available:
+			out = append(out, b.name+": Docker is not available")
+			continue
+		case !da.sudo:
+			out = append(out, b.name+": available")
+			continue
+		}
+		var missing []string
+		for _, c := range b.cmds {
+			if (len(c.argv) == 0 || !sudoAllows(x, c.argv)) && !slices.Contains(missing, c.word) {
+				missing = append(missing, c.word)
+			}
+		}
+		if len(missing) == 0 {
+			out = append(out, b.name+": available")
+		} else {
+			out = append(out, b.name+": needs a sudoers rule for docker "+strings.Join(missing, ", "))
+		}
+	}
+	return out
+}
+
+// composePluginLine says whether docker compose is installed.
+func composePluginLine(x Exec, da dockerAccess) string {
+	if !da.available {
+		return "Docker is not available"
+	}
+	if da.sudo && !sudoAllows(x, []string{"docker", "compose", "version"}) {
+		return "unknown: the sudoers rule does not allow docker compose"
+	}
+	pre := dockerPrefix(da)
+	b, err := x.Run(pre[0], append(slices.Clone(pre[1:]), "compose", "version")...)
+	switch err := da.composeError("compose version", b, err); {
+	case err == nil:
+		return "available"
+	case errors.Is(err, protocol.ErrNotAvailable):
+		return "not installed"
+	default:
+		return "unknown: " + err.Error()
+	}
+}
+
+// auditLogLine reports the plugin audit log's size and how many rotated files sit beside it.
+func auditLogLine(dir string) string {
+	p := filepath.Join(dir, plugin.AuditFileName)
+	var size int64
+	fi, err := os.Stat(p)
+	switch {
+	case err == nil:
+		size = fi.Size()
+	case !errors.Is(err, os.ErrNotExist):
+		return "unreadable: " + err.Error()
+	}
+	n := 0
+	for i := 1; i <= plugin.AuditKeep; i++ {
+		if _, err := os.Stat(p + "." + strconv.Itoa(i)); err == nil {
+			n++
+		}
+	}
+	files := "rotated files"
+	if n == 1 {
+		files = "rotated file"
+	}
+	return fmt.Sprintf("%s, %d %s", binarySize(size), n, files)
+}
+
+func binarySize(n int64) string {
+	switch {
+	case n < 1<<10:
+		return strconv.FormatInt(n, 10) + " B"
+	case n < 1<<20:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
 }

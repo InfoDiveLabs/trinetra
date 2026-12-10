@@ -31,7 +31,11 @@ const (
 	ConfigFileName = "config.json"
 	TokenFileName  = "token"
 	AuditFileName  = "audit.jsonl"
+	AuditKeep      = 3
 )
+
+// AuditMaxBytes is the size past which the audit log is rotated.
+var AuditMaxBytes int64 = 8 << 20
 
 type ConsentRecord struct {
 	Time        int64                 `json:"time"`

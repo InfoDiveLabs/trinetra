@@ -15,6 +15,10 @@ branch; stable releases are tagged on `main`.
 - `docker.read` plugins see each container's image, health, restarts, start time, Compose project and allow-listed labels, and can read the `docker.df` disk-usage summary.
 - Plugin tables can carry per-row action buttons; the confirm line names the target the host bound into the click.
 - Trinetra detects whether it runs in a container and logs the result at start.
+- The `containers` plugin (registry, 0.1.0): Start, Stop and Restart buttons in the container drawer and a Containers page for the containers an admin picks. Needs Trinetra 0.8.0-beta.1.
+- `trinetra doctor` prints `Trinetra's own container:`, a `plugin docker` line for each container broker (control, prune, compose) naming the sudoers rule it still needs, `docker compose plugin:` and `plugin audit log:`.
+- The plugin audit log rotates at 8 MiB and keeps three old files; a rotation that fails refuses the action.
+- A plugin that provides a capability and holds unattended use of a ticketed permission shows a `shared:` line at consent.
 - Plugin SDK v0.1.1: `trinetra-plugin check --changed --list` and `check --build-only`, `new` regenerates CODEOWNERS, the placeholder maintainer is refused, and `go.mod` is read exactly. See `sdk/CHANGELOG.md`.
 - host_api 1.3 groundwork for plugin permissions: risk tiers, scoped grants with admin-picked targets, click tickets, an action and audit framework, a job runner and a probe runner. No new grantable permission yet; each lands with its broker in a later release.
 - Plugin consent is grouped by tier. Unverified plugins are capped at `high` and need the plugin id typed. Critical permissions are registry-only unless `plugins.unverified_max_risk` is raised.
