@@ -87,7 +87,7 @@ func batchGH(t *testing.T, ids []string, failUpload string) *[]string {
 			return []byte("[" + strings.Join(parts, ",") + "]"), nil
 		}
 		id := args[2][:strings.Index(args[2], "-v")]
-		return []byte(strings.Replace(trailerView(okBuildInfo), "uptime-", id+"-", 1)), nil
+		return []byte(strings.Replace(trailerView(idBuildInfo(id)), "uptime-", id+"-", 1)), nil
 	}
 	ghRun = func(args ...string) error {
 		s := strings.Join(args, " ")
@@ -100,7 +100,7 @@ func batchGH(t *testing.T, ids []string, failUpload string) *[]string {
 			m := strings.Replace(cosignManifest, `"id":"uptime"`, `"id":"`+id+`"`, 1)
 			for i, a := range args {
 				if a == "--dir" && strings.Contains(s, "--pattern build-info.json") {
-					return os.WriteFile(filepath.Join(args[i+1], "build-info.json"), []byte(okBuildInfo), 0o644)
+					return os.WriteFile(filepath.Join(args[i+1], "build-info.json"), []byte(idBuildInfo(id)), 0o644)
 				}
 				if a == "--dir" {
 					return os.WriteFile(filepath.Join(args[i+1], id+"-0.1.0-build.tgz"), buildTgz(t, m, pluginKey(1)), 0o644)
@@ -110,6 +110,10 @@ func batchGH(t *testing.T, ids []string, failUpload string) *[]string {
 		return nil
 	}
 	return &calls
+}
+
+func idBuildInfo(id string) string {
+	return strings.Replace(okBuildInfo, `"id":"uptime"`, `"id":"`+id+`"`, 1)
 }
 
 func runBatch(t *testing.T, ids []string, failUpload string) (*[]string, error) {
@@ -167,8 +171,8 @@ func TestCosignPluginShowsBuildInfo(t *testing.T) {
 	f.install(t)
 	var out bytes.Buffer
 	tg, _ := classifyTarget("uptime-v0.1.0")
-	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err != nil {
-		t.Fatal(err)
+	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err == nil {
+		t.Fatal("schema 1 build-info co-signed without a typed confirmation")
 	}
 	if !strings.Contains(out.String(), "built from (reported by CI, unsigned): trinetra v0.7.0??31m (abc123), go1.27.5") {
 		t.Fatalf("out = %q", out.String())
@@ -186,8 +190,8 @@ func TestBuildInfoLabelFirstAndBounded(t *testing.T) {
 	f.install(t)
 	var out bytes.Buffer
 	tg, _ := classifyTarget("uptime-v0.1.0")
-	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err != nil {
-		t.Fatal(err)
+	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err == nil {
+		t.Fatal("schema 1 build-info co-signed without a typed confirmation")
 	}
 	var line string
 	for _, l := range strings.Split(out.String(), "\n") {
@@ -210,8 +214,8 @@ func TestBuildInfoMissingFields(t *testing.T) {
 	f.install(t)
 	var out bytes.Buffer
 	tg, _ := classifyTarget("uptime-v0.1.0")
-	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err != nil {
-		t.Fatal(err)
+	if err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out); err == nil {
+		t.Fatal("schema 1 build-info co-signed without a typed confirmation")
 	}
 	if !strings.Contains(out.String(), "built from (reported by CI, unsigned): not recorded (fields missing)") {
 		t.Fatalf("out = %q", out.String())
@@ -445,7 +449,7 @@ func buildInfoOutput(t *testing.T, doc string) string {
 	t.Helper()
 	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
 	out, _, err := cosignWithBuildInfo(t, trailerView(doc), doc)
-	if err != nil && !strings.Contains(out, buildInfoLabel+"unavailable (") {
+	if err != nil && !strings.Contains(out, "\nwarning: ") {
 		t.Fatal(err)
 	}
 	for _, l := range strings.Split(out, "\n") {
@@ -771,11 +775,11 @@ func TestBuildInfoSDKWriterGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := buildInfo{Schema: 2, SDK: "v0.1.0", Origin: "first-party", Ref: "v0.7.0", Commit: "18fdb8fe1c56f276e82bcc1da9d19b31798bd244", Go: "go1.27.5"}
+	want := buildInfo{Schema: 2, SDK: "v0.1.0", Origin: "first-party", Ref: "v0.7.0", Commit: "18fdb8fe1c56f276e82bcc1da9d19b31798bd244", Go: "go1.27.5", ID: "uptime", Version: "0.4.1"}
 	if bi != want {
 		t.Fatalf("got %+v\nwant %+v", bi, want)
 	}
-	got := buildInfoOutput(t, string(b))
+	got := buildInfoOutput(t, strings.Replace(string(b), `"version":"0.4.1"`, `"version":"0.1.0"`, 1))
 	if got != buildInfoLabel+"sdk v0.1.0, go1.27.5, origin first-party; signing tool trinetra v0.7.0 (18fdb8fe1c56f276e82bcc1da9d19b31798bd244)" {
 		t.Fatalf("got %q", got)
 	}
@@ -845,5 +849,114 @@ func TestBuildInfoUnavailableRequiresTyped(t *testing.T) {
 				t.Fatalf("typed id@version refused: %v", err)
 			}
 		})
+	}
+}
+
+func typedTTY(t *testing.T, in string) {
+	t.Helper()
+	t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "")
+	orig := openConfirmTTY
+	t.Cleanup(func() { openConfirmTTY = orig })
+	openConfirmTTY = func() (io.ReadWriteCloser, error) {
+		return fakeTTY{r: strings.NewReader(in), w: io.Discard}, nil
+	}
+}
+
+func assertNeedsTyped(t *testing.T, view, doc string) {
+	t.Helper()
+	typedTTY(t, "y\n")
+	if _, f, err := cosignWithBuildInfo(t, view, doc); !errors.Is(err, errDeclined) || f.ran("release upload") {
+		t.Fatalf("plain y accepted: %v", err)
+	}
+	typedTTY(t, "uptime@0.1.0\n")
+	if _, f, err := cosignWithBuildInfo(t, view, doc); err != nil || !f.ran("release upload") {
+		t.Fatalf("typed id@version refused: %v", err)
+	}
+}
+
+func TestBuildInfoSchemaBelow2RequiresTyped(t *testing.T) {
+	for _, doc := range []string{
+		`{}`,
+		`{"trinetra_ref":"v0.7.0","trinetra_commit":"abc123","go":"go1.27.5"}`,
+		`{"schema":1,"id":"uptime","version":"0.1.0","trinetra_ref":"v0.7.0","trinetra_commit":"abc123"}`,
+	} {
+		t.Run(doc, func(t *testing.T) {
+			t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+			out, f, err := cosignWithBuildInfo(t, trailerView(doc), doc)
+			if strings.Contains(out, "matches trailer") {
+				t.Fatalf("schema below 2 reported as matching: %q", out)
+			}
+			assertRefusedMismatch(t, out, f, err)
+			assertNeedsTyped(t, trailerView(doc), doc)
+		})
+	}
+}
+
+func TestBuildInfoIDVersionMustMatchTarget(t *testing.T) {
+	fixture := schema2Fixture(t)
+	cases := map[string]struct{ doc, named string }{
+		"other id":       {strings.Replace(fixture, `"id":"uptime"`, `"id":"other"`, 1), "other@0.1.0"},
+		"other version":  {strings.Replace(fixture, `"version":"0.1.0"`, `"version":"0.2.0"`, 1), "uptime@0.2.0"},
+		"id absent":      {strings.Replace(fixture, `"id":"uptime",`, ``, 1), "absent@0.1.0"},
+		"version absent": {strings.Replace(fixture, `,"version":"0.1.0"`, ``, 1), "uptime@absent"},
+		"hostile id":     {strings.Replace(fixture, `"id":"uptime"`, `"id":"up\u001b[2Jtime"`, 1), "up??2Jtime@0.1.0"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if c.doc == fixture {
+				t.Fatal("fixture not changed")
+			}
+			t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+			out, f, err := cosignWithBuildInfo(t, trailerView(c.doc), c.doc)
+			if !strings.Contains(out, "warning: build-info.json names "+c.named+", not uptime@0.1.0") {
+				t.Fatalf("out = %q", out)
+			}
+			if strings.ContainsRune(out, 0x1b) {
+				t.Fatal("raw control byte printed")
+			}
+			assertRefusedMismatch(t, out, f, err)
+			assertNeedsTyped(t, trailerView(c.doc), c.doc)
+		})
+	}
+}
+
+func TestBuildInfoEmptyOrNotDownloaded(t *testing.T) {
+	body := "x\n\ntrinetra-build: " + fixtureSHA + "\n"
+	for _, c := range []struct {
+		name        string
+		empty, skip bool
+		line        string
+	}{
+		{"empty", true, false, "unavailable (not valid JSON)"},
+		{"not downloaded", false, true, "unavailable (not downloaded)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("TRINETRA_MAINT_PASSPHRASE_FILE", "/unused")
+			f := &fakeGH{view: viewWithBody(body), tgz: buildTgz(t, cosignManifest, pluginKey(1)), emptyBuildInfo: c.empty, skipBuildInfo: c.skip}
+			f.install(t)
+			var out bytes.Buffer
+			tg, _ := classifyTarget("uptime-v0.1.0")
+			err := cosignPlugin(pluginOpts(), tg, pluginKeys(), newSess(), &out)
+			if !strings.Contains(out.String(), buildInfoLabel+c.line+"\n") {
+				t.Fatalf("out = %q", out.String())
+			}
+			assertRefusedMismatch(t, out.String(), f, err)
+		})
+	}
+}
+
+func TestBatchServesPerIDBuildInfo(t *testing.T) {
+	calls, err := runBatch(t, []string{"alpha", "beta"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range *calls {
+		if strings.HasPrefix(c, "release upload") {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("uploads %d in %v", n, *calls)
 	}
 }

@@ -249,16 +249,27 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 		return fmt.Errorf("cosign: the draft's plugin.json is %s %s, which does not match target %s", m.ID, m.Version, tg.tag)
 	}
 
-	line, biRaw, unreadable := buildInfoLine(o, tg, view, dl)
+	line, biRaw, bi, unreadable := buildInfoLine(o, tg, view, dl)
 	fmt.Fprintf(out, "%s\n", line)
 	status, mismatch := trailerCheck(view.Body, biRaw)
-	warn := "build-info.json is not the file the release notes name"
-	if unreadable && !mismatch {
-		status, mismatch, warn = "build-info unreadable", true, "build-info.json could not be read"
-	}
-	fmt.Fprintln(out, status)
+	var warns []string
 	if mismatch {
-		fmt.Fprintf(out, "warning: %s; type %s@%s only if you know why\n", warn, tg.id, tg.version)
+		warns = append(warns, "build-info.json is not the file the release notes name")
+	}
+	switch {
+	case unreadable:
+		if !mismatch {
+			status = "build-info unreadable"
+		}
+		warns = append(warns, "build-info.json could not be read or is not schema 2")
+	case biRaw != nil && (bi.ID != tg.id || bi.Version != tg.version):
+		warns = append(warns, fmt.Sprintf("build-info.json names %s@%s, not %s@%s",
+			ciOr(bi.ID, "absent"), ciOr(bi.Version, "absent"), tg.id, tg.version))
+	}
+	mismatch = len(warns) > 0
+	fmt.Fprintln(out, status)
+	for _, w := range warns {
+		fmt.Fprintf(out, "warning: %s; type %s@%s only if you know why\n", w, tg.id, tg.version)
 	}
 	if interruptedNow() {
 		return errInterrupted
@@ -282,12 +293,14 @@ func cosignPlugin(o cosignOpts, tg cosignTarget, prod update.KeySet, sess *keySe
 const buildInfoLabel = "built from (reported by CI, unsigned): "
 
 type buildInfo struct {
-	Schema int
-	SDK    string
-	Origin string
-	Ref    string
-	Commit string
-	Go     string
+	Schema  int
+	SDK     string
+	Origin  string
+	Ref     string
+	Commit  string
+	Go      string
+	ID      string
+	Version string
 }
 
 var (
@@ -327,6 +340,7 @@ func decodeBuildInfo(b []byte) (buildInfo, error) {
 	known := map[string]any{
 		"schema": &bi.Schema, "sdk": &bi.SDK, "origin": &bi.Origin,
 		"trinetra_ref": &bi.Ref, "trinetra_commit": &bi.Commit, "go": &bi.Go,
+		"id": &bi.ID, "version": &bi.Version,
 	}
 	for k := range fields {
 		for name := range known {
@@ -384,43 +398,43 @@ func originShown(v string) string {
 
 // buildInfoLine describes the CI-reported build environment; it is unsigned and shown sanitised.
 // raw is the downloaded file, nil when there is none to compare with the release trailer;
-// unreadable is set when raw could not be decoded or has an unsupported schema.
-func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) (line string, raw []byte, unreadable bool) {
+// unreadable is set when raw could not be decoded or its schema is not 2.
+func buildInfoLine(o cosignOpts, tg cosignTarget, view releaseView, dl string) (line string, raw []byte, bi buildInfo, unreadable bool) {
 	if !view.has("build-info.json") {
-		return buildInfoLabel + "not recorded", nil, false
+		return buildInfoLabel + "not recorded", nil, bi, false
 	}
 	if err := ghRun("release", "download", tg.tag, "--repo", o.repo, "--pattern", "build-info.json", "--dir", dl); err != nil {
-		return buildInfoLabel + "unavailable (download failed)", nil, false
+		return buildInfoLabel + "unavailable (download failed)", nil, bi, false
 	}
 	f, err := os.Open(filepath.Join(dl, "build-info.json"))
 	if err != nil {
-		return buildInfoLabel + "unavailable (not downloaded)", nil, false
+		return buildInfoLabel + "unavailable (not downloaded)", nil, bi, false
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxBuildFileBytes+1))
 	if err != nil || len(b) > maxBuildFileBytes {
-		return buildInfoLabel + "unavailable (unreadable or too large)", nil, false
+		return buildInfoLabel + "unavailable (unreadable or too large)", nil, bi, false
 	}
-	bi, err := decodeBuildInfo(b)
+	bi, err = decodeBuildInfo(b)
 	if err != nil {
-		return buildInfoLabel + "unavailable (" + err.Error() + ")", b, true
+		return buildInfoLabel + "unavailable (" + err.Error() + ")", b, bi, true
 	}
 	switch bi.Schema {
 	case 0, 1:
 	case 2:
 		return fmt.Sprintf("%ssdk %s, %s, origin %s; signing tool trinetra %s (%s)", buildInfoLabel,
-			ciOr(bi.SDK, "absent"), ciOr(bi.Go, "go absent"), originShown(bi.Origin), ciOr(bi.Ref, "absent"), ciOr(bi.Commit, "commit absent")), b, false
+			ciOr(bi.SDK, "absent"), ciOr(bi.Go, "go absent"), originShown(bi.Origin), ciOr(bi.Ref, "absent"), ciOr(bi.Commit, "commit absent")), b, bi, false
 	default:
-		return fmt.Sprintf("%sunavailable (unsupported schema %d)", buildInfoLabel, bi.Schema), b, true
+		return fmt.Sprintf("%sunavailable (unsupported schema %d)", buildInfoLabel, bi.Schema), b, bi, true
 	}
 	if bi.Ref == "" || bi.Commit == "" {
-		return buildInfoLabel + "not recorded (fields missing)", b, false
+		return buildInfoLabel + "not recorded (fields missing)", b, bi, true
 	}
 	line = fmt.Sprintf("%strinetra %s (%s)", buildInfoLabel, cleanCI(bi.Ref), cleanCI(bi.Commit))
 	if bi.Go != "" {
 		line += ", " + cleanCI(bi.Go)
 	}
-	return line + " (schema 1: no sdk or origin recorded)", b, false
+	return line + " (schema 1: no sdk or origin recorded)", b, bi, true
 }
 
 // trailerCheck compares raw with the single "trinetra-build: <sha256>" line of the release body;

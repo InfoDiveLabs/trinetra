@@ -69,6 +69,8 @@ type fakeGH struct {
 	tgz       []byte
 	failRun   string
 	buildInfo string
+	// emptyBuildInfo serves a 0-byte build-info.json; skipBuildInfo serves none.
+	emptyBuildInfo, skipBuildInfo bool
 }
 
 func (f *fakeGH) install(t *testing.T) {
@@ -87,8 +89,13 @@ func (f *fakeGH) install(t *testing.T) {
 			for i, a := range args {
 				if a == "--dir" || a == "-D" {
 					if strings.Contains(strings.Join(args, " "), "--pattern build-info.json") {
+						if f.skipBuildInfo {
+							return nil
+						}
 						doc := f.buildInfo
-						if doc == "" {
+						if f.emptyBuildInfo {
+							doc = ""
+						} else if doc == "" {
 							doc = okBuildInfo
 						}
 						return os.WriteFile(filepath.Join(args[i+1], "build-info.json"), []byte(doc), 0o644)
