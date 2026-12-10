@@ -19,6 +19,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -47,6 +48,11 @@ func confManifest(id, hostAPI string, granted []manifest.Permission) manifest.Ma
 
 func realHostEnv(t *testing.T, m manifest.Manifest) map[string]string {
 	t.Helper()
+	return realHostEnvWith(t, m, nil)
+}
+
+func realHostEnvWith(t *testing.T, m manifest.Manifest, errs pluginhost.ErrorJournal) map[string]string {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "pc")
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +72,7 @@ func realHostEnv(t *testing.T, m manifest.Manifest) map[string]string {
 		Series:    pluginhost.NewSeriesGate(dir, func(int64, map[string]float64) bool { return true }, nil),
 		Reports:   pluginhost.NewReports(func(pluginhost.AlertOut) {}, nil),
 		Core:      confCore{},
+		Errors:    errs,
 	})
 	ln, err := net.Listen("unix", filepath.Join(dir, "h.sock"))
 	if err != nil {
@@ -154,6 +161,12 @@ func TestFakeHostMatchesRealHost(t *testing.T) {
 			call: func(p *pluginsdk.Plugin) (any, error) {
 				return nil, p.Notify("t", strings.Repeat("b", protocol.MaxNotifyBody+1), "info")
 			}},
+		{name: "journal errors without errors.read", hostAPI: "^1.4", sentinel: protocol.ErrPermissionDenied,
+			call: func(p *pluginsdk.Plugin) (any, error) { return p.JournalErrors(protocol.ErrorsQuery{}) }},
+		{name: "journal error without errors.read", hostAPI: "^1.4", sentinel: protocol.ErrPermissionDenied,
+			call: func(p *pluginsdk.Plugin) (any, error) { return p.JournalError("0123456789ab") }},
+		{name: "journal error with a bad id", hostAPI: "^1.4", granted: []manifest.Permission{manifest.PermErrorsRead}, text: `invalid error id "../x\n"`,
+			call: func(p *pluginsdk.Plugin) (any, error) { return p.JournalError("../x\n") }},
 		{name: "series of another plugin", hostAPI: "^1.3", granted: []manifest.Permission{manifest.PermMetricsRead}, sentinel: protocol.ErrPermissionDenied,
 			call: func(p *pluginsdk.Plugin) (any, error) { return p.Series("plugin.other.x", 0, 1, 0) }},
 	}
@@ -215,5 +228,39 @@ func TestOversizedFrameRefusedLikeRealHost(t *testing.T) {
 	fake, real := oversizedFrameOutcome(t, fakeHostEnv(t, m)), oversizedFrameOutcome(t, realHostEnv(t, m))
 	if fake != real || fake != "closed without a reply" {
 		t.Fatalf("fake %q, real %q", fake, real)
+	}
+}
+
+type confJournal struct{ *errlog.Journal }
+
+func (j confJournal) Groups(q errlog.Query) ([]errlog.Group, error) { return errlog.Groups(j.Dir(), q) }
+
+func (j confJournal) Get(id string) (errlog.Detail, bool, error) { return errlog.Get(j.Dir(), id) }
+
+func TestJournalReadsOverWireHaveNoTails(t *testing.T) {
+	j := errlog.Open(errlog.Options{Dir: t.TempDir(), Host: "h"})
+	const id = "0123456789ab"
+	j.Write(errlog.Record{Level: errlog.LevelError, Component: "broker:docker.control", ErrID: id, Msg: "restart failed",
+		Fields: map[string]string{"argv": "ARGV-X", "stderr_tail": "TAIL-ERR", "stdout_tail": "TAIL-OUT", "exit": "1"}})
+	j.Close()
+	m := confManifest("conf", "^1.4", []manifest.Permission{manifest.PermErrorsRead})
+	o := runRow(t, m, realHostEnvWith(t, m, confJournal{j}), func(p *pluginsdk.Plugin) (any, error) {
+		gs, err := p.JournalErrors(protocol.ErrorsQuery{})
+		if err != nil {
+			return nil, err
+		}
+		d, err := p.JournalError(id)
+		return []any{gs, d}, err
+	})
+	if o.err != nil {
+		t.Fatal(o.err)
+	}
+	if !strings.Contains(o.result, "restart failed") || !strings.Contains(o.result, "exit:1") {
+		t.Fatalf("missing record: %s", o.result)
+	}
+	for _, s := range []string{"ARGV-X", "TAIL-", "argv", "stderr_tail", "stdout_tail"} {
+		if strings.Contains(o.result, s) {
+			t.Errorf("reply has %q: %s", s, o.result)
+		}
 	}
 }

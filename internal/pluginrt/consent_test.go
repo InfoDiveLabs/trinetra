@@ -97,3 +97,15 @@ func TestPlanUpdateNewPermissions(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestErrorsReadConsentLine(t *testing.T) {
+	rec := recWith(plugin.TrustVerified, manifest.PermErrorsRead)
+	ls := plugin.ConsentLines(rec.Manifest, rec.Manifest.Permissions)
+	want := "can read Trinetra's error journal, including messages and stack traces from the daemon and other plugins"
+	if len(ls) != 1 || ls[0].Name != "errors.read" || ls[0].Tier != "medium" || ls[0].Desc != want {
+		t.Fatalf("%+v", ls)
+	}
+	if _, err := CheckEnable(rec, plugin.EnableRequest{Accepted: rec.Manifest.Permissions}, testPolicy, 1); err != nil {
+		t.Fatal(err)
+	}
+}

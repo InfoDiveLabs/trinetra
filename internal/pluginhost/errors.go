@@ -11,7 +11,6 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/safego"
-	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -279,20 +278,4 @@ func (h *Host) ReportError(id string, r protocol.ErrorReport) error {
 	}
 	h.errs.report(id, errlog.LevelError, r.Message, r.Stack, r.Frame, r.Fields)
 	return nil
-}
-
-// Errors returns the newest error groups for an errors.read holder.
-func (h *Host) Errors(id string, q protocol.ErrorsQuery) (protocol.ErrorsResponse, error) {
-	if err := h.need(id, protocol.MethodErrors, manifest.PermErrorsRead); err != nil {
-		return protocol.ErrorsResponse{}, err
-	}
-	return protocol.ErrorsResponse{}, protocol.ErrUnavailable
-}
-
-// Error returns one error group with its stack for an errors.read holder.
-func (h *Host) Error(id string, r protocol.ErrorRequest) (protocol.ErrorDetail, error) {
-	if err := h.need(id, protocol.MethodError, manifest.PermErrorsRead); err != nil {
-		return protocol.ErrorDetail{}, err
-	}
-	return protocol.ErrorDetail{}, protocol.ErrUnavailable
 }

@@ -43,11 +43,10 @@ func newErrorsAPI(j *errlog.Journal, host string, now func() time.Time) *errorsA
 }
 
 func daemonErrorsAPI(j *errlog.Journal) core.ErrorsAPI {
-	if j == nil {
-		return nil
+	if a := sharedErrorsAPI(j); a != nil {
+		return a
 	}
-	host, _ := os.Hostname()
-	return newErrorsAPI(j, host, time.Now)
+	return nil
 }
 
 func (a *errorsAPI) Groups(q core.ErrorQuery) ([]core.ErrorGroup, error) {

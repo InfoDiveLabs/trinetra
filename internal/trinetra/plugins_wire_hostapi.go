@@ -46,19 +46,42 @@ type daemonErrorJournal struct{}
 func (daemonErrorJournal) Write(r errlog.Record) { daemonJournal.Write(r) }
 
 func (daemonErrorJournal) Groups(q errlog.Query) ([]errlog.Group, error) {
-	dir := daemonJournal.Dir()
-	if dir == "" {
+	a := sharedErrorsAPI(daemonJournal)
+	if a == nil {
 		return nil, protocol.ErrUnavailable
 	}
-	return errlog.Groups(dir, q)
+	return a.Groups(q)
 }
 
 func (daemonErrorJournal) Get(errID string) (errlog.Detail, bool, error) {
-	dir := daemonJournal.Dir()
-	if dir == "" {
+	a := sharedErrorsAPI(daemonJournal)
+	if a == nil {
 		return errlog.Detail{}, false, protocol.ErrUnavailable
 	}
-	return errlog.Get(dir, errID)
+	d, err := a.Get(errID)
+	if errors.Is(err, core.ErrNotFound) {
+		return errlog.Detail{}, false, nil
+	}
+	return d, err == nil, err
+}
+
+var sharedErrors struct {
+	sync.Mutex
+	j *errlog.Journal
+	a *errorsAPI
+}
+
+func sharedErrorsAPI(j *errlog.Journal) *errorsAPI {
+	if j.Dir() == "" {
+		return nil
+	}
+	sharedErrors.Lock()
+	defer sharedErrors.Unlock()
+	if sharedErrors.j != j {
+		host, _ := os.Hostname()
+		sharedErrors.j, sharedErrors.a = j, newErrorsAPI(j, host, time.Now)
+	}
+	return sharedErrors.a
 }
 
 func wireHost(d *pluginDeps) {
@@ -94,6 +117,7 @@ func wireHost(d *pluginDeps) {
 			return d.getCfg().ServerName()
 		},
 		CoreVersion: d.coreVersion,
+		Isolation:   func() string { return string(currentIsolation(d).Tier) },
 		Submit:      submit,
 		Deliver: func(a pluginhost.AlertOut) {
 			if d.deliverAlert != nil {

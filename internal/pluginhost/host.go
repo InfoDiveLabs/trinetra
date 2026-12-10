@@ -41,6 +41,7 @@ type HostDeps struct {
 	NodeAPI     func(id string) (core.API, error)
 	NodeID      string
 	CoreVersion string
+	Isolation   func() string
 	Now         func() time.Time
 
 	Serve   func(ctx context.Context, provider string, req protocol.ServeRequest) (json.RawMessage, error)
@@ -97,6 +98,7 @@ type Host struct {
 	probes    probeState
 	details   detailCache
 	errs      *errorSink
+	errReads  readLimiter
 }
 
 var _ plugin.Host = (*Host)(nil)

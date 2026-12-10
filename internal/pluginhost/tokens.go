@@ -42,7 +42,9 @@ func (r *Registrar) Register(id string, granted []manifest.Permission, dev bool)
 	if old, ok := r.byID[id]; ok {
 		r.tokens.Remove(old.token)
 	}
-	r.tokens.Set(tok, control.Grant{Name: "plugin:" + id, PluginID: id, Methods: protocol.AllowedMethods(granted)})
+	methods := protocol.AllowedMethods(granted)
+	methods[protocol.MethodErrors], methods[protocol.MethodError] = true, true
+	r.tokens.Set(tok, control.Grant{Name: "plugin:" + id, PluginID: id, Methods: methods})
 	r.byID[id] = entry{token: tok, granted: append([]manifest.Permission(nil), granted...), dev: dev}
 	return tok, nil
 }

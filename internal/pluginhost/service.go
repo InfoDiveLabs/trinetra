@@ -39,6 +39,7 @@ type ServiceDeps struct {
 	NodeID      string
 	NodeName    func() string
 	CoreVersion string
+	Isolation   func() string
 	Submit      func(ts int64, ms map[string]float64) bool
 	Deliver     func(AlertOut)
 	Report      func(AlertOut)
@@ -141,7 +142,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 		Actions: actions, Jobs: jobs,
 		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core, Caps: d.Caps,
 		Serve: caller.Serve, Catalog: d.Catalog,
-		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
+		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Isolation: d.Isolation, Now: d.Now,
 		LogRoots: d.LogRoots,
 		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerPrefix: d.DockerPrefix,
 		ContainerDetails: d.ContainerDetails, Log: d.Log,
