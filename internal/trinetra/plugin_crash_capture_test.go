@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -76,7 +77,8 @@ func TestTailBufferKeepsLast4K(t *testing.T) {
 	if got, want := string(tb.Bytes()), string(all[len(all)-4096:]); got != want {
 		t.Fatalf("tail has %d bytes, want the last 4096", len(got))
 	}
-	if got, want := tb.Tail(), strings.TrimRight(string(all[len(all)-4096:]), "\n"); got != want {
+	kept := string(all[len(all)-4096:])
+	if got, want := tb.Tail(), strings.TrimRight(kept[strings.IndexByte(kept, '\n')+1:], "\n"); got != want {
 		t.Fatalf("Tail() = %d bytes, want %d", len(got), len(want))
 	}
 	big := bytes.Repeat([]byte("z"), 9000)
@@ -160,6 +162,9 @@ func TestRepeatedCrashesFold(t *testing.T) {
 		if r.ErrID == crashErrID {
 			counts = append(counts, r.Count)
 		}
+		if r.ErrID != crashErrID && strings.Contains(r.Msg, "exited") {
+			t.Errorf("duplicate exit record: %+v", r)
+		}
 		if strings.Contains(r.Msg, "crash loop") {
 			loop++
 			if r.Level != errlog.LevelError {
@@ -241,6 +246,79 @@ func TestUnitTailFromJournalctl(t *testing.T) {
 	_ = sup.Stop("demo")
 	if len(rs) != 1 || rs[0].Fields["stderr_tail"] != "" || !strings.Contains(rs[0].Msg, "exit-code") {
 		t.Fatalf("records = %+v", rs)
+	}
+}
+
+func TestTailDropsPartialFirstLine(t *testing.T) {
+	filler := strings.Repeat("z\n", 2040)
+	for _, tc := range []struct{ name, in, leak string }{
+		{"key cut off", "password=Sup3rS3cretValueXYZ\n" + strings.Repeat("z\n", 2042), "ValueXYZ"},
+		{"token cut", "token ghp_aB1cD3eF5gH7iJ9kL1mN3oP5qR7sT9uV1wX3y\n" + filler, "wX3y"},
+		{"no newline", strings.Repeat("A1b2C3d4", 1000), "A1b2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tb tailBuffer
+			_, _ = tb.Write([]byte(tc.in))
+			if got := tb.Tail(); strings.Contains(got, tc.leak) {
+				t.Fatalf("tail leaks %q: %.60q", tc.leak, got)
+			}
+			p := &unitProc{unit: pluginUnitName("demo"), x: fakeExec{fn: func(string, ...string) ([]byte, error) { return []byte(tc.in), nil }}}
+			if got := p.Tail(); strings.Contains(got, tc.leak) {
+				t.Fatalf("unit tail leaks %q: %.60q", tc.leak, got)
+			}
+		})
+	}
+	var tb tailBuffer
+	_, _ = tb.Write([]byte("password=hunter2xyz\nok\n"))
+	if got := tb.Tail(); !strings.HasPrefix(got, "password=") || strings.Contains(got, "hunter2xyz") || !strings.HasSuffix(got, "\nok") {
+		t.Fatalf("unwrapped tail = %q", got)
+	}
+}
+
+func TestUnitTailUsesInvocation(t *testing.T) {
+	const inv = "0123456789abcdef0123456789abcdef"
+	var cmds [][]string
+	x := fakeExec{fn: func(name string, args ...string) ([]byte, error) {
+		cmds = append(cmds, append([]string{name}, args...))
+		if name == "journalctl" {
+			return []byte("this run\n"), nil
+		}
+		return []byte("ActiveState=failed\nResult=exit-code\nInvocationID=" + inv + "\n"), nil
+	}}
+	p := &unitProc{unit: pluginUnitName("demo"), x: x, sleep: func(time.Duration) {}}
+	if err := p.Wait(); err == nil {
+		t.Fatal("wait succeeded")
+	}
+	if got := p.Tail(); got != "this run" {
+		t.Fatalf("tail = %q", got)
+	}
+	want := []string{"journalctl", "-u", "trinetra-plugin@demo.service", "_SYSTEMD_INVOCATION_ID=" + inv, "-n", "40", "-o", "cat", "--no-pager"}
+	if last := cmds[len(cmds)-1]; !slices.Equal(last, want) {
+		t.Fatalf("exec = %q", last)
+	}
+	q := &unitProc{unit: pluginUnitName("demo"), x: fakeExec{fn: func(name string, args ...string) ([]byte, error) {
+		cmds = append(cmds, append([]string{name}, args...))
+		return []byte("ActiveState=failed\nResult=exit-code\nInvocationID=x -n 9\n"), nil
+	}}, sleep: func(time.Duration) {}}
+	_ = q.Wait()
+	_ = q.Tail()
+	if last := cmds[len(cmds)-1]; len(last) != 8 {
+		t.Fatalf("bad invocation id used: %q", last)
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("EIO") }
+
+func TestOutputSurvivesFailingStdout(t *testing.T) {
+	tail := &tailBuffer{}
+	w := io.MultiWriter(lenient{failWriter{}}, tail)
+	if n, err := w.Write([]byte("hello\n")); n != 6 || err != nil {
+		t.Fatalf("write = %d, %v", n, err)
+	}
+	if tail.Tail() != "hello" {
+		t.Fatalf("tail = %q", tail.Tail())
 	}
 }
 

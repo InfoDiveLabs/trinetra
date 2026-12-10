@@ -319,7 +319,7 @@ func (e combinedExec) Run(name string, args ...string) ([]byte, error) {
 	cmd, k := killableCmd(e.ctx, name, args...)
 	var mu sync.Mutex
 	var out lastBytes
-	so, se := &tailWriter{max: traceTail}, &tailWriter{max: traceTail}
+	so, se := &tailBuffer{max: traceTail}, &tailBuffer{max: traceTail}
 	cmd.Stdout, cmd.Stderr = lockedWriter{&mu, &out, so}, lockedWriter{&mu, &out, se}
 	rec, err := runKillable(e.ctx, cmd, k)
 	rec.Stdout, rec.Stderr = so.String(), se.String()
@@ -336,7 +336,7 @@ const keepOutput = 64 << 10
 type lockedWriter struct {
 	mu   *sync.Mutex
 	out  *lastBytes
-	tail *tailWriter
+	tail *tailBuffer
 }
 
 func (w lockedWriter) Write(p []byte) (int, error) {

@@ -21,6 +21,8 @@ type companionSpec struct {
 	// OnStartFail, when set, sees every resolve or spawn failure; returning false stops supervision.
 	OnStartFail func(err error) (retry bool)
 	Log         errlog.Logger
+	// QuietExit logs the exit line at info because OnExit journals the exit itself.
+	QuietExit bool
 }
 
 // firstPartyCompanionNames returns the bundled companions ("ctl", "web").
@@ -79,7 +81,11 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 			<-waitCh
 			return
 		case werr := <-waitCh:
-			log.Warnf("%s: %s exited: %v", spec.Name, bin, werr)
+			if spec.QuietExit {
+				log.Infof("%s: %s exited: %v", spec.Name, bin, werr)
+			} else {
+				log.Warnf("%s: %s exited: %v", spec.Name, bin, werr)
+			}
 			uptime := timeNow().Sub(start)
 			if spec.OnExit != nil && !spec.OnExit(werr, uptime) {
 				return

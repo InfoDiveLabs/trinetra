@@ -206,7 +206,7 @@ func TestPluginRuntimeUnitProcWaitReturnsOnFailed(t *testing.T) {
 	for _, c := range calls {
 		joined += strings.Join(c, " ") + "\n"
 	}
-	for _, want := range []string{"systemctl restart --job-mode=fail trinetra-plugin@demo.service", "systemctl show -p ActiveState,Result trinetra-plugin@demo.service", "systemctl stop trinetra-plugin@demo.service"} {
+	for _, want := range []string{"systemctl restart --job-mode=fail trinetra-plugin@demo.service", "systemctl show -p ActiveState,Result,InvocationID trinetra-plugin@demo.service", "systemctl stop trinetra-plugin@demo.service"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in\n%s", want, joined)
 		}

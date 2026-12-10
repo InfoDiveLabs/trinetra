@@ -2,6 +2,7 @@ package trinetra
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -162,7 +164,8 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 			}
 			return crashed(err)
 		},
-		Log: log,
+		Log:       log,
+		QuietExit: true,
 	}
 	s.mu.Lock()
 	s.runs[id] = run
@@ -241,6 +244,7 @@ type unitProc struct {
 	unit  string
 	x     Exec
 	sleep func(time.Duration)
+	inv   string
 }
 
 func pluginUnitName(id string) string { return "trinetra-plugin@" + id + ".service" }
@@ -285,7 +289,7 @@ func startUnitProc(x Exec, id string) (*unitProc, error) {
 func (p *unitProc) Wait() error {
 	for {
 		p.sleep(pluginUnitPollInterval)
-		out, err := p.x.Run("systemctl", "show", "-p", "ActiveState,Result", p.unit)
+		out, err := p.x.Run("systemctl", "show", "-p", "ActiveState,Result,InvocationID", p.unit)
 		if err != nil {
 			return fmt.Errorf("systemctl show %s: %w", p.unit, err)
 		}
@@ -297,6 +301,10 @@ func (p *unitProc) Wait() error {
 				state = v
 			case "Result":
 				result = v
+			case "InvocationID":
+				if invocationRE.MatchString(v) {
+					p.inv = v
+				}
 			}
 		}
 		switch state {
@@ -311,9 +319,15 @@ func (p *unitProc) Wait() error {
 	}
 }
 
-// Tail returns the cleaned last lines the unit wrote to the journal, or "" when journalctl fails.
+var invocationRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// Tail returns the cleaned last lines the unit's last run wrote to the journal, or "" when journalctl fails.
 func (p *unitProc) Tail() string {
-	out, err := p.x.Run("journalctl", "-u", p.unit, "-n", "40", "-o", "cat", "--no-pager")
+	args := []string{"-u", p.unit}
+	if p.inv != "" {
+		args = append(args, "_SYSTEMD_INVOCATION_ID="+p.inv)
+	}
+	out, err := p.x.Run("journalctl", append(args, "-n", "40", "-o", "cat", "--no-pager")...)
 	if err != nil {
 		return ""
 	}
@@ -519,7 +533,7 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
 		setParentDeathSignal(cmd)
 		tail = &tailBuffer{}
-		cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, tail), io.MultiWriter(os.Stderr, tail)
+		cmd.Stdout, cmd.Stderr = io.MultiWriter(lenient{os.Stdout}, tail), io.MultiWriter(lenient{os.Stderr}, tail)
 		cmd.WaitDelay = pluginWaitDelay
 	}
 	if err := cmd.Start(); err != nil {
@@ -555,30 +569,46 @@ var pluginTailWait = 2 * time.Second
 
 type outputTailer interface{ Tail() string }
 
-// tailBuffer is an io.Writer that keeps the last tailMax bytes written to it.
+// lenient passes writes to w and never fails, so a broken daemon stdout cannot stop a plugin's output copy.
+type lenient struct{ w io.Writer }
+
+func (l lenient) Write(b []byte) (int, error) {
+	_, _ = l.w.Write(b)
+	return len(b), nil
+}
+
+// tailBuffer is an io.Writer that keeps the last max bytes (tailMax when zero) written to it.
 type tailBuffer struct {
+	max  int
 	mu   sync.Mutex
-	buf  [tailMax]byte
+	buf  []byte
 	pos  int
 	full bool
+	cut  bool
 }
 
 func (t *tailBuffer) Write(b []byte) (int, error) {
 	n := len(b)
-	if n > tailMax {
-		b = b[n-tailMax:]
-	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.buf == nil {
+		t.buf = make([]byte, cmp.Or(t.max, tailMax))
+	}
+	if n > len(t.buf) {
+		b, t.cut = b[n-len(t.buf):], true
+	}
 	for len(b) > 0 {
+		t.cut = t.cut || t.full
 		c := copy(t.buf[t.pos:], b)
 		b = b[c:]
-		if t.pos += c; t.pos == tailMax {
+		if t.pos += c; t.pos == len(t.buf) {
 			t.pos, t.full = 0, true
 		}
 	}
 	return n, nil
 }
+
+func (t *tailBuffer) String() string { return string(t.Bytes()) }
 
 // Bytes returns a copy of the kept bytes, oldest first.
 func (t *tailBuffer) Bytes() []byte {
@@ -590,12 +620,19 @@ func (t *tailBuffer) Bytes() []byte {
 	return append(append([]byte(nil), t.buf[t.pos:]...), t.buf[:t.pos]...)
 }
 
-// Tail returns the kept output with escape sequences and control characters removed and secrets redacted.
+// Tail returns the kept output, minus a first line cut by the ring, with escape sequences and control characters removed and secrets redacted.
 func (t *tailBuffer) Tail() string {
 	if t == nil {
 		return ""
 	}
-	lines := strings.Split(stripEscapes(string(t.Bytes())), "\n")
+	s := string(t.Bytes())
+	t.mu.Lock()
+	cut := t.cut
+	t.mu.Unlock()
+	if cut {
+		_, s, _ = strings.Cut(s, "\n")
+	}
+	lines := strings.Split(stripEscapes(s), "\n")
 	for i, l := range lines {
 		lines[i] = sanitizeLogLine([]byte(l))
 	}

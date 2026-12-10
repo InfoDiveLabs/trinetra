@@ -52,7 +52,7 @@ func runStdout(d time.Duration, name string, args ...string) ([]byte, error) {
 func runStdoutCtx(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd, k := killableCmd(ctx, name, args...)
 	var stdout bytes.Buffer
-	stderr := &headTail{head: 512, tail: tailWriter{max: traceTail}}
+	stderr := &headTail{head: 512, tail: tailBuffer{max: traceTail}}
 	cmd.Stdout, cmd.Stderr = &stdout, stderr
 	rec, err := runKillable(ctx, cmd, k)
 	var ee *exec.ExitError
@@ -71,7 +71,7 @@ func runStdoutCtx(ctx context.Context, name string, args ...string) ([]byte, err
 type headTail struct {
 	head int
 	h    []byte
-	tail tailWriter
+	tail tailBuffer
 }
 
 func (w *headTail) Write(p []byte) (int, error) {
