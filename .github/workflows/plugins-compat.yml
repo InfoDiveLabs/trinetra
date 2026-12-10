@@ -1,0 +1,56 @@
+name: plugins-compat
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - "sdk/**"
+      - "internal/plugin*/**"
+      - "internal/registry/**"
+      - "cmd/trinetra-registry/**"
+      - "go.mod"
+      - ".github/workflows/plugins-compat.yml"
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: plugins-compat-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: InfoDiveLabs/trinetra-plugins
+          ref: main
+          path: registry
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build trinetra-plugin and trinetra-registry from this checkout
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          (cd sdk && go build -o "$RUNNER_TEMP/bin/trinetra-plugin" ./cmd/trinetra-plugin)
+          go build -o "$RUNNER_TEMP/bin/trinetra-registry" ./cmd/trinetra-registry
+      - name: Check every registry plugin against this SDK
+        working-directory: registry
+        run: '"$RUNNER_TEMP/bin/trinetra-plugin" check --all --sdk-dir "$GITHUB_WORKSPACE/sdk"'
+      - name: Registry script tests
+        working-directory: registry
+        env:
+          TRINETRA_PLUGIN_BIN: ${{ runner.temp }}/bin/trinetra-plugin
+          REAL_TRINETRA_REGISTRY: ${{ runner.temp }}/bin/trinetra-registry
+          REAL_TRINETRA_DIR: ${{ github.workspace }}
+        run: bash scripts/test/run.sh
+      - name: Registry catalog builds
+        working-directory: registry
+        run: '"$RUNNER_TEMP/bin/trinetra-registry" catalog -dir capabilities -plugins plugins -serial 1 -index-serial 1 -lifetime 720h -out "$RUNNER_TEMP/capabilities.json"'

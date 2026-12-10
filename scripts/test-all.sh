@@ -8,6 +8,9 @@
 # validate (the older single-host Docker scenarios; off by default while issue #135
 # keeps scenario 3 red). --quick stops after build (no Docker).
 #
+# The unit stage runs the registry-plugin e2e tests when TRINETRA_REGISTRY_DIR
+# names a trinetra-plugins checkout, defaulting to ./registry when present.
+#
 # The Docker suites run concurrently by default: each has its own compose
 # project, networks and image tag, and none publishes a fixed host port, so they
 # cannot collide. --serial runs them one after another
@@ -50,13 +53,14 @@ while [ $# -gt 0 ]; do
 	--serial) MODE=serial ;;
 	--pair) MODE=pair ;;
 	--out) OUT="$2"; shift ;;
-	-h | --help) sed -n '2,36p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,42p' "$0"; exit 0 ;;
 	*) echo "unknown flag: $1" >&2; exit 2 ;;
 	esac
 	shift
 done
 mkdir -p "$OUT"
 cd "$ROOT" || exit 2
+[ -n "${TRINETRA_REGISTRY_DIR:-}" ] || [ ! -d registry/plugins ] || export TRINETRA_REGISTRY_DIR="$ROOT/registry"
 
 SKIP=" ${TESTALL_SKIP:-} "
 CMD_FLEET=${TESTALL_CMD_FLEET:-make fleet-e2e}

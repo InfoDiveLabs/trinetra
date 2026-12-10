@@ -2,7 +2,7 @@ name: plugins-systemd
 on:
   pull_request:
     branches: [develop, main]
-    paths: ["internal/pluginrt/**", "internal/plugin/**", "internal/registry/**", "sdk/**", "cmd/trinetra/**", "internal/trinetra/plugin*", "internal/trinetra/install*", "internal/trinetra/systemd*", "internal/pluginsandbox/**", "internal/icmpecho/**", "plugins/**", "scripts/build-plugin*.sh", "test/sandboxprobe/pack.sh", "test/sandboxprobe/**", "test/sandboxprobe-grants/**", ".github/workflows/plugins-systemd.yml"]
+    paths: ["internal/pluginrt/**", "internal/plugin/**", "internal/registry/**", "sdk/**", "cmd/trinetra/**", "internal/trinetra/plugin*", "internal/trinetra/install*", "internal/trinetra/systemd*", "internal/pluginsandbox/**", "internal/icmpecho/**", "test/sandboxprobe/pack.sh", "test/sandboxprobe/**", "test/sandboxprobe-grants/**", ".github/workflows/plugins-systemd.yml"]
   push:
     branches: [develop]
   schedule:
@@ -21,6 +21,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: InfoDiveLabs/trinetra-plugins
+          ref: main
+          path: registry
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - name: versions
@@ -33,17 +41,20 @@ jobs:
           go build -o trinetra ./cmd/trinetra
           go build -o trinetra-ctl ./cmd/trinetra-ctl
           go build -o trinetra-web ./cmd/trinetra-web
+          mkdir -p "$RUNNER_TEMP/bin"
+          (cd sdk && go build -o "$RUNNER_TEMP/bin/trinetra-plugin" ./cmd/trinetra-plugin)
       - name: install daemon
         run: |
           sudo ./trinetra install
           systemctl is-active trinetra
           command -v trinetra
-      - name: install plugins built from this checkout
+      - name: install registry plugins built against this SDK
         run: |
           set -euxo pipefail
           for p in uptime prometheus; do
-            test/sandboxprobe/pack.sh "plugins/$p" "$RUNNER_TEMP/pk"
-            sudo trinetra plugin install "$RUNNER_TEMP/pk/$p.tgz"
+            "$RUNNER_TEMP/bin/trinetra-plugin" build --sdk-dir "$GITHUB_WORKSPACE/sdk" "registry/plugins/$p"
+            "$RUNNER_TEMP/bin/trinetra-plugin" package --out "$RUNNER_TEMP/pk" "registry/plugins/$p"
+            sudo trinetra plugin install "$RUNNER_TEMP/pk/$p-"*"-linux-amd64.tgz"
             { echo yes; yes y; } | sudo trinetra plugin enable "$p" || true
           done
           sleep 10
