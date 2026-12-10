@@ -20,8 +20,8 @@ func TestFakeBrokerTableCoversEveryTicketedMethod(t *testing.T) {
 				t.Errorf("%s needs %s, which is ticketed, and has no brokerCalls row", method, p)
 				continue
 			}
-			if got, _, _, err := row([]byte(`{}`)); err != nil || got != p {
-				t.Errorf("%s: row reports %s %v, want %s", method, got, err, p)
+			if got, _, _, _ := row([]byte(`{}`)); got != p {
+				t.Errorf("%s: row reports %s, want %s", method, got, p)
 			}
 		}
 	}

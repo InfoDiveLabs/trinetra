@@ -227,6 +227,72 @@ func (a *Actions) Begin(c Call) (*Run, error) {
 	return r, nil
 }
 
+// Precheck refuses, without spending a ticket, taking a slot or counting a call, what Begin would refuse on the grant, the ticket, the targets as an upper bound, the deny list or the unattended caps; Begin stays the authority.
+func (a *Actions) Precheck(c Call) error {
+	now := a.d.Now()
+	user, via, err := a.precheck(c, now)
+	if err != nil {
+		a.refused(c, user, via, err, now)
+	}
+	return err
+}
+
+func (a *Actions) precheck(c Call, now time.Time) (user, via string, err error) {
+	user, via = "unknown", "plugin"
+	if c.Ticket == "" {
+		user = "unattended"
+	}
+	info := manifest.InfoOf(c.Perm)
+	var sc manifest.Scope
+	var ok bool
+	if a.d.Scope != nil {
+		sc, ok = a.d.Scope(c.Plugin)
+	}
+	granted, has := sc.Perms[c.Perm]
+	if !ok || !has || info.Tier == 0 {
+		return user, via, denied("%s is not granted to %s", show(string(c.Perm)), c.Plugin)
+	}
+	if len(info.Verbs) > 0 && !granted.AllowsVerb(c.Verb) {
+		return user, via, denied("%s %q is outside this plugin's grant", c.Perm, c.Verb)
+	}
+	a.mu.Lock()
+	lt, found := a.tickets[c.Ticket]
+	minute := len(pruneTimes(a.calls[c.Plugin], now, time.Minute))
+	hour := len(pruneTimes(a.unattended[c.Plugin+"\x00"+c.Target], now, time.Hour))
+	a.mu.Unlock()
+	if c.Ticket != "" {
+		if !found || now.Sub(lt.at) > protocol.TicketTTL || lt.t.Plugin != c.Plugin || lt.t.Perm != c.Perm || lt.t.Verb != c.Verb || lt.t.Target != c.Target {
+			return user, via, fmt.Errorf("%w: expired, spent or issued for another action", protocol.ErrTicket)
+		}
+		user, via = lt.t.User, lt.t.Via
+		if via == "" {
+			via = "plugin"
+		}
+	} else if !granted.Unattended || info.Mode != manifest.ModeInteractiveOrUnattended {
+		return user, via, denied("%s needs an admin's click; this plugin was not granted unattended use", c.Perm)
+	}
+	name := c.matchName()
+	if info.Targets != "" && !manifest.TargetMatch(granted.Targets, name, true) {
+		return user, via, denied("%s is not among the %s this plugin was granted", name, info.Targets)
+	}
+	var deny []string
+	if a.d.Deny != nil {
+		deny = a.d.Deny()
+	}
+	for _, n := range []string{name, c.Target} {
+		if p := globAny(deny, n); p != "" {
+			return user, via, denied("%s is protected: plugins.control_deny lists %s", n, p)
+		}
+	}
+	if c.Ticket == "" && hour >= protocol.UnattendedPerTargetHour {
+		return user, via, fmt.Errorf("%w: unattended calls on %s are capped at %d an hour", protocol.ErrRateLimited, c.Target, protocol.UnattendedPerTargetHour)
+	}
+	if c.Ticket == "" && minute >= protocol.ActionsPerMinute {
+		return user, via, fmt.Errorf("%w: at most %d actions a minute", protocol.ErrRateLimited, protocol.ActionsPerMinute)
+	}
+	return user, via, nil
+}
+
 func (a *Actions) admit(c Call, now time.Time) (user, via string, err error) {
 	user, via = "unknown", "plugin"
 	if c.Ticket == "" {

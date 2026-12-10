@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -427,17 +426,10 @@ var exitStatusRE = regexp.MustCompile(`^exit status \d+: `)
 var sudoRefusals = []string{"a password is required", "is not allowed to execute", "may not run sudo", "a terminal is required"}
 
 func (a dockerAccess) dockerError(verb string, err error) error {
-	msg, _, _ := strings.Cut(err.Error(), "\n")
-	if a.sudo && slices.ContainsFunc(sudoRefusals, func(s string) bool { return strings.Contains(msg, s) }) {
+	full := err.Error()
+	if a.sudo && slices.ContainsFunc(sudoRefusals, func(s string) bool { return strings.Contains(full, s) }) {
 		return fmt.Errorf("Trinetra reaches Docker through sudo and the sudoers rule does not allow %q; see trinetra doctor", "docker "+verb)
 	}
-	msg = exitStatusRE.ReplaceAllString(msg, "")
-	if len(msg) > 512 {
-		cut := 512
-		for cut > 0 && !utf8.RuneStart(msg[cut]) {
-			cut--
-		}
-		msg = msg[:cut]
-	}
-	return errors.New(msg)
+	msg, _, _ := strings.Cut(full, "\n")
+	return errors.New(exitStatusRE.ReplaceAllString(msg, ""))
 }

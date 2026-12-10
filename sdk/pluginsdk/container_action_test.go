@@ -82,3 +82,30 @@ func TestFakeContainerActionRechecks(t *testing.T) {
 		t.Fatalf("ungranted: %v", err)
 	}
 }
+
+func TestFakeContainerActionChecksShape(t *testing.T) {
+	scope := manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
+		manifest.PermDockerControl: {Verbs: []string{"restart", "stop", "start", "rm"}, Targets: []string{"all"}, Unattended: true}}}
+	h, p := ticketHost(t, dockerCtl, scope)
+	for _, r := range []protocol.ContainerActionRequest{
+		{Name: "web", Verb: "rm"},
+		{Name: "web", Verb: ""},
+		{Name: "web", Verb: "stop", TimeoutS: protocol.MaxStopTimeoutS + 1},
+		{Name: "web", Verb: "stop", TimeoutS: -1},
+		{Name: "web", Verb: "start", TimeoutS: 5},
+		{Name: "-f", Verb: "start"},
+		{Name: "/web", Verb: "start"},
+		{Name: "", Verb: "start"},
+		{Name: "a b", Verb: "start"},
+	} {
+		if _, err := p.ContainerAction(r); !errors.Is(err, pluginsdk.ErrPermissionDenied) {
+			t.Errorf("%+v: %v", r, err)
+		}
+	}
+	if got := h.ContainerActions(); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	if _, err := p.ContainerAction(protocol.ContainerActionRequest{Name: "web", Verb: "stop", TimeoutS: protocol.MaxStopTimeoutS}); err != nil {
+		t.Fatal(err)
+	}
+}

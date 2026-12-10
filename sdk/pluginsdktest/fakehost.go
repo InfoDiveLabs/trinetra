@@ -1099,10 +1099,27 @@ var brokerCalls = map[string]func(params json.RawMessage) (perm manifest.Permiss
 	protocol.MethodContainerAction: func(params json.RawMessage) (manifest.Permission, string, string, error) {
 		var r protocol.ContainerActionRequest
 		if err := json.Unmarshal(params, &r); err != nil {
-			return "", "", "", err
+			return manifest.PermDockerControl, "", "", err
 		}
-		return manifest.PermDockerControl, r.Verb, r.Name, nil
+		return manifest.PermDockerControl, r.Verb, r.Name, containerActionShape(r)
 	},
+}
+
+var containerNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+func containerActionShape(r protocol.ContainerActionRequest) error {
+	job := r.Verb == "stop" || r.Verb == "restart"
+	switch {
+	case !slices.Contains(manifest.InfoOf(manifest.PermDockerControl).Verbs, r.Verb):
+		return fmt.Errorf("%w: unknown container verb %.40q", protocol.ErrPermissionDenied, r.Verb)
+	case r.TimeoutS < 0 || r.TimeoutS > protocol.MaxStopTimeoutS:
+		return fmt.Errorf("%w: timeout_s must be 0 to %d", protocol.ErrPermissionDenied, protocol.MaxStopTimeoutS)
+	case r.TimeoutS != 0 && !job:
+		return fmt.Errorf("%w: timeout_s applies only to stop and restart", protocol.ErrPermissionDenied)
+	case !containerNameRE.MatchString(r.Name):
+		return fmt.Errorf("%w: no container named %.40q", protocol.ErrPermissionDenied, r.Name)
+	}
+	return nil
 }
 
 // spend records a call's ticket; a broker call must also be within the grant and hold an admin's click or an unattended grant, as in the real broker.

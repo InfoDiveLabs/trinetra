@@ -8,7 +8,7 @@
 - The `docker.read` consent line names images and health.
 - `docker.control` is grantable (host_api 1.3): `Plugin.ContainerAction` (`pluginsdk.Plugin.ContainerAction`, `protocol.ContainerActionRequest` and `ContainerActionResponse`) starts, stops, restarts, pauses, unpauses or kills (SIGKILL) a container by name. `stop` and `restart` return a job id; `timeout_s` is 0 to `protocol.MaxStopTimeoutS` (300), 0 meaning `DefaultStopTimeoutS` (10), and is refused on the other verbs. A success sends `protocol.EventContainerAction` (`container.action`) to `docker.read` holders.
 - `manifest.DescribeVerbs` fills a description's `{verbs}` with the granted verbs ("start, stop and restart"); `Describe` names every verb of the permission.
-- `pluginsdktest`: `SetContainerAction` and `ContainerActions`. Broker calls are re-checked per method (grant, verb, targets with labels from `SetContainers`, and a ticket minted for the same permission, verb and target or an unattended grant); `permission`, `verb` and `target` fields on other calls are no longer read.
+- `pluginsdktest`: `SetContainerAction` and `ContainerActions`. Broker calls are re-checked per method (request shape: verb vocabulary, `timeout_s` bounds and container name; grant, verb, targets with labels from `SetContainers`, and a ticket minted for the same permission, verb and target or an unattended grant); `permission`, `verb` and `target` fields on other calls are no longer read.
 - `plugincheck`: rule `provider-unattended` notes a plugin that provides a capability and holds a ticketed permission unattended. It is a warning in author mode and a note in registry output (`Finding.Note`, `Result.Notes`); it fails no mode.
 
 ## v0.1.1

@@ -127,6 +127,7 @@ func TestResolveParse(t *testing.T) {
 		{"unlabelled", resolveLine(idA, "/web-1", `""`, "", "", "", "default"), false},
 		{"label True", resolveLine(idA, "/web-1", `"True"`, "", "", "", "default"), false},
 		{"label true with space", resolveLine(idA, "/web-1", `"true "`, "", "", "", "default"), false},
+		{"label null", resolveLine(idA, "/web-1", "null", "", "", "", "default"), false},
 	} {
 		f, canon, labelled, err := run(c.out, nil)
 		if err != nil || labelled != c.labelled || canon != "web-1" || f.ID != idA || f.NetworkMode != "default" {
@@ -157,7 +158,7 @@ func TestResolveParse(t *testing.T) {
 }
 
 func TestSudoRefusalIsExplained(t *testing.T) {
-	for _, msg := range []string{"exit status 1: sudo: a password is required", "exit status 1: Sorry, user trinetra is not allowed to execute '/usr/bin/docker restart' as root on box."} {
+	for _, msg := range []string{"exit status 1: sudo: a password is required", "exit status 1: sudo: unable to resolve host box: Name or service not known\nsudo: a password is required", "exit status 1: Sorry, user trinetra is not allowed to execute '/usr/bin/docker restart' as root on box."} {
 		x := fakeExec{fn: func(string, ...string) ([]byte, error) { return nil, errors.New(msg) }}
 		_, err := dockerAccess{available: true, sudo: true}.control(x, "restart", 10, idA)
 		want := `Trinetra reaches Docker through sudo and the sudoers rule does not allow "docker restart"; see trinetra doctor`
@@ -177,11 +178,11 @@ func TestSudoRefusalIsExplained(t *testing.T) {
 	}
 }
 
-func TestControlErrorFirstLine(t *testing.T) {
+func TestControlErrorFirstLineUncut(t *testing.T) {
 	long := "exit status 1: Error response from daemon: " + strings.Repeat("x", 2048) + "\nsecond"
 	x := fakeExec{fn: func(string, ...string) ([]byte, error) { return nil, errors.New(long) }}
 	_, err := dockerAccess{available: true}.control(x, "start", 0, idA)
-	if err == nil || len(err.Error()) > 512 || !strings.HasPrefix(err.Error(), "Error response from daemon: x") || strings.Contains(err.Error(), "second") {
+	if err == nil || err.Error() != "Error response from daemon: "+strings.Repeat("x", 2048) {
 		t.Fatalf("%v", err)
 	}
 }
