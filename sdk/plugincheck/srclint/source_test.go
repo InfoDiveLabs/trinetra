@@ -249,3 +249,39 @@ func TestProbeUnknownWarns(t *testing.T) {
 		t.Fatal("not a warning")
 	}
 }
+
+func TestContainerActionMapsToDockerControl(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = nil
+	src := mainHead + "func f() { p.ContainerAction(protocol.ContainerActionRequest{Name: \"web\", Verb: \"restart\"}) }\n"
+	eq(t, srcFindings(t, m, src), "perm-undeclared")
+	m.Permissions = []manifest.Permission{manifest.PermDockerControl}
+	eq(t, srcFindings(t, m, src))
+	m.HostAPI = "^1.2"
+	eq(t, srcFindings(t, m, src), "method-api")
+}
+
+func TestDockerPruneMapsToDockerPrune(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = nil
+	src := mainHead + "func f() { p.DockerPrune(\"dangling\", \"\") }\n"
+	eq(t, srcFindings(t, m, src), "perm-undeclared")
+	m.Permissions = []manifest.Permission{manifest.PermDockerPrune}
+	eq(t, srcFindings(t, m, src))
+	m.HostAPI = "^1.2"
+	eq(t, srcFindings(t, m, src), "method-api")
+}
+
+func TestComposeUpdateMapsToDockerUpdate(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = nil
+	src := mainHead + "func f() { p.ComposeUpdate(\"shop\", \"\") }\n"
+	eq(t, srcFindings(t, m, src), "perm-undeclared")
+	m.Permissions = []manifest.Permission{manifest.PermDockerUpdate}
+	eq(t, srcFindings(t, m, src))
+	m.HostAPI = "^1.2"
+	eq(t, srcFindings(t, m, src), "method-api")
+}

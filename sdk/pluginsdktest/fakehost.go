@@ -82,6 +82,10 @@ type FakeHost struct {
 	now       func() time.Time
 	nodeName  string
 	tickets   []string
+	contActFn func(protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error)
+	contActs  []protocol.ContainerActionRequest
+	pruneFn   func(protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error)
+	updateFn  func(protocol.ComposeUpdateRequest) (protocol.ComposeUpdateResponse, error)
 	cancel    context.CancelFunc
 	done      chan struct{}
 }
@@ -806,6 +810,40 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 			return nil, protocol.ErrUnknownJob
 		}
 		return st, nil
+	case protocol.MethodContainerAction:
+		var r protocol.ContainerActionRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		h.contActs = append(h.contActs, r)
+		if fn := h.contActFn; fn != nil {
+			h.mu.Unlock()
+			defer h.mu.Lock()
+			return fn(r)
+		}
+		return protocol.ContainerActionResponse{}, nil
+	case protocol.MethodDockerPrune:
+		var r protocol.DockerPruneRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if fn := h.pruneFn; fn != nil {
+			h.mu.Unlock()
+			defer h.mu.Lock()
+			return fn(r)
+		}
+		return protocol.DockerPruneResponse{}, nil
+	case protocol.MethodComposeUpdate:
+		var r protocol.ComposeUpdateRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if fn := h.updateFn; fn != nil {
+			h.mu.Unlock()
+			defer h.mu.Lock()
+			return fn(r)
+		}
+		return protocol.ComposeUpdateResponse{}, nil
 	case protocol.MethodProbe:
 		var r protocol.ProbeRequest
 		if err := decode(req, &r); err != nil {
@@ -1080,36 +1118,139 @@ func (h *FakeHost) gateAction(req *protocol.ActionRequest, r protocol.UIActionRe
 	return nil
 }
 
-// spend records a call's ticket; a call carrying a permission also has to hold an admin's click or an unattended grant, as in the real broker.
-func (h *FakeHost) spend(req protocol.Request) error {
-	var t struct {
-		Ticket     string              `json:"ticket"`
-		Permission manifest.Permission `json:"permission"`
-		Verb       string              `json:"verb"`
-		Target     string              `json:"target"`
-	}
-	if len(req.Params) == 0 || json.Unmarshal(req.Params, &t) != nil {
-		return nil
-	}
-	if t.Ticket != "" {
-		h.tickets = append(h.tickets, t.Ticket)
-	}
-	if t.Permission == "" {
-		return nil
-	}
-	if t.Ticket == "" {
-		info := manifest.InfoOf(t.Permission)
-		if info.Ticketed() && (info.Mode != manifest.ModeInteractiveOrUnattended || !h.scope.Perms[t.Permission].Unattended) {
-			return fmt.Errorf("%w: %s needs an admin's click; this plugin was not granted unattended use", protocol.ErrPermissionDenied, t.Permission)
+// brokerCalls maps each broker method to the permission, verb and target of a call, which spend re-checks as the real broker does.
+var brokerCalls = map[string]func(params json.RawMessage) (perm manifest.Permission, verb, target string, err error){
+	protocol.MethodContainerAction: func(params json.RawMessage) (manifest.Permission, string, string, error) {
+		var r protocol.ContainerActionRequest
+		if err := json.Unmarshal(params, &r); err != nil {
+			return manifest.PermDockerControl, "", "", err
 		}
-		return nil
-	}
-	lt, found := h.live[t.Ticket]
-	delete(h.live, t.Ticket)
-	if !found || h.clock().Sub(lt.at) > protocol.TicketTTL || lt.perm != t.Permission || lt.verb != t.Verb || lt.target != t.Target {
-		return fmt.Errorf("%w: expired, spent or issued for another action", protocol.ErrTicket)
+		return manifest.PermDockerControl, r.Verb, r.Name, containerActionShape(r)
+	},
+	protocol.MethodDockerPrune: func(params json.RawMessage) (manifest.Permission, string, string, error) {
+		var r protocol.DockerPruneRequest
+		if err := json.Unmarshal(params, &r); err != nil {
+			return manifest.PermDockerPrune, "", "", err
+		}
+		if !slices.Contains(manifest.InfoOf(manifest.PermDockerPrune).Verbs, r.What) {
+			return manifest.PermDockerPrune, r.What, "host", fmt.Errorf("%w: unknown prune %.40q", protocol.ErrPermissionDenied, r.What)
+		}
+		return manifest.PermDockerPrune, r.What, "host", nil
+	},
+	protocol.MethodComposeUpdate: func(params json.RawMessage) (manifest.Permission, string, string, error) {
+		var r protocol.ComposeUpdateRequest
+		if err := json.Unmarshal(params, &r); err != nil {
+			return manifest.PermDockerUpdate, "", "", err
+		}
+		if !composeProjectRE.MatchString(r.Project) {
+			return manifest.PermDockerUpdate, "update", r.Project, fmt.Errorf("%w: no Compose project named %.40q", protocol.ErrPermissionDenied, r.Project)
+		}
+		return manifest.PermDockerUpdate, "update", r.Project, nil
+	},
+}
+
+var composeProjectRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+var containerNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+func containerActionShape(r protocol.ContainerActionRequest) error {
+	job := r.Verb == "stop" || r.Verb == "restart"
+	switch {
+	case !slices.Contains(manifest.InfoOf(manifest.PermDockerControl).Verbs, r.Verb):
+		return fmt.Errorf("%w: unknown container verb %.40q", protocol.ErrPermissionDenied, r.Verb)
+	case r.TimeoutS < 0 || r.TimeoutS > protocol.MaxStopTimeoutS:
+		return fmt.Errorf("%w: timeout_s must be 0 to %d", protocol.ErrPermissionDenied, protocol.MaxStopTimeoutS)
+	case r.TimeoutS != 0 && !job:
+		return fmt.Errorf("%w: timeout_s applies only to stop and restart", protocol.ErrPermissionDenied)
+	case !containerNameRE.MatchString(r.Name):
+		return fmt.Errorf("%w: no container named %.40q", protocol.ErrPermissionDenied, r.Name)
 	}
 	return nil
+}
+
+// spend records a call's ticket; a broker call must also be within the grant and hold an admin's click or an unattended grant, as in the real broker.
+func (h *FakeHost) spend(req protocol.Request) error {
+	var t struct {
+		Ticket string `json:"ticket"`
+	}
+	if len(req.Params) > 0 && json.Unmarshal(req.Params, &t) == nil && t.Ticket != "" {
+		h.tickets = append(h.tickets, t.Ticket)
+	}
+	row, ok := brokerCalls[req.Method]
+	if !ok {
+		return nil
+	}
+	params := req.Params
+	if len(params) == 0 {
+		params = []byte("{}")
+	}
+	perm, verb, target, err := row(params)
+	if err != nil {
+		return err
+	}
+	lt, found := h.live[t.Ticket]
+	if t.Ticket != "" {
+		delete(h.live, t.Ticket)
+	}
+	denied := func(f string, a ...any) error {
+		return fmt.Errorf("%w: "+f, append([]any{protocol.ErrPermissionDenied}, a...)...)
+	}
+	info := manifest.InfoOf(perm)
+	granted, has := h.scope.Perms[perm]
+	if len(manifest.Missing(h.granted, []manifest.Permission{perm})) > 0 || !has {
+		return denied("%s is not granted to %s", perm, h.id)
+	}
+	if len(info.Verbs) > 0 && !granted.AllowsVerb(verb) {
+		return denied("%s %q is outside this plugin's grant", perm, verb)
+	}
+	if t.Ticket != "" {
+		if !found || h.clock().Sub(lt.at) > protocol.TicketTTL || lt.perm != perm || lt.verb != verb || lt.target != target {
+			return fmt.Errorf("%w: expired, spent or issued for another action", protocol.ErrTicket)
+		}
+	} else if !granted.Unattended || info.Mode != manifest.ModeInteractiveOrUnattended {
+		return denied("%s needs an admin's click; this plugin was not granted unattended use", perm)
+	}
+	if info.Targets != "" && !manifest.TargetMatch(granted.Targets, target, h.labelled(target)) {
+		return denied("%s is not among the %s this plugin was granted", target, info.Targets)
+	}
+	return nil
+}
+
+func (h *FakeHost) labelled(name string) bool {
+	for _, c := range h.conts {
+		if c.Name == name && c.Labels["trinetra.control"] == "true" {
+			return true
+		}
+	}
+	return false
+}
+
+// SetContainerAction sets what Plugin.ContainerAction returns once the call passes the broker's checks.
+func (h *FakeHost) SetContainerAction(fn func(protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error)) {
+	h.mu.Lock()
+	h.contActFn = fn
+	h.mu.Unlock()
+}
+
+// SetDockerPrune sets what Plugin.DockerPrune returns once the call passes the broker's checks.
+func (h *FakeHost) SetDockerPrune(fn func(protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error)) {
+	h.mu.Lock()
+	h.pruneFn = fn
+	h.mu.Unlock()
+}
+
+// SetComposeUpdate sets what Plugin.ComposeUpdate returns once the call passes the broker's checks.
+func (h *FakeHost) SetComposeUpdate(fn func(protocol.ComposeUpdateRequest) (protocol.ComposeUpdateResponse, error)) {
+	h.mu.Lock()
+	h.updateFn = fn
+	h.mu.Unlock()
+}
+
+// ContainerActions returns the container actions that passed the broker's checks, in order.
+func (h *FakeHost) ContainerActions() []protocol.ContainerActionRequest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.contActs)
 }
 
 func (h *FakeHost) probe(r protocol.ProbeRequest) (protocol.ProbeResponse, error) {

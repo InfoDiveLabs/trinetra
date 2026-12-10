@@ -30,10 +30,10 @@ func HostAPICompatible(rng string) error {
 func HostAPIString() string { return fmt.Sprintf("%d.%d", HostAPIMajor, HostAPIMinor) }
 
 // MethodMinHostAPI lists the host_api minimum of methods added after 1.0; a missing method means 1.0.
-var MethodMinHostAPI = map[string]string{MethodAlertHistory: "1.1", MethodNotify: "1.1", MethodCapSeries: "1.2", MethodCallCapability: "1.2", MethodPing: "1.2", MethodLogFiles: "1.2", MethodReadLogFile: "1.2", MethodJobStatus: "1.3", MethodProbe: "1.3"}
+var MethodMinHostAPI = map[string]string{MethodAlertHistory: "1.1", MethodNotify: "1.1", MethodCapSeries: "1.2", MethodCallCapability: "1.2", MethodPing: "1.2", MethodLogFiles: "1.2", MethodReadLogFile: "1.2", MethodJobStatus: "1.3", MethodProbe: "1.3", MethodContainerAction: "1.3", MethodDockerPrune: "1.3", MethodComposeUpdate: "1.3"}
 
 // PermissionMinHostAPI lists the host_api minimum of permissions added after 1.0; a missing permission means 1.0.
-var PermissionMinHostAPI = map[manifest.Permission]string{manifest.PermLogsFiles: "1.2", manifest.PermNetICMP: "1.2", manifest.PermResourcesRaise: "1.2"}
+var PermissionMinHostAPI = map[manifest.Permission]string{manifest.PermLogsFiles: "1.2", manifest.PermNetICMP: "1.2", manifest.PermResourcesRaise: "1.2", manifest.PermDockerControl: "1.3", manifest.PermDockerPrune: "1.3", manifest.PermDockerUpdate: "1.3"}
 
 // MethodAllowedFor returns ErrPermissionDenied when a plugin declaring host_api declared may not call method.
 func MethodAllowedFor(method, declared string) error {

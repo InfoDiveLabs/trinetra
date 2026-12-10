@@ -1,0 +1,74 @@
+93 58 0:20 /opt/docker-rootfs / rw,noatime shared:4 - overlay orbstack rw,lowerdir=/,upperdir=/run/upper,workdir=/run/work,uuid=on
+94 93 0:44 / /dev rw,relatime shared:5 - tmpfs none rw,size=492k,mode=755
+95 93 0:45 / /proc rw,nosuid,nodev,noexec,relatime shared:49 - proc proc rw
+96 93 0:46 / /sys rw,relatime shared:50 - sysfs sysfs rw
+97 94 0:7 /fuse /dev/fuse rw,nosuid,noexec,relatime shared:6 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+98 94 0:7 /net/tun /dev/net/tun rw,nosuid,noexec,relatime shared:7 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+99 94 0:7 /vhost-net /dev/vhost-net rw,nosuid,noexec,relatime shared:8 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+100 94 0:7 /ntsync /dev/ntsync rw,nosuid,noexec,relatime shared:9 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+101 94 0:7 /cuse /dev/cuse rw,nosuid,noexec,relatime shared:10 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+102 94 0:7 /uinput /dev/uinput rw,nosuid,noexec,relatime shared:11 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+103 94 0:7 /kmsg /dev/kmsg rw,nosuid,noexec,relatime shared:12 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+104 94 0:7 /loop-control /dev/loop-control rw,nosuid,noexec,relatime shared:13 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+105 94 0:7 /ublk-control /dev/ublk-control rw,nosuid,noexec,relatime shared:14 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+106 94 0:7 /autofs /dev/autofs rw,nosuid,noexec,relatime shared:15 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+107 94 0:7 /userfaultfd /dev/userfaultfd rw,nosuid,noexec,relatime shared:16 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+108 94 0:7 /btrfs-control /dev/btrfs-control rw,nosuid,noexec,relatime shared:17 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+109 94 0:7 /binder /dev/binder rw,nosuid,noexec,relatime shared:18 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+110 94 0:7 /vndbinder /dev/vndbinder rw,nosuid,noexec,relatime shared:19 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+111 94 0:7 /hwbinder /dev/hwbinder rw,nosuid,noexec,relatime shared:20 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+112 94 0:7 /vsock /dev/vsock rw,nosuid,noexec,relatime shared:21 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+113 94 0:7 /vhost-vsock /dev/vhost-vsock rw,nosuid,noexec,relatime shared:22 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+114 94 0:7 /mapper/control /dev/mapper/control rw,nosuid,noexec,relatime shared:23 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+119 94 0:7 /vdb1 /dev/vdb1 rw,nosuid,noexec,relatime shared:28 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+128 94 0:7 /vda /dev/vda rw,nosuid,noexec,relatime shared:38 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+129 94 0:7 /vdb /dev/vdb rw,nosuid,noexec,relatime shared:39 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+130 119 0:7 /vdb1 /dev/vdb1 rw,nosuid,noexec,relatime shared:29 - devtmpfs devtmpfs rw,size=2040292k,nr_inodes=510073,mode=755
+133 94 0:43 / /dev/mqueue rw,relatime shared:42 - mqueue mqueue rw
+134 96 0:26 / /sys/fs/fuse/connections rw,nosuid,nodev,noexec,relatime shared:51 - fusectl fusectl rw
+135 96 0:8 / /sys/kernel/security rw,nosuid,nodev,noexec,relatime shared:52 - securityfs securityfs rw
+136 96 0:47 / /sys/fs/bpf rw,nosuid,nodev,noexec,relatime shared:53 - bpf bpf rw,mode=700
+137 96 0:13 / /sys/kernel/tracing rw,nosuid,nodev,noexec,relatime shared:54 - tracefs tracefs rw
+138 96 0:9 / /sys/kernel/debug rw,nosuid,nodev,noexec,relatime shared:55 - debugfs debugfs rw
+139 93 0:20 /opt/orbstack-guest/lib/modules/current /lib/modules/7.2.12-orbstack-00394-gbecdd6130068 ro,noatime shared:57 - overlay orbstack rw,lowerdir=/,upperdir=/run/upper,workdir=/run/work,uuid=on
+140 94 0:48 / /dev/.lxc/proc rw,relatime shared:43 - proc proc rw
+141 94 0:46 / /dev/.lxc/sys rw,relatime shared:44 - sysfs sys rw
+142 93 0:20 /opt/orbstack-guest /opt/orbstack-guest ro,noatime shared:58 - overlay orbstack rw,lowerdir=/,upperdir=/run/upper,workdir=/run/work,uuid=on
+143 142 0:38 /guest-state /opt/orbstack-guest/data rw,noatime shared:59 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=5,subvol=/
+144 142 0:34 / /opt/orbstack-guest/run rw,nosuid,nodev,noexec,relatime shared:60 - tmpfs orbstack rw,mode=755
+145 93 0:37 / /mnt/mac rw,relatime shared:61 - virtiofs mac rw
+146 93 0:37 /Applications /Applications rw,relatime shared:62 - virtiofs mac rw
+147 93 0:37 /Library /Library rw,relatime shared:63 - virtiofs mac rw
+148 93 0:37 /Users /Users rw,relatime shared:64 - virtiofs mac rw
+149 93 0:37 /Volumes /Volumes rw,relatime shared:66 - virtiofs mac rw
+150 93 0:37 /private /private rw,relatime shared:67 - virtiofs mac rw
+151 93 0:41 /for-machines/rw /mnt/machines ro,noatime shared:68 master:2 - tmpfs machines rw,mode=755
+152 148 0:41 /for-machines/rw /Users/surajtiwari/OrbStack ro,noatime shared:65 master:2 - tmpfs machines rw,mode=755
+153 93 0:38 /docker /var/lib/docker rw,noatime shared:69 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+154 93 0:38 /k8s/default/cni /var/lib/cni rw,noatime shared:70 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=257,subvol=/k8s/default
+155 93 0:38 /k8s/default/kubelet /var/lib/kubelet rw,noatime shared:71 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=257,subvol=/k8s/default
+156 93 0:38 /k8s/default/k3s /var/lib/rancher/k3s rw,noatime shared:72 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=257,subvol=/k8s/default
+157 93 0:38 /k8s/default/etc-node /etc/rancher/node rw,noatime shared:73 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=257,subvol=/k8s/default
+158 93 0:49 / /run rw,nosuid,nodev,relatime shared:74 - tmpfs none rw,mode=755
+159 93 0:37 /private/tmp /tmp rw,relatime shared:77 - virtiofs mac rw
+160 158 0:30 /docker-ssh-agent-proxy.sock /run/host-services/ssh-auth.sock rw,nosuid,nodev,noexec,relatime shared:75 - tmpfs tmpfs rw,mode=755
+161 94 0:50 / /dev/shm rw,nosuid,nodev,noexec,relatime shared:45 - tmpfs none rw
+162 93 0:51 / /realtmp rw,nosuid,nodev,relatime shared:78 - tmpfs none rw,size=3265496k,nr_inodes=1048576,inode64
+163 158 0:30 /rc.sock /run/rc.sock rw,nosuid,nodev,noexec,relatime shared:76 - tmpfs tmpfs rw,mode=755
+164 96 0:32 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:56 - cgroup2 none rw,nsdelegate
+165 94 0:52 / /dev/pts rw,nosuid,noexec,relatime shared:46 - devpts devpts rw,gid=5,mode=620,ptmxmode=666,max=1024
+166 94 0:52 /ptmx /dev/ptmx rw,nosuid,noexec,relatime shared:47 - devpts devpts rw,gid=5,mode=620,ptmxmode=666,max=1024
+167 94 0:52 /0 /dev/console rw,nosuid,noexec,relatime shared:48 - devpts devpts rw,gid=5,mode=620,ptmxmode=666,max=1024
+62 95 0:44 /.lxc-boot-id /proc/sys/kernel/random/boot_id ro,nosuid,nodev,noexec,relatime shared:5 - tmpfs none rw,size=492k,mode=755
+61 148 0:34 /docker.sock /Users/surajtiwari/.orbstack/run/docker.sock rw,nosuid,nodev,noexec,relatime shared:60 - tmpfs orbstack rw,mode=755
+63 158 0:34 /docker.sock /run/docker.sock rw,nosuid,nodev,noexec,relatime shared:60 - tmpfs orbstack rw,mode=755
+64 93 0:45 /18/fd/10 /usr/bin/.runc rw,nosuid,nodev,noexec,relatime shared:49 - proc proc rw
+76 152 0:38 /docker/volumes/trgomod/_data /Users/surajtiwari/OrbStack/docker/volumes/trgomod rw,noatime shared:26 master:25 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+77 151 0:38 /docker/volumes/trgomod/_data /mnt/machines/docker/volumes/trgomod rw,noatime shared:27 master:25 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+67 152 0:38 /docker/volumes/trinetra-gomod/_data /Users/surajtiwari/OrbStack/docker/volumes/trinetra-gomod rw,noatime shared:32 master:31 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+68 151 0:38 /docker/volumes/trinetra-gomod/_data /mnt/machines/docker/volumes/trinetra-gomod rw,noatime shared:33 master:31 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+71 152 0:38 /docker/volumes/trinetra-gocache/_data /Users/surajtiwari/OrbStack/docker/volumes/trinetra-gocache rw,noatime shared:36 master:35 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+72 151 0:38 /docker/volumes/trinetra-gocache/_data /mnt/machines/docker/volumes/trinetra-gocache rw,noatime shared:37 master:35 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+124 158 0:5 net:[4026532293] /run/docker/netns/default rw shared:80 - nsfs nsfs rw
+80 153 0:53 / /var/lib/docker/rootfs/overlayfs/0b4f260d2848afaf3955063ed14c3fc0f58f87754d05a0e9a721dba0e86f76f8 rw,relatime shared:40 - overlay overlay rw,lowerdir=/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38467/fs:/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38360/fs,upperdir=/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38468/fs,workdir=/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38468/work
+81 158 0:5 net:[4026532399] /run/docker/netns/81451c4be619 rw shared:41 - nsfs nsfs rw

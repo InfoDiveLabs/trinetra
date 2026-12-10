@@ -108,4 +108,6 @@ const (
 	MaxLogLines       = protocol.MaxLogLines
 	MaxWidgetString   = protocol.MaxWidgetString
 	MaxSeriesPerChart = protocol.MaxSeriesPerChart
+	MaxRowActions     = protocol.MaxRowActions
+	MaxActionRows     = protocol.MaxActionRows
 )

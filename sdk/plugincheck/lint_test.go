@@ -262,3 +262,43 @@ func TestCapRegistryNeedsCatalogedContract(t *testing.T) {
 	eq(t, Caps(cons, nil, nil, ModeRegistry), "cap-catalog")
 	eq(t, Caps(cons, nil, catWith(t, checksContract), ModeRegistry))
 }
+
+func TestProviderUnattendedWarns(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = []manifest.Permission{manifest.PermDockerControl}
+	m.PermissionReasons = map[manifest.Permission]string{manifest.PermDockerControl: "restarts containers"}
+	m.PermScopes = map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}, Unattended: true}}
+	m.Provides = []string{"restarter@1"}
+	for _, mode := range []Mode{ModeAuthor, ModeRegistry} {
+		fs := Manifest(m, mode)
+		var got *Finding
+		for i := range fs {
+			if fs[i].Rule == "provider-unattended" {
+				got = &fs[i]
+			}
+		}
+		if got == nil || !got.Warn || !got.Note || !strings.Contains(got.Msg, "restarter@1") || !strings.Contains(got.Msg, "docker.control") {
+			t.Fatalf("mode %d: %+v", mode, fs)
+		}
+		if errs := Errors(fs, mode); len(errs) != 0 {
+			t.Fatalf("mode %d refuses: %+v", mode, errs)
+		}
+		kept, notes := splitNotes(fs)
+		if len(kept) != len(fs)-1 || len(notes) != 1 || !strings.HasPrefix(notes[0], "provider-unattended: ") {
+			t.Fatalf("%+v %q", kept, notes)
+		}
+	}
+	if fs := Manifest(m, ModeHost); len(fs) != 0 {
+		t.Fatalf("host mode: %+v", fs)
+	}
+	attended := m
+	attended.PermScopes = map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart"}}}
+	notProvider := m
+	notProvider.Provides = nil
+	for _, x := range []manifest.Manifest{attended, notProvider} {
+		if fs := Manifest(x, ModeRegistry); strings.Contains(strings.Join(rules(fs), ","), "provider-unattended") {
+			t.Fatalf("%+v", fs)
+		}
+	}
+}

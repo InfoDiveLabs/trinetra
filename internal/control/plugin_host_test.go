@@ -222,3 +222,66 @@ func TestCallCapabilityEndsWhenTheConsumerHangsUp(t *testing.T) {
 func (h *fakeHost) JobStatus(id string, r protocol.JobStatusRequest) (protocol.JobStatus, error) {
 	return protocol.JobStatus{ID: r.ID, State: protocol.JobOK}, nil
 }
+
+func (h *fakeHost) ContainerAction(id string, r protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error) {
+	return protocol.ContainerActionResponse{Job: id + "/" + r.Verb + "/" + r.Name + "/" + r.Ticket}, nil
+}
+
+func TestContainerActionDispatch(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerControl})})
+	tk.Set("ro", Grant{PluginID: "beta", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerRead})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	r := env.call(t, 1, protocol.MethodContainerAction, protocol.ContainerActionRequest{Name: "web", Verb: "stop", Ticket: "tk"}, "")
+	var out protocol.ContainerActionResponse
+	if !r.OK || json.Unmarshal(r.Result, &out) != nil || out.Job != "alpha/stop/web/tk" {
+		t.Fatalf("%+v", r)
+	}
+	ro, _ := dialAuth(t, &fakeAPI{}, h, tk, "ro")
+	if r := ro.call(t, 1, protocol.MethodContainerAction, protocol.ContainerActionRequest{Name: "web", Verb: "stop"}, ""); r.OK {
+		t.Fatalf("docker.read reached ContainerAction: %+v", r)
+	}
+}
+
+func (h *fakeHost) DockerPrune(id string, r protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error) {
+	return protocol.DockerPruneResponse{Job: id + "/" + r.What + "/" + r.Ticket}, nil
+}
+
+func TestDockerPruneDispatch(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerPrune})})
+	tk.Set("ctl", Grant{PluginID: "beta", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerControl, manifest.PermDockerRead})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	r := env.call(t, 1, protocol.MethodDockerPrune, protocol.DockerPruneRequest{What: "dangling", Ticket: "tk"}, "")
+	var out protocol.DockerPruneResponse
+	if !r.OK || json.Unmarshal(r.Result, &out) != nil || out.Job != "alpha/dangling/tk" {
+		t.Fatalf("%+v", r)
+	}
+	ctl, _ := dialAuth(t, &fakeAPI{}, h, tk, "ctl")
+	if r := ctl.call(t, 1, protocol.MethodDockerPrune, protocol.DockerPruneRequest{What: "dangling"}, ""); r.OK {
+		t.Fatalf("docker.control reached DockerPrune: %+v", r)
+	}
+}
+
+func (h *fakeHost) ComposeUpdate(id string, r protocol.ComposeUpdateRequest) (protocol.ComposeUpdateResponse, error) {
+	return protocol.ComposeUpdateResponse{Job: id + "/" + r.Project + "/" + r.Ticket}, nil
+}
+
+func TestComposeUpdateDispatch(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerUpdate})})
+	tk.Set("ctl", Grant{PluginID: "beta", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermDockerControl, manifest.PermDockerPrune, manifest.PermDockerRead})})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	r := env.call(t, 1, protocol.MethodComposeUpdate, protocol.ComposeUpdateRequest{Project: "shop", Ticket: "tk"}, "")
+	var out protocol.ComposeUpdateResponse
+	if !r.OK || json.Unmarshal(r.Result, &out) != nil || out.Job != "alpha/shop/tk" {
+		t.Fatalf("%+v", r)
+	}
+	ctl, _ := dialAuth(t, &fakeAPI{}, h, tk, "ctl")
+	if r := ctl.call(t, 1, protocol.MethodComposeUpdate, protocol.ComposeUpdateRequest{Project: "shop"}, ""); r.OK {
+		t.Fatalf("docker.control and docker.prune reached ComposeUpdate: %+v", r)
+	}
+}

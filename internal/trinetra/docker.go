@@ -1,8 +1,18 @@
 package trinetra
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type dockerAccess struct {
@@ -219,8 +229,8 @@ func parseNetIO(s string) (rxMB, txMB float64, ok bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	rxMB, ok1 := parseDecimalSize(rx)
-	txMB, ok2 := parseDecimalSize(tx)
+	rxMB, ok1 := pluginhost.ParseDecimalSize(rx)
+	txMB, ok2 := pluginhost.ParseDecimalSize(tx)
 	if !ok1 || !ok2 {
 		return 0, 0, false
 	}
@@ -263,29 +273,161 @@ func parseBinarySize(s string) (float64, bool) {
 	return 0, false
 }
 
-// decimalSizeUnits maps docker's decimal (1000-based) NetIO size suffixes to their value in
-// MB.
-var decimalSizeUnits = []struct {
-	suffix string
-	toMB   float64
-}{
-	{"GB", 1000},
-	{"MB", 1},
-	{"kB", 1.0 / 1000},
-	{"B", 1.0 / (1000 * 1000)},
-}
+const dockerDetailFormat = "{{.Id}}\t{{.Name}}\t{{.Config.Image}}\t{{.Image}}\t{{with index .State \"Health\"}}{{.Status}}{{end}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{json .Config.Labels}}"
 
-// parseDecimalSize parses a docker decimal-unit size like "2.1MB", "500kB",
-// "1.2GB", or "900B" into MB.
-func parseDecimalSize(s string) (float64, bool) {
-	for _, u := range decimalSizeUnits {
-		if strings.HasSuffix(s, u.suffix) {
-			n, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(s, u.suffix)), 64)
-			if err != nil {
-				return 0, false
-			}
-			return n * u.toMB, true
+// details reports each container's image, health, restarts, start time and labels through one fixed inspect template.
+func (a dockerAccess) details(x Exec) ([]pluginhost.ContainerDetail, error) {
+	pre := dockerPrefix(a)
+	if pre == nil {
+		return nil, errors.New("docker is not available")
+	}
+	out, err := x.Run(pre[0], append(slices.Clone(pre[1:]), "ps", "-aq", "--no-trunc")...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, l := range strings.Fields(string(out)) {
+		if isContainerID(l) {
+			ids = append(ids, l)
 		}
 	}
-	return 0, false
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	args := append(slices.Clone(pre[1:]), "inspect", "--type", "container", "--format", dockerDetailFormat)
+	out, err = x.Run(pre[0], append(args, ids...)...)
+	ds := parseDockerDetails(string(out))
+	if err != nil && len(ds) == 0 {
+		return nil, err
+	}
+	return ds, nil
+}
+
+func isContainerID(s string) bool {
+	return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+func parseDockerDetails(s string) []pluginhost.ContainerDetail {
+	var out []pluginhost.ContainerDetail
+	for _, line := range strings.Split(s, "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) != 8 || !isContainerID(f[0]) {
+			continue
+		}
+		restarts, err := strconv.Atoi(f[5])
+		if err != nil {
+			continue
+		}
+		var labels map[string]string
+		if json.Unmarshal([]byte(f[7]), &labels) != nil {
+			continue
+		}
+		d := pluginhost.ContainerDetail{ID: f[0], Name: strings.TrimPrefix(f[1], "/"), Image: f[2], ImageID: f[3], Health: f[4], Restarts: restarts, Labels: labels}
+		if t, err := time.Parse(time.RFC3339Nano, f[6]); err == nil && t.Year() > 1 {
+			d.StartedAt = t.Unix()
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+const dockerResolveFormat = `{{.Id}}	{{.Name}}	{{json (index .Config.Labels "trinetra.control")}}	{{.HostnamePath}}	{{.HostsPath}}	{{.ResolvConfPath}}	{{.HostConfig.NetworkMode}}`
+
+// resolve reports, from one fixed inspect, the container's id, Docker's own name for it, whether it carries trinetra.control=true, and the facts the protected set needs.
+func (a dockerAccess) resolve(x Exec, name string) (pluginhost.ContainerFacts, string, bool, error) {
+	var f pluginhost.ContainerFacts
+	pre := dockerPrefix(a)
+	if pre == nil {
+		return f, "", false, errors.New("docker is not available")
+	}
+	if !validContainerName(name) {
+		return f, "", false, errors.New("invalid container name")
+	}
+	out, err := x.Run(pre[0], append(slices.Clone(pre[1:]), "inspect", "--type", "container", "--format", dockerResolveFormat, "--", name)...)
+	if err != nil {
+		return f, "", false, a.dockerError("inspect", err)
+	}
+	line, ok := strings.CutSuffix(string(out), "\n")
+	fs := strings.Split(line, "\t")
+	if !ok || strings.Contains(line, "\n") || len(fs) != 7 {
+		return f, "", false, errors.New("docker inspect gave an unexpected answer")
+	}
+	var label string
+	if err := json.Unmarshal([]byte(fs[2]), &label); err != nil {
+		return f, "", false, errors.New("docker inspect gave an unexpected answer")
+	}
+	f = pluginhost.ContainerFacts{ID: fs[0], HostnamePath: fs[3], HostsPath: fs[4], ResolvConfPath: fs[5], NetworkMode: fs[6]}
+	return f, strings.TrimPrefix(fs[1], "/"), label == "true", nil
+}
+
+// control runs exactly one fixed docker command for verb on the container id.
+func (a dockerAccess) control(x Exec, verb string, timeoutS int, id string) ([]byte, error) {
+	pre := dockerPrefix(a)
+	if pre == nil {
+		return nil, errors.New("docker is not available")
+	}
+	if !isContainerID(id) {
+		return nil, errors.New("not a full container id")
+	}
+	t := strconv.Itoa(timeoutS)
+	var args []string
+	switch verb {
+	case "start", "pause", "unpause":
+		if timeoutS == 0 {
+			args = []string{verb, "--", id}
+		}
+	case "kill":
+		if timeoutS == 0 {
+			args = []string{"kill", "-s", "KILL", "--", id}
+		}
+	case "stop", "restart":
+		if timeoutS >= 0 && timeoutS <= protocol.MaxStopTimeoutS {
+			args = []string{verb, "-t", t, "--", id}
+		}
+	}
+	if args == nil {
+		return nil, errors.New("refused container verb or timeout")
+	}
+	out, err := x.Run(pre[0], append(slices.Clone(pre[1:]), args...)...)
+	if err != nil {
+		return out, a.dockerError(verb, err)
+	}
+	return out, nil
+}
+
+var pruneArgs = map[string][]string{
+	"dangling":    {"image", "prune", "-f"},
+	"build-cache": {"builder", "prune", "-f"},
+	"unused":      {"image", "prune", "-a", "-f", "--filter", "until=24h"},
+}
+
+// prune runs the one fixed docker prune command for what and writes its stdout to out.
+func (a dockerAccess) prune(x Exec, what string, out io.Writer) error {
+	pre := dockerPrefix(a)
+	if pre == nil {
+		return errors.New("docker is not available")
+	}
+	args, ok := pruneArgs[what]
+	if !ok {
+		return errors.New("refused prune")
+	}
+	b, err := x.Run(pre[0], append(slices.Clone(pre[1:]), args...)...)
+	_, _ = out.Write(b)
+	if err != nil {
+		return a.dockerError(args[0]+" prune", err)
+	}
+	return nil
+}
+
+var exitStatusRE = regexp.MustCompile(`^exit status \d+: `)
+
+var sudoRefusals = []string{"a password is required", "is not allowed to execute", "may not run sudo", "a terminal is required"}
+
+func (a dockerAccess) dockerError(verb string, err error) error {
+	full := err.Error()
+	if a.sudo && slices.ContainsFunc(sudoRefusals, func(s string) bool { return strings.Contains(full, s) }) {
+		return fmt.Errorf("Trinetra reaches Docker through sudo and the sudoers rule does not allow %q; see trinetra doctor", "docker "+verb)
+	}
+	msg, _, _ := strings.Cut(full, "\n")
+	return errors.New(exitStatusRE.ReplaceAllString(msg, ""))
 }

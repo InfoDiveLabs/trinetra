@@ -1,7 +1,10 @@
 package trinetra
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +38,27 @@ func (osExec) Run(name string, args ...string) ([]byte, error) {
 func runWithTimeout(d time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
+	return timedCmd(ctx, name, args...).CombinedOutput()
+}
+
+// runStdout is runWithTimeout returning stdout only, with up to 512 bytes of stderr in the error.
+func runStdout(d time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	return runStdoutCtx(ctx, name, args...)
+}
+
+// runStdoutCtx is runStdout bounded by ctx, which also kills the command when cancelled.
+func runStdoutCtx(ctx context.Context, name string, args ...string) ([]byte, error) {
+	out, err := timedCmd(ctx, name, args...).Output()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+		err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(ee.Stderr[:min(len(ee.Stderr), 512)]))
+	}
+	return out, err
+}
+
+func timedCmd(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -42,7 +66,7 @@ func runWithTimeout(d time.Duration, name string, args ...string) ([]byte, error
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	cmd.WaitDelay = 2 * time.Second // stop waiting on inherited pipes shortly after Cancel
-	return cmd.CombinedOutput()
+	return cmd
 }
 
 type FileSource interface {

@@ -377,7 +377,7 @@ func (p *Plugin) ActiveAlerts() ([]protocol.AlertRecord, error) {
 	return out, err
 }
 
-// Containers returns this node's Docker containers with their resource use; it needs docker.read.
+// Containers returns this node's Docker containers with their images, health and resource use; it needs docker.read.
 func (p *Plugin) Containers() ([]protocol.ContainerView, error) {
 	var out []protocol.ContainerView
 	err := p.hostCall(protocol.MethodContainers, struct{}{}, &out)
@@ -430,5 +430,26 @@ func (p *Plugin) JobStatus(id string) (protocol.JobStatus, error) {
 func (p *Plugin) Probe(name, instance string) (protocol.ProbeResponse, error) {
 	var out protocol.ProbeResponse
 	err := p.hostCall(protocol.MethodProbe, protocol.ProbeRequest{Name: name, Instance: instance}, &out)
+	return out, err
+}
+
+// ContainerAction asks the host to start, stop, restart, pause, unpause or kill a container; it needs docker.control and host_api ^1.3.
+func (p *Plugin) ContainerAction(r protocol.ContainerActionRequest) (protocol.ContainerActionResponse, error) {
+	var out protocol.ContainerActionResponse
+	err := p.hostCall(protocol.MethodContainerAction, r, &out)
+	return out, err
+}
+
+// ComposeUpdate asks the host to pull and recreate the Compose project named project, with the compose files its own labels name, and returns the job id; it needs docker.update and host_api ^1.3.
+func (p *Plugin) ComposeUpdate(project, ticket string) (protocol.ComposeUpdateResponse, error) {
+	var out protocol.ComposeUpdateResponse
+	err := p.hostCall(protocol.MethodComposeUpdate, protocol.ComposeUpdateRequest{Project: project, Ticket: ticket}, &out)
+	return out, err
+}
+
+// DockerPrune asks the host to prune dangling images, the build cache, or images no container uses that were created more than 24 hours ago, and returns the job id; it needs docker.prune and host_api ^1.3.
+func (p *Plugin) DockerPrune(what, ticket string) (protocol.DockerPruneResponse, error) {
+	var out protocol.DockerPruneResponse
+	err := p.hostCall(protocol.MethodDockerPrune, protocol.DockerPruneRequest{What: what, Ticket: ticket}, &out)
 	return out, err
 }

@@ -33,6 +33,10 @@ const (
 	MethodReadLogFile    = "Plugin.ReadLogFile"
 	MethodProbe          = "Plugin.Probe"
 	MethodJobStatus      = "Plugin.JobStatus"
+
+	MethodContainerAction = "Plugin.ContainerAction"
+	MethodDockerPrune     = "Plugin.DockerPrune"
+	MethodComposeUpdate   = "Plugin.ComposeUpdate"
 )
 
 // MethodPermissions maps every Plugin.* method to the permissions it requires (all must be granted).
@@ -56,6 +60,10 @@ var MethodPermissions = map[string][]manifest.Permission{
 	MethodReadLogFile:    {manifest.PermLogsFiles},
 	MethodProbe:          nil,
 	MethodJobStatus:      nil,
+
+	MethodContainerAction: {manifest.PermDockerControl},
+	MethodDockerPrune:     {manifest.PermDockerPrune},
+	MethodComposeUpdate:   {manifest.PermDockerUpdate},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.
@@ -338,6 +346,53 @@ type ReadLogFileResponse struct {
 type JobStatusRequest struct {
 	ID string `json:"id"`
 }
+
+// ContainerActionRequest asks the host to run Verb on the container Name; Ticket is the admin's click, empty for unattended use.
+type ContainerActionRequest struct {
+	Name     string `json:"name"`
+	Verb     string `json:"verb"`
+	TimeoutS int    `json:"timeout_s,omitempty"`
+	Ticket   string `json:"ticket,omitempty"`
+}
+
+// ContainerActionResponse carries the job id of a stop or restart; the other verbs finish before the call returns.
+type ContainerActionResponse struct {
+	Job string `json:"job,omitempty"`
+}
+
+// DockerPruneRequest asks the host to prune What: dangling, build-cache or unused; Ticket is the admin's click, empty for unattended use.
+type DockerPruneRequest struct {
+	What   string `json:"what"`
+	Ticket string `json:"ticket,omitempty"`
+}
+
+// DockerPruneResponse carries the id of the prune job.
+type DockerPruneResponse struct {
+	Job string `json:"job"`
+}
+
+// ComposeUpdateRequest asks the host to pull and recreate the Compose project named Project; Ticket is the admin's click, empty for unattended use.
+type ComposeUpdateRequest struct {
+	Project string `json:"project"`
+	Ticket  string `json:"ticket,omitempty"`
+}
+
+// ComposeUpdateResponse carries the id of the update job.
+type ComposeUpdateResponse struct {
+	Job string `json:"job"`
+}
+
+// PruneResult is the Result of a finished prune job.
+type PruneResult struct {
+	ReclaimedBytes int64 `json:"reclaimed_bytes"`
+}
+
+// Container action limits and the event sent to docker.read holders when one succeeds.
+const (
+	EventContainerAction = "container.action"
+	MaxStopTimeoutS      = 300
+	DefaultStopTimeoutS  = 10
+)
 
 // Job states.
 const (

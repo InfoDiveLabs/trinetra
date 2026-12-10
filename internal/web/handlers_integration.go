@@ -130,7 +130,7 @@ func grantedTargets(r *http.Request, d Deps, st plugin.Status) []permLine {
 	inv := inventoryNames(r, d)
 	for _, p := range st.Granted {
 		if pv := buildPicker(p, inv, st.GrantedScope.Perms[p].Targets); pv != nil {
-			out = append(out, permLine{Name: string(p), Tier: manifest.InfoOf(p).Tier.String(), Desc: manifest.Describe(p), Picker: pv, Details: st.GrantedScope.Perms[p].Targets})
+			out = append(out, permLine{Name: string(p), Tier: manifest.InfoOf(p).Tier.String(), Desc: manifest.DescribeVerbs(p, st.GrantedScope.Perms[p].Verbs), Picker: pv, Details: st.GrantedScope.Perms[p].Targets})
 		}
 	}
 	return out

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -56,6 +57,8 @@ func wireHost(d *pluginDeps) {
 	if d.submitSeries != nil {
 		submit = func(ts int64, ms map[string]float64) bool { return d.submitSeries(ts, MetricSet(ms)) }
 	}
+	own, ownMsg := detectOwnContainer()
+	logf("plugins: %s", ownMsg)
 	svc, err := pluginhost.NewService(pluginhost.ServiceDeps{
 		StateDir:  d.stateDir,
 		Inventory: func() plugin.Inventory { return d.inventory },
@@ -94,9 +97,32 @@ func wireHost(d *pluginDeps) {
 			return d.getCfg().PluginsControlDeny()
 		},
 		Audit: func(e plugin.AuditEntry) error { return pluginActionAudit(e) },
+		Own:   func() pluginhost.Own { return own },
 
 		ProbeRun: runHostProbe, ProbeRead: readHostProbeFile,
 		DockerPrefix: func() []string { return dockerPrefix(d.docker) },
+		ContainerDetails: func(ctx context.Context) ([]pluginhost.ContainerDetail, error) {
+			return d.docker.details(ctxExec{ctx})
+		},
+		ContainerResolve: func(ctx context.Context, name string) (pluginhost.ContainerFacts, string, bool, error) {
+			return d.docker.resolve(cancelExec{ctx}, name)
+		},
+		ContainerExec: func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error) {
+			return d.docker.control(cancelExec{ctx}, verb, timeoutS, id)
+		},
+		DockerPrune: func(ctx context.Context, what string, out io.Writer) error {
+			return d.docker.prune(cancelExec{ctx}, what, out)
+		},
+		ComposeProject: func(ctx context.Context, name string) (pluginhost.ComposeProject, error) {
+			if err := d.docker.composeAvailable(cancelExec{ctx}); err != nil {
+				return pluginhost.ComposeProject{}, err
+			}
+			return d.docker.composeProject(cancelExec{ctx}, name)
+		},
+		ComposeCheck: func(p pluginhost.ComposeProject) error { return composeCheck(p, os.Geteuid()) },
+		ComposeRun: func(ctx context.Context, p pluginhost.ComposeProject, step string, out io.Writer) error {
+			return d.docker.composeRun(combinedExec{ctx}, p, step, out)
+		},
 	})
 	if err != nil {
 		logf("plugins: host API unavailable: %v", err)
@@ -216,6 +242,53 @@ func readHostProbeFile(ctx context.Context, path string, max int) ([]byte, error
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// ctxExec runs each command under the time left on ctx and returns its stdout only.
+type ctxExec struct{ ctx context.Context }
+
+func (e ctxExec) Run(name string, args ...string) ([]byte, error) {
+	d := execTimeout
+	if dl, ok := e.ctx.Deadline(); ok {
+		d = time.Until(dl)
+	}
+	if d <= 0 {
+		return nil, context.DeadlineExceeded
+	}
+	return runStdout(d, name, args...)
+}
+
+// cancelExec runs each command until ctx ends and returns its stdout only.
+type cancelExec struct{ ctx context.Context }
+
+func (e cancelExec) Run(name string, args ...string) ([]byte, error) {
+	return runStdoutCtx(e.ctx, name, args...)
+}
+
+// combinedExec runs each command until ctx ends and returns the last 64 KiB of its stdout and stderr together; a failure's error ends with the output's last line.
+type combinedExec struct{ ctx context.Context }
+
+func (e combinedExec) Run(name string, args ...string) ([]byte, error) {
+	cmd := timedCmd(e.ctx, name, args...)
+	var out lastBytes
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	b := out.b[max(0, len(out.b)-keepOutput):]
+	if t := bytes.TrimSpace(b); err != nil && len(t) > 0 {
+		err = fmt.Errorf("%w: %s", err, t[bytes.LastIndexByte(t, '\n')+1:])
+	}
+	return b, err
+}
+
+const keepOutput = 64 << 10
+
+type lastBytes struct{ b []byte }
+
+func (l *lastBytes) Write(p []byte) (int, error) {
+	if l.b = append(l.b, p...); len(l.b) > 2*keepOutput {
+		l.b = append(l.b[:0], l.b[len(l.b)-keepOutput:]...)
+	}
+	return len(p), nil
 }
 
 func dockerPrefix(da dockerAccess) []string {

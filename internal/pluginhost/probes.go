@@ -31,7 +31,9 @@ type Probe struct {
 	Instances func(d HostDeps) []string
 }
 
-var probeTable []Probe
+var probeTable = []Probe{
+	{Name: "docker.df", Argv: []string{"system", "df", "--format", "json"}, Docker: true, Timeout: 20 * time.Second, MaxOut: 1 << 20, Cache: time.Minute},
+}
 
 var probeIsRoot = func() bool { return os.Geteuid() == 0 }
 

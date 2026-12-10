@@ -193,7 +193,8 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		sess, _ := sessionFromContext(r)
-		if ticketed && (sess == nil || !actionNonces.take(r.PostForm.Get("nonce"), sess.CSRF)) {
+		if ticketed && (sess == nil || !actionNonces.take(r.PostForm.Get("nonce"), nonceBind{CSRF: sess.CSRF, Plugin: pid, Action: aid, Perm: string(decl.Permission), Verb: decl.Verb,
+			Node: r.PostForm.Get("node"), Container: r.PostForm.Get("container"), Target: r.PostForm.Get("param.target")})) {
 			http.Error(w, "this page is out of date or the action was already sent; reload it and try again", http.StatusConflict)
 			return
 		}
@@ -278,7 +279,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 
 // actionRefusal returns the host's own reason for an action it refused, which the admin should see.
 func actionRefusal(err error) (string, bool) {
-	for _, e := range []error{protocol.ErrBusy, protocol.ErrTicket, protocol.ErrRateLimited, protocol.ErrReauthRequired, protocol.ErrTypedHost, protocol.ErrPermissionDenied, protocol.ErrNeedsRoot, protocol.ErrNotAvailable, errReauth} {
+	for _, e := range []error{protocol.ErrBusy, protocol.ErrTicket, protocol.ErrRateLimited, protocol.ErrReauthRequired, protocol.ErrTypedHost, protocol.ErrPermissionDenied, protocol.ErrNeedsRoot, protocol.ErrNotAvailable, protocol.ErrActionMismatch, errReauth} {
 		if errors.Is(err, e) {
 			return flashReason(err), true
 		}

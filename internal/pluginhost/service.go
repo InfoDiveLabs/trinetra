@@ -3,6 +3,7 @@ package pluginhost
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"os/user"
@@ -44,10 +45,20 @@ type ServiceDeps struct {
 	LogRoots    func() []string
 	ControlDeny func() []string
 	Audit       func(plugin.AuditEntry) error
+	// Own names the container Trinetra runs in; nil means it runs in one it cannot identify.
+	Own func() Own
 
 	ProbeRun     func(ctx context.Context, argv []string, max int) ([]byte, int, error)
 	ProbeRead    func(ctx context.Context, path string, max int) ([]byte, error)
 	DockerPrefix func() []string
+
+	ContainerDetails func(ctx context.Context) ([]ContainerDetail, error)
+	ContainerResolve func(ctx context.Context, name string) (ContainerFacts, string, bool, error)
+	ContainerExec    func(ctx context.Context, verb string, timeoutS int, id string) ([]byte, error)
+	DockerPrune      func(ctx context.Context, what string, out io.Writer) error
+	ComposeProject   func(ctx context.Context, name string) (ComposeProject, error)
+	ComposeCheck     func(p ComposeProject) error
+	ComposeRun       func(ctx context.Context, p ComposeProject, step string, out io.Writer) error
 }
 
 // Service bundles the host pieces and implements plugin.HostRegistry.
@@ -92,6 +103,10 @@ func NewService(d ServiceDeps) (*Service, error) {
 	if d.Report != nil {
 		reports = NewReports(d.Report, d.Now)
 	}
+	own := d.Own
+	if own == nil {
+		own = func() Own { return Own{Unknown: true} }
+	}
 	svc := &Service{}
 	actions := NewActions(ActionDeps{
 		Scope: func(id string) (manifest.Scope, bool) {
@@ -106,7 +121,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 			return p.GrantedScope, ok
 		},
 		Deny:  d.ControlDeny,
-		Own:   func() Own { return Own{Unknown: true} },
+		Own:   own,
 		Audit: d.Audit,
 		Emit:  svc.Broadcast,
 		Now:   d.Now,
@@ -119,6 +134,9 @@ func NewService(d ServiceDeps) (*Service, error) {
 		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
 		LogRoots: d.LogRoots,
 		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerPrefix: d.DockerPrefix,
+		ContainerDetails: d.ContainerDetails, Logf: d.Logf,
+		ContainerResolve: d.ContainerResolve, ContainerExec: d.ContainerExec, DockerPrune: d.DockerPrune,
+		ComposeProject: d.ComposeProject, ComposeCheck: d.ComposeCheck, ComposeRun: d.ComposeRun,
 	})
 	*svc = Service{Host: host, UI: NewUI(d.Inventory, caller, reg, actions, d.NodeName), Caller: caller, Registrar: reg, Alerts: book,
 		Series: series, Logs: logs, Actions: actions, Jobs: jobs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
