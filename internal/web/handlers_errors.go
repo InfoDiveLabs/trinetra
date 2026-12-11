@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -42,7 +43,12 @@ type ErrorGroupRow struct {
 	Count                        int
 	LastText, LastAgo, FirstText string
 	Panic                        bool
+	// Members are the plugins behind a collapsed row, each with its own group page.
+	Members []ErrorMember
 }
+
+// ErrorMember is one plugin's group inside a collapsed row.
+type ErrorMember struct{ Name, ErrID string }
 
 // CrashRow is one row of the crash reports table.
 type CrashRow struct {
@@ -159,6 +165,60 @@ func sanitizeErr(err error) string {
 		return r
 	}, errlog.RedactSecrets(err.Error()))
 	return cutRunes(strings.TrimSpace(s), 300)
+}
+
+var pluginMsgRE = regexp.MustCompile(`^plugin ([A-Za-z0-9_.-]+): (.+)$`)
+
+// collapseRepeats merges groups whose message differs only by the plugin it names ("plugin a: x", "plugin b: x") into one row, so a warning every plugin shares does not bury the one that matters.
+func collapseRepeats(groups []core.ErrorGroup) []ErrorGroupRow {
+	byRest := map[string][]int{}
+	for i, g := range groups {
+		if m := pluginMsgRE.FindStringSubmatch(g.Msg); m != nil {
+			byRest[m[2]] = append(byRest[m[2]], i)
+		}
+	}
+	merged := map[int]bool{}
+	var rows []ErrorGroupRow
+	for i, g := range groups {
+		if merged[i] {
+			continue
+		}
+		m := pluginMsgRE.FindStringSubmatch(g.Msg)
+		if m == nil || len(byRest[m[2]]) < 2 {
+			rows = append(rows, newErrorGroupRow(g))
+			continue
+		}
+		idx := byRest[m[2]]
+		row := newErrorGroupRow(g)
+		row.Count = 0
+		row.Component = "plugins"
+		row.Msg = fmt.Sprintf("%d plugins: %s", len(idx), cutRunes(m[2], errorsMsgCut))
+		row.Members = nil
+		row.HostList = nil
+		seen := map[string]bool{}
+		for _, j := range idx {
+			merged[j] = true
+			mg := groups[j]
+			row.Count += mg.Count
+			row.Panic = row.Panic || mg.Panic
+			if mg.Last.After(g.Last) {
+				row.LastText, row.LastAgo = errTimeText(mg.Last), agoText(mg.Last.Unix())
+			}
+			if mg.First.Before(g.First) {
+				row.FirstText = errTimeText(mg.First)
+			}
+			for _, h := range mg.Hosts {
+				if !seen[h] {
+					seen[h] = true
+					row.HostList = append(row.HostList, h)
+				}
+			}
+			row.Members = append(row.Members, ErrorMember{Name: pluginMsgRE.FindStringSubmatch(mg.Msg)[1], ErrID: mg.ErrID})
+		}
+		row.Hosts = strings.Join(row.HostList, ", ")
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func newErrorGroupRow(g core.ErrorGroup) ErrorGroupRow {
@@ -307,12 +367,11 @@ func buildErrorsPageData(r *http.Request, d Deps) ErrorsPageData {
 	}
 	data.Components, data.Hosts = errorsFacets(facets, q)
 
-	data.Total = len(groups)
-	data.TotalPages = max(1, (len(groups)+errorsPageSize-1)/errorsPageSize)
+	rows := collapseRepeats(groups)
+	data.Total = len(rows)
+	data.TotalPages = max(1, (len(rows)+errorsPageSize-1)/errorsPageSize)
 	data.Page = min(q.page, data.TotalPages)
-	for _, g := range errorsPageGroups(groups, data.Page) {
-		data.Rows = append(data.Rows, newErrorGroupRow(g))
-	}
+	data.Rows = errorsPageRows(rows, data.Page)
 	if data.Page > 1 {
 		data.PrevHref = q.href(q.since, data.Page-1)
 	}
@@ -338,10 +397,10 @@ func buildErrorsPageData(r *http.Request, d Deps) ErrorsPageData {
 	return data
 }
 
-func errorsPageGroups(groups []core.ErrorGroup, page int) []core.ErrorGroup {
-	pages := max(1, (len(groups)+errorsPageSize-1)/errorsPageSize)
+func errorsPageRows(rows []ErrorGroupRow, page int) []ErrorGroupRow {
+	pages := max(1, (len(rows)+errorsPageSize-1)/errorsPageSize)
 	start := (min(max(page, 1), pages) - 1) * errorsPageSize
-	return groups[start:min(start+errorsPageSize, len(groups))]
+	return rows[start:min(start+errorsPageSize, len(rows))]
 }
 
 // errorRowCells answers a rowcells request for the errors table with the rows the page shows for the same query.
@@ -354,9 +413,7 @@ func errorRowCells(w http.ResponseWriter, r *http.Request, d Deps) {
 	if api := errorsAPIFrom(d); api != nil {
 		q := parseErrorsQuery(r)
 		if groups, err := api.Groups(q.core(time.Now())); err == nil {
-			for _, g := range errorsPageGroups(groups, q.page) {
-				rows = append(rows, errorRowRefs([]ErrorGroupRow{newErrorGroupRow(g)})...)
-			}
+			rows = errorRowRefs(errorsPageRows(collapseRepeats(groups), q.page))
 		}
 	}
 	writeRowCells(w, rowHooksLocal(r, d, "error", rows), rows)

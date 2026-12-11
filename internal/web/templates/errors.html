@@ -37,7 +37,7 @@
         <td class="mono num" data-label="Count">{{.Count}}</td>
         <td class="mono nowrap" data-label="Component">{{.Component}}</td>
         <td class="mono note" data-label="Host"><span class="cell-group">{{range $i, $h := .HostList}}{{if $i}}, {{end}}<span class="nowrap">{{$h}}</span>{{end}}</span></td>
-        <td class="card-title err-msg"><a href="/errors/{{.ErrID}}"><span class="mono">{{.Msg}}</span></a></td>
+        <td class="card-title err-msg">{{if .Members}}<details class="err-members"><summary><span class="mono">{{.Msg}}</span></summary><ul>{{range .Members}}<li><a href="/errors/{{.ErrID}}" class="mono">{{.Name}}</a></li>{{end}}</ul></details>{{else}}<a href="/errors/{{.ErrID}}"><span class="mono">{{.Msg}}</span></a>{{end}}</td>
         {{template "rh-cells" ($.Hooks.Row .ErrID)}}
       </tr>
       {{else}}

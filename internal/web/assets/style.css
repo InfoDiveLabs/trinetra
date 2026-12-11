@@ -1091,3 +1091,4 @@ tr[data-alert-key]{cursor:pointer}
 #plugin-about>summary{cursor:pointer; font-weight:600; padding:2px 0}
 #plugin-about[open]>summary{margin-bottom:10px}
 #plugin-about>.panel,#plugin-about>.grid{margin-top:12px}
+.err-members summary{cursor:pointer} .err-members ul{margin:6px 0 0; padding-left:18px; columns:2; column-gap:20px} .err-members li{margin:2px 0}
