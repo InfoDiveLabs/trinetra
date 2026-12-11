@@ -518,6 +518,14 @@ func TestDrawerShowsDisabledAction(t *testing.T) {
 	if !strings.Contains(dis, "Trinetra cannot start db from here: Docker reports no network files for a container that has never run, so Trinetra cannot rule out that it shares its own network. Start it once with Docker.") {
 		t.Errorf("disabled button lacks the reason: %s", dis)
 	}
+	const sentence = "Trinetra cannot start db from here: Docker reports no network files for a container that has never run, so Trinetra cannot rule out that it shares its own network. Start it once with Docker."
+	vis := regexp.MustCompile(`<span class="note pw-reason" id="([^"]+)">([^<]*)</span>`).FindStringSubmatch(b)
+	if vis == nil || vis[2] != sentence {
+		t.Fatalf("the reason is not visible text:\n%s", b)
+	}
+	if !strings.Contains(dis, `aria-describedby="`+vis[1]+`"`) {
+		t.Errorf("button does not point at the reason line: %s", dis)
+	}
 	if strings.Contains(strings.SplitN(b, "Start</button>", 2)[0], "action=start") {
 		t.Errorf("a disabled button still links to the dialog")
 	}
@@ -534,6 +542,15 @@ func TestDrawerShowsDisabledAction(t *testing.T) {
 	b = e.get(RoleAdmin, "/plugins/slot?slot=container.action&container=db&state=exited").Body.String()
 	if strings.Contains(b, "disabled") || !strings.Contains(b, "action=start") {
 		t.Errorf("an unavailable refusal check must leave the buttons enabled:\n%s", b)
+	}
+}
+
+func TestDisabledButtonStyle(t *testing.T) {
+	css := readAsset(t, "style.css")
+	for _, want := range []string{".btn:disabled", "cursor:not-allowed", ".pw-reason"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css missing %q", want)
+		}
 	}
 }
 

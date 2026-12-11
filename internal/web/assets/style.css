@@ -349,7 +349,7 @@ tbody tr:hover{background:var(--surface2)}
 .chip{padding:6px 13px; border:1px solid var(--border); border-radius:999px; background:transparent; color:var(--muted); font-family:var(--font-mono); font-size:12px; cursor:pointer}
 .chip.on{background:var(--text); color:var(--bg); border-color:var(--text); font-weight:600}
 .btn{display:inline-flex;align-items:center;gap:8px;padding:9px 15px;border-radius:var(--r-sm);border:1px solid var(--border);background:var(--surface2);color:var(--text);font-weight:550;font-size:13px;cursor:pointer}
-.btn:hover{border-color:var(--faint)} .btn.primary{background:var(--signal);color:var(--on-signal);border-color:var(--signal)} .btn.ghost{background:transparent} .btn.danger{color:var(--crit);border-color:color-mix(in oklab,var(--crit) 40%,var(--border))}
+.btn:hover{border-color:var(--faint)} .btn:disabled{color:var(--muted);background:transparent;border-color:var(--border-soft);cursor:not-allowed;opacity:.7} .btn:disabled:hover{border-color:var(--border-soft)} .btn.primary{background:var(--signal);color:var(--on-signal);border-color:var(--signal)} .btn.ghost{background:transparent} .btn.danger{color:var(--crit);border-color:color-mix(in oklab,var(--crit) 40%,var(--border))}
 input,select,textarea{width:100%; padding:9px 11px; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-sm); color:var(--text); font-family:var(--font-mono); font-size:13px}
 textarea{resize:vertical; min-height:76px}
 label.field{display:block; margin-bottom:14px}
@@ -1015,3 +1015,6 @@ th.rh-actions{width:1%}
   table.cards td.rh-row-actions .rh-more>summary{width:100%; justify-content:center}
   .rh-menu{position:static; margin-top:6px; box-shadow:none}
 }
+
+.pw-refused-action{display:flex; flex-direction:column; align-items:flex-start; gap:4px; flex:1 1 100%; min-width:0}
+.pw-reason{font-size:12px; overflow-wrap:anywhere}
