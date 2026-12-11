@@ -166,6 +166,21 @@ type UIRequest struct {
 	Request  protocol.SlotRequest `json:"request"`
 }
 
+// ActionRefusalRequest names an action and the container it would act on.
+type ActionRefusalRequest struct {
+	PluginID  string            `json:"plugin_id"`
+	Node      string            `json:"node,omitempty"`
+	Action    string            `json:"action"`
+	Container string            `json:"container,omitempty"`
+	Params    map[string]string `json:"params,omitempty"`
+}
+
+// ActionRefusalResult is why the host would refuse the action as protected; an empty Reason means it would not.
+type ActionRefusalResult struct {
+	Reason       string `json:"reason,omitempty"`
+	NeverStarted bool   `json:"never_started,omitempty"`
+}
+
 type SlotOffer struct {
 	PluginID   string        `json:"plugin_id"`
 	PluginName string        `json:"plugin_name"`
@@ -273,6 +288,7 @@ type UI interface {
 	Slots(slot manifest.Slot) ([]SlotOffer, error)
 	RenderSlot(UIRequest) (protocol.RenderResult, error)
 	InvokeAction(protocol.UIActionRequest) (protocol.ActionResult, error)
+	ActionRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
 }
 
 // CatalogSource reads the signed registry index (registry track).
@@ -287,6 +303,7 @@ type FleetOps interface {
 	RelaySlots(node string, slot manifest.Slot) ([]SlotOffer, error)
 	RelayRender(UIRequest) (protocol.RenderResult, error)
 	RelayAction(protocol.UIActionRequest) (protocol.ActionResult, error)
+	RelayRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
 }
 
 // Manager is the Plugins.* management surface.
@@ -296,6 +313,7 @@ type Manager interface {
 	Slots(node string, slot manifest.Slot) ([]SlotOffer, error)
 	RenderSlot(UIRequest) (protocol.RenderResult, error)
 	InvokeAction(protocol.UIActionRequest) (protocol.ActionResult, error)
+	ActionRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
 	Push(PushRequest) (PushResult, error)
 	NodeStates(id string) ([]NodeState, error)
 }

@@ -20,6 +20,8 @@ import (
 type confirmView struct {
 	ActionView
 	Button, Back, Refusal string
+	Protected             string
+	NeverStarted          bool
 }
 
 // resultView is the host-written outcome of an action, shown in the same dialog.
@@ -242,10 +244,28 @@ func (c *actionCall) grantRefusal() string {
 	return ""
 }
 
+// protectedRefusal asks the node that owns the container whether it would refuse the action as protected; a failed lookup leaves the daemon's Begin to decide.
+func (c *actionCall) protectedRefusal(r *http.Request, d Deps) (string, bool) {
+	if !c.ticketed || c.info.Targets != "containers" {
+		return "", false
+	}
+	res, err := pluginManager(d).ActionRefusal(plugin.ActionRefusalRequest{PluginID: c.st.ID, Node: c.node, Action: c.decl.ID, Container: c.container, Params: c.params})
+	if err != nil {
+		if !errors.Is(err, protocol.ErrUnavailable) {
+			webLog.Warnf("web: plugin %s %s: protected check: %v", c.st.ID, c.decl.ID, err)
+		}
+		return "", false
+	}
+	return pluginText(c.st.ID, c.decl.ID, "protected", res.Reason, "the host refused this target as protected"), res.NeverStarted
+}
+
 // confirmBody is the only place a nonce is minted.
 func (c *actionCall) confirmBody(r *http.Request, d Deps) confirmView {
 	v := confirmView{ActionView: c.view(r, d), Back: c.back}
 	if v.Refusal = c.grantRefusal(); v.Refusal != "" {
+		return v
+	}
+	if v.Protected, v.NeverStarted = c.protectedRefusal(r, d); v.Protected != "" {
 		return v
 	}
 	v.Button = v.button()

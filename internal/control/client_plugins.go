@@ -157,6 +157,12 @@ func (p pluginsClient) InvokeAction(r protocol.UIActionRequest) (protocol.Action
 	return out, err
 }
 
+func (p pluginsClient) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+	var out plugin.ActionRefusalResult
+	err := p.callFresh("Plugins.ActionRefusal", pluginsParams{Refusal: r}, &out)
+	return out, err
+}
+
 func (p pluginsClient) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	var out plugin.PushResult
 	err := p.c.call("Plugins.Push", pluginsParams{Push: r}, &out)

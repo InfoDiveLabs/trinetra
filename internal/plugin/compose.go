@@ -70,6 +70,19 @@ func (m *composed) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResu
 	return m.fleet.RelayAction(r)
 }
 
+func (m *composed) ActionRefusal(r ActionRefusalRequest) (ActionRefusalResult, error) {
+	if IsLocalNode(r.Node) {
+		if m.ui == nil {
+			return ActionRefusalResult{}, protocol.ErrUnavailable
+		}
+		return m.ui.ActionRefusal(r)
+	}
+	if m.fleet == nil {
+		return ActionRefusalResult{}, protocol.ErrUnavailable
+	}
+	return m.fleet.RelayRefusal(r)
+}
+
 func (m *composed) Push(r PushRequest) (PushResult, error) {
 	if m.fleet == nil {
 		return PushResult{}, protocol.ErrUnavailable

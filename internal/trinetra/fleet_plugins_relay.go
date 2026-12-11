@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	rpcPluginSlots  = "plugin_slots"
-	rpcPluginRender = "plugin_render"
-	rpcPluginAction = "plugin_action"
+	rpcPluginSlots   = "plugin_slots"
+	rpcPluginRender  = "plugin_render"
+	rpcPluginAction  = "plugin_action"
+	rpcPluginRefusal = "plugin_refusal"
 
 	rpcPluginMaxBody = (1 << 20) - 1024
 )
@@ -61,7 +62,7 @@ func rpcPluginError(err error) rpcResultData {
 // dispatchPluginRPC runs a plugin_* relay method against this node's local plugin UI.
 func dispatchPluginRPC(req rpcFrameData) (rpcResultData, bool) {
 	switch req.Method {
-	case rpcPluginSlots, rpcPluginRender, rpcPluginAction:
+	case rpcPluginSlots, rpcPluginRender, rpcPluginAction, rpcPluginRefusal:
 	default:
 		return rpcResultData{}, false
 	}
@@ -87,6 +88,17 @@ func dispatchPluginRPC(req rpcFrameData) (rpcResultData, bool) {
 		}
 		r.Node = ""
 		res, err := h.ui.RenderSlot(r)
+		if err != nil {
+			return rpcPluginError(err), true
+		}
+		return rpcJSONResult(res), true
+	case rpcPluginRefusal:
+		var r plugin.ActionRefusalRequest
+		if json.Unmarshal(req.Args, &r) != nil {
+			return rpcResultData{OK: false, Error: "bad args"}, true
+		}
+		r.Node = ""
+		res, err := h.ui.ActionRefusal(r)
 		if err != nil {
 			return rpcPluginError(err), true
 		}
@@ -170,6 +182,17 @@ func (r *pluginRelay) RelayAction(req protocol.UIActionRequest) (protocol.Action
 	var out protocol.ActionResult
 	if err := r.call(node, rpcPluginAction, req, &out); err != nil {
 		return protocol.ActionResult{}, err
+	}
+	return out, nil
+}
+
+// RelayRefusal asks a child node why it would refuse the action as protected.
+func (r *pluginRelay) RelayRefusal(req plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+	node := req.Node
+	req.Node = ""
+	var out plugin.ActionRefusalResult
+	if err := r.call(node, rpcPluginRefusal, req, &out); err != nil {
+		return plugin.ActionRefusalResult{}, err
 	}
 	return out, nil
 }

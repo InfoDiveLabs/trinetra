@@ -138,14 +138,16 @@ func (f *fleetFakeLifecycle) DevAttach(plugin.DevRequest) (plugin.DevSession, er
 func (f *fleetFakeLifecycle) DevDetach(string) error { return nil }
 
 type fleetFakeUI struct {
-	mu      sync.Mutex
-	slots   []plugin.SlotOffer
-	render  protocol.RenderResult
-	action  protocol.ActionResult
-	err     error
-	gotRend []plugin.UIRequest
-	gotAct  []protocol.UIActionRequest
-	gotSlot []manifest.Slot
+	mu         sync.Mutex
+	slots      []plugin.SlotOffer
+	render     protocol.RenderResult
+	action     protocol.ActionResult
+	err        error
+	gotRend    []plugin.UIRequest
+	gotAct     []protocol.UIActionRequest
+	refusal    plugin.ActionRefusalResult
+	gotRefusal []plugin.ActionRefusalRequest
+	gotSlot    []manifest.Slot
 }
 
 func (u *fleetFakeUI) Slots(s manifest.Slot) ([]plugin.SlotOffer, error) {
@@ -160,6 +162,13 @@ func (u *fleetFakeUI) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, err
 	defer u.mu.Unlock()
 	u.gotRend = append(u.gotRend, r)
 	return u.render, u.err
+}
+
+func (u *fleetFakeUI) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.gotRefusal = append(u.gotRefusal, r)
+	return u.refusal, u.err
 }
 
 func (u *fleetFakeUI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {

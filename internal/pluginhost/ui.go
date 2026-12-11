@@ -23,6 +23,7 @@ type UI struct {
 	actions   *Actions
 	node      func() string
 	refuses   func(perm manifest.Permission, target string) bool
+	why       func(perm manifest.Permission, target string) (reason string, neverStarted bool)
 }
 
 var _ plugin.UI = (*UI)(nil)
@@ -161,6 +162,24 @@ func uiTarget(info manifest.PermInfo, container string, params map[string]string
 		target = "host"
 	}
 	return target
+}
+
+// ActionRefusal says why the host would refuse a ticketed container action as protected, without calling the plugin.
+func (u *UI) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+	p, err := u.enabled(r.PluginID)
+	if err != nil {
+		return plugin.ActionRefusalResult{}, err
+	}
+	decl, ok := p.Manifest.ActionDecl(r.Action)
+	if !ok {
+		return plugin.ActionRefusalResult{}, fmt.Errorf("%w: %s does not declare action %s", protocol.ErrPermissionDenied, r.PluginID, r.Action)
+	}
+	info := manifest.InfoOf(decl.Permission)
+	if decl.Permission == "" || !info.Ticketed() || info.Targets != "containers" || u.why == nil {
+		return plugin.ActionRefusalResult{}, nil
+	}
+	reason, never := u.why(decl.Permission, uiTarget(info, r.Container, r.Params))
+	return plugin.ActionRefusalResult{Reason: reason, NeverStarted: never}, nil
 }
 
 func (u *UI) refused(p plugin.Installed, action, container string, params map[string]string) bool {

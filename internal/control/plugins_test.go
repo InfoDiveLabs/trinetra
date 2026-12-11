@@ -99,6 +99,10 @@ func (m *fakeManager) InvokeAction(r protocol.UIActionRequest) (protocol.ActionR
 	m.rec("InvokeAction", r)
 	return protocol.ActionResult{OK: true}, nil
 }
+func (m *fakeManager) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+	m.rec("ActionRefusal", r)
+	return plugin.ActionRefusalResult{Reason: "r", NeverStarted: true}, nil
+}
 func (m *fakeManager) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	m.rec("Push", r)
 	return plugin.PushResult{}, nil
@@ -167,6 +171,7 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 	ui := plugin.UIRequest{PluginID: "demo", Node: "n1", Request: protocol.SlotRequest{Slot: manifest.SlotNavPage, SlotID: "main",
 		Context: protocol.SlotContext{Container: "c"}, User: protocol.UserContext{Name: "u", Role: manifest.RoleAdmin}}}
 	act := protocol.UIActionRequest{PluginID: "demo", Request: protocol.ActionRequest{Action: "go", Params: map[string]string{"a": "b"}, Confirmed: true}}
+	refReq := plugin.ActionRefusalRequest{PluginID: "demo", Node: "n1", Action: "start", Container: "c", Params: map[string]string{"a": "b"}}
 	st := plugin.SetTargetsRequest{ID: "demo", Targets: map[manifest.Permission][]string{"docker.control": {"web-*"}}, Actor: "a", Via: "cli"}
 	bind := plugin.BindRequest{Consumer: "slo", Capability: "checks@1", Provider: "uptime", Actor: "a", Via: "cli"}
 	push := plugin.PushRequest{ID: "demo", Nodes: []string{"a", "b"}, Tag: "t", Actor: "a", Via: "cli", Remove: true, AcknowledgedRisk: true}
@@ -199,6 +204,13 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 		{"Slots", func() error { _, e := p.Slots("n1", manifest.SlotNavPage); return e }, [2]string{"n1", "nav.page"}},
 		{"RenderSlot", func() error { _, e := p.RenderSlot(ui); return e }, ui},
 		{"InvokeAction", func() error { _, e := p.InvokeAction(act); return e }, act},
+		{"ActionRefusal", func() error {
+			g, e := p.ActionRefusal(refReq)
+			if e == nil && (g.Reason != "r" || !g.NeverStarted) {
+				t.Errorf("ActionRefusal result %+v", g)
+			}
+			return e
+		}, refReq},
 		{"Catalog", func() error { _, e := p.Catalog(true); return e }, true},
 		{"Push", func() error { _, e := p.Push(push); return e }, push},
 		{"NodeStates", func() error { _, e := p.NodeStates("demo"); return e }, "demo"},

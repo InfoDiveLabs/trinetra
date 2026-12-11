@@ -8,7 +8,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-type fakeUI struct{ rendered, acted, slots []string }
+type fakeUI struct{ rendered, acted, slots, refused []string }
 
 func (f *fakeUI) Slots(manifest.Slot) ([]SlotOffer, error) {
 	f.slots = append(f.slots, "local")
@@ -18,12 +18,16 @@ func (f *fakeUI) RenderSlot(r UIRequest) (protocol.RenderResult, error) {
 	f.rendered = append(f.rendered, r.Node)
 	return protocol.RenderResult{}, nil
 }
+func (f *fakeUI) ActionRefusal(r ActionRefusalRequest) (ActionRefusalResult, error) {
+	f.refused = append(f.refused, "local")
+	return ActionRefusalResult{Reason: "local"}, nil
+}
 func (f *fakeUI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.acted = append(f.acted, r.Node)
 	return protocol.ActionResult{}, nil
 }
 
-type fakeFleet struct{ rendered, acted, slots []string }
+type fakeFleet struct{ rendered, acted, slots, refused []string }
 
 func (f *fakeFleet) Push(PushRequest) (PushResult, error)   { return PushResult{}, nil }
 func (f *fakeFleet) NodeStates(string) ([]NodeState, error) { return nil, nil }
@@ -35,6 +39,10 @@ func (f *fakeFleet) RelayRender(r UIRequest) (protocol.RenderResult, error) {
 	f.rendered = append(f.rendered, r.Node)
 	return protocol.RenderResult{}, nil
 }
+func (f *fakeFleet) RelayRefusal(r ActionRefusalRequest) (ActionRefusalResult, error) {
+	f.refused = append(f.refused, r.Node)
+	return ActionRefusalResult{}, nil
+}
 func (f *fakeFleet) RelayAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.acted = append(f.acted, r.Node)
 	return protocol.ActionResult{}, nil
@@ -43,28 +51,30 @@ func (f *fakeFleet) RelayAction(r protocol.UIActionRequest) (protocol.ActionResu
 func TestComposeNilPartsReturnUnavailable(t *testing.T) {
 	m := Compose(nil, nil, nil, nil)
 	calls := map[string]func() error{
-		"List":         func() error { _, e := m.List(); return e },
-		"Get":          func() error { _, e := m.Get("x"); return e },
-		"Install":      func() error { _, e := m.Install(InstallRequest{}); return e },
-		"Enable":       func() error { return m.Enable(EnableRequest{}) },
-		"Disable":      func() error { return m.Disable("x", "a", "cli") },
-		"Remove":       func() error { return m.Remove("x", "a", "cli") },
-		"Update":       func() error { _, e := m.Update(UpdateRequest{}); return e },
-		"SetConfig":    func() error { return m.SetConfig(SetConfigRequest{}) },
-		"Config":       func() error { _, e := m.Config("x"); return e },
-		"File":         func() error { _, _, e := m.File("x", "y"); return e },
-		"PackageFile":  func() error { _, e := m.PackageFile("x"); return e },
-		"DevAttach":    func() error { _, e := m.DevAttach(DevRequest{}); return e },
-		"DevDetach":    func() error { return m.DevDetach("x") },
-		"Catalog":      func() error { _, e := m.Catalog(false); return e },
-		"Slots":        func() error { _, e := m.Slots("", manifest.SlotNavPage); return e },
-		"SlotsRemote":  func() error { _, e := m.Slots("abc", manifest.SlotNavPage); return e },
-		"RenderSlot":   func() error { _, e := m.RenderSlot(UIRequest{}); return e },
-		"RenderRemote": func() error { _, e := m.RenderSlot(UIRequest{Node: "abc"}); return e },
-		"InvokeAction": func() error { _, e := m.InvokeAction(protocol.UIActionRequest{}); return e },
-		"ActionRemote": func() error { _, e := m.InvokeAction(protocol.UIActionRequest{Node: "abc"}); return e },
-		"Push":         func() error { _, e := m.Push(PushRequest{}); return e },
-		"NodeStates":   func() error { _, e := m.NodeStates("x"); return e },
+		"List":          func() error { _, e := m.List(); return e },
+		"Get":           func() error { _, e := m.Get("x"); return e },
+		"Install":       func() error { _, e := m.Install(InstallRequest{}); return e },
+		"Enable":        func() error { return m.Enable(EnableRequest{}) },
+		"Disable":       func() error { return m.Disable("x", "a", "cli") },
+		"Remove":        func() error { return m.Remove("x", "a", "cli") },
+		"Update":        func() error { _, e := m.Update(UpdateRequest{}); return e },
+		"SetConfig":     func() error { return m.SetConfig(SetConfigRequest{}) },
+		"Config":        func() error { _, e := m.Config("x"); return e },
+		"File":          func() error { _, _, e := m.File("x", "y"); return e },
+		"PackageFile":   func() error { _, e := m.PackageFile("x"); return e },
+		"DevAttach":     func() error { _, e := m.DevAttach(DevRequest{}); return e },
+		"DevDetach":     func() error { return m.DevDetach("x") },
+		"Catalog":       func() error { _, e := m.Catalog(false); return e },
+		"Slots":         func() error { _, e := m.Slots("", manifest.SlotNavPage); return e },
+		"SlotsRemote":   func() error { _, e := m.Slots("abc", manifest.SlotNavPage); return e },
+		"RenderSlot":    func() error { _, e := m.RenderSlot(UIRequest{}); return e },
+		"RenderRemote":  func() error { _, e := m.RenderSlot(UIRequest{Node: "abc"}); return e },
+		"InvokeAction":  func() error { _, e := m.InvokeAction(protocol.UIActionRequest{}); return e },
+		"ActionRemote":  func() error { _, e := m.InvokeAction(protocol.UIActionRequest{Node: "abc"}); return e },
+		"Refusal":       func() error { _, e := m.ActionRefusal(ActionRefusalRequest{}); return e },
+		"RefusalRemote": func() error { _, e := m.ActionRefusal(ActionRefusalRequest{Node: "abc"}); return e },
+		"Push":          func() error { _, e := m.Push(PushRequest{}); return e },
+		"NodeStates":    func() error { _, e := m.NodeStates("x"); return e },
 	}
 	for name, call := range calls {
 		if err := call(); !errors.Is(err, protocol.ErrUnavailable) {
@@ -86,6 +96,12 @@ func TestComposeRoutesRemoteNodeToFleet(t *testing.T) {
 		if _, err := m.Slots(n, manifest.SlotNavPage); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := m.ActionRefusal(ActionRefusalRequest{Node: n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(ui.refused) != 2 || len(fl.refused) != 1 || fl.refused[0] != "abc" {
+		t.Fatalf("refusal routing: ui=%v fleet=%v", ui.refused, fl.refused)
 	}
 	if len(ui.rendered) != 2 || ui.rendered[0] != "" || ui.rendered[1] != "self" {
 		t.Fatalf("ui render: %v", ui.rendered)

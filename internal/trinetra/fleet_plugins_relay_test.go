@@ -131,3 +131,22 @@ func TestRelayedActionIsMarkedFleet(t *testing.T) {
 		t.Fatalf("child saw %+v", got)
 	}
 }
+
+func TestRelayRefusalRoundTrip(t *testing.T) {
+	m := newRPCTestMaster(t)
+	ui := &fleetFakeUI{refusal: plugin.ActionRefusalResult{Reason: "never started", NeverStarted: true}}
+	installLocalPluginUI(t, ui)
+	nodeID := connectRelayChild(t, m, "web-1")
+	relay := &pluginRelay{hub: m.hub, rpc: m.reg}
+
+	got, err := relay.RelayRefusal(plugin.ActionRefusalRequest{PluginID: "p", Node: nodeID, Action: "start", Container: "db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Reason != "never started" || !got.NeverStarted {
+		t.Fatalf("result %+v", got)
+	}
+	if len(ui.gotRefusal) != 1 || ui.gotRefusal[0].Container != "db" || ui.gotRefusal[0].Node != "" {
+		t.Fatalf("child saw %+v", ui.gotRefusal)
+	}
+}
