@@ -1885,8 +1885,26 @@
     });
   },true);
   document.addEventListener('keydown',function(e){
-    if(e.key==='Escape') document.querySelectorAll('details.rh-more[open]').forEach(function(d){ d.removeAttribute('open'); });
+    if(e.key==='Escape') document.querySelectorAll('details.rh-more[open]').forEach(function(d){
+      var f=d.contains(document.activeElement); d.removeAttribute('open'); if(f) d.querySelector('summary').focus();
+    });
   });
+  // Keeps an open More menu inside its clipping panel: opens up, else grows the table.
+  document.addEventListener('toggle',function(e){
+    var d=e.target;
+    if(!d.matches||!d.matches('details.rh-more')) return;
+    d.classList.remove('rh-up');
+    document.querySelectorAll('[data-rh-pad]').forEach(function(x){ x.style.paddingBottom=''; x.removeAttribute('data-rh-pad'); });
+    var m=d.querySelector('.rh-menu');
+    if(!d.open||!m||getComputedStyle(m).position!=='absolute') return;
+    var c=d.parentElement;
+    while(c&&c!==document.body&&getComputedStyle(c).overflowY==='visible') c=c.parentElement;
+    if(!c||c===document.body) return;
+    var cb=c.getBoundingClientRect(), mb=m.getBoundingClientRect(), over=mb.bottom-cb.bottom+1;
+    if(over<=0) return;
+    if(d.getBoundingClientRect().top-cb.top>=mb.height+8){ d.classList.add('rh-up'); return; }
+    var w=d.closest('.tablewrap')||c; w.setAttribute('data-rh-pad',''); w.style.paddingBottom=over+'px';
+  },true);
   function swPluginMerge(responses){
     var tsSet={};
     responses.forEach(function(s){ (s[0]||[]).forEach(function(t){tsSet[t]=true;}); });
