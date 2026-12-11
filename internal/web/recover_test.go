@@ -143,7 +143,7 @@ func TestServingModesLogThroughErrlog(t *testing.T) {
 	n := 0
 	for _, r := range recs {
 		if r.Component == "web" && strings.Contains(r.Msg, "superfluous") {
-			n++
+			n += max(1, r.Count)
 		}
 	}
 	if n != 2 {
@@ -161,5 +161,23 @@ func TestEveryServerComesFromNewServer(t *testing.T) {
 	}
 	if s := newServer(http.NotFoundHandler()); s.ErrorLog == nil {
 		t.Fatal("newServer sets no ErrorLog")
+	}
+}
+
+func TestHandlerAbortIsNotReported(t *testing.T) {
+	useWebSafego()
+	sink := &reportSink{}
+	_, fwd := withForwardDefault(t, sink.report)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /abort", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	srv := httptest.NewServer(recoverHandler(mux))
+	defer srv.Close()
+	if resp, err := http.Get(srv.URL + "/abort"); err == nil {
+		resp.Body.Close()
+		t.Fatalf("aborted request answered %d", resp.StatusCode)
+	}
+	fwd.Close()
+	if recs, _ := sink.snapshot(); len(recs) != 0 {
+		t.Fatalf("abort reported: %+v", recs)
 	}
 }

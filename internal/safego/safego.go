@@ -117,10 +117,24 @@ func Once(component string, fn func(ctx context.Context)) {
 
 // Catch recovers and reports a panic, then calls after; defer it directly.
 func Catch(component string, after func(v any)) {
+	if v := recover(); v != nil {
+		caught(component, v, after)
+	}
+}
+
+// CatchUnless is Catch for values pass does not match; a matched value panics again unreported.
+func CatchUnless(component string, pass func(v any) bool, after func(v any)) {
 	v := recover()
 	if v == nil {
 		return
 	}
+	if pass(v) {
+		panic(v)
+	}
+	caught(component, v, after)
+}
+
+func caught(component string, v any, after func(v any)) {
 	report(cfg.Load(), capture(component, v))
 	if after != nil {
 		after(v)
