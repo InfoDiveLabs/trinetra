@@ -1387,7 +1387,7 @@ func (h *FakeHost) ErrorReports() []protocol.ErrorReport {
 	return slices.Clone(h.reports)
 }
 
-// SetJournalErrors sets the groups Plugin.Errors filters by Since, Component and Limit, and the details Plugin.Error returns by err_id; the fake has no read rate limit.
+// SetJournalErrors sets the groups Plugin.Errors filters by Since, Component (the name or a prefix ending at ":", as the host does) and Limit, and the details Plugin.Error returns by err_id; the fake has no read rate limit.
 func (h *FakeHost) SetJournalErrors(resp protocol.ErrorsResponse, details map[string]protocol.ErrorDetail) {
 	h.mu.Lock()
 	h.errResp, h.errDetail = resp, details
@@ -1418,7 +1418,7 @@ func (h *FakeHost) journalErrors(q protocol.ErrorsQuery) protocol.ErrorsResponse
 	}
 	out := protocol.ErrorsResponse{Groups: []protocol.ErrorGroup{}, Truncated: h.errResp.Truncated, Env: h.errResp.Env}
 	for _, g := range h.errResp.Groups {
-		if g.Last < q.Since || q.Component != "" && g.Component != q.Component {
+		if g.Last < q.Since || q.Component != "" && g.Component != q.Component && !strings.HasPrefix(g.Component, q.Component+":") {
 			continue
 		}
 		if len(out.Groups) == limit {

@@ -271,3 +271,22 @@ func TestErrorUnknownID(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorsComponentFilterMatchesPrefix(t *testing.T) {
+	h, p := startPlugin(t, manifest.PermErrorsRead)
+	var groups []protocol.ErrorGroup
+	for i, c := range []string{"plugin", "plugin:a", "pluginx", "daemon"} {
+		groups = append(groups, protocol.ErrorGroup{ErrID: fmt.Sprintf("%012x", i), Component: c, Count: 1})
+	}
+	h.SetJournalErrors(protocol.ErrorsResponse{Groups: groups}, nil)
+	for want, q := range map[string]string{"plugin plugin:a": "plugin", "plugin:a": "plugin:a", "": "plug", "daemon": "daemon"} {
+		got, err := p.JournalErrors(protocol.ErrorsQuery{Component: q})
+		var cs []string
+		for _, g := range got.Groups {
+			cs = append(cs, g.Component)
+		}
+		if err != nil || strings.Join(cs, " ") != want {
+			t.Errorf("component %q: %v %v", q, cs, err)
+		}
+	}
+}

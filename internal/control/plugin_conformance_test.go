@@ -264,3 +264,34 @@ func TestJournalReadsOverWireHaveNoTails(t *testing.T) {
 		}
 	}
 }
+
+func TestFakeJournalComponentFilterMatchesRealHost(t *testing.T) {
+	j := errlog.Open(errlog.Options{Dir: t.TempDir(), Host: "h"})
+	for i, c := range []string{"plugin", "plugin:conf", "plugin:other", "pluginx", "daemon"} {
+		j.Write(errlog.Record{Level: errlog.LevelError, Component: c, ErrID: fmt.Sprintf("%012x", i+1), Msg: "m " + c})
+	}
+	j.Close()
+	m := confManifest("conf", "^1.4", []manifest.Permission{manifest.PermErrorsRead})
+	read := func(env map[string]string, q protocol.ErrorsQuery) outcome {
+		return runRow(t, m, env, func(p *pluginsdk.Plugin) (any, error) { return p.JournalErrors(q) })
+	}
+	realEnv := realHostEnvWith(t, m, confJournal{j})
+	var all protocol.ErrorsResponse
+	o := runRow(t, m, realEnv, func(p *pluginsdk.Plugin) (any, error) {
+		var err error
+		all, err = p.JournalErrors(protocol.ErrorsQuery{})
+		return nil, err
+	})
+	if o.err != nil || len(all.Groups) != 5 {
+		t.Fatalf("unfiltered read: %v %+v", o.err, all)
+	}
+	fake := pluginsdktest.New(t, m.ID, m.Permissions, nil)
+	fake.SetJournalErrors(all, nil)
+	for _, c := range []string{"plugin", "plugin:conf", "plug", "daemon"} {
+		q := protocol.ErrorsQuery{Component: c}
+		got, want := read(fake.Env(), q), read(realEnv, q)
+		if got.err != nil || want.err != nil || got.result != want.result {
+			t.Errorf("component %q:\nfake %v %s\nreal %v %s", c, got.err, got.result, want.err, want.result)
+		}
+	}
+}
