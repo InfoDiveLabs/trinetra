@@ -15,6 +15,7 @@
   - `FakeHost.ErrorReports`, `FakeHost.SetJournalErrors` and `FakeHost.RefuseMethod`, which answers `unknown method` as an older daemon does.
   - The fake refuses `Plugin.Errors` and `Plugin.Error` without `errors.read` with `ErrPermissionDenied`, as the host does. It filters by `Component` as the host does, matching the name and the names under it (`plugin` matches `plugin:<id>`), caps `Limit` at `protocol.MaxErrorGroups`, refuses an id that is not 12 hex characters with `invalid error id`, and answers an unknown id with `no error with id <x>`.
   - The fake's `Render` refuses a link widget with a bad count, label or URL shape.
+- `manifest.ValidateValues` reports a `pattern` failure as `does not match the expected format: <description>`, or with the pattern when the property has no description, instead of `does not match the required pattern`.
 - A host call made with a context (`Call`, `Ping`) keeps to the context's deadline during the connection handshake too.
 
 ## v0.2.1

@@ -14,6 +14,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/safego"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -189,6 +190,10 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 		if callErr != nil {
 			resp.OK = false
 			resp.Error = callErr.Error()
+			var fe manifest.FieldErrors
+			if errors.As(callErr, &fe) && len(fe) > 0 {
+				resp.Fields = fe
+			}
 		} else {
 			resp.OK = true
 			resp.Result = result

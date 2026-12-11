@@ -19,11 +19,12 @@ type request struct {
 
 // response is one server-to-client reply frame.
 type response struct {
-	ID     int             `json:"id"`
-	OK     bool            `json:"ok"`
-	Result json.RawMessage `json:"result"`
-	Error  string          `json:"error"`
-	Node   string          `json:"node,omitempty"`
+	ID     int               `json:"id"`
+	OK     bool              `json:"ok"`
+	Result json.RawMessage   `json:"result"`
+	Error  string            `json:"error"`
+	Fields map[string]string `json:"fields,omitempty"`
+	Node   string            `json:"node,omitempty"`
 }
 
 // streamID is the reserved response.ID for every event frame in Subscribe streaming mode.

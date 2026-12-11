@@ -17,8 +17,9 @@ import (
 )
 
 type fakeManager struct {
-	mu    sync.Mutex
-	calls map[string]any
+	mu        sync.Mutex
+	calls     map[string]any
+	setCfgErr error
 }
 
 func (m *fakeManager) rec(name string, v any) {
@@ -61,7 +62,10 @@ func (m *fakeManager) Update(r plugin.UpdateRequest) ([]plugin.UpdateResult, err
 	m.rec("Update", r)
 	return nil, nil
 }
-func (m *fakeManager) SetConfig(r plugin.SetConfigRequest) error { m.rec("SetConfig", r); return nil }
+func (m *fakeManager) SetConfig(r plugin.SetConfigRequest) error {
+	m.rec("SetConfig", r)
+	return m.setCfgErr
+}
 func (m *fakeManager) Config(id string) (plugin.RedactedConfig, error) {
 	m.rec("Config", id)
 	return plugin.RedactedConfig{Revision: 4}, nil
@@ -266,5 +270,20 @@ func TestPluginsUICallsUseSeparateConnections(t *testing.T) {
 	}
 	if got := ln.accepts.Load() - base; got != 3 {
 		t.Fatalf("List opened a new connection (%d)", got)
+	}
+}
+
+func TestSetConfigFieldErrorsCrossTheSocket(t *testing.T) {
+	want := manifest.FieldErrors{"own_repo": "does not match the expected format", "b": "x; y: z"}
+	path, _ := serveForTest(t, providerAPI{&fakeAPI{}, &fakeManager{setCfgErr: want}})
+	c, err := Dial(path, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	err = c.Plugins().SetConfig(plugin.SetConfigRequest{ID: "demo"})
+	var fe manifest.FieldErrors
+	if !errors.As(err, &fe) || len(fe) != 2 || fe["own_repo"] != want["own_repo"] || fe["b"] != want["b"] {
+		t.Fatalf("err %T %v", err, err)
 	}
 }

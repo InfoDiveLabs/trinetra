@@ -35,6 +35,7 @@ Planned as 0.8.0-beta.2.
 
 ### Fixed
 
+- A plugin setting that fails its schema (for example a `pattern`) is shown on the web settings form next to the field, with status 400, instead of an HTTP 500 and a generic message. The field errors were lost crossing the control socket. A pattern failure reads `does not match the expected format: <the field's description>`.
 - Re-enabling a plugin that had `failed` no longer drops its container targets. The consent page shows the kept targets and can clear them.
 - Accepting a plugin update on the web no longer touches the targets of permissions the update does not show.
 

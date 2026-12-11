@@ -13,6 +13,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/safego"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -233,6 +234,9 @@ func (c *Client) callWithin(timeout time.Duration, method string, params any, re
 		return errors.New("control: daemon does not support fleet node routing (upgrade trinetra)")
 	}
 	if !resp.OK {
+		if len(resp.Fields) > 0 {
+			return manifest.FieldErrors(resp.Fields)
+		}
 		return reconstructWireErr(resp.Error)
 	}
 	if result == nil {
