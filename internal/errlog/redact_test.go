@@ -600,3 +600,26 @@ func TestRedactToolPasswordFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactKeepsPlaceholders(t *testing.T) {
+	for _, s := range []string{
+		"token=[token]", "password: [removed]", "Authorization: [redacted]", "signature: [removed]",
+		`{"api_key":"[key]","session":"[user id]"}`, "GET /x?access_token=[token]&page=2", "--password [removed]",
+		"https://github.com/o/r/issues/new?body=token%3D[token]+host=[host]+[email]",
+	} {
+		if got := RedactSecrets(s); got != s {
+			t.Errorf("RedactSecrets(%q) = %q", s, got)
+		}
+	}
+	for in, want := range map[string]string{
+		"token=[abc123longsecretvalueXYZ]":        "token=[redacted]",
+		"token=[" + sampleGHP:                     "token=[redacted]",
+		"token=[hunter2]":                         "token=[redacted]",
+		"password: [x]" + sampleGHP:               "password: [redacted]",
+		"token=[" + strings.Repeat("a", 30) + "]": "token=[redacted]",
+	} {
+		if got := RedactSecrets(in); strings.Contains(got, "secret") || strings.Contains(got, "ghp_") || strings.Contains(got, "hunter2") || strings.Contains(got, "aaaaa") || got != want {
+			t.Errorf("RedactSecrets(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

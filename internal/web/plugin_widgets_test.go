@@ -277,3 +277,18 @@ func TestLinkWidgetRefusesSecrets(t *testing.T) {
 		t.Errorf("ordinary issue url refused: %v", err)
 	}
 }
+
+func TestLinkWidgetAcceptsRedactionPlaceholders(t *testing.T) {
+	for _, u := range []string{
+		"https://github.com/InfoDiveLabs/trinetra/issues/new?title=x&body=token%3D%5Btoken%5D%0Asignature%3A+%5Bremoved%5D",
+		"https://github.com/InfoDiveLabs/trinetra/issues/new?body=password%3A%20%5Bremoved%5D%20Authorization%3A%20%5Bredacted%5D",
+	} {
+		if err := validateRender(protocol.RenderResult{Widgets: []protocol.Widget{linkW("", protocol.Link{Label: "Go", URL: u})}}, testStatus()); err != nil {
+			t.Errorf("%q refused: %v", u, err)
+		}
+	}
+	u := "https://github.com/InfoDiveLabs/trinetra/issues/new?body=token%3D%5Babc123longsecretvalueXYZ%5D"
+	if err := validateRender(protocol.RenderResult{Widgets: []protocol.Widget{linkW("", protocol.Link{Label: "Go", URL: u})}}, testStatus()); err == nil {
+		t.Errorf("%q accepted", u)
+	}
+}

@@ -268,6 +268,9 @@ func valueRegion(s string, v int, stops string) (a, e, next int) {
 	if v >= len(s) {
 		return v, v, v
 	}
+	if n := placeholder(s, v); n > 0 {
+		return v, v, v + n
+	}
 	if strings.HasPrefix(s[v:], redacted) {
 		return v, v + len(redacted), v + len(redacted)
 	}
@@ -281,6 +284,9 @@ func valueRegion(s string, v int, stops string) (a, e, next int) {
 		if nl := strings.IndexByte(s[v+2:v+2+end], '\n'); nl >= 0 {
 			return v + 2, v + 2 + nl, v + 2 + nl
 		}
+		if placeholder(s, v+2) == end {
+			return v + 2, v + 2, v + 4 + end
+		}
 		return v + 2, v + 2 + end, v + 4 + end
 	case s[v] == '"' || s[v] == '\'':
 		q := s[v]
@@ -290,6 +296,9 @@ func valueRegion(s string, v int, stops string) (a, e, next int) {
 			}
 		}
 		if e < len(s) && s[e] == q {
+			if placeholder(s, v+1) == e-v-1 {
+				return v + 1, v + 1, e + 1
+			}
 			return v + 1, e, e + 1
 		}
 		return v + 1, e, e
@@ -302,6 +311,27 @@ func valueRegion(s string, v int, stops string) (a, e, next int) {
 		e++
 	}
 	return v, e, e
+}
+
+// placeholder returns the length of a redaction placeholder such as [token] that ends a value at s[v:], or 0.
+func placeholder(s string, v int) int {
+	if v >= len(s) || s[v] != '[' || v+1 >= len(s) || s[v+1] < 'a' || s[v+1] > 'z' {
+		return 0
+	}
+	for e := v + 2; e < len(s) && e <= v+25; e++ {
+		c := s[e]
+		switch {
+		case c == ']':
+			if e+1 < len(s) && !strings.ContainsRune(" \t\r\n\"'`&#,;)}]\\", rune(s[e+1])) {
+				return 0
+			}
+			return e + 1 - v
+		case c >= 'a' && c <= 'z', c == ' ', c == '_', c == '-':
+		default:
+			return 0
+		}
+	}
+	return 0
 }
 
 func matchClose(s string, v int) int {
