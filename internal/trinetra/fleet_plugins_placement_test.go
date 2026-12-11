@@ -254,3 +254,28 @@ func TestInstallCLIListsProviderPlacements(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 }
+
+func TestChildRefusesLegacyPluginWithSectionsOnOldDigest(t *testing.T) {
+	mgr := newPlacementManager(t)
+	c := newPluginChild(func() plugin.Lifecycle { return mgr }, func() plugin.Registry { return nil },
+		func() bool { return true }, func() bool { return false }, "master-1", t.TempDir(), funcLog(nil))
+	m14 := placedManifest("1.0.0", placeSection)
+	m14.HostAPI = "^1.4"
+	data, m := buildPlacedPackage(t, m14)
+	push := func(o fleet.PluginOffer) error {
+		var offs []int64
+		return c.installOne(context.Background(), o, o.SHA256, sliceFetcher(data, 4096, &offs))
+	}
+	if got, old := plugin.ConsentDigest(m, m.Permissions, "x"), plugin.ConsentDigest(withoutSlots(m), m.Permissions, "x"); got == old {
+		t.Fatal("a ^1.4 plugin with a section must have a different digest than before placements were counted")
+	}
+	if err := push(placementOffer(data, m, withoutSlots(m))); err == nil || !strings.Contains(err.Error(), "consent digest") {
+		t.Fatalf("push with the older master's digest: %v", err)
+	}
+	if st, _ := mgr.Get("demo"); st.State == plugin.StateEnabled {
+		t.Fatalf("enabled on a mismatched digest: %+v", st.Installed)
+	}
+	if err := push(placementOffer(data, m, m)); err != nil {
+		t.Fatal(err)
+	}
+}
