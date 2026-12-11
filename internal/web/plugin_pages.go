@@ -116,8 +116,9 @@ func navItemFor(o plugin.SlotOffer, prefix string) NavItem {
 	return NavItem{Href: nodeHref(prefix, "/p/"+url.PathEscape(o.PluginID)+"/"+url.PathEscape(o.SlotID)), Icon: ic, Label: o.Title}
 }
 
-// pluginNavFor puts the plugin pages the role may see under the core headings of nav, after each heading's core entries, and returns the rest for the "Plugins" section. Placement consent is the daemon's: an offer is only here when its placement was granted.
-func pluginNavFor(r *http.Request, d Deps, nav []NavItem) (merged, rest []NavItem) {
+// pluginNavFor puts the plugin pages the role may see under the core headings of nav, after each heading's core entries; the rest form a "Plugins" group directly under Monitor (at the end when there is no Monitor heading). Placement consent is the daemon's: an offer is only here when its placement was granted.
+func pluginNavFor(r *http.Request, d Deps, nav []NavItem) []NavItem {
+	var rest []NavItem
 	offers := slotOffers(r, d, manifest.SlotNavPage)
 	slices.SortStableFunc(offers, func(a, b plugin.SlotOffer) int {
 		if c := cmp.Compare(manifest.SlotDecl{Order: a.Order}.SortOrder(), manifest.SlotDecl{Order: b.Order}.SortOrder()); c != 0 {
@@ -144,17 +145,30 @@ func pluginNavFor(r *http.Request, d Deps, nav []NavItem) (merged, rest []NavIte
 		}
 		rest = append(rest, it)
 	}
-	merged = make([]NavItem, 0, len(nav)+len(offers))
+	merged := make([]NavItem, 0, len(nav)+len(offers)+1)
 	cur := ""
+	more := func() {
+		if cur == "Monitor" && len(rest) > 0 {
+			merged = append(merged, NavItem{Heading: "Plugins"})
+			merged = append(merged, rest...)
+			rest = nil
+		}
+	}
 	for _, it := range nav {
 		if it.Heading != "" {
 			merged = append(merged, placed[cur]...)
+			more()
 			cur = it.Heading
 		}
 		merged = append(merged, it)
 	}
 	merged = append(merged, placed[cur]...)
-	return merged, rest
+	more()
+	if len(rest) > 0 {
+		merged = append(merged, NavItem{Heading: "Plugins"})
+		merged = append(merged, rest...)
+	}
+	return merged
 }
 
 type PluginPageData struct {

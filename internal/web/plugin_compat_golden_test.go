@@ -37,6 +37,7 @@ var compatNorms = []compatNorm{
 	{"meta csrf token is per session", regexp.MustCompile(`(name="csrf-token" content=")[^"]*`), "${1}X"},
 	{"per-response CSP nonce", regexp.MustCompile(`(nonce=")[^"]*`), "${1}X"},
 	{"user count in the sidebar depends on how many test sessions were seeded", regexp.MustCompile(`<span class="ct">\d+</span>`), ""},
+	{"TRIAGE.md J-1: the sidebar is reordered and the Plugins group sits under Monitor; its order is pinned by design_nav_test.go and plugin_nav_test.go", regexp.MustCompile(`(?s)<nav class="(?:nav|sheet-nav)">.*?</nav>`), `<nav class="NAV"></nav>`},
 	{"CSRF token is per session", regexp.MustCompile(`(name="csrf_token" value=")[^"]*`), "${1}X"},
 }
 

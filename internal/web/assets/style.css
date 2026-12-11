@@ -89,6 +89,8 @@ a.pill{color:inherit} a.pill:hover{border-color:var(--faint)}
    internally past that, while brand stays pinned at the top and .foot
    (already margin-top:auto) stays pinned at the bottom, never overlapping. */
 .nav{flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--border) transparent; padding-bottom:10px}
+/* a shadow at whichever edge has more entries behind it, so a long sidebar never looks complete */
+.nav{background:linear-gradient(var(--surface) 30%,transparent) 0 0/100% 28px local no-repeat,linear-gradient(transparent,var(--bg) 70%) 0 100%/100% 28px local no-repeat,radial-gradient(farthest-side at 50% 0,rgba(0,0,0,.28),transparent) 0 0/100% 9px scroll no-repeat,radial-gradient(farthest-side at 50% 100%,rgba(0,0,0,.28),transparent) 0 100%/100% 9px scroll no-repeat}
 .nav::-webkit-scrollbar{width:6px} .nav::-webkit-scrollbar-thumb{background:var(--border); border-radius:3px}
 @media (min-width:1025px) and (max-height:960px){.side{padding-top:12px; padding-bottom:10px} .brand{padding-bottom:8px} .nav a{padding:5px 11px} .nav .grp{margin-top:6px; padding:3px 11px} .side .foot .ver{display:none}}
 .nav a{display:flex; align-items:center; gap:11px; padding:7px 11px; border-radius:var(--r-sm); color:var(--muted); font-weight:500; font-size:13.5px}
