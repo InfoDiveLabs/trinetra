@@ -17,3 +17,21 @@ func TestPluginChartLegendHidesValuesUntilHover(t *testing.T) {
 		t.Error("app.js does not toggle .hov on plugin charts")
 	}
 }
+
+func TestChartPinsWindow(t *testing.T) {
+	b, err := assetsFS.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(b)
+	i := strings.Index(js, "function swBootPluginCharts")
+	if i < 0 {
+		t.Fatal("no swBootPluginCharts")
+	}
+	fn := js[i:]
+	for _, want := range []string{"scales:", "range:[from,to]", "dataset.unit==='%'", "range:[0,100]", "hasPoint"} {
+		if !strings.Contains(fn, want) {
+			t.Errorf("swBootPluginCharts missing %q", want)
+		}
+	}
+}

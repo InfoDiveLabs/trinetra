@@ -101,7 +101,7 @@ func newStatTileView(t plugin.StatTile, nodePrefix string) (statTileView, bool) 
 		return statTileView{}, false
 	}
 	v := statTileView{Value: s.Value, Unit: s.Unit, Label: t.Title, Hint: s.Hint}
-	v.Word = !strings.ContainsAny(s.Value[:1], "0123456789")
+	v.Word = !leadingDigit(s.Value)
 	switch statTone(&s) {
 	case "ok":
 		v.Class = "good"

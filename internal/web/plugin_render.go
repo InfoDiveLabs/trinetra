@@ -501,8 +501,11 @@ func newCellView(cell protocol.Cell, st plugin.Status, nodePrefix string) cellVi
 	return v
 }
 
+// leadingDigit reports whether s starts with an ASCII digit: only then does a stat value take a tone and the numeral size.
+func leadingDigit(s string) bool { return s != "" && s[0] >= '0' && s[0] <= '9' }
+
 func statTone(s *protocol.StatWidget) string {
-	if s.Value != "" && s.Value[0] >= '0' && s.Value[0] <= '9' {
+	if leadingDigit(s.Value) {
 		return s.Tone
 	}
 	return ""

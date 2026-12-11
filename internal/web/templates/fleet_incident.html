@@ -93,7 +93,7 @@
                 <td class="mono note" data-label="When">{{.When}}</td>
                 <td data-label="Kind"><span class="badge">{{.Kind}}</span></td>
                 <td class="mono" data-label="Detail">{{.Text}}</td>
-                <td class="mono note" data-label="Actor">{{if .Actor}}{{.Actor}}{{else}}-{{end}}</td>
+                <td class="mono note" data-label="Actor">{{if .Actor}}{{.Actor}}{{else}}<span class="note mono">-</span>{{end}}</td>
               </tr>
               {{else}}
               <tr><td colspan="4" class="note">no explain trail for this key</td></tr>
@@ -117,7 +117,7 @@
         <td class="mono note" data-label="When">{{.When}}</td>
         <td data-label="Kind"><span class="badge">{{.Kind}}</span></td>
         <td class="mono" data-label="Detail">{{.Text}}</td>
-        <td class="mono note" data-label="Actor">{{if .Actor}}{{.Actor}}{{else}}-{{end}}</td>
+        <td class="mono note" data-label="Actor">{{if .Actor}}{{.Actor}}{{else}}<span class="note mono">-</span>{{end}}</td>
       </tr>
       {{else}}
       <tr><td colspan="4" class="note">no timeline events yet</td></tr>

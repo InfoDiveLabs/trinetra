@@ -48,7 +48,7 @@
         <td class="mono card-title">sw-app2</td>
         <td data-label="CPU"><span class="note mono">-</span></td>
         <td data-label="Mem"><span class="note mono">-</span></td>
-        <td class="mono note" data-label="Net I/O">--</td>
+        <td class="mono note" data-label="Net I/O"><span class="note mono">-</span></td>
       </tr>
       
     </tbody></table></div></div></div>

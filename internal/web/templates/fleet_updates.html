@@ -76,7 +76,7 @@
         <thead><tr><th>Channel</th><th>Version</th><th>Cached</th><th>Checked</th></tr></thead>
         <tbody>
           {{range .Channels}}<tr><td class="mono card-title" data-label="Channel">{{.Channel}}</td>
-            <td class="mono" data-label="Version">{{if .Error}}<span class="badge crit" title="{{.Error}}">{{.Error}}</span>{{else}}{{orDash .Version}}{{end}}</td>
+            <td class="mono" data-label="Version">{{if .Error}}<span class="badge crit" title="{{.Error}}">{{.Error}}</span>{{else}}{{if .Version}}{{.Version}}{{else}}<span class="note mono">-</span>{{end}}{{end}}</td>
             <td data-label="Cached">{{if .Cached}}<span class="badge ok">cached</span>{{else}}<span class="note">no</span>{{end}}</td>
             <td class="mono note" data-label="Checked">{{if .CheckedAt}}{{nodeAgo .CheckedAt}}{{else}}never{{end}}</td></tr>
           {{else}}<tr><td colspan="4" class="note">no channel checked yet</td></tr>{{end}}
@@ -124,10 +124,10 @@
 {{range .Rows}}
 <tr data-node-id="{{.ID}}">
   <td class="mono card-title">{{.Name}}{{if .Self}} <span class="note">(master)</span>{{end}}</td>
-  <td class="mono" data-label="Running">{{orDash .Running}}</td>
-  <td class="mono" data-label="Channel">{{orDash .Channel}}{{if .Arch}} <span class="note">{{.Arch}}</span>{{end}}</td>
+  <td class="mono" data-label="Running">{{if .Running}}{{.Running}}{{else}}<span class="note mono">-</span>{{end}}</td>
+  <td class="mono" data-label="Channel">{{if .Channel}}{{.Channel}}{{else}}<span class="note mono">-</span>{{end}}{{if .Arch}} <span class="note">{{.Arch}}</span>{{end}}</td>
   <td data-label="Link">{{if .Link}}<span class="badge{{if eq .Link "online"}} ok{{else if eq .Link "down"}} crit{{else}} warn{{end}}">{{.Link}}</span>{{else}}<span class="note">-</span>{{end}}</td>
-  <td class="mono note" data-label="Group">{{orDash .Group}}</td>
+  <td class="mono note" data-label="Group">{{if .Group}}{{.Group}}{{else}}<span class="note mono">-</span>{{end}}</td>
   <td data-label="State">{{if .State}}<span class="badge{{with .StateClass}} {{.}}{{end}}">{{.State}}</span>{{else}}<span class="note">-</span>{{end}}</td>
   <td data-label="Note">{{if .Note}}{{.Note}}{{else}}<span class="note">-</span>{{end}}</td>
   <td class="card-actions" style="text-align:right">{{if and $.Editable .CanRetry}}<form method="post" action="/fleet/updates/retry" style="display:inline"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="node" value="{{.ID}}"><button class="btn ghost" type="submit">Retry</button></form>{{end}}</td>

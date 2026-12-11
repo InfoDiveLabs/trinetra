@@ -39,7 +39,7 @@
       <div class="lb">Containers running · {{subInt $v.ContainersTotal $v.ContainersRunning}} down</div>
     </div>
     <div class="count {{if gt $v.UnitsFailed 0}}bad{{else}}good{{end}}">
-      <div class="n">{{$v.UnitsFailed}}<span class="of">/ {{$v.UnitsTotal}}</span></div>
+      <div class="n">{{$v.UnitsFailed}}<span class="of">/{{$v.UnitsTotal}}</span></div>
       <div class="lb">systemd units failed · of {{$v.UnitsTotal}}</div>
     </div>
     <div class="count {{if gt $v.DisksCritical 0}}bad{{else}}good{{end}}">

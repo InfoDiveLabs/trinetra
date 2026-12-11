@@ -33,7 +33,7 @@
         <td class="mono card-title" data-label="Tag">{{.TagText}}</td>
         <td class="mono" data-label="Keys / values">{{if .KVText}}{{.KVText}}{{else}}<span class="note">-</span>{{end}}</td>
         <td class="mono note" data-label="Version">{{.Version}}</td>
-        <td class="mono note" data-label="Author">{{if .Author}}{{.Author}}{{else}}-{{end}}</td>
+        <td class="mono note" data-label="Author">{{if .Author}}{{.Author}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="card-actions" style="text-align:right">
           {{if $editable}}
           <a class="btn ghost" href="/fleet/managed?edit={{.ID}}">Edit</a>

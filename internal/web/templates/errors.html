@@ -36,7 +36,7 @@
         <td class="mono note nowrap" data-label="Last seen"><span title="{{.LastText}}">{{.LastAgo}}</span></td>
         <td class="mono num" data-label="Count">{{.Count}}</td>
         <td class="mono nowrap" data-label="Component">{{.Component}}</td>
-        <td class="mono note" data-label="Host">{{range $i, $h := .HostList}}{{if $i}}, {{end}}<span class="nowrap">{{$h}}</span>{{end}}</td>
+        <td class="mono note" data-label="Host"><span class="cell-group">{{range $i, $h := .HostList}}{{if $i}}, {{end}}<span class="nowrap">{{$h}}</span>{{end}}</span></td>
         <td class="card-title err-msg"><a href="/errors/{{.ErrID}}"><span class="mono">{{.Msg}}</span></a></td>
         {{template "rh-cells" ($.Hooks.Row .ErrID)}}
       </tr>

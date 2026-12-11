@@ -41,7 +41,7 @@
         <td class="mono card-title">{{.Name}}{{if .Paused}} <span class="badge paused-tag">paused</span>{{end}}</td>
         <td data-label="CPU">{{if .HasStats}}<div class="meter"><div class="bar {{ledClass .CPUPct 70 90}}"><i style="width:{{printf "%.0f" .CPUPct}}%"></i></div><span class="pct">{{printf "%.0f" .CPUPct}}%</span></div>{{else}}<span class="note mono">-</span>{{end}}</td>
         <td data-label="Mem">{{if .HasStats}}<div class="meter"><div class="bar violet"><i style="width:{{printf "%.0f" (memBarPct .MemMiB)}}%"></i></div><span class="pct">{{printf "%.0f" .MemMiB}}M</span></div>{{else}}<span class="note mono">-</span>{{end}}</td>
-        <td class="mono note" data-label="Net I/O">{{if .HasStats}}↓{{printf "%.1f" .NetRxMB}} ↑{{printf "%.1f" .NetTxMB}}{{else}}--{{end}}</td>{{template "rh-cells" ($ch.Row .Name)}}
+        <td class="mono note" data-label="Net I/O">{{if .HasStats}}↓{{printf "%.1f" .NetRxMB}} ↑{{printf "%.1f" .NetTxMB}}{{else}}<span class="note mono">-</span>{{end}}</td>{{template "rh-cells" ($ch.Row .Name)}}
       </tr>
       {{else}}
       <tr><td colspan="6" class="note">no containers discovered</td></tr>

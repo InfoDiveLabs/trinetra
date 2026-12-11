@@ -5,7 +5,7 @@
 <label class="field"><span class="lb">{{.Title}}</span>
 {{if eq .Kind "password"}}<input type="password" name="{{.Key}}" value="" autocomplete="new-password" placeholder="{{.Placeholder}}">
 {{else if eq .Kind "select"}}{{$cur := .Value}}<select name="{{.Key}}">{{range .Options}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}</select>
-{{else if eq .Kind "textarea"}}<textarea name="{{.Key}}" rows="4">{{.Value}}</textarea>
+{{else if eq .Kind "textarea"}}<textarea name="{{.Key}}" wrap="off" class="mono cfg-lines" rows="{{.Rows}}">{{.Value}}</textarea>
 {{else if eq .Kind "number"}}<input type="number" name="{{.Key}}" value="{{.Value}}" step="{{.Step}}"{{if .Min}} min="{{.Min}}"{{end}}{{if .Max}} max="{{.Max}}"{{end}}>
 {{else}}<input type="text" name="{{.Key}}" value="{{.Value}}">{{end}}
 {{if .Description}}<span class="hint">{{.Description}}</span>{{end}}

@@ -122,9 +122,9 @@
   <td class="mono" data-label="Mem">{{printf "%.0f" .MemPct}}%</td>
   <td class="mono" data-label="Disk">{{printf "%.0f" .WorstDiskPct}}%</td>
   <td class="mono" data-label="Load">{{printf "%.2f" .Load1}}</td>
-  <td class="mono note" data-label="Version">{{if .Version}}{{.Version}}{{else}}-{{end}}</td>
+  <td class="mono note" data-label="Version">{{if .Version}}{{.Version}}{{else}}<span class="note mono">-</span>{{end}}</td>
   <td class="mono note" data-label="Last seen">{{nodeAgo .LastSeen}}</td>
-  <td data-label="Tags">{{range .Tags}}<span class="badge">{{.}}</span> {{else}}<span class="note">-</span>{{end}}</td>
+  <td data-label="Tags">{{if .Tags}}<span class="cell-group">{{range .Tags}}<span class="badge">{{.}}</span> {{end}}</span>{{else}}<span class="note mono">-</span>{{end}}</td>
   <td data-label="Link">
     {{if .SkewWarn}}<span class="badge warn nowrap" title="{{.SkewWarn}}">clock {{.SkewText}}</span>{{end}}
     {{if .DropsWarn}}<span class="badge warn nowrap" title="{{.DropsWarn}}">replica drops</span>{{end}}

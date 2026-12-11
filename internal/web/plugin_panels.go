@@ -75,6 +75,7 @@ type panelChoice struct {
 type PanelsPageData struct {
 	PageData
 	Choices []panelChoice
+	Err     string
 }
 
 func panelKey(o plugin.SlotOffer) string { return o.PluginID + "/" + o.SlotID }
@@ -100,21 +101,25 @@ func chosenPanels(r *http.Request, d Deps) []pluginSlotRef {
 
 func panelsPageHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		data := PanelsPageData{PageData: newPageData(r, d, "Dashboard panels", "Choose which plugin panels appear on your dashboard")}
 		chosen := map[string]bool{}
 		for _, k := range newPanelStore(d.StateDir).Get(auditUser(r)) {
 			chosen[k] = true
 		}
-		for _, o := range slotOffers(r, d, manifest.SlotDashboardPanel) {
-			data.Choices = append(data.Choices, panelChoice{Key: panelKey(o), Plugin: o.PluginName, Title: o.Title, Checked: chosen[panelKey(o)]})
-		}
-		for _, o := range statOffers(r, d) {
-			k := statKey(o.PluginID, o.SlotID)
-			data.Choices = append(data.Choices, panelChoice{Key: k, Plugin: o.PluginName, Title: o.Title + " (stat tile)", Checked: chosen[k]})
-		}
-		if err := renderIntegrationsPageStatus(w, "plugin_panels.html", data, http.StatusOK); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-		}
+		renderPanelsPage(w, r, d, chosen, "", http.StatusOK)
+	}
+}
+
+func renderPanelsPage(w http.ResponseWriter, r *http.Request, d Deps, chosen map[string]bool, msg string, status int) {
+	data := PanelsPageData{PageData: newPageData(r, d, "Dashboard panels", "Choose which plugin panels appear on your dashboard"), Err: msg}
+	for _, o := range slotOffers(r, d, manifest.SlotDashboardPanel) {
+		data.Choices = append(data.Choices, panelChoice{Key: panelKey(o), Plugin: o.PluginName, Title: o.Title, Checked: chosen[panelKey(o)]})
+	}
+	for _, o := range statOffers(r, d) {
+		k := statKey(o.PluginID, o.SlotID)
+		data.Choices = append(data.Choices, panelChoice{Key: k, Plugin: o.PluginName, Title: o.Title + " (stat tile)", Checked: chosen[k]})
+	}
+	if err := renderIntegrationsPageStatus(w, "plugin_panels.html", data, status); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
@@ -144,7 +149,7 @@ func panelsSaveHandler(d Deps) http.HandlerFunc {
 			}
 		}
 		if stats > maxStatTiles {
-			http.Error(w, "choose at most 4 stat tiles", http.StatusBadRequest)
+			renderPanelsPage(w, r, d, seen, "Pick at most 4 tiles.", http.StatusUnprocessableEntity)
 			return
 		}
 		if err := newPanelStore(d.StateDir).Set(auditUser(r), picked); err != nil {

@@ -73,3 +73,12 @@ func TestPluginCSSRules(t *testing.T) {
 		t.Errorf("core .kv dd changed: %v", kv)
 	}
 }
+
+func TestPickerWraps(t *testing.T) {
+	css := styleCSS(t)
+	for _, want := range []string{".target-picker{min-width:0;", ".target-picker label{overflow-wrap:anywhere}", "textarea.cfg-lines{"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css missing %q", want)
+		}
+	}
+}

@@ -217,8 +217,8 @@ func TestDashboardStatOptInBeforeCap(t *testing.T) {
 	if len(row) != 6 || !strings.Contains(row[4], "Te") || !strings.Contains(row[5], "Tf") {
 		t.Fatalf("opted-in 5th and 6th tiles missing: %d tiles %v", len(row), row)
 	}
-	if rr := e.post(RoleViewer, "/dashboard/panels", map[string][]string{"panel": {"stat:a/s", "stat:b/s", "stat:c/s", "stat:d/s", "stat:e/s"}}); rr.Code != http.StatusBadRequest {
-		t.Errorf("saving 5 stat tiles: status %d, want 400", rr.Code)
+	if rr := e.post(RoleViewer, "/dashboard/panels", map[string][]string{"panel": {"stat:a/s", "stat:b/s", "stat:c/s", "stat:d/s", "stat:e/s"}}); rr.Code != http.StatusUnprocessableEntity {
+		t.Errorf("saving 5 stat tiles: status %d, want 422", rr.Code)
 	}
 }
 

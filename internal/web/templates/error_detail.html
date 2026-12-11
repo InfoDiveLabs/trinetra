@@ -73,7 +73,7 @@
       {{range .Recent}}
       <tr>
         <td class="mono note" data-label="Time">{{.TimeText}}</td>
-        <td class="mono nowrap" data-label="Host">{{orDash .Host}}</td>
+        <td class="mono nowrap" data-label="Host">{{if .Host}}{{.Host}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td data-label="Level"><span class="badge{{if .LevelClass}} {{.LevelClass}}{{end}}">{{.LevelWord}}</span></td>
         <td class="mono num" data-label="Count">{{.Count}}</td>
         <td class="card-title err-msg"><span class="mono">{{.Msg}}</span></td>

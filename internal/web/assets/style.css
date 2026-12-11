@@ -349,7 +349,7 @@ tbody tr:hover{background:var(--surface2)}
 .chip{padding:6px 13px; border:1px solid var(--border); border-radius:999px; background:transparent; color:var(--muted); font-family:var(--font-mono); font-size:12px; cursor:pointer}
 .chip.on{background:var(--text); color:var(--bg); border-color:var(--text); font-weight:600}
 .btn{display:inline-flex;align-items:center;gap:8px;padding:9px 15px;border-radius:var(--r-sm);border:1px solid var(--border);background:var(--surface2);color:var(--text);font-weight:550;font-size:13px;cursor:pointer}
-.btn:hover{border-color:var(--faint)} .btn:disabled{color:var(--muted);background:transparent;border-color:var(--border-soft);cursor:not-allowed;opacity:.7} .btn:disabled:hover{border-color:var(--border-soft)} .btn.primary{background:var(--signal);color:var(--on-signal);border-color:var(--signal)} .btn.ghost{background:transparent} .btn.danger{color:var(--crit);border-color:color-mix(in oklab,var(--crit) 40%,var(--border))}
+.btn:hover{border-color:var(--faint)} .btn:disabled{color:var(--muted);background:transparent;border-color:var(--border-soft);cursor:not-allowed;opacity:.7} .btn:disabled:hover{border-color:var(--border-soft)} .btn.primary:disabled:hover{border-color:var(--signal)} .btn.danger:disabled:hover{border-color:color-mix(in oklab,var(--crit) 40%,var(--border))} .btn.primary{background:var(--signal);color:var(--on-signal);border-color:var(--signal)} .btn.ghost{background:transparent} .btn.danger{color:var(--crit);border-color:color-mix(in oklab,var(--crit) 40%,var(--border))}
 input,select,textarea{width:100%; padding:9px 11px; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-sm); color:var(--text); font-family:var(--font-mono); font-size:13px}
 textarea{resize:vertical; min-height:76px}
 label.field{display:block; margin-bottom:14px}
@@ -647,6 +647,7 @@ input.switch:checked::after{left:19px;background:var(--bg)}
   /* cells with no data-label carry no leading label */
   table.cards td:not([data-label])::before{content:""; display:none}
   /* the primary identifier: a bold card title, hoisted to the top of the card */
+  table.cards td .cell-group{min-width:0; text-align:right}
   table.cards td.card-title{order:-1; display:block; text-align:left; font-size:15px; font-weight:650;
     padding:2px 0 9px; margin-bottom:6px; border-bottom:1px solid var(--border-soft)}
   table.cards td.card-title::before{display:none}
@@ -931,8 +932,11 @@ dl.pw-kv dt{color:var(--muted)} dl.pw-kv dd{margin:0; font-family:var(--font-mon
 @media (max-width:640px){.plugin-actions .btn{flex:1 1 auto; justify-content:center}}
 .tier-head{margin:14px 0 4px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted)}
 .perm-row{align-items:flex-start}
-.target-picker{margin:8px 0 4px; padding:10px 12px; border-left:2px solid var(--border-soft)}
+.target-picker{min-width:0; margin:8px 0 4px; padding:10px 12px; border-left:2px solid var(--border-soft)}
 .target-picker .field{margin-top:6px}
+.target-picker label{overflow-wrap:anywhere}
+.target-picker label.chk{min-width:0}
+textarea.cfg-lines{white-space:pre; overflow-x:auto; line-height:1.5}
 .pw-run{margin:0 0 8px; padding:6px 10px; border:1px solid var(--border); border-left:3px solid var(--info); border-radius:var(--r-sm); background:var(--surface2)}
 .pw-host-mark{display:inline-flex; align-items:center; gap:4px; margin-right:6px; padding:1px 7px; border-radius:999px; font:600 10.5px var(--font-mono); letter-spacing:.04em; text-transform:uppercase; vertical-align:1px; color:var(--text); border:1px solid color-mix(in oklab,var(--info) 45%,var(--border))}
 .plugin-slot .pw-host-mark,.plugin-slot .pw-run{display:none}
