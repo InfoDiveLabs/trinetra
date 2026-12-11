@@ -267,11 +267,18 @@ daemon.` The same data is on the command line as `trinetra errors` (see
 
 ## Layouts and themes
 
+The sidebar is ordered by what an operator reaches for: Monitor, Fleet (a
+master only), Status page and Settings. The fleet admin tools (Alerting, Fleet
+admin, Managed config, Audit) are the last entries under Settings. Plugin pages
+under Monitor come after its core pages; plugin pages that do not fit form a
+Plugins group directly below Monitor.
+
 The UI follows the screen it is on. Above 1024 px the sidebar shows every
 page with its label. Between 641 and 1024 px it collapses to an icon rail
 (hover or focus an icon for its name). At 640 px and below it becomes a
 bottom tab bar with the rest of the pages in a **More** sheet. On a short
-window the sidebar's page list scrolls while your account and the version
+window the sidebar's page list scrolls (a shadow marks the edge with more
+entries) while your account and the version
 stay pinned at the bottom. The theme button in the top bar switches between
 dark and light; the choice is remembered per browser, and the first visit
 follows the system setting.
