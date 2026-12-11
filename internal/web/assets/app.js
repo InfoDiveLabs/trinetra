@@ -454,7 +454,8 @@
       a.href=u; a.download=(name||'container').replace(/[^\w.-]/g,'_')+'-logs.txt'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(u);},1000);
     });
 
-    new MutationObserver(function(){ if(ctl&&(!wrap.isConnected||!drawer.classList.contains('on'))) stop(); }).observe(drawer,{attributes:true,childList:true});
+    var obs=new MutationObserver(function(){ if(!wrap.isConnected) obs.disconnect(); if(ctl&&(!wrap.isConnected||!drawer.classList.contains('on'))) stop(); });
+    obs.observe(drawer,{attributes:true,childList:true});
 
     logBtn.addEventListener('click',function(){
       wrap.style.display='block';
@@ -1861,14 +1862,16 @@
   function swTableRefresh(){
     var fb=document.getElementById('fleet-tbody');
     if(fb&&window.htmx){ htmx.ajax('GET',fb.getAttribute('hx-get'),{source:fb,target:fb,swap:'outerHTML'}); return; }
-    document.querySelectorAll('table[data-rowcells][id]').forEach(function(t,i){
+    var jobs=[];
+    document.querySelectorAll('table[data-rowcells][id]').forEach(function(t){
       var sel='#'+t.id;
-      htmx.ajax('GET',location.pathname+location.search,{source:t,target:sel,select:sel,swap:'outerHTML'}).then(function(){
-        swColdTries=0;
-        if(i===0) swRefreshDrawer();
-        document.querySelectorAll('[data-filter]').forEach(function(inp){ if(inp.value) inp.dispatchEvent(new Event('input',{bubbles:true})); });
-        if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
-      });
+      jobs.push(htmx.ajax('GET',location.pathname+location.search,{source:t,target:sel,select:sel,swap:'outerHTML'}));
+    });
+    Promise.all(jobs).then(function(){
+      swColdTries=0;
+      swRefreshDrawer(); pickSync();
+      document.querySelectorAll('[data-filter]').forEach(function(inp){ if(inp.value) inp.dispatchEvent(new Event('input',{bubbles:true})); });
+      if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
     });
   }
   document.addEventListener('fleet-columns',function(e){

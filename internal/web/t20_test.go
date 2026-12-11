@@ -155,12 +155,13 @@ func TestDrawerPluginButtonsMatchCoreButtons(t *testing.T) {
 	}
 }
 
-func TestDashboardStatRowFillsItsTiles(t *testing.T) {
+func TestDashboardStatRowChoosesColumnsFromTheCount(t *testing.T) {
 	css := readAsset(t, "style.css")
 	for _, want := range []string{
-		".g-stat{grid-template-columns:repeat(auto-fit,minmax(158px,1fr))}",
-		".g-stat:has(>:nth-child(7)){grid-template-columns:repeat(4,1fr)}",
-		".g-stat>:last-child:nth-child(odd){grid-column:1/-1}",
+		".g-stat{grid-template-columns:repeat(4,1fr)}",
+		".g-stat:has(>:nth-child(5):last-child){grid-template-columns:repeat(5,1fr)}",
+		".g-stat:has(>:nth-child(6):last-child){grid-template-columns:repeat(3,1fr)}",
+		".g-stat:has(>:nth-child(7):last-child)>:last-child{grid-column:span 2}",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("style.css missing %q", want)
@@ -172,6 +173,18 @@ func TestDashboardStatRowFillsItsTiles(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `<div class="grid g-stat">`) {
 		t.Errorf("the stat row must use g-stat")
+	}
+}
+
+func TestRowActionsColumnIsSticky(t *testing.T) {
+	css := readAsset(t, "style.css")
+	for _, want := range []string{
+		"table[data-rowcells] :is(th.rh-actions, td.card-actions){position:sticky; right:0; background:var(--surface); box-shadow:inset 1px 0 0 var(--border-soft)}",
+		"table[data-rowcells] tbody tr:hover>td.card-actions{background:linear-gradient(var(--surface2),var(--surface2)) var(--surface)}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css missing %q", want)
+		}
 	}
 }
 
@@ -187,7 +200,8 @@ func TestPendingConsentBadgeShowsTheUpdatesTrust(t *testing.T) {
 		t.Errorf("a pending update's badge must show the update's trust, got %s", head)
 	}
 	plain := e.get(RoleAdmin, "/integrations/digest/enable").Body.String()
-	if !strings.Contains(plain[strings.Index(plain, `<div class="head">`):][:200], "Verified") {
+	hi := strings.Index(plain, `<div class="head">`)
+	if hi < 0 || !strings.Contains(plain[hi:hi+300], ">Verified</span>") {
 		t.Errorf("the installed version's consent keeps its own badge")
 	}
 }
@@ -199,5 +213,12 @@ func TestPluginCellsWrapBeforeActionsClip(t *testing.T) {
 	}
 	if !strings.Contains(css, "table[data-rowcells] .meter{min-width:100px}") {
 		t.Errorf("meters in a table with plugin columns must be allowed to shrink")
+	}
+}
+
+func TestDrawerObserverDisconnectsWithItsLogBox(t *testing.T) {
+	js := readAsset(t, "app.js")
+	if !strings.Contains(js, "obs.disconnect()") {
+		t.Errorf("every drawer rebuild leaks a MutationObserver on #swDrawer")
 	}
 }
