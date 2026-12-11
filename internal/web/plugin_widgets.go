@@ -223,13 +223,13 @@ func refuseWidget(w protocol.Widget, st plugin.Status) error {
 	case w.Kind == protocol.WidgetKV:
 		for i, kv := range w.KV.Items {
 			if plugin.HasBidiOrC1(kv.Key) {
-				return textRefusal{fmt.Errorf("item %d: key has a bidi or C1 control character", i)}
+				return textRefusal{fmt.Errorf("item %d: key has a bidi or C1 control character", i+1)}
 			}
 		}
 	case w.Kind == protocol.WidgetStatus:
 		for i, it := range w.Status.Items {
 			if plugin.HasBidiOrC1(it.Name) {
-				return textRefusal{fmt.Errorf("item %d: name has a bidi or C1 control character", i)}
+				return textRefusal{fmt.Errorf("item %d: name has a bidi or C1 control character", i+1)}
 			}
 		}
 	case w.Kind == protocol.WidgetForm:
@@ -238,7 +238,7 @@ func refuseWidget(w protocol.Widget, st plugin.Status) error {
 		}
 		for i, f := range w.Form.Fields {
 			if plugin.HasBidiOrC1(f.Label) {
-				return textRefusal{fmt.Errorf("field %d: label has a bidi or C1 control character", i)}
+				return textRefusal{fmt.Errorf("field %d: label has a bidi or C1 control character", i+1)}
 			}
 		}
 	case w.Kind == protocol.WidgetTable:

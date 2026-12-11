@@ -649,6 +649,7 @@ func (h *FakeHost) checkWidgetLinks(w protocol.Widget) error {
 }
 
 // RenderRows calls the plugin's RenderRows for column slot slotID as role, under the host's deadline and result checks.
+// It is stricter than the host: one bad cell (bidi, C1, control character, or text over 120 bytes) fails the whole call, where the host blanks or clips that cell; a meter range is not checked here, the host clamps it.
 func (h *FakeHost) RenderRows(slotID string, rows []protocol.RowRef, role manifest.Role) (protocol.RowsResult, error) {
 	if len(rows) > protocol.MaxHookRows {
 		return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: %d rows, limit %d", len(rows), protocol.MaxHookRows)

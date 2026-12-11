@@ -16,7 +16,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-const coreBudget = 500 * time.Millisecond
+const coreBudget = rowHooksWait + 400*time.Millisecond
 
 // badPlugin answers every plugin call the way a slow, hung, crashing or failing plugin would; hung and slow calls end when the test does.
 type badPlugin struct {
@@ -26,6 +26,7 @@ type badPlugin struct {
 	once    sync.Once
 	mu      sync.Mutex
 	calls   int
+	renders int
 }
 
 func newBadPlugin(t *testing.T, fm *fakeManager, mode string) *badPlugin {
@@ -61,6 +62,9 @@ func (b *badPlugin) StatTiles(string, manifest.Role) ([]plugin.StatTile, error) 
 }
 
 func (b *badPlugin) RenderSlot(plugin.UIRequest) (protocol.RenderResult, error) {
+	b.mu.Lock()
+	b.renders++
+	b.mu.Unlock()
 	return protocol.RenderResult{}, b.act()
 }
 
@@ -145,8 +149,8 @@ func TestBadPluginNeverHoldsTheDashboard(t *testing.T) {
 			if bad.calls == 0 {
 				t.Errorf("the plugin was never asked")
 			}
-			if bad.calls > 0 && len(fm.renders) != 0 {
-				t.Errorf("the page itself rendered a panel: %d", len(fm.renders))
+			if bad.renders != 0 {
+				t.Errorf("the page itself rendered a panel: %d", bad.renders)
 			}
 		})
 	}
@@ -290,6 +294,9 @@ func TestHostilePluginEveryString(t *testing.T) {
 						t.Errorf("%s: control %U reached the page", surface, r)
 					}
 				}
+				if name == "markup" && !strings.Contains(body, "&lt;script&gt;") && !strings.Contains(body, "&lt;script") {
+					t.Errorf("%s: the plugin's text was not rendered, so the check proves nothing", surface)
+				}
 				if !dialog && hostClassRE.MatchString(body) {
 					t.Errorf("%s: host class outside the dialog", surface)
 				}
@@ -313,7 +320,11 @@ func TestHostilePluginEveryString(t *testing.T) {
 			de.h, de.users, de.sessions = newHandler(de.d), newUserStore(de.d.StateDir), newSessionStore(de.d.StateDir)
 			optInStat(de, "stat:hostile/s", "hostile/panel")
 			check("dashboard", de.get(RoleViewer, "/"), false)
-			check("dashboard panel", de.get(RoleViewer, "/plugins/slot?slot=dashboard.panel&plugin=hostile&slot_id=panel"), false)
+			panel := de.get(RoleViewer, "/plugins/slot?slot=dashboard.panel&plugin=hostile&slot_id=panel")
+			check("dashboard panel", panel, false)
+			if name == "bidi" && !strings.Contains(panel.Body.String(), "was refused") {
+				t.Errorf("bidi widgets were not shown as refused")
+			}
 		})
 	}
 }
