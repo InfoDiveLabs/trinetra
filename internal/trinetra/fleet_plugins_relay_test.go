@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -203,10 +204,7 @@ func TestRelayStatTilesRoundTrip(t *testing.T) {
 func TestRelayOversizedColumnLeavesOtherPluginsAlone(t *testing.T) {
 	m := newRPCTestMaster(t)
 	huge := strings.Repeat("x", 1<<20)
-	ui := &fleetFakeUI{slots: []plugin.SlotOffer{
-		{PluginID: "big", PluginName: "Big", SlotID: "b", Title: "Big col", Order: 10},
-		{PluginID: "ok", PluginName: "Ok", SlotID: "o", Title: "Ok col", Order: 20},
-	}}
+	ui := &fleetFakeUI{}
 	ui.hooksFn = func(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
 		switch r.Part {
 		case plugin.PartActions:
@@ -216,6 +214,9 @@ func TestRelayOversizedColumnLeavesOtherPluginsAlone(t *testing.T) {
 			}
 			return res, nil
 		case plugin.PartColumns:
+			if r.PluginID == "" {
+				return plugin.RowHooksResult{Columns: []plugin.RowColumn{{PluginID: "big", PluginName: "Big", SlotID: "b", Title: "Big col"}, {PluginID: "ok", PluginName: "Ok", SlotID: "o", Title: "Ok col"}}}, nil
+			}
 			col := plugin.RowColumn{PluginID: r.PluginID, SlotID: map[string]string{"big": "b", "ok": "o"}[r.PluginID], Cells: map[string]protocol.Cell{}}
 			for _, row := range r.Rows {
 				col.Cells[row.Key] = protocol.Cell{Text: "v"}
@@ -235,9 +236,17 @@ func TestRelayOversizedColumnLeavesOtherPluginsAlone(t *testing.T) {
 	for i := range rows {
 		rows[i] = protocol.RowRef{Key: fmt.Sprintf("c%03d", i)}
 	}
-	got, err := mgr.RowHooks(plugin.RowHooksRequest{Node: nodeID, Object: "container", Rows: rows, Role: manifest.RoleAdmin})
-	if err != nil {
-		t.Fatal(err)
+	req := plugin.RowHooksRequest{Node: nodeID, Object: "container", Rows: rows, Role: manifest.RoleAdmin}
+	var got plugin.RowHooksResult
+	var err error
+	for i := 0; i < 100; i++ {
+		if got, err = mgr.RowHooks(req); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Columns) == 2 && got.Columns[1].Cells != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if len(got.Actions) != 500 {
 		t.Fatalf("%d rows kept their actions", len(got.Actions))
@@ -253,10 +262,6 @@ func TestRelayOversizedColumnLeavesOtherPluginsAlone(t *testing.T) {
 type relayOnly struct {
 	plugin.FleetOps
 	r *pluginRelay
-}
-
-func (o relayOnly) RelaySlots(node string, s manifest.Slot) ([]plugin.SlotOffer, error) {
-	return o.r.RelaySlots(node, s)
 }
 
 func (o relayOnly) RelayRowHooks(q plugin.RowHooksRequest) (plugin.RowHooksResult, error) {

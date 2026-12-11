@@ -857,3 +857,29 @@ func TestColumnChunksShareOneEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestColumnHeadersWithoutRows(t *testing.T) {
+	r := newColRig(t)
+	r.dockerCol()
+	adm := colPlugin("adm", manifest.SlotContainerColumn, "a", manifest.PermDockerRead)
+	adm.Manifest.Contributes.Slots[0].MinRole = manifest.RoleAdmin
+	r.inv.add(adm)
+	r.inv.add(colPlugin("noperm", manifest.SlotContainerColumn, "n"))
+	get := func(role manifest.Role) []plugin.RowColumn {
+		res, err := r.ui.RowHooks(plugin.RowHooksRequest{Object: "container", Role: role, Part: plugin.PartColumns})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Columns
+	}
+	if got := get(manifest.RoleViewer); len(got) != 1 || got[0].PluginID != "p" || got[0].Title != "T c" {
+		t.Fatalf("viewer: %+v", got)
+	}
+	if got := get(manifest.RoleAdmin); len(got) != 2 {
+		t.Fatalf("admin: %+v", got)
+	}
+	r.ui.rows.wait()
+	if r.f.nRows() != 0 {
+		t.Fatal("a header request called the plugin")
+	}
+}

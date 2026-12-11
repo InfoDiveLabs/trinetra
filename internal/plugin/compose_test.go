@@ -3,7 +3,9 @@ package plugin
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -48,6 +50,8 @@ type fakeFleet struct {
 	offers                                  []SlotOffer
 	colReqs                                 []RowHooksRequest
 	colFn                                   func(RowHooksRequest) (RowHooksResult, error)
+	actFn                                   func(RowHooksRequest) (RowHooksResult, error)
+	mu                                      sync.Mutex
 }
 
 func (f *fakeFleet) Push(PushRequest) (PushResult, error)   { return PushResult{}, nil }
@@ -66,11 +70,17 @@ func (f *fakeFleet) RelayRefusal(r ActionRefusalRequest) (ActionRefusalResult, e
 }
 func (f *fakeFleet) RelayRowHooks(r RowHooksRequest) (RowHooksResult, error) {
 	if r.Part == PartColumns {
+		f.mu.Lock()
 		f.colReqs = append(f.colReqs, r)
-		if f.colFn != nil {
-			return f.colFn(r)
+		fn := f.colFn
+		f.mu.Unlock()
+		if fn != nil {
+			return fn(r)
 		}
 		return RowHooksResult{}, nil
+	}
+	if f.actFn != nil {
+		return f.actFn(r)
 	}
 	f.hooked = append(f.hooked, r.Node)
 	f.hookRows = append(f.hookRows, len(r.Rows))
@@ -233,15 +243,37 @@ func TestRowHooksErrorsUseLocalPlugins(t *testing.T) {
 	}
 }
 
-func colOffer(plugin, slot string, order int) SlotOffer {
-	return SlotOffer{PluginID: plugin, PluginName: plugin, SlotID: slot, Title: "T " + slot, Order: order}
+func (f *fakeFleet) nCol() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.colReqs)
 }
 
-func TestRemoteColumnsOnePluginPerCallAndIsolated(t *testing.T) {
-	fl := &fakeFleet{offers: []SlotOffer{colOffer("big", "b", 10), colOffer("ok", "o", 20), colOffer("old", "x", 30)}}
+func header(plugin, slot string) RowColumn {
+	return RowColumn{PluginID: plugin, PluginName: plugin, SlotID: slot, Title: "T " + slot}
+}
+
+func cellsFor(plugin, slot string, rows []protocol.RowRef) RowHooksResult {
+	c := header(plugin, slot)
+	c.Cells = map[string]protocol.Cell{}
+	for _, row := range rows {
+		c.Cells[row.Key] = protocol.Cell{Text: "v"}
+	}
+	return RowHooksResult{Columns: []RowColumn{c}}
+}
+
+func remoteReq(n int) RowHooksRequest {
+	return RowHooksRequest{Node: "abc", Object: "container", Rows: manyRows(n), Role: manifest.RoleAdmin}
+}
+
+func TestRemoteColumnsComeFromCacheAndIsolatePlugins(t *testing.T) {
+	fl := &fakeFleet{}
 	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
-		if r.Part != PartColumns || r.PluginID == "" || len(r.Rows) > relayColumnRows {
-			t.Errorf("bad column request %+v (%d rows)", r.Part, len(r.Rows))
+		switch {
+		case r.PluginID == "":
+			return RowHooksResult{Columns: []RowColumn{header("big", "b"), header("ok", "o"), header("old", "x")}}, nil
+		case len(r.Rows) > relayColumnRows:
+			t.Errorf("%d rows in one column request", len(r.Rows))
 		}
 		switch r.PluginID {
 		case "big":
@@ -249,39 +281,185 @@ func TestRemoteColumnsOnePluginPerCallAndIsolated(t *testing.T) {
 		case "old":
 			return RowHooksResult{}, protocol.ErrUnavailable
 		}
-		res := RowHooksResult{Columns: []RowColumn{{PluginID: "ok", SlotID: "o", Cells: map[string]protocol.Cell{}}}}
-		for _, row := range r.Rows {
-			res.Columns[0].Cells[row.Key] = protocol.Cell{Text: "v"}
-		}
-		return res, nil
+		return cellsFor("ok", "o", r.Rows), nil
 	}
-	m := Compose(nil, &fakeUI{}, nil, fl)
-	res, err := m.RowHooks(RowHooksRequest{Node: "abc", Object: "container", Rows: manyRows(250), Role: manifest.RoleAdmin})
-	if err != nil {
-		t.Fatal(err)
+	m := Compose(nil, &fakeUI{}, nil, fl).(*composed)
+	res, err := m.RowHooks(remoteReq(500))
+	if err != nil || len(res.Actions) != 500 || len(res.Columns) != 0 {
+		t.Fatalf("first read: %d actions, %d columns, %v", len(res.Actions), len(res.Columns), err)
 	}
-	if len(res.Actions) != 250 {
-		t.Fatalf("%d actions", len(res.Actions))
+	m.rc.wait()
+	res, err = m.RowHooks(remoteReq(500))
+	if err != nil || len(res.Actions) != 500 {
+		t.Fatalf("%d actions %v", len(res.Actions), err)
 	}
 	if len(res.Columns) != 2 || res.Columns[0].PluginID != "big" || !res.Columns[0].Failing || len(res.Columns[0].Cells) != 0 || res.Columns[0].Title != "T b" {
 		t.Fatalf("%+v", res.Columns)
 	}
-	if c := res.Columns[1]; c.PluginID != "ok" || c.Failing || len(c.Cells) != 250 {
+	if c := res.Columns[1]; c.PluginID != "ok" || c.Failing || len(c.Cells) != 500 {
 		t.Fatalf("ok column: failing=%v cells=%d", c.Failing, len(c.Cells))
+	}
+	n := fl.nCol()
+	m.RowHooks(remoteReq(500))
+	m.rc.wait()
+	if fl.nCol() != n {
+		t.Fatal("a fresh cache was refreshed")
 	}
 }
 
 func TestRemoteColumnsCappedAtFour(t *testing.T) {
 	fl := &fakeFleet{}
-	for i, id := range []string{"a", "b", "c", "d", "e"} {
-		fl.offers = append(fl.offers, colOffer(id, "s", 10+i))
-	}
 	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
-		return RowHooksResult{Columns: []RowColumn{{PluginID: r.PluginID, SlotID: "s"}}}, nil
+		if r.PluginID == "" {
+			var cols []RowColumn
+			for _, id := range []string{"a", "b", "c", "d", "e"} {
+				cols = append(cols, header(id, "s"))
+			}
+			return RowHooksResult{Columns: cols}, nil
+		}
+		return cellsFor(r.PluginID, "s", r.Rows), nil
 	}
+	m := Compose(nil, &fakeUI{}, nil, fl).(*composed)
+	m.RowHooks(remoteReq(3))
+	m.rc.wait()
+	res, _ := m.RowHooks(remoteReq(3))
+	if len(res.Columns) != 4 || res.Columns[3].PluginID != "d" || fl.nCol() != 5 {
+		t.Fatalf("%+v, %d requests", res.Columns, fl.nCol())
+	}
+}
+
+func TestStalledNodeNeverHoldsARead(t *testing.T) {
+	fl := &fakeFleet{}
+	gate := make(chan struct{})
+	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
+		<-gate
+		if r.PluginID == "" {
+			return RowHooksResult{Columns: []RowColumn{header("p", "s")}}, nil
+		}
+		return cellsFor("p", "s", r.Rows), nil
+	}
+	m := Compose(nil, &fakeUI{}, nil, fl).(*composed)
+	for i := 0; i < 3; i++ {
+		start := time.Now()
+		res, err := m.RowHooks(remoteReq(500))
+		if err != nil || len(res.Actions) != 500 || time.Since(start) > 200*time.Millisecond {
+			t.Fatalf("read %d took %v: %d actions, %v", i, time.Since(start), len(res.Actions), err)
+		}
+	}
+	if fl.nCol() != 1 {
+		t.Fatalf("%d header requests for one stalled refresh", fl.nCol())
+	}
+	close(gate)
+	m.rc.wait()
+	res, _ := m.RowHooks(remoteReq(500))
+	if len(res.Columns) != 1 || len(res.Columns[0].Cells) != 500 {
+		t.Fatalf("%+v", res.Columns)
+	}
+}
+
+func TestStalledNodeActionsGiveUp(t *testing.T) {
+	old := relayActionsWait
+	relayActionsWait = 50 * time.Millisecond
+	t.Cleanup(func() { relayActionsWait = old })
+	gate := make(chan struct{})
+	t.Cleanup(func() { close(gate) })
+	fl := &fakeFleet{actFn: func(RowHooksRequest) (RowHooksResult, error) { <-gate; return RowHooksResult{}, nil }}
 	m := Compose(nil, &fakeUI{}, nil, fl)
-	res, _ := m.RowHooks(RowHooksRequest{Node: "abc", Object: "node", Rows: manyRows(3), Role: manifest.RoleViewer})
-	if len(res.Columns) != 4 || res.Columns[3].PluginID != "d" || len(fl.colReqs) != 4 {
-		t.Fatalf("%+v, %d requests", res.Columns, len(fl.colReqs))
+	start := time.Now()
+	_, err := m.RowHooks(remoteReq(10))
+	if !errors.Is(err, protocol.ErrUnavailable) || time.Since(start) > time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+}
+
+func TestFirstNodeFailureStopsTheRefresh(t *testing.T) {
+	fl := &fakeFleet{}
+	var mu sync.Mutex
+	running, peak := 0, 0
+	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
+		if r.PluginID == "" {
+			var cols []RowColumn
+			for _, id := range []string{"a", "b", "c", "d"} {
+				cols = append(cols, header(id, "s"))
+			}
+			return RowHooksResult{Columns: cols}, nil
+		}
+		mu.Lock()
+		running++
+		peak = max(peak, running)
+		mu.Unlock()
+		time.Sleep(30 * time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return RowHooksResult{}, errors.New("node abc did not answer in 10s")
+	}
+	m := Compose(nil, &fakeUI{}, nil, fl).(*composed)
+	m.RowHooks(remoteReq(750))
+	m.rc.wait()
+	if n := fl.nCol(); n > 1+relayWorkers || peak > relayWorkers {
+		t.Fatalf("%d requests, %d at once; 12 chunks were queued", n, peak)
+	}
+	res, _ := m.RowHooks(remoteReq(750))
+	if len(res.Columns) != 4 {
+		t.Fatalf("%+v", res.Columns)
+	}
+	for _, c := range res.Columns {
+		if !c.Failing || len(c.Cells) != 0 {
+			t.Fatalf("%+v", c)
+		}
+	}
+}
+
+func TestRemoteColumnsConcurrencyIsBounded(t *testing.T) {
+	fl := &fakeFleet{}
+	var mu sync.Mutex
+	running, peak := 0, 0
+	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
+		if r.PluginID == "" {
+			return RowHooksResult{Columns: []RowColumn{header("a", "s"), header("b", "s"), header("c", "s")}}, nil
+		}
+		mu.Lock()
+		running++
+		peak = max(peak, running)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return cellsFor(r.PluginID, "s", r.Rows), nil
+	}
+	m := Compose(nil, &fakeUI{}, nil, fl).(*composed)
+	m.RowHooks(remoteReq(500))
+	m.rc.wait()
+	res, _ := m.RowHooks(remoteReq(500))
+	if peak < 2 || peak > relayWorkers || len(res.Columns) != 3 || len(res.Columns[2].Cells) != 500 {
+		t.Fatalf("peak %d, %d columns", peak, len(res.Columns))
+	}
+}
+
+func TestFailedRelayShowsOnlyOfferedColumns(t *testing.T) {
+	fl := &fakeFleet{}
+	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
+		if r.PluginID == "" {
+			if r.Role == manifest.RoleAdmin {
+				return RowHooksResult{Columns: []RowColumn{header("pub", "p"), header("adm", "a")}}, nil
+			}
+			return RowHooksResult{Columns: []RowColumn{header("pub", "p")}}, nil
+		}
+		return RowHooksResult{}, errors.New("node abc did not answer in 10s")
+	}
+	m := Compose(nil, &fakeUI{}, nil, fl).(*composed)
+	viewer := remoteReq(5)
+	viewer.Role = manifest.RoleViewer
+	m.RowHooks(viewer)
+	m.RowHooks(remoteReq(5))
+	m.rc.wait()
+	res, _ := m.RowHooks(viewer)
+	if len(res.Columns) != 1 || res.Columns[0].PluginID != "pub" || !res.Columns[0].Failing {
+		t.Fatalf("viewer: %+v", res.Columns)
+	}
+	if res, _ = m.RowHooks(remoteReq(5)); len(res.Columns) != 2 {
+		t.Fatalf("admin: %+v", res.Columns)
 	}
 }

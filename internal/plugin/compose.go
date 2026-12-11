@@ -1,12 +1,14 @@
 package plugin
 
 import (
-	"errors"
+	"context"
+	"fmt"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 	"maps"
 	"slices"
-	"sort"
+	"time"
 )
 
 type composed struct {
@@ -14,6 +16,7 @@ type composed struct {
 	CatalogSource
 	ui    UI
 	fleet FleetOps
+	rc    remoteCols
 }
 
 // Compose builds a Manager from parts; a nil part answers ErrUnavailable. UI calls whose Node is not "" or "self" go to f.Relay*.
@@ -87,9 +90,6 @@ func (m *composed) ActionRefusal(r ActionRefusalRequest) (ActionRefusalResult, e
 	return m.fleet.RelayRefusal(r)
 }
 
-// relayColumnRows is how many rows one relayed column request covers, so that a plugin's answer stays well under the relay frame.
-const relayColumnRows = 100
-
 // RowHooks answers for any number of rows by asking for at most protocol.MaxHookRows at a time; services and processes get columns but no actions, and errors always use this node's plugins. For another node, actions and each plugin's columns travel in separate calls, so one plugin's oversized or failing columns cannot take away the rest.
 func (m *composed) RowHooks(r RowHooksRequest) (RowHooksResult, error) {
 	if r.Object == "error" {
@@ -101,31 +101,66 @@ func (m *composed) RowHooks(r RowHooksRequest) (RowHooksResult, error) {
 	if remote {
 		r.Part = PartActions
 	}
-	rows := r.Rows
 	noActions := remote && (r.Object == "service" || r.Object == "process")
-	for first := true; !noActions && (first || len(rows) > 0); first = false {
-		n := min(len(rows), step)
-		part := r
-		part.Rows, rows = rows[:n], rows[n:]
-		res, err := m.rowHooksBatch(part)
+	if !noActions {
+		res, err := m.hookBatches(r, step, remote)
 		if err != nil {
 			return RowHooksResult{}, err
 		}
-		for _, col := range res.Columns {
-			mergeColumn(&out.Columns, col)
-		}
-		for k, a := range res.Actions {
-			if out.Actions == nil {
-				out.Actions = map[string][]RowAction{}
-			}
-			out.Actions[k] = a
-		}
+		out = res
 	}
 	if remote {
 		r.Part = PartColumns
 		out.Columns = m.remoteColumns(r)
 	}
 	return out, nil
+}
+
+// hookBatches asks for r in batches of step rows; for another node it gives up after relayActionsWait so that a stalled child cannot hold the caller.
+func (m *composed) hookBatches(r RowHooksRequest, step int, remote bool) (RowHooksResult, error) {
+	run := func() (RowHooksResult, error) {
+		var out RowHooksResult
+		rows := r.Rows
+		for first := true; first || len(rows) > 0; first = false {
+			n := min(len(rows), step)
+			part := r
+			part.Rows, rows = rows[:n], rows[n:]
+			res, err := m.rowHooksBatch(part)
+			if err != nil {
+				return RowHooksResult{}, err
+			}
+			for _, col := range res.Columns {
+				mergeColumn(&out.Columns, col)
+			}
+			for k, a := range res.Actions {
+				if out.Actions == nil {
+					out.Actions = map[string][]RowAction{}
+				}
+				out.Actions[k] = a
+			}
+		}
+		return out, nil
+	}
+	if !remote {
+		return run()
+	}
+	type answer struct {
+		res RowHooksResult
+		err error
+	}
+	ch := make(chan answer, 1)
+	safego.Once("plugins:relay", func(context.Context) {
+		res, err := run()
+		ch <- answer{res, err}
+	})
+	t := time.NewTimer(relayActionsWait)
+	defer t.Stop()
+	select {
+	case a := <-ch:
+		return a.res, a.err
+	case <-t.C:
+		return RowHooksResult{}, fmt.Errorf("%w: node %s did not answer in time", protocol.ErrUnavailable, r.Node)
+	}
 }
 
 func mergeColumn(cols *[]RowColumn, col RowColumn) {
@@ -141,63 +176,6 @@ func mergeColumn(cols *[]RowColumn, col RowColumn) {
 	}
 	maps.Copy(o.Cells, col.Cells)
 }
-
-// remoteColumns asks r.Node for each column plugin in turn, relayColumnRows rows at a time, and keeps at most maxRelayColumns; a plugin whose request fails shows as failing and the others are unaffected.
-func (m *composed) remoteColumns(r RowHooksRequest) []RowColumn {
-	if m.fleet == nil || len(r.Rows) == 0 {
-		return nil
-	}
-	offers, err := m.fleet.RelaySlots(r.Node, manifest.Slot(r.Object+".column"))
-	if err != nil {
-		return nil
-	}
-	sort.SliceStable(offers, func(i, j int) bool { return OfferLess(offers[i], offers[j]) })
-	var plugins []string
-	for _, o := range offers {
-		if !slices.Contains(plugins, o.PluginID) {
-			plugins = append(plugins, o.PluginID)
-		}
-	}
-	var cols []RowColumn
-	for _, id := range plugins {
-		if len(cols) >= maxRelayColumns {
-			break
-		}
-		var mine []RowColumn
-		failed, unavailable := false, false
-		for rows := r.Rows; len(rows) > 0 && !failed; {
-			n := min(len(rows), relayColumnRows)
-			req := r
-			req.PluginID, req.Rows, rows = id, rows[:n], rows[n:]
-			res, err := m.fleet.RelayRowHooks(req)
-			switch {
-			case errors.Is(err, protocol.ErrUnavailable):
-				failed, unavailable = true, true
-				continue
-			case err != nil:
-				failed = true
-				continue
-			}
-			for _, c := range res.Columns {
-				mergeColumn(&mine, c)
-			}
-		}
-		if unavailable {
-			continue
-		}
-		if failed {
-			for _, o := range offers {
-				if o.PluginID == id {
-					mergeColumn(&mine, RowColumn{PluginID: id, PluginName: o.PluginName, SlotID: o.SlotID, Title: o.Title, Failing: true})
-				}
-			}
-		}
-		cols = append(cols, mine...)
-	}
-	return cols[:min(len(cols), maxRelayColumns)]
-}
-
-const maxRelayColumns = 4
 
 // OfferLess orders slot offers by order, then plugin id, then slot id.
 func OfferLess(a, b SlotOffer) bool {
