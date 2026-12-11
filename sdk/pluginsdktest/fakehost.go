@@ -526,6 +526,9 @@ func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.Ren
 		return out, err
 	}
 	for i, w := range out.Widgets {
+		if err := checkWidgetText(w); err != nil {
+			return out, fmt.Errorf("pluginsdktest: widget %d: %w", i, err)
+		}
 		if err := h.checkWidgetLinks(w); err != nil {
 			return out, fmt.Errorf("pluginsdktest: widget %d: %w", i, err)
 		}
@@ -562,6 +565,66 @@ func (h *FakeHost) checkParams(slotID string, params map[string]string) error {
 		errs = append(errs, err)
 	}
 	return fmt.Errorf("pluginsdktest: %w", errors.Join(errs...))
+}
+
+var errBidiC1 = errors.New("the host refuses a bidi or C1 control character here")
+
+// checkWidgetText refuses the widget texts the host refuses for a bidi or C1 control character.
+func checkWidgetText(w protocol.Widget) error {
+	if protocol.HasBidiOrC1(w.Title) {
+		return fmt.Errorf("title: %w", errBidiC1)
+	}
+	switch {
+	case w.Kind == protocol.WidgetKV && w.KV != nil:
+		for i, kv := range w.KV.Items {
+			if protocol.HasBidiOrC1(kv.Key) {
+				return fmt.Errorf("item %d key: %w", i, errBidiC1)
+			}
+		}
+	case w.Kind == protocol.WidgetStatus && w.Status != nil:
+		for i, it := range w.Status.Items {
+			if protocol.HasBidiOrC1(it.Name) {
+				return fmt.Errorf("item %d name: %w", i, errBidiC1)
+			}
+		}
+	case w.Kind == protocol.WidgetForm && w.Form != nil:
+		if protocol.HasBidiOrC1(w.Form.Submit) {
+			return fmt.Errorf("submit label: %w", errBidiC1)
+		}
+		for i, f := range w.Form.Fields {
+			if protocol.HasBidiOrC1(f.Label) {
+				return fmt.Errorf("field %d label: %w", i, errBidiC1)
+			}
+		}
+	case w.Kind == protocol.WidgetTable && w.Table != nil:
+		for i, c := range w.Table.Columns {
+			if protocol.HasBidiOrC1(c) {
+				return fmt.Errorf("column %d label: %w", i, errBidiC1)
+			}
+		}
+		for i, c := range w.Table.Cols {
+			if protocol.HasBidiOrC1(c.Label) {
+				return fmt.Errorf("column %d label: %w", i, errBidiC1)
+			}
+		}
+		for i, row := range w.Table.Cells {
+			for j, c := range row {
+				if protocol.HasBidiOrC1(c.Text) {
+					return fmt.Errorf("cell %d,%d: %w", i, j, errBidiC1)
+				}
+			}
+		}
+	case w.Kind == protocol.WidgetLink && w.Link != nil:
+		if protocol.HasBidiOrC1(w.Link.Text) {
+			return fmt.Errorf("link text: %w", errBidiC1)
+		}
+		for i, l := range w.Link.Links {
+			if protocol.HasBidiOrC1(l.Label) {
+				return fmt.Errorf("link %d label: %w", i, errBidiC1)
+			}
+		}
+	}
+	return nil
 }
 
 func (h *FakeHost) checkWidgetLinks(w protocol.Widget) error {
@@ -611,6 +674,9 @@ func (h *FakeHost) RenderRows(slotID string, rows []protocol.RowRef, role manife
 		return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: %w", err)
 	}
 	for k, c := range out.Cells {
+		if protocol.HasBidiOrC1(c.Text) || strings.ContainsFunc(c.Text, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: row %.40q: cell text: %w", k, errBidiC1)
+		}
 		if c.Href == "" {
 			continue
 		}

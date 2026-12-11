@@ -24,7 +24,6 @@ func txt(s string) protocol.Cell { return protocol.Cell{Text: s} }
 func TestValidateView15(t *testing.T) {
 	st := testStatus()
 	meter := 0.5
-	bad := 1.5
 	mod := func(w protocol.Widget, f func(*protocol.Widget)) protocol.Widget { f(&w); return w }
 	okTable := func() protocol.Widget {
 		return typedW([]protocol.Column{{Label: "Name", Priority: "title", Align: "start", Width: "wide", Mono: true, Wrap: true}, {Label: "Use", Align: "end", Width: "narrow", Priority: "low"}},
@@ -80,7 +79,6 @@ func TestValidateView15(t *testing.T) {
 		{"long label", typedW(cols(strings.Repeat("x", protocol.MaxWidgetString+1)))},
 		{"long cell", typedW(cols("a"), []protocol.Cell{txt(strings.Repeat("x", protocol.MaxWidgetString+1))})},
 		{"long href", typedW(cols("a"), []protocol.Cell{{Text: "x", Href: "https://example.com/" + strings.Repeat("x", protocol.MaxWidgetString)}})},
-		{"meter out of range", typedW(cols("a"), []protocol.Cell{{Meter: &bad}})},
 		{"empty with text", typedW(cols("a"), []protocol.Cell{{Empty: true, Text: "x"}})},
 		{"bad cell tone", typedW(cols("a"), []protocol.Cell{{Text: "x", Tone: "purple"}})},
 		{"variant tiny", mod(statW("1"), func(w *protocol.Widget) { w.Variant = "tiny" })},

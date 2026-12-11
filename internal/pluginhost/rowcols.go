@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -112,6 +113,7 @@ func (u *UI) refreshColumn(ctx context.Context, k rowKey, lk rowLookup, m manife
 	defer cancel()
 	res, err := u.caller.RenderRows(ctx, k.plugin, req)
 	if err == nil {
+		res = clipCells(res)
 		err = protocol.CheckRowsResult(req, res)
 	}
 	done = true
@@ -131,6 +133,29 @@ func (u *UI) refreshColumn(ctx context.Context, k rowKey, lk rowLookup, m manife
 		cells[key] = c
 	}
 	u.rows.storeCells(k, lk.e, lk.gen, asked, cells)
+}
+
+// clipCells shortens each over-long cell text to MaxRowCellText bytes on a rune boundary, so one cell never fails the column.
+func clipCells(res protocol.RowsResult) protocol.RowsResult {
+	var out map[string]protocol.Cell
+	for k, c := range res.Cells {
+		if len(c.Text) <= protocol.MaxRowCellText {
+			continue
+		}
+		if out == nil {
+			out = maps.Clone(res.Cells)
+		}
+		cut := protocol.MaxRowCellText - len("…")
+		for cut > 0 && !utf8.RuneStart(c.Text[cut]) {
+			cut--
+		}
+		c.Text = c.Text[:cut] + "…"
+		out[k] = c
+	}
+	if out != nil {
+		res.Cells = out
+	}
+	return res
 }
 
 // badCell reports whether a row cell must be blanked: unsafe text, or a link that is oversize or not allowed.

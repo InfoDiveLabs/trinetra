@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -296,14 +297,12 @@ func TestColumnFailurePause(t *testing.T) {
 
 func TestColumnInvalidResults(t *testing.T) {
 	m := 0.5
-	long := protocol.Cell{Text: strings.Repeat("x", protocol.MaxRowCellText+1)}
 	many := protocol.RowsResult{Cells: map[string]protocol.Cell{}}
 	for i := 0; i <= protocol.MaxHookRows; i++ {
 		many.Cells[fmt.Sprintf("k%d", i)] = protocol.Cell{Text: "x"}
 	}
 	for name, res := range map[string]protocol.RowsResult{
 		"unrequested": {Cells: map[string]protocol.Cell{"ghost": {Text: "x"}}},
-		"long":        {Cells: map[string]protocol.Cell{"web": long}},
 		"meter":       {Cells: map[string]protocol.Cell{"web": {Meter: &m}}},
 		"many":        many,
 	} {
@@ -881,5 +880,28 @@ func TestColumnHeadersWithoutRows(t *testing.T) {
 	r.ui.rows.wait()
 	if r.f.nRows() != 0 {
 		t.Fatal("a header request called the plugin")
+	}
+}
+
+func TestOneOversizedCellKeepsTheColumn(t *testing.T) {
+	r := newColRig(t)
+	r.dockerCol()
+	long := strings.Repeat("é", protocol.MaxRowCellText)
+	r.f.setRows(func(protocol.RowsRequest) (protocol.RowsResult, error) {
+		return protocol.RowsResult{Cells: map[string]protocol.Cell{"web": {Text: long}, "db": {Text: "fine"}}}, nil
+	})
+	r.hooks("container", manifest.RoleViewer, "web", "db")
+	r.ui.rows.wait()
+	res := r.hooks("container", manifest.RoleViewer, "web", "db")
+	if res.Columns[0].Failing {
+		t.Fatalf("column failing: %+v", res.Columns)
+	}
+	cells := cellsOf(res, 0)
+	if cells["db"].Text != "fine" {
+		t.Fatalf("the other row lost its value: %+v", cells)
+	}
+	got := cells["web"].Text
+	if len(got) > protocol.MaxRowCellText || !strings.HasSuffix(got, "…") || !utf8.ValidString(got) || !strings.HasPrefix(got, "éé") {
+		t.Fatalf("web cell = %q (%d bytes)", got, len(got))
 	}
 }

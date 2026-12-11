@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
@@ -219,7 +220,33 @@ func refuseWidget(w protocol.Widget, st plugin.Status) error {
 		if _, err := resolveRef(w.Stat.Href, st, ""); err != nil {
 			return linkRefusal{fmt.Errorf("stat link: %w", err)}
 		}
+	case w.Kind == protocol.WidgetKV:
+		for i, kv := range w.KV.Items {
+			if plugin.HasBidiOrC1(kv.Key) {
+				return textRefusal{fmt.Errorf("item %d: key has a bidi or C1 control character", i)}
+			}
+		}
+	case w.Kind == protocol.WidgetStatus:
+		for i, it := range w.Status.Items {
+			if plugin.HasBidiOrC1(it.Name) {
+				return textRefusal{fmt.Errorf("item %d: name has a bidi or C1 control character", i)}
+			}
+		}
+	case w.Kind == protocol.WidgetForm:
+		if plugin.HasBidiOrC1(w.Form.Submit) {
+			return textRefusal{errors.New("submit label has a bidi or C1 control character")}
+		}
+		for i, f := range w.Form.Fields {
+			if plugin.HasBidiOrC1(f.Label) {
+				return textRefusal{fmt.Errorf("field %d: label has a bidi or C1 control character", i)}
+			}
+		}
 	case w.Kind == protocol.WidgetTable:
+		for i, c := range w.Table.Columns {
+			if plugin.HasBidiOrC1(c) {
+				return textRefusal{fmt.Errorf("column %d: label has a bidi or C1 control character", i)}
+			}
+		}
 		for i, c := range w.Table.Cols {
 			if plugin.HasBidiOrC1(c.Label) {
 				return textRefusal{fmt.Errorf("column %d: label has a bidi or C1 control character", i)}
@@ -300,7 +327,7 @@ func validateTypedTable(t *protocol.TableWidget) error {
 			return fmt.Errorf("row %d has %d cells for %d cols", i, len(row), len(t.Cols))
 		}
 		for _, c := range row {
-			if err := c.Valid(false); err != nil {
+			if err := clampMeter(c).Valid(false); err != nil {
 				return fmt.Errorf("row %d: %w", i, err)
 			}
 			if err := checkStrings(c.Text, c.Href); err != nil {
@@ -309,6 +336,22 @@ func validateTypedTable(t *protocol.TableWidget) error {
 		}
 	}
 	return nil
+}
+
+// clampMeter pins a table cell's meter into 0..1 and drops a NaN one, so one bad cell never refuses the view.
+func clampMeter(c protocol.Cell) protocol.Cell {
+	if c.Meter == nil {
+		return c
+	}
+	m := *c.Meter
+	switch {
+	case math.IsNaN(m):
+		c.Meter = nil
+	case m < 0 || m > 1:
+		m = min(max(m, 0), 1)
+		c.Meter = &m
+	}
+	return c
 }
 
 func validateLinks(l *protocol.LinkWidget, st plugin.Status) error {

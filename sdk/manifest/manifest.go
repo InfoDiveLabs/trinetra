@@ -392,6 +392,9 @@ func (m Manifest) validateContributes() error {
 		if !runesIn(a.Label, 1, 40) {
 			return fmt.Errorf("manifest: action %q label must be 1-40 characters", a.ID)
 		}
+		if !runesIn(a.Confirm, 0, 160) {
+			return fmt.Errorf("manifest: action %q confirm text must be at most 160 characters", a.ID)
+		}
 		if !validRole(a.MinRole) {
 			return fmt.Errorf("manifest: action %q min_role is invalid", a.ID)
 		}

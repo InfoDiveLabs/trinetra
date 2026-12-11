@@ -486,6 +486,7 @@ func colClass(col protocol.Column, cell, title bool) string {
 
 // newCellView maps a validated cell to its view; a cell with no text and no meter renders as empty.
 func newCellView(cell protocol.Cell, st plugin.Status, nodePrefix string) cellView {
+	cell = clampMeter(cell)
 	if cell.Empty || cell.Text == "" && cell.Meter == nil {
 		return cellView{Empty: true}
 	}
