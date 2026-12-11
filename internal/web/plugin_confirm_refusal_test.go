@@ -57,3 +57,40 @@ func TestRefusalLookupFailureStillConfirms(t *testing.T) {
 	}
 	mustContain(t, e.as(RoleAdmin).hx(http.MethodGet, startURL, nil).Body.String(), `name="nonce"`)
 }
+
+func TestRefusedDialogMintsNothingToPost(t *testing.T) {
+	e, m := actionSlotEnv(t, manifest.PermDockerControl, "start")
+	m.refusalFn = func(plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+		return plugin.ActionRefusalResult{Reason: neverStartedReason, NeverStarted: true}, nil
+	}
+	a := e.as(RoleAdmin)
+	a.hx(http.MethodGet, startURL, nil)
+	f := map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "container": {"ua-stopped-db"}, "nonce": {""}}
+	if rr := a.post("/plugins/action", f); rr.Code != http.StatusConflict || len(m.actions) != 0 {
+		t.Fatalf("post after a refused dialog: %d, daemon calls %d", rr.Code, len(m.actions))
+	}
+}
+
+func TestTargetProtectedAfterOpenExplainsOnRetry(t *testing.T) {
+	e, m := actionSlotEnv(t, manifest.PermDockerControl, "start")
+	a := e.as(RoleAdmin)
+	n := nonceFrom(t, a.hx(http.MethodGet, startURL, nil).Body.String())
+	m.refusalFn = func(plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+		return plugin.ActionRefusalResult{Reason: neverStartedReason, NeverStarted: true}, nil
+	}
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
+		return protocol.ActionResult{}, protocol.ErrReauthRequired
+	}
+	rr := a.post("/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"act"}, "confirmed": {"1"}, "container": {"ua-stopped-db"}, "nonce": {n}})
+	body := rr.Body.String()
+	mustContain(t, body, "Trinetra cannot start <b>ua-stopped-db</b> from here:", "Start it once with Docker.")
+	mustNotContain(t, body, `type="submit"`, `name="nonce"`, `<form`)
+}
+
+func TestRefusalLookupMissFallsThrough(t *testing.T) {
+	e, m := actionSlotEnv(t, manifest.PermDockerControl, "start")
+	m.refusalFn = func(plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+		return plugin.ActionRefusalResult{}, protocol.ErrNotFound
+	}
+	mustContain(t, e.as(RoleAdmin).hx(http.MethodGet, startURL, nil).Body.String(), `name="nonce"`)
+}

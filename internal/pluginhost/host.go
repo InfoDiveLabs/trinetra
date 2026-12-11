@@ -570,10 +570,10 @@ func (h *Host) wouldRefuse(perm manifest.Permission, target string) bool {
 
 const noNetworkFiles = "no hostname, hosts or resolv.conf"
 
-// refusalReason says why Begin would refuse a container action on target as protected, and whether that is the rule for a container that has never started.
-func (h *Host) refusalReason(perm manifest.Permission, target string) (string, bool) {
+// refusalReason says why Begin would refuse a container action on target as protected, and whether that is the rule for a container that has never started; a container missing from the cache is an error, so Begin's own inspect decides.
+func (h *Host) refusalReason(perm manifest.Permission, target string) (string, bool, error) {
 	if h.d.Actions == nil || manifest.InfoOf(perm).Targets != "containers" {
-		return "", false
+		return "", false, nil
 	}
 	for _, d := range h.containerDetails() {
 		if d.Name != target {
@@ -581,11 +581,11 @@ func (h *Host) refusalReason(perm manifest.Permission, target string) (string, b
 		}
 		reason, ok := h.d.Actions.protect(KindContainer, target, d.Facts)
 		if ok {
-			return "", false
+			return "", false, nil
 		}
-		return reason, strings.Contains(reason, noNetworkFiles)
+		return reason, strings.Contains(reason, noNetworkFiles), nil
 	}
-	return "Trinetra has no Docker details for this container", false
+	return "", false, fmt.Errorf("%w: no cached details for container %s", protocol.ErrNotFound, target)
 }
 
 const (

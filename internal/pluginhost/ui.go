@@ -23,7 +23,7 @@ type UI struct {
 	actions   *Actions
 	node      func() string
 	refuses   func(perm manifest.Permission, target string) bool
-	why       func(perm manifest.Permission, target string) (reason string, neverStarted bool)
+	why       func(perm manifest.Permission, target string) (reason string, neverStarted bool, err error)
 }
 
 var _ plugin.UI = (*UI)(nil)
@@ -178,7 +178,10 @@ func (u *UI) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.ActionRefusalR
 	if decl.Permission == "" || !info.Ticketed() || info.Targets != "containers" || u.why == nil {
 		return plugin.ActionRefusalResult{}, nil
 	}
-	reason, never := u.why(decl.Permission, uiTarget(info, r.Container, r.Params))
+	reason, never, err := u.why(decl.Permission, uiTarget(info, r.Container, r.Params))
+	if err != nil {
+		return plugin.ActionRefusalResult{}, err
+	}
 	return plugin.ActionRefusalResult{Reason: reason, NeverStarted: never}, nil
 }
 

@@ -251,7 +251,7 @@ func (c *actionCall) protectedRefusal(r *http.Request, d Deps) (string, bool) {
 	}
 	res, err := pluginManager(d).ActionRefusal(plugin.ActionRefusalRequest{PluginID: c.st.ID, Node: c.node, Action: c.decl.ID, Container: c.container, Params: c.params})
 	if err != nil {
-		if !errors.Is(err, protocol.ErrUnavailable) {
+		if !errors.Is(err, protocol.ErrUnavailable) && !errors.Is(err, protocol.ErrNotFound) {
 			webLog.Warnf("web: plugin %s %s: protected check: %v", c.st.ID, c.decl.ID, err)
 		}
 		return "", false

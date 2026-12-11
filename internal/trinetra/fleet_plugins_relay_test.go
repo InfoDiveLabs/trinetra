@@ -150,3 +150,13 @@ func TestRelayRefusalRoundTrip(t *testing.T) {
 		t.Fatalf("child saw %+v", ui.gotRefusal)
 	}
 }
+
+func TestRelayUnknownMethodIsUnavailable(t *testing.T) {
+	m := newRPCTestMaster(t)
+	nodeID := connectRelayChild(t, m, "web-1")
+	relay := &pluginRelay{hub: m.hub, rpc: m.reg}
+	var out plugin.ActionRefusalResult
+	if err := relay.call(nodeID, "plugin_nope", struct{}{}, &out); !errors.Is(err, protocol.ErrUnavailable) {
+		t.Fatalf("an old child's unknown method: %v", err)
+	}
+}

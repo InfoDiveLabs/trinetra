@@ -1,6 +1,7 @@
 package pluginhost
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -68,6 +69,9 @@ func TestActionRefusalReason(t *testing.T) {
 	}
 	if _, err := r.refusal("nope", "web-1"); err == nil {
 		t.Fatal("unknown action must error")
+	}
+	if _, err := r.refusal("start", "created-just-now"); !errors.Is(err, protocol.ErrNotFound) {
+		t.Fatalf("a container missing from the cache must fall through to Begin: %v", err)
 	}
 	r.own = Own{}
 	if got, _ := r.refusal("start", "ua-stopped-db"); got.Reason != "" {
