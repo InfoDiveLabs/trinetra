@@ -533,25 +533,35 @@ func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.Ren
 	return out, nil
 }
 
-// checkParams refuses Params the host would never send: only a declared nav.page gets one valid parameter.
+// checkParams refuses Params the host would never send, by the same rule the host follows (protocol.CheckSlotParams) for the slot kinds the manifest declares under slotID.
 func (h *FakeHost) checkParams(slotID string, params map[string]string) error {
-	if len(params) == 0 {
-		return nil
-	}
 	h.mu.Lock()
 	m := h.manifest
 	h.mu.Unlock()
+	kinds := []manifest.Slot{manifest.SlotNavPage, manifest.SlotAlertSection}
 	if m.ID != "" {
-		if _, ok := m.SlotDecl(manifest.SlotNavPage, slotID); !ok {
-			return fmt.Errorf("pluginsdktest: slot %s is not a nav.page, so the host sends it no params", slotID)
+		kinds = kinds[:0]
+		for _, s := range m.Contributes.Slots {
+			if s.ID == slotID {
+				kinds = append(kinds, s.Slot)
+			}
+		}
+		if len(kinds) == 0 {
+			if len(params) > 0 {
+				return fmt.Errorf("pluginsdktest: slot %s is not declared, so the host sends it no params", slotID)
+			}
+			return nil
 		}
 	}
-	for k, v := range params {
-		if len(params) != 1 || !protocol.ValidPageParam(k, v) {
-			return errors.New("pluginsdktest: the host sends a nav.page one param with a key of a-z, 0-9 and _ and a printable value of 1 to 128 bytes")
+	var errs []error
+	for _, k := range kinds {
+		err := protocol.CheckSlotParams(k, params)
+		if err == nil {
+			return nil
 		}
+		errs = append(errs, err)
 	}
-	return nil
+	return fmt.Errorf("pluginsdktest: %w", errors.Join(errs...))
 }
 
 func (h *FakeHost) checkWidgetLinks(w protocol.Widget) error {

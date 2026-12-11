@@ -140,3 +140,25 @@ func parsePageRef(page string) (Ref, error) {
 	}
 	return Ref{}, errors.New("a page reference takes exactly one parameter")
 }
+
+// CheckSlotParams is the rule for SlotContext.Params the host follows: a nav.page gets at most one valid page parameter, an alert.section gets exactly "alert" with a valid value, and every other slot gets none.
+func CheckSlotParams(slot manifest.Slot, params map[string]string) error {
+	switch slot {
+	case manifest.SlotNavPage:
+		for k, v := range params {
+			if len(params) != 1 || !ValidPageParam(k, v) {
+				return errors.New("the host sends a nav.page one param with a key of a-z, 0-9 and _ and a printable value of 1 to 128 bytes")
+			}
+		}
+	case manifest.SlotAlertSection:
+		v, ok := params["alert"]
+		if len(params) != 1 || !ok || !ValidPageParam("alert", v) {
+			return errors.New("the host sends an alert.section exactly one param, alert, with a printable value of 1 to 128 bytes")
+		}
+	default:
+		if len(params) > 0 {
+			return fmt.Errorf("the host sends slot %s no params", slot)
+		}
+	}
+	return nil
+}

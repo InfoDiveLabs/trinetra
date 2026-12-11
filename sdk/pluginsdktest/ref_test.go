@@ -109,3 +109,24 @@ func TestFakePageRefParamParity(t *testing.T) {
 		}
 	}
 }
+
+func TestFakeAlertSectionParams(t *testing.T) {
+	h := New(t, "probe", nil, nil)
+	h.SetManifest(manifest.Manifest{ID: "probe", Contributes: manifest.Contributes{Slots: []manifest.SlotDecl{
+		{Slot: manifest.SlotAlertSection, ID: "sec"}, {Slot: manifest.SlotContainerSection, ID: "csec"}}}})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: ManifestJSON("probe")})
+	p.HandleSlot("sec", func(context.Context, protocol.SlotRequest) ([]protocol.Widget, error) { return nil, nil })
+	p.HandleSlot("csec", func(context.Context, protocol.SlotRequest) ([]protocol.Widget, error) { return nil, nil })
+	h.Start(p)
+	if _, err := h.Render("sec", protocol.SlotContext{Params: map[string]string{"alert": "disk:/ data"}}); err != nil {
+		t.Errorf("alert param refused: %v", err)
+	}
+	for _, bad := range []map[string]string{{"check": "x"}, {"alert": "k", "x": "y"}, {"alert": "a\u202eb"}} {
+		if _, err := h.Render("sec", protocol.SlotContext{Params: bad}); err == nil {
+			t.Errorf("alert section accepted %v", bad)
+		}
+	}
+	if _, err := h.Render("csec", protocol.SlotContext{Params: map[string]string{"alert": "k"}}); err == nil {
+		t.Error("container.section accepted a param")
+	}
+}

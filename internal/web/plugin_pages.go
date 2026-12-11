@@ -176,6 +176,10 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 			case manifest.SlotAlertSection:
 				req.Request.Context.Params = map[string]string{"alert": alert}
 			}
+			if err := protocol.CheckSlotParams(slot, req.Request.Context.Params); err != nil && slot != manifest.SlotNavPage {
+				http.Error(w, "bad slot params", http.StatusBadRequest)
+				return
+			}
 			body, empty, state := renderSlot(r.Context(), d, r, req)
 			switch {
 			case slot == manifest.SlotNavPage:
