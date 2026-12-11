@@ -210,11 +210,13 @@ func TestStatToneOnlyOnNumbers(t *testing.T) {
 
 	linked := statW("None")
 	linked.Stat.Href = "trinetra:settings"
-	wantIn(t, render15(t, widgetCtx{NodePrefix: "/n/abc"}, linked), `<div class="pw-stat-val"><a href="/integrations/demo"><span class="val">None</span></a>`)
+	internal := render15(t, widgetCtx{NodePrefix: "/n/abc"}, linked)
+	wantIn(t, internal, `<div class="pw-stat-val"><a href="/integrations/demo"><span class="val">None</span></a>`)
+	wantNotIn(t, internal, "pw-link-host")
 
 	ext := statW("7")
-	ext.Stat.Href = "https://example.com/x"
-	wantIn(t, render15(t, widgetCtx{}, ext), `<a href="https://example.com/x" target="_blank" rel="noopener noreferrer nofollow" title="example.com"><span class="val">7</span></a>`)
+	ext.Stat.Href, ext.Stat.Unit = "https://example.com/x", "%"
+	wantIn(t, render15(t, widgetCtx{}, ext), `<a href="https://example.com/x" target="_blank" rel="noopener noreferrer nofollow" title="example.com"><span class="val">7</span> <span class="unit mono">%</span><span class="note pw-link-host">example.com</span></a>`)
 }
 
 func TestInternalLinkWidgetRenders(t *testing.T) {

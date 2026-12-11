@@ -42,13 +42,25 @@ func TestPluginCSSRules(t *testing.T) {
 		".pw-text{overflow-wrap:anywhere}",
 		".pw-code{margin:0; white-space:pre-wrap; overflow-wrap:anywhere",
 		".plugin-slot .pw-host-mark,.plugin-slot .pw-run{display:none}",
-		".pw-kv dd{margin:0; font-family:var(--font-mono); text-align:right; overflow-wrap:anywhere}",
+		"dl.pw-kv{display:grid;",
+		"dl.pw-kv dd{margin:0; font-family:var(--font-mono); text-align:right; overflow-wrap:anywhere}",
+		".plugin-widget:has(.plugin-table-wrap>table.cards){background:transparent; border:0; padding:0}",
+		".pw-copy{position:static; justify-self:end}",
 		"table.cards td.pw-low{display:none}",
 		".pw-scroll-hint{",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("style.css missing %q", want)
 		}
+	}
+	if regexp.MustCompile(`(^|[\s,}])\.pw-kv[\s{,]`).MatchString(css) {
+		t.Error("a .pw-kv rule is not scoped to dl.pw-kv, so it also styles the widget and group-member wrappers")
+	}
+	if regexp.MustCompile(`\.pw-more summary\{[^}]*display:flex`).MatchString(css) {
+		t.Error("the More summary lost its disclosure marker")
+	}
+	if strings.Contains(css, "padding:10px 76px 10px 12px") {
+		t.Error("code text keeps a full-height Copy gutter")
 	}
 	if strings.Contains(css, ".pw-text .pw-host-mark") {
 		t.Error("host-mark hiding is still scoped to .pw-text")
