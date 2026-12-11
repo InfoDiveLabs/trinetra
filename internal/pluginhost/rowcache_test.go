@@ -705,8 +705,8 @@ func TestStatTiles(t *testing.T) {
 	tiles(r, manifest.RoleViewer)
 	r.ui.rows.wait()
 	got = tiles(r, manifest.RoleViewer)
-	if len(got) != 4 || got[0].PluginID != "a" || got[3].PluginID != "d" {
-		t.Fatalf("%+v", got)
+	if len(got) != 5 || got[0].PluginID != "a" || got[4].PluginID != "e" {
+		t.Fatalf("every granted tile is returned, the web applies the user's choice and the cap: %+v", got)
 	}
 }
 

@@ -1034,3 +1034,5 @@ tr[data-alert-key]{cursor:pointer}
 /* plugin stat tiles in the summary row: long text wraps inside the tile */
 .count .lb,.count .n{overflow-wrap:anywhere;min-width:0}
 .count .host{overflow-wrap:anywhere; font-size:11px;margin-top:2px;color:var(--faint)}
+.count .n.word{font-size:24px; line-height:1.15}
+@media (max-width:600px){.count .n.word{font-size:18px}}

@@ -146,20 +146,48 @@ func TestNavScrollsAboveFooter(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := string(b)
-	side := css[strings.Index(css, "\n.side{"):]
-	side = side[:strings.Index(side, "}")]
+	rule := func(sel string) string {
+		i := strings.Index(css, sel)
+		if i < 0 {
+			t.Fatalf("no %q rule", sel)
+		}
+		return css[i : i+strings.Index(css[i:], "}")]
+	}
+	side := rule("\n.side{")
 	if !strings.Contains(side, "display:flex") || !strings.Contains(side, "flex-direction:column") || !strings.Contains(side, "height:100vh") {
 		t.Errorf(".side is not a fixed-height flex column: %s", side)
 	}
-	nav := css[strings.Index(css, "\n.nav{"):]
-	nav = nav[:strings.Index(nav, "}")]
+	nav := rule("\n.nav{")
 	for _, want := range []string{"overflow-y:auto", "min-height:0", "flex:1 1 auto"} {
 		if !strings.Contains(nav, want) {
 			t.Errorf(".nav missing %q: %s", want, nav)
 		}
 	}
-	foot := css[strings.Index(css, "\n.side .foot{"):]
-	if !strings.Contains(foot[:strings.Index(foot, "}")], "flex:none") {
+	if !strings.Contains(rule("\n.side .foot{"), "flex:none") {
 		t.Error("the user footer can shrink under the nav")
+	}
+}
+
+func TestNavPageAbsentForRoleWhateverTheHeading(t *testing.T) {
+	m := newFakeManager()
+	o := navOffer("assets", "assets", "Assets", "settings", "server", 0)
+	o.MinRole = manifest.RoleAdmin
+	m.offers = []plugin.SlotOffer{o}
+	e := newPluginEnv(t, m)
+	body := e.get(RoleViewer, "/alerts").Body.String()
+	if strings.Contains(body, "/p/assets/assets") {
+		t.Error("a viewer's sidebar links an admin-only page")
+	}
+	if rr := e.get(RoleViewer, "/p/assets/assets"); rr.Code != 404 {
+		t.Errorf("viewer GET of an admin page: %d, want 404", rr.Code)
+	}
+	if !strings.Contains(e.get(RoleAdmin, "/alerts").Body.String(), "/p/assets/assets") {
+		t.Error("the admin lost the page")
+	}
+}
+
+func TestNavServerAndFileTextIconsAreDistinct(t *testing.T) {
+	if navIcons["server"] == navIcons["fleet"] || navIcons["file-text"] == navIcons["file"] {
+		t.Error("server or file-text repeats a core icon")
 	}
 }

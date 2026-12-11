@@ -191,7 +191,7 @@ func TestDashboardStatExternalHostAndCap(t *testing.T) {
 	}
 	m.statsFn = func(string, manifest.Role) ([]plugin.StatTile, error) { return tiles, nil }
 	e := newPluginEnv(t, m)
-	optInStat(e, keys...)
+	optInStat(e, keys[:4]...)
 	row := statRow(e.get(RoleViewer, "/").Body.String())
 	if len(row) != 8 {
 		t.Fatalf("stat row has %d tiles, want 4 core + 4", len(row))
@@ -200,5 +200,45 @@ func TestDashboardStatExternalHostAndCap(t *testing.T) {
 		if !strings.Contains(row[4], want) {
 			t.Errorf("external tile missing %q: %s", want, row[4])
 		}
+	}
+}
+
+func TestDashboardStatOptInBeforeCap(t *testing.T) {
+	m := newFakeManager()
+	var tiles []plugin.StatTile
+	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+		m.offers = append(m.offers, offer(id, manifest.SlotDashboardStat, "s", manifest.RoleViewer))
+		tiles = append(tiles, statTile(id, "s", "T"+id, protocol.StatWidget{Value: "1"}))
+	}
+	m.statsFn = func(string, manifest.Role) ([]plugin.StatTile, error) { return tiles, nil }
+	e := newPluginEnv(t, m)
+	optInStat(e, "stat:e/s", "stat:f/s")
+	row := statRow(e.get(RoleViewer, "/").Body.String())
+	if len(row) != 6 || !strings.Contains(row[4], "Te") || !strings.Contains(row[5], "Tf") {
+		t.Fatalf("opted-in 5th and 6th tiles missing: %d tiles %v", len(row), row)
+	}
+	if rr := e.post(RoleViewer, "/dashboard/panels", map[string][]string{"panel": {"stat:a/s", "stat:b/s", "stat:c/s", "stat:d/s", "stat:e/s"}}); rr.Code != http.StatusBadRequest {
+		t.Errorf("saving 5 stat tiles: status %d, want 400", rr.Code)
+	}
+}
+
+func TestDashboardStatWordValueIsSmall(t *testing.T) {
+	m := newFakeManager()
+	m.offers = []plugin.SlotOffer{offer("p", manifest.SlotDashboardStat, "s", manifest.RoleViewer), offer("q", manifest.SlotDashboardStat, "s", manifest.RoleViewer)}
+	m.statsFn = func(string, manifest.Role) ([]plugin.StatTile, error) {
+		return []plugin.StatTile{statTile("p", "s", "W", protocol.StatWidget{Value: "None", Tone: "ok"}), statTile("q", "s", "N", protocol.StatWidget{Value: "12"})}, nil
+	}
+	e := newPluginEnv(t, m)
+	optInStat(e, "stat:p/s", "stat:q/s")
+	row := statRow(e.get(RoleViewer, "/").Body.String())
+	if len(row) != 6 || !strings.Contains(row[4], `<div class="n word">None</div>`) || strings.Contains(row[4], "good") {
+		t.Errorf("word value: %s", row[4])
+	}
+	if strings.Contains(row[5], "word") {
+		t.Errorf("number value got the word style: %s", row[5])
+	}
+	b, _ := assetsFS.ReadFile("assets/style.css")
+	if !strings.Contains(string(b), ".count .n.word{") {
+		t.Error("style.css has no .count .n.word rule")
 	}
 }

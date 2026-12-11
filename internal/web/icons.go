@@ -30,10 +30,10 @@ var navIcons = map[string]string{
 	"bug":         `<rect x="8" y="6" width="8" height="14" rx="4"/><path d="M12 10v10M9 3l1.5 3M15 3l-1.5 3M4 13h4M16 13h4M5 8l3 2M19 8l-3 2M5 19l3-2M19 19l-3-2"/>`,
 	"mail":        `<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>`,
 	"clock":       `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
-	"server":      `<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/>`,
+	"server":      `<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M12 10v4"/>`,
 	"trending-up": `<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>`,
 	"target":      `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>`,
-	"file-text":   `<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>`,
+	"file-text":   `<path d="M15 3H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6z"/><path d="M15 3v3h3M9 10h6M9 14h6M9 18h3"/>`,
 	"wallet":      `<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><path d="M16 14h.01"/>`,
 	"more":        `<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>`,
 	// service states on the status page

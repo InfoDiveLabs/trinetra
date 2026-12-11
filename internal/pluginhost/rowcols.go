@@ -17,7 +17,6 @@ import (
 
 const (
 	maxPluginColumns = 4
-	maxStatTiles     = 4
 	maxStatValue     = 12
 	maxStatText      = 120
 	maxCellHref      = 512
@@ -142,7 +141,7 @@ func badCell(c protocol.Cell, m manifest.Manifest) bool {
 	return c.Href != "" && (len(c.Href) > maxCellHref || plugin.CheckRef(c.Href, m) != nil)
 }
 
-// StatTiles returns the dashboard stat tiles from the cache, and starts the refreshes that are due; a tile with no cached value is absent.
+// StatTiles returns every granted dashboard stat tile from the cache (the web applies the user's choice and the row cap), and starts the refreshes that are due; a tile with no cached value is absent.
 func (u *UI) StatTiles(role manifest.Role) ([]plugin.StatTile, error) {
 	var inv plugin.Inventory
 	if u.inventory != nil {
@@ -163,7 +162,8 @@ func (u *UI) StatTiles(role manifest.Role) ([]plugin.StatTile, error) {
 		}
 	}
 	var out []plugin.StatTile
-	for _, c := range u.pick(cs, maxStatTiles, "stat") {
+	sort.Slice(cs, func(i, j int) bool { return choiceLess(cs[i], cs[j]) })
+	for _, c := range cs {
 		k := rowKey{plugin: c.p.ID, slotID: c.d.ID, slot: manifest.SlotDashboardStat, role: role}
 		tile, _, start, gen, e := u.rows.stat(k)
 		if start {

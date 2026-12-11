@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -132,11 +133,19 @@ func panelsSaveHandler(d Deps) http.HandlerFunc {
 		}
 		var picked []string
 		seen := map[string]bool{}
+		stats := 0
 		for _, k := range r.PostForm["panel"] {
 			if valid[k] && !seen[k] {
 				seen[k] = true
 				picked = append(picked, k)
+				if strings.HasPrefix(k, "stat:") {
+					stats++
+				}
 			}
+		}
+		if stats > maxStatTiles {
+			http.Error(w, "choose at most 4 stat tiles", http.StatusBadRequest)
+			return
 		}
 		if err := newPanelStore(d.StateDir).Set(auditUser(r), picked); err != nil {
 			http.Error(w, "could not save panels", http.StatusInternalServerError)
