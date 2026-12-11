@@ -125,3 +125,20 @@ func TestNotFoundAndDeniedUseLineIconsNotEmoji(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginPageSubtitleDoesNotRepeatTheTitle(t *testing.T) {
+	st := connected("proxmox", "Proxmox")
+	st.Manifest.Description = "Nodes, guests and backups of a Proxmox cluster."
+	m := newFakeManager(st)
+	m.offers = []plugin.SlotOffer{navOffer("proxmox", "cluster", "Proxmox", "monitor", "", 0), navOffer("proxmox", "other", "Cluster", "monitor", "", 1)}
+	m.offers[0].PluginName, m.offers[1].PluginName = "Proxmox", "Proxmox"
+	e := newPluginEnv(t, m)
+	same := e.get(RoleAdmin, "/p/proxmox/cluster").Body.String()
+	if !strings.Contains(same, "<p>Nodes, guests and backups of a Proxmox cluster.</p>") || strings.Contains(same, "<p>Proxmox</p>") {
+		t.Errorf("subtitle repeats the title:\n%s", same[strings.Index(same, "<h1>"):][:200])
+	}
+	other := e.get(RoleAdmin, "/p/proxmox/other").Body.String()
+	if !strings.Contains(other, "<p>Proxmox</p>") {
+		t.Error("a differently named page should still say which plugin it is from")
+	}
+}

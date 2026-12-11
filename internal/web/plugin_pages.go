@@ -183,7 +183,7 @@ func pluginPageHandler(d Deps) http.HandlerFunc {
 			if o.PluginID != pid || o.SlotID != sid {
 				continue
 			}
-			data := PluginPageData{PageData: newPageData(r, d, o.Title, o.PluginName), Slot: slotRefFor(r, o, "")}
+			data := PluginPageData{PageData: newPageData(r, d, o.Title, pluginPageSub(d, o)), Slot: slotRefFor(r, o, "")}
 			if err := renderIntegrationsPageStatus(w, "plugin_page.html", data, http.StatusOK); err != nil {
 				webLog.Errorf("web: render plugin page: %v", err)
 			}
@@ -197,6 +197,19 @@ func pluginPageHandler(d Deps) http.HandlerFunc {
 		}
 		renderNotFound(w, r, d, "no such page")
 	}
+}
+
+// pluginPageSub is the page subtitle: the plugin's name, or its description when the page is named after the plugin.
+func pluginPageSub(d Deps, o plugin.SlotOffer) string {
+	if !strings.EqualFold(o.Title, o.PluginName) {
+		return o.PluginName
+	}
+	if m := pluginManager(d); m != nil {
+		if st, err := m.Get(o.PluginID); err == nil && st.Manifest.Description != "" {
+			return hostLabel(st.Manifest.Description, 120)
+		}
+	}
+	return "From the " + o.PluginName + " plugin"
 }
 
 func hasNavSlot(st plugin.Status, slotID string) bool {
