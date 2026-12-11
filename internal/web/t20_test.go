@@ -222,3 +222,22 @@ func TestDrawerObserverDisconnectsWithItsLogBox(t *testing.T) {
 		t.Errorf("every drawer rebuild leaks a MutationObserver on #swDrawer")
 	}
 }
+
+func TestIdentityColumnsStickAndNamesWrapByWord(t *testing.T) {
+	css := readAsset(t, "style.css")
+	for _, want := range []string{
+		"table[data-rowcells] td.card-title{overflow-wrap:break-word; min-width:18ch; max-width:34ch}",
+		":is(#tbl-containers,#tbl-services)[data-rowcells]:not(:has(th.pick)) :is(thead th:nth-child(1), td[data-label=State]){position:sticky; left:0;",
+		":is(#tbl-containers,#tbl-services)[data-rowcells]:not(:has(th.pick)) :is(thead th:nth-child(2), td.card-title){position:sticky; left:104px;",
+		":is(#tbl-containers,#tbl-services)[data-rowcells] tbody tr:hover>:is(td[data-label=State],td.card-title){background:",
+		"table[data-rowcells] .cell-group[data-clip]{display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css lacks %q", want)
+		}
+	}
+	rh, _ := os.ReadFile("templates/plugin_rowhooks.html")
+	if !strings.Contains(string(rh), `<div class="cell-group" data-clip{{with .Cell.Text}} title="{{.}}"{{end}}>`) {
+		t.Errorf("a wrapped plugin cell keeps its full text reachable")
+	}
+}

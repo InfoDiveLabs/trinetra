@@ -731,6 +731,13 @@ input.switch:checked::after{left:19px;background:var(--bg)}
   table.cards td.card-title{overflow-wrap:anywhere}
   table.cards td[id^="rc-"]{white-space:normal; overflow-wrap:anywhere}
   table[data-rowcells] .meter{min-width:100px}
+  table[data-rowcells] td.card-title{overflow-wrap:break-word; min-width:18ch; max-width:34ch}
+  table[data-rowcells] td[id^="rc-"]{min-width:12ch; max-width:24ch}
+  table[data-rowcells] .cell-group[data-clip]{display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
+  :is(#tbl-containers,#tbl-services)[data-rowcells]:not(:has(th.pick)) :is(thead th:nth-child(1), td[data-label=State]){position:sticky; left:0; width:104px; min-width:104px; max-width:104px; box-sizing:border-box; background:var(--surface); z-index:1}
+  :is(#tbl-containers,#tbl-services)[data-rowcells]:not(:has(th.pick)) :is(thead th:nth-child(2), td.card-title){position:sticky; left:104px; background:var(--surface); z-index:1; box-shadow:inset -1px 0 0 var(--border-soft)}
+  :is(#tbl-containers,#tbl-services)[data-rowcells]:not(:has(th.pick)) thead th:nth-child(-n+2){z-index:2}
+  :is(#tbl-containers,#tbl-services)[data-rowcells] tbody tr:hover>:is(td[data-label=State],td.card-title){background:linear-gradient(var(--surface2),var(--surface2)) var(--surface)}
   table[data-rowcells] :is(th.rh-actions, td.card-actions){position:sticky; right:0; background:var(--surface); box-shadow:inset 1px 0 0 var(--border-soft)}
   table[data-rowcells] th.rh-actions{z-index:2}
   table[data-rowcells] td.card-actions:has(.rh-more[open]){z-index:3}

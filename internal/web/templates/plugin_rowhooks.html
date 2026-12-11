@@ -6,7 +6,7 @@
 
 {{define "rh-table"}}{{if or .Columns .HasActions}} data-rh{{end}}{{with .Reload}} data-rowcells="{{.}}"{{end}}{{with .Refresh}} data-rowcells-load{{end}}{{end}}
 
-{{define "rh-cell"}}<td id="{{.ID}}"{{with .Class}} class="{{.}}"{{end}} data-label="{{.Label}}"{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>{{if .Cell.Empty}}<span class="note mono">-</span>{{else}}{{template "pw-cell" .Cell}}{{end}}</td>{{end}}
+{{define "rh-cell"}}<td id="{{.ID}}"{{with .Class}} class="{{.}}"{{end}} data-label="{{.Label}}"{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>{{if .Cell.Empty}}<span class="note mono">-</span>{{else if .Cell.Meter}}{{template "pw-cell" .Cell}}{{else}}<div class="cell-group" data-clip{{with .Cell.Text}} title="{{.}}"{{end}}>{{template "pw-cell" .Cell}}</div>{{end}}</td>{{end}}
 
 {{define "rh-colcells"}}{{range .Cells}}{{template "rh-cell" .}}{{end}}{{end}}
 
