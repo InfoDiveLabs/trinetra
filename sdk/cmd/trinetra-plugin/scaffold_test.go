@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -768,5 +769,13 @@ func TestDocsCheckNeedsOnePermissionsDoc(t *testing.T) {
 	put(t, dir, "y/permissions.md", rows.String())
 	if code, _, se := do("docs-check", dir); code != 1 || !strings.Contains(se, "permissions.md") {
 		t.Fatalf("%d %q", code, se)
+	}
+}
+
+func TestDocsCheckSlotFields(t *testing.T) {
+	for _, f := range []string{"order", "section", "icon", "action", "states", "align"} {
+		if !slices.Contains(docFields, f) {
+			t.Errorf("docFields lacks %q", f)
+		}
 	}
 }

@@ -165,7 +165,7 @@ func (c Cell) Valid(row bool) error {
 		}
 	}
 	if row && len(c.Text) > MaxRowCellText {
-		return fmt.Errorf("cell: text over %d bytes", MaxRowCellText)
+		return fmt.Errorf("row cell: text over %d bytes", MaxRowCellText)
 	}
 	return nil
 }

@@ -7,6 +7,10 @@
 - `SlotDecl` fields `order`, `section`, `icon`, `action`, `states` and `align`, with `SlotDecl.ActionID` and `SlotDecl.SortOrder`. Each new slot and field needs host_api ^1.5.
 - `manifest.Placements` lists the core-screen placements of a host_api 1.5 manifest.
 - `systemd.read` (tier low) and `proc.read` (tier medium) are grantable as read-only gates for service and process columns. They need host_api ^1.5 and open no host method.
+- `(*pluginsdk.Plugin).HandleRows(slotID, f)` answers `RenderRows` for a column slot under `protocol.RenderRowsTimeout` (1 s); a slot with no handler answers no cells. `HandleSlotState` is `HandleSlot` that also returns a state such as `unconfigured`.
+- Constructors `TypedTable`, `Col`, `TextCell`, `BadgeCell`, `MeterCell`, `EmptyCell`, `LinkCell`, `Code`, `Compact`, `Bare` and `Grouped`, and the references `RefSettings`, `RefPage` and `RefCore` (query values URL-encoded).
+- `pluginsdktest`: `FakeHost.RenderRows` applies the 1 s deadline (`ErrDeadline`) and `protocol.CheckRowsResult`. The fake's `Render` accepts `trinetra:` link references the host allows.
+- `plugincheck`: using a 1.5 SDK identifier below host_api ^1.5 is `sdk-api`. A declared column slot, or `alert.section`, counts as a use of its read permission. docs-check requires the six new `SlotDecl` fields.
 
 ## v0.3.0
 

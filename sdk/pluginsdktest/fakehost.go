@@ -533,6 +533,34 @@ func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.Ren
 	return out, nil
 }
 
+// RenderRows calls the plugin's RenderRows for column slot slotID as role, under the host's deadline and result checks.
+func (h *FakeHost) RenderRows(slotID string, rows []protocol.RowRef, role manifest.Role) (protocol.RowsResult, error) {
+	if len(rows) > protocol.MaxHookRows {
+		return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: %d rows, limit %d", len(rows), protocol.MaxHookRows)
+	}
+	for _, r := range rows {
+		if !protocol.ValidRowKey(r.Key) {
+			return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: invalid row key %.40q", r.Key)
+		}
+	}
+	req := protocol.RowsRequest{SlotID: slotID, Rows: rows, Role: role}
+	h.mu.Lock()
+	for _, d := range h.manifest.Contributes.Slots {
+		if d.ID == slotID && d.Slot.RowColumn() {
+			req.Slot = d.Slot
+		}
+	}
+	h.mu.Unlock()
+	var out protocol.RowsResult
+	if err := h.call(protocol.CallRenderRows, req, &out, protocol.RenderRowsTimeout); err != nil {
+		return protocol.RowsResult{}, err
+	}
+	if err := protocol.CheckRowsResult(req, out); err != nil {
+		return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: %w", err)
+	}
+	return out, nil
+}
+
 // Invoke calls the plugin's InvokeAction.
 func (h *FakeHost) Invoke(req protocol.ActionRequest) (protocol.ActionResult, error) {
 	return h.invoke(protocol.UIActionRequest{Request: req}, true)
@@ -576,12 +604,16 @@ type reply struct {
 
 // Call makes one raw core-to-plugin call over the plugin socket.
 func (h *FakeHost) Call(method string, params, result any) error {
+	return h.call(method, params, result, 5*time.Second)
+}
+
+func (h *FakeHost) call(method string, params, result any, timeout time.Duration) error {
 	conn, err := net.DialTimeout("unix", h.plugSck, 3*time.Second)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	r := bufio.NewReader(conn)
 	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: protocol.PluginHelloMagic, Version: protocol.PluginProtocolVersion, Token: fakeToken}); err != nil {
 		return err
@@ -599,6 +631,9 @@ func (h *FakeHost) Call(method string, params, result any) error {
 	}
 	var resp reply
 	if err := protocol.ReadFrame(r, &resp); err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return fmt.Errorf("%w: %s after %v", protocol.ErrDeadline, method, timeout)
+		}
 		return err
 	}
 	if !resp.OK {
@@ -1452,12 +1487,50 @@ func checkLinkURL(raw string) error {
 	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return errors.New("a link URL may not hold a space or control character")
 	}
+	if strings.HasPrefix(raw, "trinetra:") {
+		return checkHostRef(strings.TrimPrefix(raw, "trinetra:"))
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return err
 	}
 	if !strings.HasPrefix(raw, "https:") || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return errors.New("a link URL must be https with a host and no user info")
+	}
+	return nil
+}
+
+var coreRefKeys = map[string]string{"monitoring": "", "container": "name", "alerts": "", "alert": "key", "errors": "", "error": "id",
+	"host": "", "fleet": "", "history": "", "notifications": ""}
+
+func checkHostRef(ref string) error {
+	if ref == "settings" {
+		return nil
+	}
+	if id, ok := strings.CutPrefix(ref, "page/"); ok {
+		if !manifest.SlotIDPattern.MatchString(id) {
+			return errors.New("a page reference must name a slot id")
+		}
+		return nil
+	}
+	core, ok := strings.CutPrefix(ref, "core/")
+	if !ok {
+		return errors.New("a trinetra: reference must be settings, page/<id> or core/<page>")
+	}
+	name, query, hasQuery := strings.Cut(core, "?")
+	key, ok := coreRefKeys[name]
+	if !ok {
+		return fmt.Errorf("core page %.40q is not linkable", name)
+	}
+	if key == "" {
+		if hasQuery {
+			return fmt.Errorf("core page %s takes no parameter", name)
+		}
+		return nil
+	}
+	v, err := url.ParseQuery(query)
+	if err != nil || len(v) != 1 || len(v[key]) != 1 || v.Get(key) == "" {
+		return fmt.Errorf("core page %s needs exactly one %s", name, key)
 	}
 	return nil
 }

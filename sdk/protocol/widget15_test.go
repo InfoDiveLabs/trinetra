@@ -178,3 +178,34 @@ func TestCheckRowsResult(t *testing.T) {
 		t.Error("501 cells accepted")
 	}
 }
+
+func TestRowCellErrorsNameTheRowCell(t *testing.T) {
+	long := Cell{Text: strings.Repeat("x", MaxRowCellText+1)}
+	if err := long.Valid(true); err == nil || !strings.Contains(err.Error(), "row cell") {
+		t.Errorf("valid: %v", err)
+	}
+	req := RowsRequest{Rows: []RowRef{{Key: "a"}}}
+	if err := CheckRowsResult(req, RowsResult{Cells: map[string]Cell{"a": long}}); err == nil || !strings.Contains(err.Error(), "row cell") {
+		t.Errorf("check: %v", err)
+	}
+}
+
+func TestUnrequestedKeyIsTruncated(t *testing.T) {
+	key := strings.Repeat("k", 100000)
+	err := CheckRowsResult(RowsRequest{}, RowsResult{Cells: map[string]Cell{key: {Text: "1"}}})
+	if err == nil || !strings.Contains(err.Error(), "unrequested key") || len(err.Error()) > 100 {
+		t.Fatalf("%.120v", err)
+	}
+}
+
+func TestLegacyTableEmptyRowsEncoding(t *testing.T) {
+	w := Widget{Kind: WidgetTable, Table: &TableWidget{Columns: []string{"A"}, Rows: [][]string{}}}
+	b, err := json.Marshal(w)
+	if err != nil || string(b) != `{"kind":"table","table":{"columns":["A"]}}` {
+		t.Fatalf("encode: %s %v", b, err)
+	}
+	var back Widget
+	if err := json.Unmarshal(b, &back); err != nil || back.Table == nil || back.Table.Rows != nil || !reflect.DeepEqual(back.Table.Columns, []string{"A"}) {
+		t.Fatalf("decode: %+v %v", back.Table, err)
+	}
+}

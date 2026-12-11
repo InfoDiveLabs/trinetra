@@ -58,7 +58,7 @@ func CheckRowsResult(req RowsRequest, res RowsResult) error {
 	}
 	for k, c := range res.Cells {
 		if !asked[k] {
-			return fmt.Errorf("rows: unrequested key %q", k)
+			return fmt.Errorf("rows: unrequested key %.40q", k)
 		}
 		if err := c.Valid(true); err != nil {
 			return fmt.Errorf("rows: key %q: %w", k, err)
