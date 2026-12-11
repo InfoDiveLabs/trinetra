@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -225,5 +226,49 @@ func TestLinkWidgetShowsLookalikeHostAsPunycode(t *testing.T) {
 	}
 	if strings.Contains(out, ">g\u0456thub.com<") || strings.Contains(out, ">github.com<") {
 		t.Errorf("lookalike host shown as unicode:\n%s", out)
+	}
+}
+
+func TestRefusedLinkWidgetLeavesOthersRendered(t *testing.T) {
+	sink := &reportSink{}
+	_, fwd := withForwardDefault(t, sink.report)
+	m := newFakeManager(demoStatus())
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{
+			{Kind: protocol.WidgetStat, Title: "First", Stat: &protocol.StatWidget{Value: "11"}},
+			{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{Links: []protocol.Link{{Label: "Bad", URL: "https://1.2.3.4/x"}}}},
+			{Kind: protocol.WidgetStat, Title: "Third", Stat: &protocol.StatWidget{Value: "33"}},
+		}}, nil
+	}
+	out := renderWith(t, m, slotReq("main"))
+	for _, want := range []string{"First", ">11<", "Third", ">33<", "plugin-error", "this link was refused: link 0: url host is an ip address"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "invalid view") || strings.Contains(out, "1.2.3.4") || strings.Contains(out, ">Bad<") {
+		t.Errorf("refused link leaked or whole view refused:\n%s", out)
+	}
+	fwd.Close()
+	recs, _ := sink.snapshot()
+	found := false
+	for _, r := range recs {
+		found = found || r.Level == errlog.LevelWarn && strings.Contains(r.Msg, "widget 1") && strings.Contains(r.Msg, "url host is an ip address")
+	}
+	if !found {
+		t.Errorf("reason not journaled: %+v", recs)
+	}
+}
+
+func TestStructuralErrorStillRefusesWholeView(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{
+			{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{Links: []protocol.Link{{Label: "Bad", URL: "http://x.example/"}}}},
+			{Kind: protocol.WidgetLink},
+		}}, nil
+	}
+	if out := renderWith(t, m, slotReq("main")); !strings.Contains(out, "returned an invalid view") {
+		t.Errorf("want invalid view: %s", out)
 	}
 }

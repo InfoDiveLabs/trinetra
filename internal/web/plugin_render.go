@@ -59,6 +59,7 @@ type statusItemView struct {
 }
 
 type widgetView struct {
+	Refused   string
 	Kind      string
 	Title     string
 	ChartID   string
@@ -197,9 +198,15 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 		}
 		return errorCard(name, "failed")
 	}
-	if err := validateRender(out.res, st); err != nil {
+	refused, err := validateView(out.res, st)
+	if err != nil {
 		webLog.Warnf("web: plugin %s slot %s: invalid view: %v", req.PluginID, req.Request.SlotID, err)
 		return errorCard(name, "returned an invalid view")
+	}
+	for i := range out.res.Widgets {
+		if why, ok := refused[i]; ok {
+			webLog.Warnf("web: plugin %s slot %s: widget %d refused: %s", req.PluginID, req.Request.SlotID, i, why)
+		}
 	}
 	csrf := ""
 	if sess, ok := sessionFromContext(r); ok {
@@ -207,13 +214,14 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 	}
 	return renderWidgets(st, out.res.Widgets, widgetCtx{
 		CSRF: csrf, Node: req.Node, Container: req.Request.Context.Container, Role: manifest.Role(currentRole(r)), NodeName: hostNameFor(r, d),
-		IDPrefix: "pc-" + req.PluginID + "-" + req.Request.SlotID,
+		IDPrefix: "pc-" + req.PluginID + "-" + req.Request.SlotID, Refused: refused,
 	})
 }
 
 type widgetCtx struct {
 	CSRF, Node, Container, IDPrefix, NodeName string
 	Role                                      manifest.Role
+	Refused                                   map[int]string
 }
 
 // nodeDisplayName is the roster name of a relayed node id, or the host's own name when node is empty.
@@ -254,6 +262,10 @@ func actionTarget(info manifest.PermInfo, container string, params map[string]st
 func renderWidgets(st plugin.Status, ws []protocol.Widget, c widgetCtx) template.HTML {
 	sv := slotView{PluginID: st.ID}
 	for i, w := range ws {
+		if why, ok := c.Refused[i]; ok {
+			sv.Widgets = append(sv.Widgets, widgetView{Refused: why})
+			continue
+		}
 		sv.Widgets = append(sv.Widgets, buildWidgetView(st, w, c, i))
 	}
 	return execWidgetTemplate("pw-slot", sv)
