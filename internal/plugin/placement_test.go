@@ -83,13 +83,20 @@ func TestConsentDigestOnlyFromValidManifest(t *testing.T) {
 	}
 }
 
-func TestConsentDigestStableBelow15(t *testing.T) {
+func TestConsentDigestCoversSectionsBelow15(t *testing.T) {
 	m := manifest.Manifest{Schema: 1, ID: "containers", Name: "Containers", Version: "0.1.0", Publisher: "Trinetra", HostAPI: "^1.4",
 		Permissions: []manifest.Permission{manifest.PermDockerRead, manifest.PermLogsFiles}, LogFiles: []string{"/var/log/nginx/*.log"},
 		Contributes: manifest.Contributes{Slots: []manifest.SlotDecl{{Slot: manifest.SlotContainerSection, ID: "recent", Title: "Recent actions"}}}}
-	const beta2 = "64fff05661c6fac60868938447c42f547e31db93365751b0c9e0e323e7a2f868"
-	if got := ConsentDigest(m, m.Permissions, strings.Repeat("ab", 32)); got != beta2 {
-		t.Fatalf("digest %s, beta.2 gave %s", got, beta2)
+	sha := strings.Repeat("ab", 32)
+	plain := m
+	plain.Contributes.Slots = []manifest.SlotDecl{{Slot: manifest.SlotDashboardPanel, ID: "p", Title: "P"}}
+	none := m
+	none.Contributes.Slots = nil
+	if ConsentDigest(plain, plain.Permissions, sha) != ConsentDigest(none, none.Permissions, sha) {
+		t.Error("a slot that is not a placement changed the digest")
+	}
+	if ConsentDigest(m, m.Permissions, sha) == ConsentDigest(none, none.Permissions, sha) {
+		t.Error("a container section below 1.5 is not covered by the digest")
 	}
 }
 
@@ -124,8 +131,8 @@ func TestPlacementLabels(t *testing.T) {
 	}
 	old := m
 	old.HostAPI = "^1.4"
-	if got := PlacementLabels(old); got != nil {
-		t.Fatalf("below 1.5: %q", got)
+	if got := PlacementLabels(old); !reflect.DeepEqual(got, []string{"Container details: Recent actions section", "Sidebar, under Monitor: Noise"}) {
+		t.Fatalf("below 1.5 shows its sections and nav pages only: %q", got)
 	}
 	bad := m15(manifest.SlotDecl{Slot: manifest.SlotDashboardStat, ID: "x", Title: "A\x1b[2Jb"})
 	if got := PlacementLabels(bad); len(got) != 1 || strings.ContainsRune(got[0], '\x1b') {

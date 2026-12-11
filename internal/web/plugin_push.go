@@ -155,7 +155,7 @@ func shownPermsFor(m manifest.Manifest) string {
 	for _, l := range lines {
 		fmt.Fprintf(h, "%s\x00%s\x00", l.Name, strings.Join(l.Details, "\x01"))
 	}
-	for _, p := range manifest.Placements(m) {
+	for _, p := range manifest.EffectivePlacements(m) {
 		fmt.Fprintf(h, "\x02placement %s\x00", p)
 	}
 	return hex.EncodeToString(h.Sum(nil))

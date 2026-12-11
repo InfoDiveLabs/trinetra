@@ -59,7 +59,7 @@ func TestUpdateWithNewPlacementIsPending(t *testing.T) {
 	e := newEnv(t)
 	e.installScoped("demo", slots14)
 	before, _ := e.store.Load("demo")
-	if before.State != plugin.StateEnabled || before.GrantedPlacements != nil {
+	if before.State != plugin.StateEnabled || !reflect.DeepEqual(before.GrantedPlacements, []string{"section container recent"}) {
 		t.Fatalf("1.4 install: %+v", before)
 	}
 	starts := len(e.sup.starts)
@@ -68,7 +68,7 @@ func TestUpdateWithNewPlacementIsPending(t *testing.T) {
 	if err != nil || len(res) != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
-	want := []string{"section container recent", "stat dashboard down"}
+	want := []string{"stat dashboard down"}
 	if !res[0].Pending || len(res[0].NeedsConsent) != 0 || !reflect.DeepEqual(res[0].NeedsPlacements, want) {
 		t.Fatalf("result %+v", res[0])
 	}
@@ -93,7 +93,7 @@ func TestUpdateWithNewPlacementIsPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _ = e.store.Load("demo")
-	if rec.Version != "1.1.0" || !reflect.DeepEqual(rec.GrantedPlacements, want) || !rec.PlacementGranted("stat dashboard down") {
+	if rec.Version != "1.1.0" || !reflect.DeepEqual(rec.GrantedPlacements, []string{"section container recent", "stat dashboard down"}) || !rec.PlacementGranted("stat dashboard down") {
 		t.Fatalf("after consent %+v", rec)
 	}
 
@@ -157,11 +157,11 @@ func TestEnableRefusesInvalidManifestWithPlacements(t *testing.T) {
 	}
 }
 
-func TestLoweringTheFloorIsAPlacementChange(t *testing.T) {
+func TestFloorLoweringWithANewSectionNeedsConsent(t *testing.T) {
 	cur := recWith(plugin.TrustVerified, manifest.PermMetricsRead)
 	cur.Granted = cur.Manifest.Permissions
 	cur.State = plugin.StateEnabled
-	cur.GrantedPlacements = []string{"stat dashboard down"}
+	cur.Manifest.HostAPI = "^1.5"
 	next := testManifest("demo", slots14)
 	if err := next.Validate(); err != nil {
 		t.Fatal(err)
@@ -171,10 +171,41 @@ func TestLoweringTheFloorIsAPlacementChange(t *testing.T) {
 		t.Fatalf("places = %q", places)
 	}
 	if !needsConsent(cur, next, cur.Trust) {
-		t.Error("lowering the floor must wait for consent")
+		t.Error("a new section must wait for consent, whatever the floor")
 	}
-	cur.GrantedPlacements = []string{"section container recent"}
-	if _, places := PlanUpdate(cur, next); places != nil {
-		t.Errorf("already granted: %q", places)
+	if got := plugin.PlacementLabelsFor(next, places); len(got) != 1 || !strings.HasPrefix(got[0], "Container details: Recent actions") {
+		t.Errorf("labels = %q", got)
+	}
+	if plugin.ConsentDigest(next, next.Permissions, "x") == plugin.ConsentDigest(withoutSlots(next), next.Permissions, "x") {
+		t.Error("the digest does not cover the section")
+	}
+}
+
+func withoutSlots(m manifest.Manifest) manifest.Manifest {
+	m.Contributes.Slots = nil
+	return m
+}
+
+func TestLegacyInstallKeepsItsSlotsWithoutReconsent(t *testing.T) {
+	cur := recWith(plugin.TrustVerified, manifest.PermMetricsRead)
+	cur.Granted = cur.Manifest.Permissions
+	cur.State = plugin.StateEnabled
+	same := testManifest("demo", slots14)
+	cur.Manifest = same
+	if _, places := PlanUpdate(cur, same); places != nil {
+		t.Errorf("an unchanged slot set asks for consent: %q", places)
+	}
+	if needsConsent(cur, same, cur.Trust) {
+		t.Error("an unchanged ^1.4 update needs no consent")
+	}
+	if !cur.PlacementGranted("section container recent") {
+		t.Error("a pre-existing install lost its consent to its own sections")
+	}
+	extra := testManifest("demo", func(m *manifest.Manifest) {
+		slots14(m)
+		m.Contributes.Slots = append(m.Contributes.Slots, manifest.SlotDecl{Slot: manifest.SlotHostSection, ID: "h", Title: "H"})
+	})
+	if _, places := PlanUpdate(cur, extra); !reflect.DeepEqual(places, []string{"section host h"}) {
+		t.Errorf("an added section: %q", places)
 	}
 }

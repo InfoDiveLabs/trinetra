@@ -97,3 +97,22 @@ func TestPre15PluginsNeverGetNewSlots(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyInstallStillRendersItsSections(t *testing.T) {
+	for _, d := range []manifest.SlotDecl{
+		{Slot: manifest.SlotContainerSection, ID: "s", Title: "S"},
+		{Slot: manifest.SlotHostSection, ID: "s", Title: "S"},
+	} {
+		u, fp := placementRig(t, d, nil)
+		inv := u.inventory()
+		p, _ := inv.Get("probe")
+		p.Manifest.HostAPI = "^1.4"
+		inv.(*fakeInv).add(p)
+		if offers, _ := u.Slots(d.Slot); len(offers) != 1 {
+			t.Errorf("%s vanished after the upgrade: %v", d.Slot, offers)
+		}
+		if _, err := u.RenderSlot(plugin.UIRequest{PluginID: "probe", Request: protocol.SlotRequest{Slot: d.Slot, SlotID: "s", User: protocol.UserContext{Role: manifest.RoleAdmin}}}); err != nil || fp.calls.Load() != 1 {
+			t.Errorf("%s: %v, calls %d", d.Slot, err, fp.calls.Load())
+		}
+	}
+}

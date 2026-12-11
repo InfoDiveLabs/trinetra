@@ -376,7 +376,7 @@ func enableAccepted(m plugin.Manager, d Deps, r *http.Request, id string, s plug
 		return errPlanChanged
 	}
 	digest := plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions, st.PackageSHA256)
-	if digest != s.ConsentDigest && (s.ConsentDigest != "" || len(manifest.Placements(st.Manifest)) > 0) {
+	if digest != s.ConsentDigest && (s.ConsentDigest != "" || len(manifest.EffectivePlacements(st.Manifest)) > 0) {
 		return errPlanChanged
 	}
 	if st.State == plugin.StateEnabled {

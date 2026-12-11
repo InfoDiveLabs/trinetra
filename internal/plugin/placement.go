@@ -13,7 +13,7 @@ const invalidPlacements = "invalid"
 
 // consentPlacements is what the consent digest covers: the placements of m, taken only from a manifest that validates.
 func consentPlacements(m manifest.Manifest) []string {
-	p := manifest.Placements(m)
+	p := manifest.EffectivePlacements(m)
 	if len(p) == 0 {
 		return nil
 	}
@@ -37,7 +37,17 @@ func PlacementsAdded(granted, next []string) []string {
 
 // PlacementGranted reports whether the placement line was consented to.
 func (i Installed) PlacementGranted(line string) bool {
-	return slices.Contains(i.GrantedPlacements, line)
+	return slices.Contains(i.ConsentedPlacements(), line)
+}
+
+// ConsentedPlacements are the placements the install may show. An install below host_api 1.5 with no recorded placements was consented to before placements were tracked there, so its installed manifest's own placements count as consented.
+func (i Installed) ConsentedPlacements() []string {
+	if i.GrantedPlacements == nil {
+		if major, minor, err := manifest.HostAPIFloor(i.Manifest.HostAPI); err == nil && (major < 1 || major == 1 && minor < 5) {
+			return manifest.EffectivePlacements(i.Manifest)
+		}
+	}
+	return i.GrantedPlacements
 }
 
 type placementScreen struct {
@@ -79,7 +89,7 @@ func PlacementLabelsFor(m manifest.Manifest, lines []string) []string {
 }
 
 func placementLabels(m manifest.Manifest, keep func(string) bool) []string {
-	lines := manifest.Placements(m)
+	lines := manifest.EffectivePlacements(m)
 	if len(lines) == 0 {
 		return nil
 	}
@@ -90,7 +100,7 @@ func placementLabels(m manifest.Manifest, keep func(string) bool) []string {
 	titles := map[string][]item{}
 	for i, s := range m.Contributes.Slots {
 		single := manifest.Manifest{HostAPI: m.HostAPI, Contributes: manifest.Contributes{Slots: []manifest.SlotDecl{s}}}
-		p := manifest.Placements(single)
+		p := manifest.EffectivePlacements(single)
 		if len(p) != 1 || keep != nil && !keep(p[0]) {
 			continue
 		}

@@ -42,7 +42,7 @@ func CheckEnable(rec plugin.Installed, req plugin.EnableRequest, pol EnablePolic
 		}
 		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s requires %s", protocol.ErrConsentRequired, rec.ID, strings.Join(names, ", "))
 	}
-	if len(manifest.Placements(mf)) > 0 {
+	if len(manifest.EffectivePlacements(mf)) > 0 {
 		if err := mf.Validate(); err != nil {
 			return plugin.ConsentRecord{}, fmt.Errorf("plugin %s: invalid manifest: %w", rec.ID, err)
 		}
@@ -85,7 +85,7 @@ func highestPerm(perms []manifest.Permission) manifest.Permission {
 	return best
 }
 
-// PlanUpdate returns the permissions next adds over the current grant, including those whose scope it widens, and the placements it adds; lowering host_api below 1.5 counts as adding every placement the plugin would still declare.
+// PlanUpdate returns the permissions next adds over the current grant, including those whose scope it widens, and the placements it adds.
 func PlanUpdate(cur plugin.Installed, next manifest.Manifest) (perms []manifest.Permission, placements []string) {
 	perms = manifest.Missing(cur.Granted, next.Permissions)
 	for _, p := range plugin.ScopeWidened(cur.GrantedScope, next.Scope()) {
@@ -94,9 +94,5 @@ func PlanUpdate(cur plugin.Installed, next manifest.Manifest) (perms []manifest.
 		}
 	}
 	sort.Slice(perms, func(i, j int) bool { return perms[i] < perms[j] })
-	nextPlaces := manifest.Placements(next)
-	if nextPlaces == nil && len(cur.GrantedPlacements) > 0 {
-		nextPlaces = manifest.PlacementsAs15(next)
-	}
-	return perms, plugin.PlacementsAdded(cur.GrantedPlacements, nextPlaces)
+	return perms, plugin.PlacementsAdded(cur.ConsentedPlacements(), manifest.EffectivePlacements(next))
 }

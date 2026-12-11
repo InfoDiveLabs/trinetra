@@ -1,6 +1,9 @@
 package manifest
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // Placements lists the core-screen placements m declares in canonical form, sorted; nil below host_api 1.5.
 func Placements(m Manifest) []string {
@@ -27,8 +30,13 @@ func Placements(m Manifest) []string {
 	return slices.Compact(out)
 }
 
-// PlacementsAs15 lists the placements m would declare if its host_api floor were 1.5, which is what a plugin lowering its floor gives up.
-func PlacementsAs15(m Manifest) []string {
+// EffectivePlacements is what the consent model covers: the declared placements from host_api 1.5, and below that the placements the plugin's section and nav slots already give it, in the same canonical form.
+func EffectivePlacements(m Manifest) []string {
+	if floorAtLeast(m.HostAPI, 1, 5) {
+		return Placements(m)
+	}
 	m.HostAPI = "^1.5"
-	return Placements(m)
+	return slices.DeleteFunc(Placements(m), func(l string) bool {
+		return !strings.HasPrefix(l, "section container ") && !strings.HasPrefix(l, "section host ") && !strings.HasPrefix(l, "nav ")
+	})
 }

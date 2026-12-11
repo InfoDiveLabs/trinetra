@@ -390,7 +390,7 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 			http.Error(w, "the plugin changed since this page was shown; review it again", http.StatusConflict)
 			return
 		}
-		if want, got := plugin.ConsentDigest(mf, mf.Permissions, consentSHA(st, pending)), r.PostForm.Get("consent_digest"); got != want && (got != "" || len(manifest.Placements(mf)) > 0) {
+		if want, got := plugin.ConsentDigest(mf, mf.Permissions, consentSHA(st, pending)), r.PostForm.Get("consent_digest"); got != want && (got != "" || len(manifest.EffectivePlacements(mf)) > 0) {
 			http.Error(w, "the plugin changed since this page was shown; review it again", http.StatusConflict)
 			return
 		}

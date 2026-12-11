@@ -621,7 +621,7 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	cur.PackageSHA256, cur.UpdatedAt, cur.Pending = v.pkg.SHA256, m.now(), nil
 	cur.Granted = slices.DeleteFunc(slices.Clone(cur.Granted), func(p manifest.Permission) bool { return !slices.Contains(mf.Permissions, p) })
 	cur.GrantedScope = keepTargets(grantedScope(cur.Granted, mf), cur.GrantedScope, cur.Granted)
-	next := manifest.Placements(mf)
+	next := manifest.EffectivePlacements(mf)
 	cur.GrantedPlacements = slices.DeleteFunc(slices.Clone(cur.GrantedPlacements), func(l string) bool { return !slices.Contains(next, l) })
 	if !wasEnabled {
 		cur.State, cur.Reason, cur.Granted, cur.GrantedScope, cur.GrantedPlacements = plugin.StateInstalled, "", nil, manifest.Scope{}, nil
@@ -742,7 +742,7 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 			return err
 		}
 	}
-	next.Granted, next.GrantedScope, next.GrantedPlacements = consent.Permissions, consent.Scope, manifest.Placements(next.Manifest)
+	next.Granted, next.GrantedScope, next.GrantedPlacements = consent.Permissions, consent.Scope, manifest.EffectivePlacements(next.Manifest)
 	next.Consents = append(append([]plugin.ConsentRecord(nil), rec.Consents...), consent)
 	next.State, next.Reason, next.UpdatedAt = plugin.StateEnabled, "", m.now()
 	m.stopLocked(next.ID)
