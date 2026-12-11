@@ -163,13 +163,66 @@ func TestCardCellsGroupInlineValues(t *testing.T) {
 	})
 }
 
-func TestDisabledButtonsDoNotChangeOnHover(t *testing.T) {
+var (
+	whereRE = regexp.MustCompile(`:where\((?:[^()]|\([^()]*\))*\)`)
+	notRE   = regexp.MustCompile(`:not\(([^()]*)\)`)
+	attrRE  = regexp.MustCompile(`\[[^\]]*\]|\.[\w-]+|:[\w-]+`)
+)
+
+// classSpecificity counts class, attribute and pseudo-class parts of a simple selector, as CSS does.
+func classSpecificity(sel string) int {
+	sel = whereRE.ReplaceAllString(sel, "")
+	n := 0
+	for notRE.MatchString(sel) {
+		m := notRE.FindStringSubmatch(sel)
+		n += len(attrRE.FindAllString(m[1], -1))
+		sel = strings.Replace(sel, m[0], "", 1)
+	}
+	return n + len(attrRE.FindAllString(sel, -1))
+}
+
+func TestButtonHoverBySpecificity(t *testing.T) {
 	css := styleCSS(t)
-	if !strings.Contains(css, ".btn:not(:disabled):hover{border-color:var(--faint)}") {
-		t.Error("the hover border must apply to enabled buttons only")
+	hover := ".btn:where(:not(:disabled)):hover"
+	hi := strings.Index(css, hover+"{border-color:var(--faint)}")
+	if hi < 0 {
+		t.Fatalf("no %s rule", hover)
 	}
 	if strings.Contains(css, ":disabled:hover") {
 		t.Error("a disabled button must have no hover rule of its own")
+	}
+	for _, v := range []string{".btn.primary", ".btn.danger"} {
+		vi := strings.Index(css, v+"{")
+		if vi < 0 {
+			t.Fatalf("no %s rule", v)
+		}
+		if classSpecificity(hover) > classSpecificity(v) || vi < hi {
+			t.Errorf("hover (%d) must not outrank %s (%d) or come after it, or an enabled variant loses its border on hover", classSpecificity(hover), v, classSpecificity(v))
+		}
+	}
+	if classSpecificity(".btn:not(:disabled):hover") <= classSpecificity(".btn.primary") {
+		t.Error("specificity helper is broken")
+	}
+}
+
+// helperFedFields are template fields filled by Go helpers that can return an empty marker.
+var attrValueRE = regexp.MustCompile(`="[^"]*"`)
+
+var helperFedFields = regexp.MustCompile(`\{\{\s*\.(Delivered|SinceText|SilencedBy|Folded|Plugin|StartText|EndText|NextText|TimeText|LastText|FirstText|Expires)\s*\}\}`)
+
+func TestHelperFedCellsRenderCoreEmptyCell(t *testing.T) {
+	coreTemplateCells(t, func(file string, line int, attrs, body string) {
+		if m := helperFedFields.FindString(attrValueRE.ReplaceAllString(body, `=""`)); m != "" {
+			t.Errorf("%s:%d: %s can be a Go-side dash; render it through cellText", file, line, m)
+		}
+	})
+	for _, c := range []struct{ in, want string }{
+		{"", emptyCellHTML}, {"-", emptyCellHTML}, {"—", emptyCellHTML}, {"--", emptyCellHTML}, {"  ", emptyCellHTML},
+		{"a<b", "a&lt;b"}, {"web1, web2", "web1, web2"},
+	} {
+		if got := string(cellText(c.in)); got != c.want {
+			t.Errorf("cellText(%q) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 

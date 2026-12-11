@@ -67,4 +67,14 @@ func orDash(s string) string {
 func init() {
 	funcMap["icon"] = icon
 	funcMap["orDash"] = orDash
+	funcMap["cellText"] = cellText
+}
+
+// cellText renders a table cell's text, or the core empty cell when it is empty or only a dash.
+func cellText(s string) template.HTML {
+	switch strings.TrimSpace(s) {
+	case "", "-", "--", "—":
+		return `<span class="note mono">-</span>`
+	}
+	return template.HTML(template.HTMLEscapeString(s))
 }

@@ -48,7 +48,7 @@
       <tr>
         <td class="mono card-title" data-label="ID">{{.ID}}</td>
         <td class="mono" data-label="Uses left">{{.UsesLeft}}</td>
-        <td class="mono note" data-label="Expires">{{.Expires}}</td>
+        <td class="mono note" data-label="Expires">{{cellText .Expires}}</td>
         <td data-label="Tags">{{if .Tags}}{{.Tags}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="mono note" data-label="Created by">{{if .Creator}}{{.Creator}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="card-actions" style="text-align:right">
@@ -154,7 +154,7 @@
       {{range .PluginStates}}
       <tr>
         <td class="mono card-title" data-label="Node">{{.NodeName}}</td>
-        <td data-label="Plugin">{{.Plugin}}</td>
+        <td data-label="Plugin">{{cellText .Plugin}}</td>
         <td class="mono note" data-label="Version">{{if .Version}}{{.Version}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td data-label="Phase"><span class="badge{{if eq .Phase "failed"}} crit{{else if or (eq .Phase "installed") (eq .Phase "enabled")}} ok{{end}}">{{.Phase}}</span></td>
         <td class="note" data-label="Detail">{{if .Error}}{{.Error}}{{else if .Size}}{{.Received}} / {{.Size}} bytes{{else}}<span class="note mono">-</span>{{end}}</td>

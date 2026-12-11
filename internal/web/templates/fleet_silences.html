@@ -33,8 +33,8 @@
       {{range .Silences}}
       <tr>
         <td class="mono card-title" data-label="Matchers">{{.MatchersText}}</td>
-        <td class="mono note" data-label="Start">{{.StartText}}</td>
-        <td class="mono note" data-label="End">{{.EndText}}</td>
+        <td class="mono note" data-label="Start">{{cellText .StartText}}</td>
+        <td class="mono note" data-label="End">{{cellText .EndText}}</td>
         <td class="mono note" data-label="Author">{{if .Author}}{{.Author}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td data-label="Comment">{{if .Comment}}{{.Comment}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="card-actions" style="text-align:right">
@@ -129,7 +129,7 @@
         <td class="mono note" data-label="Weekdays">{{.WeekdaysText}}</td>
         <td class="mono note" data-label="Window">{{.From}}-{{.To}}</td>
         <td class="mono note" data-label="TZ">{{.TZ}}</td>
-        <td class="mono note" data-label="Next occurrence">{{.NextText}}</td>
+        <td class="mono note" data-label="Next occurrence">{{cellText .NextText}}</td>
         <td class="mono note" data-label="Author">{{if .Author}}{{.Author}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="card-actions" style="text-align:right">
           {{if $editable}}

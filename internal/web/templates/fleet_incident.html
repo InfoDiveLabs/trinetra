@@ -79,8 +79,8 @@
         <td class="mono note" data-label="Fired">{{.FiredText}}</td>
         <td class="mono note" data-label="Resolved">{{.ResolvedText}}</td>
         <td data-label="Delivered locally">{{if .DeliveredLocally}}yes{{else}}no{{end}}</td>
-        <td data-label="Silenced by">{{.SilencedBy}}</td>
-        <td data-label="Folded reason">{{.Folded}}</td>
+        <td data-label="Silenced by">{{cellText .SilencedBy}}</td>
+        <td data-label="Folded reason">{{cellText .Folded}}</td>
       </tr>
       <tr><td colspan="7" style="border-top:0; padding-top:0">
         <details>

@@ -55,7 +55,7 @@
         <td class="card-title"><a class="alert-open" href="{{.Href}}">{{.Title}}</a><div class="note">{{if eq .Kind "recover"}}recovered{{else if eq .Kind "report"}}report{{else}}fired{{end}}</div></td>
         <td class="mono" data-label="Source">{{.Source}}</td>
         <td class="mono note" data-label="When">{{.When}}</td>
-        <td class="mono note" data-label="Notified">{{.Delivered}}</td>
+        <td class="mono note" data-label="Notified">{{cellText .Delivered}}</td>
       </tr>
       {{else}}
       <tr><td colspan="5" class="note">No alert history yet.</td></tr>

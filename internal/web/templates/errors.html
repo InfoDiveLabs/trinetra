@@ -61,7 +61,7 @@
     <tbody>
       {{range .Crashes}}
       <tr>
-        <td class="mono note" data-label="Time">{{.TimeText}}</td>
+        <td class="mono note" data-label="Time">{{cellText .TimeText}}</td>
         <td class="mono" data-label="Process">{{.Process}}</td>
         <td class="mono note" data-label="Source">{{.Source}}</td>
         <td class="card-title err-msg"><a href="/errors/crash/{{.Name}}"><span class="mono">{{if .Msg}}{{.Msg}}{{else}}{{.Name}}{{end}}</span></a></td>

@@ -20,7 +20,7 @@
     <tbody>
       {{range .Rows}}
       <tr>
-        <td class="mono note" data-label="Time">{{.TimeText}}</td>
+        <td class="mono note" data-label="Time">{{cellText .TimeText}}</td>
         <td class="mono card-title" data-label="Actor">{{.Actor}}</td>
         <td class="mono" data-label="Action">{{.Action}}</td>
         <td class="mono note" data-label="Target">{{if .Target}}{{.Target}}{{else}}<span class="note mono">-</span>{{end}}</td>
