@@ -42,6 +42,11 @@ func CheckEnable(rec plugin.Installed, req plugin.EnableRequest, pol EnablePolic
 		}
 		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s requires %s", protocol.ErrConsentRequired, rec.ID, strings.Join(names, ", "))
 	}
+	if len(manifest.Placements(mf)) > 0 {
+		if err := mf.Validate(); err != nil {
+			return plugin.ConsentRecord{}, fmt.Errorf("plugin %s: invalid manifest: %w", rec.ID, err)
+		}
+	}
 	if want := plugin.ConsentDigest(mf, mf.Permissions, sha); req.ConsentDigest != want && (req.ConsentDigest != "" || plugin.HasConsentDetails(mf)) {
 		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s changed or was not shown with its scope; review the permissions again (consent digest %s)", protocol.ErrConsentRequired, rec.ID, want)
 	}

@@ -224,3 +224,33 @@ func TestPushedProviderDetailsListPlacements(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestUnverifiedEnableAsksAfterShowingPlacements(t *testing.T) {
+	st := placedCLIStatus()
+	st.Trust = plugin.TrustUnverified
+	st.Manifest.Permissions = nil
+	for _, c := range []struct {
+		stdin string
+		ok    bool
+	}{{"yes\nn\n", false}, {"yes\n", false}, {"yes\ny\n", true}} {
+		f := &fakePluginMgr{status: st}
+		code, out, _ := runPluginCmd(t, f, c.stdin, "enable", "demo")
+		shown, ask := strings.Index(out, "Dashboard: Checks down tile"), strings.LastIndex(out, "[y/N]")
+		if shown < 0 || ask < shown {
+			t.Fatalf("%q: placements must print before the last prompt: %q", c.stdin, out)
+		}
+		if got := code == 0 && len(f.enabled) == 1; got != c.ok {
+			t.Fatalf("%q: code %d enabled %d", c.stdin, code, len(f.enabled))
+		}
+	}
+}
+
+func TestInstallCLIListsProviderPlacements(t *testing.T) {
+	f := &fakePluginMgr{status: placedCLIStatus(), plan: plugin.InstallPlan{Steps: []plugin.PlanStep{
+		{ID: "up", Name: "Up", Version: "1.0.0", Provides: []string{"checks@1"}, Placements: []string{"Dashboard: Checks down tile"}},
+		{ID: "demo", Name: "Demo", Version: "1.0.0"}}}}
+	_, out, _ := runPluginCmd(t, f, "n\n", "install", "demo")
+	if !strings.Contains(out, "appears in: Dashboard: Checks down tile") {
+		t.Fatalf("%q", out)
+	}
+}

@@ -103,8 +103,9 @@ type PlanStep struct {
 	Provides    []string              `json:"provides,omitempty"`
 	For         string                `json:"for,omitempty"` // the plugin this step was added for
 	Installed   bool                  `json:"installed,omitempty"`
-	SHA256      string                `json:"sha256"`            // the package the plan was made from; installs pin it
-	Details     []string              `json:"details,omitempty"` // scope details the consent screen shows
+	SHA256      string                `json:"sha256"`               // the package the plan was made from; installs pin it
+	Details     []string              `json:"details,omitempty"`    // scope details the consent screen shows
+	Placements  []string              `json:"placements,omitempty"` // PlacementLabels of the step's manifest
 	// ConsentDigest is the digest of the permissions and scope the step asks for.
 	ConsentDigest string `json:"consent_digest,omitempty"`
 }

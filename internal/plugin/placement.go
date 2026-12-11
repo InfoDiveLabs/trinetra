@@ -84,8 +84,8 @@ func placementLabels(m manifest.Manifest, keep func(string) bool) []string {
 		return nil
 	}
 	type item struct {
-		order, idx int
-		title      string
+		order, idx  int
+		line, title string
 	}
 	titles := map[string][]item{}
 	for i, s := range m.Contributes.Slots {
@@ -96,11 +96,10 @@ func placementLabels(m manifest.Manifest, keep func(string) bool) []string {
 		}
 		f := strings.Fields(p[0])
 		key := f[0] + " " + f[1]
-		t := manifest.SanitizePrintable(s.Title)
-		if slices.ContainsFunc(titles[key], func(x item) bool { return x.title == t }) {
+		if slices.ContainsFunc(titles[key], func(x item) bool { return x.line == p[0] }) {
 			continue
 		}
-		titles[key] = append(titles[key], item{s.SortOrder(), i, t})
+		titles[key] = append(titles[key], item{s.SortOrder(), i, p[0], manifest.SanitizePrintable(s.Title)})
 	}
 	var out []string
 	for _, sc := range placementScreens {

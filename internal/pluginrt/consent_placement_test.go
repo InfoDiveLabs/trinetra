@@ -125,3 +125,34 @@ func TestInstallResultReportsNewPlacements(t *testing.T) {
 		t.Fatal("no update audit")
 	}
 }
+
+func TestPlanStepShowsAndDigestsPlacements(t *testing.T) {
+	e := newEnv(t)
+	e.addScopedPackage("demo", "1.0.0", slots15(recentSection, downStat))
+	p, err := e.m.Plan("demo")
+	if err != nil || len(p.Steps) != 1 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	s := p.Steps[0]
+	mf := testManifest("demo", func(m *manifest.Manifest) { m.Version = "1.0.0" }, slots15(recentSection, downStat))
+	if !reflect.DeepEqual(s.Placements, []string{"Container details: Recent actions section", "Dashboard: Checks down tile"}) {
+		t.Fatalf("placements %q", s.Placements)
+	}
+	if s.ConsentDigest == "" || s.ConsentDigest != plugin.ConsentDigest(mf, mf.Permissions, s.SHA256) {
+		t.Fatalf("step digest %q does not cover the placements", s.ConsentDigest)
+	}
+	bare := mf
+	bare.Contributes.Slots = nil
+	if s.ConsentDigest == plugin.ConsentDigest(bare, bare.Permissions, s.SHA256) {
+		t.Fatal("step digest ignores placements")
+	}
+}
+
+func TestEnableRefusesInvalidManifestWithPlacements(t *testing.T) {
+	rec := recWith(plugin.TrustVerified, manifest.PermMetricsRead)
+	rec.Manifest = testManifest("demo", slots15(manifest.SlotDecl{Slot: manifest.SlotContainerAction, ID: "x", Title: "X", Action: "missing"}))
+	req := plugin.EnableRequest{Accepted: rec.Manifest.Permissions, ConsentDigest: plugin.ConsentDigest(rec.Manifest, rec.Manifest.Permissions, rec.PackageSHA256)}
+	if _, err := CheckEnable(rec, req, testPolicy, 1); err == nil || !strings.Contains(err.Error(), "manifest") {
+		t.Fatalf("err = %v", err)
+	}
+}

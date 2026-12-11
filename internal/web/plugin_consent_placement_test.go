@@ -101,3 +101,52 @@ func TestPushFormListsPlacementsOnce(t *testing.T) {
 		t.Fatalf("push form must list the placements once:\n%s", body)
 	}
 }
+
+func placedPlan(st plugin.Status, digest string) plugin.InstallPlan {
+	return plugin.InstallPlan{Steps: []plugin.PlanStep{{ID: "demo", Name: "Containers", Version: st.Version, Trust: plugin.TrustVerified,
+		Permissions: st.Manifest.Permissions, SHA256: st.PackageSHA256, Placements: plugin.PlacementLabels(st.Manifest), ConsentDigest: digest}}}
+}
+
+func TestInstallPlanShowsAndBindsPlacements(t *testing.T) {
+	st := containersStatus()
+	m := newFakeManager(st)
+	m.plan = placedPlan(st, plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions, st.PackageSHA256))
+	m.plan.Steps = append([]plugin.PlanStep{{ID: "uptime", Name: "Uptime", Version: "1.0.0", Trust: plugin.TrustVerified, Provides: []string{"checks@1"}, For: "demo", SHA256: "aa11",
+		Placements: []string{"Dashboard: Checks down tile"}}}, m.plan.Steps...)
+	e := newPluginEnv(t, m)
+	body := e.post(RoleAdmin, "/integrations/install", map[string][]string{"ref": {"demo"}}).Body.String()
+	if strings.Count(body, "Appears in") != 2 || !strings.Contains(body, "Monitoring containers: Start, Stop, Restart buttons") || !strings.Contains(body, "Dashboard: Checks down tile") {
+		t.Fatalf("plan page lacks placements:\n%s", body)
+	}
+}
+
+func TestInstallPlanRefusesPlacementsNotInReviewedDigest(t *testing.T) {
+	st := containersStatus()
+	stale := st.Manifest
+	stale.Contributes.Slots = nil
+	for _, c := range []struct {
+		name, digest string
+		ok           bool
+	}{
+		{"stale", plugin.ConsentDigest(stale, stale.Permissions, st.PackageSHA256), false},
+		{"missing", "", false},
+		{"reviewed", plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions, st.PackageSHA256), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newFakeManager(st)
+			m.plan = placedPlan(st, c.digest)
+			e := newPluginEnv(t, m)
+			form := map[string][]string{"ref": {"demo"}, "plan_digest": {plugin.DepsDigest(m.plan.Steps)}, "confirm_plan": {"1"}}
+			rr := e.post(RoleAdmin, "/integrations/install-plan", form)
+			if !c.ok {
+				if rr.Code != http.StatusConflict || len(m.enabled) != 0 {
+					t.Fatalf("status %d enabled %d", rr.Code, len(m.enabled))
+				}
+				return
+			}
+			if rr.Code != http.StatusSeeOther || len(m.enabled) != 1 || m.enabled[0].ConsentDigest != c.digest {
+				t.Fatalf("status %d enabled %+v", rr.Code, m.enabled)
+			}
+		})
+	}
+}

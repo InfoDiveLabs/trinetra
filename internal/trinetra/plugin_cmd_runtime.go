@@ -236,6 +236,9 @@ func installProviders(m plugin.Manager, ref string, flags map[string]string) (pi
 		for _, d := range s.Details {
 			fmt.Fprintf(stdout, "      %s\n", manifest.SanitizePrintable(d))
 		}
+		for _, l := range s.Placements {
+			fmt.Fprintf(stdout, "      appears in: %s\n", manifest.SanitizePrintable(l))
+		}
 	}
 	if len(providers) > 0 {
 		if _, ok := flags["yes"]; !ok {
@@ -305,13 +308,18 @@ func pluginEnable(args []string) error {
 				return errors.New("aborted; nothing granted")
 			}
 			req.AcknowledgedRisk = true
-			printPlacements(mf)
 			for _, l := range plugin.ConsentLines(mf, perms) {
 				printConsentDetails(l)
 				if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(l.Desc))) {
 					return errors.New("aborted; nothing granted")
 				}
 				req.Accepted = append(req.Accepted, manifest.Permission(l.Name))
+			}
+			if len(plugin.PlacementLabels(mf)) > 0 {
+				printPlacements(mf)
+				if !in.yes("Allow it to appear there? [y/N] ") {
+					return errors.New("aborted; nothing granted")
+				}
 			}
 			if manifest.MaxTier(perms) >= manifest.TierHigh && req.TypedID == "" {
 				if req.TypedID, err = in.line("Type the plugin id to confirm: "); err != nil {
@@ -797,6 +805,7 @@ func pluginDev(args []string) error {
 		return err
 	}
 	in := &pluginPrompt{in: bufio.NewReader(pluginStdin)}
+	printPlacements(mf)
 	var accepted []manifest.Permission
 	for _, l := range plugin.ConsentLines(mf, mf.Permissions) {
 		printConsentDetails(l)

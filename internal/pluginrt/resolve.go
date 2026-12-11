@@ -44,7 +44,8 @@ func stepOf(mf manifest.Manifest, trust plugin.Trust, forID string, installed bo
 		}
 	}
 	return plugin.PlanStep{ID: mf.ID, Name: mf.Name, Version: mf.Version, Trust: trust, Permissions: mf.Permissions,
-		Provides: mf.Provides, For: forID, Installed: installed, SHA256: sha, Details: details}
+		Provides: mf.Provides, For: forID, Installed: installed, SHA256: sha, Details: details,
+		Placements: plugin.PlacementLabels(mf), ConsentDigest: plugin.ConsentDigest(mf, mf.Permissions, sha)}
 }
 
 type planner struct {

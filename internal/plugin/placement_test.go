@@ -139,3 +139,26 @@ func TestPlacementGranted(t *testing.T) {
 		t.Fatal("PlacementGranted wrong")
 	}
 }
+
+func TestPlacementLabelsKeepDistinctPlacements(t *testing.T) {
+	twin := manifest.SlotDecl{Slot: manifest.SlotContainerAction, ID: "restart", Title: "Stop", Order: 30}
+	m := mustValid(t, m15(stopSlot, twin))
+	if got := PlacementLabels(m); !reflect.DeepEqual(got, []string{"Monitoring containers: Stop, Stop buttons"}) {
+		t.Fatalf("got %q", got)
+	}
+	node := func(id string) manifest.SlotDecl {
+		return manifest.SlotDecl{Slot: manifest.SlotNodeAction, ID: id, Title: "Restart", Action: "restart"}
+	}
+	if got := PlacementLabels(m15(node("a"), node("b"))); !reflect.DeepEqual(got, []string{"Fleet nodes: Restart button"}) {
+		t.Fatalf("one placement, two slots: %q", got)
+	}
+}
+
+func TestEverySlotPlacementHasAScreen(t *testing.T) {
+	for _, s := range manifest.V1Slots {
+		m := m15(manifest.SlotDecl{Slot: s, ID: "x", Title: "X", Section: "monitor"})
+		if p := manifest.Placements(m); len(p) > 0 && len(PlacementLabels(m)) != 1 {
+			t.Errorf("%s yields %q but no screen", s, p)
+		}
+	}
+}

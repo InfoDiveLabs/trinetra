@@ -39,7 +39,7 @@
     </div>
     {{end}}
     {{end}}
-    {{else}}<div class="note">No special permissions are requested.</div>{{end}}
+    {{else if not .NewPlacements}}<div class="note">No special permissions are requested.</div>{{end}}
     {{if .Placements}}<h3 class="tier-head">Appears in</h3>
     {{range .Placements}}<div class="row perm-row"><div>{{.}}</div></div>{{end}}{{end}}
     {{if .Unverified}}<label class="chk"><input type="checkbox" name="ack_risk" value="1" required> I understand this plugin is unverified and I trust its publisher.</label>{{end}}
