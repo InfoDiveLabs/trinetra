@@ -128,16 +128,13 @@ func TestPlaceholdersSwapOuterHTML(t *testing.T) {
 				t.Errorf("%s placeholder: %s", page, tag)
 			}
 		}
-		if strings.Contains(body, "Title ") && page != "/" {
-			t.Errorf("%s: placeholder carries a label; the wrapper response writes it: %s", page, body)
-		}
 	}
 	if len(m.renders) != 0 {
 		t.Error("placeholders called a plugin")
 	}
-	_, dash := fragment(t, e, RoleViewer, "/")
-	if strings.Contains(dash, `<span class="eyebrow">Title dp</span>`) {
-		t.Error("dashboard placeholder must not carry the panel head")
+	_, ca := fragment(t, e, RoleViewer, "/plugins/slot?slot=container.action&container=web")
+	if strings.Contains(ca, "Title ") {
+		t.Error("an action placeholder must not carry a heading")
 	}
 }
 

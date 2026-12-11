@@ -46,7 +46,7 @@ func TestPluginCSSRules(t *testing.T) {
 		".plugin-slot .pw-host-mark,.plugin-slot .pw-run{display:none}",
 		"dl.pw-kv{display:grid;",
 		"dl.pw-kv dd{margin:0; font-family:var(--font-mono); text-align:right; overflow-wrap:anywhere}",
-		".plugin-widget:has(.plugin-table-wrap>table.cards){background:transparent; border:0; padding:0}",
+		".plugin-widget:not(.pw-group):has(.plugin-table-wrap>table.cards){background:transparent; border:0; padding:0}",
 		".pw-copy{position:static; justify-self:end}",
 		"table.cards td.pw-low{display:none}",
 		".pw-scroll-hint{",

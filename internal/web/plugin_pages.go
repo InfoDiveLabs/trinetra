@@ -18,6 +18,8 @@ import (
 
 type pluginSlotRef struct {
 	Plugin, SlotID, Title, Src string
+	// Labelled is set when the loaded slot carries a host label the placeholder must already show.
+	Labelled bool
 	// Wrap is Src asking for the whole wrapper, swapped in with outerHTML.
 	Wrap string
 }
@@ -65,7 +67,8 @@ func slotRefFor(r *http.Request, o plugin.SlotOffer, container string) pluginSlo
 		}
 	}
 	src := nodeHref(nodeFrom(r).Prefix, "/plugins/slot?"+q.Encode())
-	return pluginSlotRef{Plugin: o.PluginName, SlotID: o.SlotID, Title: o.Title, Src: src, Wrap: src + "&wrap=1"}
+	labelled := o.Slot == manifest.SlotContainerSection || o.Slot == manifest.SlotAlertSection
+	return pluginSlotRef{Plugin: o.PluginName, SlotID: o.SlotID, Title: o.Title, Src: src, Wrap: src + "&wrap=1", Labelled: labelled}
 }
 
 // pageParam returns the one query parameter of a nav page request when it is a valid page parameter; any other query is ignored.
@@ -252,8 +255,12 @@ func slotPlaceholder(r *http.Request, o plugin.SlotOffer, container string) stri
 }
 
 func placeholderFor(ref pluginSlotRef, name string) string {
-	return fmt.Sprintf(`<div class="plugin-slot-host" hx-get="%s" hx-trigger="load" hx-swap="outerHTML" data-plugin-name="%s"><div class="note">Loading %s&hellip;</div></div>`,
-		html.EscapeString(ref.Wrap), html.EscapeString(name), html.EscapeString(name))
+	label := ""
+	if ref.Labelled && ref.Title != "" {
+		label = `<div class="section-label"><span class="eyebrow">` + html.EscapeString(ref.Title) + `</span></div>`
+	}
+	return fmt.Sprintf(`<div class="plugin-slot-host" hx-get="%s" hx-trigger="load" hx-swap="outerHTML" data-plugin-name="%s">%s<div class="note">Loading %s&hellip;</div></div>`,
+		html.EscapeString(ref.Wrap), html.EscapeString(name), label, html.EscapeString(name))
 }
 
 type slotWrapView struct {

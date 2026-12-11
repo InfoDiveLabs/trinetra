@@ -1844,6 +1844,15 @@
     });
   }
   if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
+  var swColdTries=0;
+  document.addEventListener('rowcells-cold',function(){
+    if(swColdTries<2){ swColdTries++; setTimeout(swRowCells,1000); }
+  });
+  function swTableRefresh(){
+    var fb=document.getElementById('fleet-tbody');
+    if(fb&&window.htmx){ htmx.ajax('GET',fb.getAttribute('hx-get'),{source:fb,target:fb,swap:'outerHTML'}); return; }
+    if(document.querySelector('table[data-rowcells]')) location.reload();
+  }
   document.addEventListener('fleet-columns',function(e){
     var k='swfc:'+(e.detail&&e.detail.value);
     try{ if(sessionStorage.getItem(k)) return; sessionStorage.setItem(k,'1'); }catch(_){ return; }
@@ -1967,10 +1976,13 @@
       if(!/class="pc[ "]/.test(e.detail.serverResponse||'')){
         e.detail.shouldSwap=false;
         var box=mkEl('div','pc pc-error');
-        var h=mkEl('h2',null,'Cannot open this action'); h.id='pc-title'; box.appendChild(h);
-        box.appendChild(mkEl('p','pc-note','Trinetra answered '+e.detail.xhr.status+'. Reload the page and try again.'));
+        var gone=/\/login/.test(e.detail.xhr.responseURL||'');
+        var h=mkEl('h2',null,gone?'Session expired':'Cannot open this action'); h.id='pc-title'; box.appendChild(h);
+        box.appendChild(mkEl('p','pc-note',gone?'Your session has ended. Sign in again, then retry the action.':'Trinetra answered '+e.detail.xhr.status+'. Reload the page and try again.'));
         var act=mkEl('div','dialog-actions'), close=mkEl('button','btn','Close'); close.type='button'; close.setAttribute('data-pc-close','');
-        act.appendChild(close); box.appendChild(act);
+        act.appendChild(close);
+        if(gone){ var si=mkEl('a','btn primary','Sign in'); si.href='/login'; act.appendChild(si); }
+        box.appendChild(act);
         dlg.replaceChildren(box);
         if(!dlg.open) dlg.showModal();
       }
@@ -1985,6 +1997,7 @@
     dlg.addEventListener('close',function(){
       var el=opener; opener=null; dlg.replaceChildren();
       if(done&&el&&document.contains(el)) el.dispatchEvent(new CustomEvent('plugin-refresh',{bubbles:true}));
+      if(done) swTableRefresh();
       done=false;
     });
     // The default refresh re-reads the slot the button sat in.

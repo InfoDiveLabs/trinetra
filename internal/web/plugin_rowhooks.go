@@ -386,6 +386,9 @@ func pluginRowCellsHandler(d Deps) http.HandlerFunc {
 
 func writeRowCells(w http.ResponseWriter, hooks rowHooksView, rows []protocol.RowRef) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if hooks.Refresh != "" {
+		w.Header().Set("HX-Trigger", "rowcells-cold")
+	}
 	var buf template.HTML
 	for _, row := range rows {
 		for _, c := range hooks.Row(row.Key).Cells {
