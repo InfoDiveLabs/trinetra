@@ -1034,7 +1034,7 @@ th.rh-actions{width:1%}
 .rh-menu{position:absolute; right:0; top:calc(100% + 4px); z-index:20; min-width:160px; display:grid; gap:6px; padding:6px; background:var(--surface); border:1px solid var(--border); border-radius:var(--r); box-shadow:var(--shadow)}
 .rh-menu .pw-open{margin:0; justify-content:flex-start; text-align:left; white-space:nowrap}
 .rh-more[open]>summary{background:var(--surface)}
-@media (min-width:641px){.tablewrap:has(.rh-more[open]){overflow:visible} .rh-more.rh-up>.rh-menu{top:auto; bottom:calc(100% + 4px)}}
+@media (min-width:641px){.rh-more.rh-up>.rh-menu{top:auto; bottom:calc(100% + 4px)}}
 @media (max-width:640px){
   table.cards td.rh-row-actions>.pw-open{margin-left:0}
   table.cards td.rh-row-actions .rh-more{flex:1 1 100%; margin-left:0}

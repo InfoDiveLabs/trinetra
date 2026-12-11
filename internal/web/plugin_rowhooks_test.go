@@ -143,6 +143,22 @@ func TestActionsOnlyTableIsMarkedForRefresh(t *testing.T) {
 	}
 }
 
+func TestRowCellWithUnknownToneIsBlanked(t *testing.T) {
+	m, res := containersPlugin()
+	res.Columns = []plugin.RowColumn{{PluginID: "containers", PluginName: "Container control", SlotID: "c", Title: "Logs", Cells: map[string]protocol.Cell{"web": {Text: "evil", Tone: `x" onclick="y`}, "db": {Text: "fine", Tone: "warn"}}}}
+	m.hooksFn = func(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+		if r.Object == "container" {
+			return res, nil
+		}
+		return plugin.RowHooksResult{}, nil
+	}
+	e := monitoringHookEnv(t, m, m)
+	tbl := tableOf(e.get(RoleAdmin, "/monitoring").Body.String(), "tbl-containers")
+	if strings.Contains(rowOf(tbl, "web"), "evil") || !strings.Contains(rowOf(tbl, "db"), "fine") {
+		t.Fatalf("a cell with an unknown tone is shown, or a good one lost:\n%s", tbl)
+	}
+}
+
 func TestMonitoringAsksWithRoleStateAndKeys(t *testing.T) {
 	m, res := containersPlugin()
 	m.hooksFn = func(plugin.RowHooksRequest) (plugin.RowHooksResult, error) { return res, nil }

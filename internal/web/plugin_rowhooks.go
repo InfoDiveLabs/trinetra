@@ -260,7 +260,9 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, node, object strin
 			if raw, ok := c.c.Cells[row.Key]; ok {
 				raw.Meter = nil
 				raw.Text = pluginTextMax(c.c.PluginID, c.c.SlotID, "cell text", raw.Text, "", protocol.MaxRowCellText)
-				cell = newCellView(raw, *c.st, prefix)
+				if raw.Valid(true) == nil {
+					cell = newCellView(raw, *c.st, prefix)
+				}
 			}
 			hr.Cells = append(hr.Cells, rowCellView{ID: rowCellID(object, row.Key, i), Label: v.Columns[i].Title, Class: v.Columns[i].Class, Cell: cell})
 		}
