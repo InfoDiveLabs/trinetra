@@ -173,6 +173,9 @@ func (r *pluginRelay) call(node, method string, args any, out any) error {
 		if msg == "unknown method" {
 			return fmt.Errorf("node %s: %w", id, protocol.ErrUnavailable)
 		}
+		if msg == "too large" {
+			return fmt.Errorf("node %s: %w", id, protocol.ErrTooLarge)
+		}
 		return fmt.Errorf("node %s: %s", id, msg)
 	}
 	if err := json.Unmarshal([]byte(res.Output), out); err != nil {

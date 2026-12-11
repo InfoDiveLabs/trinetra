@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -277,7 +278,7 @@ func TestRemoteColumnsComeFromCacheAndIsolatePlugins(t *testing.T) {
 		}
 		switch r.PluginID {
 		case "big":
-			return RowHooksResult{}, errors.New("node n: too large")
+			return RowHooksResult{}, fmt.Errorf("node n: %w", protocol.ErrTooLarge)
 		case "old":
 			return RowHooksResult{}, protocol.ErrUnavailable
 		}
@@ -461,5 +462,107 @@ func TestFailedRelayShowsOnlyOfferedColumns(t *testing.T) {
 	}
 	if res, _ = m.RowHooks(remoteReq(5)); len(res.Columns) != 2 {
 		t.Fatalf("admin: %+v", res.Columns)
+	}
+}
+
+func TestColdFillIsRecheckedAboutASecondLater(t *testing.T) {
+	fl := &fakeFleet{}
+	var calls atomic.Int32
+	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
+		if r.PluginID == "" {
+			return RowHooksResult{Columns: []RowColumn{header("p", "s")}}, nil
+		}
+		if calls.Add(1) == 1 {
+			return RowHooksResult{Columns: []RowColumn{header("p", "s")}}, nil
+		}
+		return cellsFor("p", "s", r.Rows), nil
+	}
+	m := Compose(nil, &fakeUI{}, nil, fl).(*composed)
+	m.RowHooks(remoteReq(20))
+	time.Sleep(1600 * time.Millisecond)
+	res, err := m.RowHooks(remoteReq(20))
+	if err != nil || len(res.Columns) != 1 || len(res.Columns[0].Cells) != 20 {
+		t.Fatalf("%+v %v", res.Columns, err)
+	}
+	m.rc.wait()
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("%d column fetches", n)
+	}
+}
+
+func TestColdRecheckGivesUp(t *testing.T) {
+	old := remoteRecheck
+	remoteRecheck = 10 * time.Millisecond
+	t.Cleanup(func() { remoteRecheck = old })
+	fl := &fakeFleet{}
+	var calls atomic.Int32
+	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
+		if r.PluginID != "" {
+			calls.Add(1)
+		}
+		return RowHooksResult{Columns: []RowColumn{header("p", "s")}}, nil
+	}
+	m := Compose(nil, &fakeUI{}, nil, fl).(*composed)
+	m.RowHooks(remoteReq(5))
+	m.rc.wait()
+	if n := calls.Load(); n != 1+remoteColdTries {
+		t.Fatalf("%d fetches for a plugin that never has cells", n)
+	}
+}
+
+func TestConcurrentReadersShareOneActionsCall(t *testing.T) {
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	fl := &fakeFleet{actFn: func(r RowHooksRequest) (RowHooksResult, error) {
+		calls.Add(1)
+		<-gate
+		return hooksFor(r), nil
+	}}
+	m := Compose(nil, &fakeUI{}, nil, fl)
+	var wg sync.WaitGroup
+	var bad atomic.Int32
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := m.RowHooks(remoteReq(30))
+			if err != nil || len(res.Actions) != 30 {
+				bad.Add(1)
+			}
+		}()
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+	if calls.Load() != 1 || bad.Load() != 0 {
+		t.Fatalf("%d calls, %d bad readers", calls.Load(), bad.Load())
+	}
+}
+
+func TestFailedActionsStillReturnCachedColumns(t *testing.T) {
+	fl := &fakeFleet{}
+	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
+		if r.PluginID == "" {
+			return RowHooksResult{Columns: []RowColumn{header("p", "s")}}, nil
+		}
+		return cellsFor("p", "s", r.Rows), nil
+	}
+	var broken atomic.Bool
+	fl.actFn = func(r RowHooksRequest) (RowHooksResult, error) {
+		if broken.Load() {
+			return RowHooksResult{}, errors.New("node abc: too many pending requests for this node")
+		}
+		return hooksFor(r), nil
+	}
+	m := Compose(nil, &fakeUI{}, nil, fl).(*composed)
+	m.RowHooks(remoteReq(10))
+	m.rc.wait()
+	broken.Store(true)
+	res, err := m.RowHooks(remoteReq(10))
+	if err != nil || len(res.Actions) != 0 || len(res.Columns) != 1 || len(res.Columns[0].Cells) != 10 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := Compose(nil, &fakeUI{}, nil, fl).RowHooks(remoteReq(10)); err == nil {
+		t.Fatal("no columns and no actions must still be an error")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -17,6 +18,8 @@ type composed struct {
 	ui    UI
 	fleet FleetOps
 	rc    remoteCols
+	afMu  sync.Mutex
+	af    map[actionsKey]*actionsFlight
 }
 
 // Compose builds a Manager from parts; a nil part answers ErrUnavailable. UI calls whose Node is not "" or "self" go to f.Relay*.
@@ -102,16 +105,22 @@ func (m *composed) RowHooks(r RowHooksRequest) (RowHooksResult, error) {
 		r.Part = PartActions
 	}
 	noActions := remote && (r.Object == "service" || r.Object == "process")
+	var actErr error
 	if !noActions {
-		res, err := m.hookBatches(r, step, remote)
-		if err != nil {
-			return RowHooksResult{}, err
+		out, actErr = m.hookBatches(r, step, remote)
+		if actErr != nil {
+			out = RowHooksResult{}
 		}
-		out = res
 	}
 	if remote {
 		r.Part = PartColumns
 		out.Columns = m.remoteColumns(r)
+		if actErr != nil && len(out.Columns) > 0 {
+			return out, nil
+		}
+	}
+	if actErr != nil {
+		return RowHooksResult{}, actErr
 	}
 	return out, nil
 }
@@ -144,23 +153,64 @@ func (m *composed) hookBatches(r RowHooksRequest, step int, remote bool) (RowHoo
 	if !remote {
 		return run()
 	}
-	type answer struct {
-		res RowHooksResult
-		err error
-	}
-	ch := make(chan answer, 1)
-	safego.Once("plugins:relay", func(context.Context) {
-		res, err := run()
-		ch <- answer{res, err}
-	})
+	f := m.actionsFlight(r, run)
 	t := time.NewTimer(relayActionsWait)
 	defer t.Stop()
 	select {
-	case a := <-ch:
-		return a.res, a.err
+	case <-f.done:
+		return f.res.clone(), f.err
 	case <-t.C:
 		return RowHooksResult{}, fmt.Errorf("%w: node %s did not answer in time", protocol.ErrUnavailable, r.Node)
 	}
+}
+
+type actionsKey struct {
+	node, object string
+	role         manifest.Role
+	n            int
+	first, last  string
+}
+
+type actionsFlight struct {
+	done chan struct{}
+	res  RowHooksResult
+	err  error
+}
+
+func (r RowHooksResult) clone() RowHooksResult {
+	if r.Actions != nil {
+		r.Actions = maps.Clone(r.Actions)
+	}
+	r.Columns = slices.Clone(r.Columns)
+	return r
+}
+
+// actionsFlight returns the relay call in progress for the same node, table, role and rows, or starts run as that call.
+func (m *composed) actionsFlight(r RowHooksRequest, run func() (RowHooksResult, error)) *actionsFlight {
+	k := actionsKey{node: r.Node, object: r.Object, role: r.Role, n: len(r.Rows)}
+	if len(r.Rows) > 0 {
+		k.first, k.last = r.Rows[0].Key, r.Rows[len(r.Rows)-1].Key
+	}
+	m.afMu.Lock()
+	defer m.afMu.Unlock()
+	if f := m.af[k]; f != nil {
+		return f
+	}
+	if m.af == nil {
+		m.af = map[actionsKey]*actionsFlight{}
+	}
+	f := &actionsFlight{done: make(chan struct{})}
+	m.af[k] = f
+	safego.Once("plugins:relay", func(context.Context) {
+		defer func() {
+			m.afMu.Lock()
+			delete(m.af, k)
+			m.afMu.Unlock()
+			close(f.done)
+		}()
+		f.res, f.err = run()
+	})
+	return f
 }
 
 func mergeColumn(cols *[]RowColumn, col RowColumn) {
