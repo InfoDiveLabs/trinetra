@@ -438,8 +438,8 @@ goroutine drains a queue of 1,024 records, folds repeats of the same error
 into a count and rotates the file at 8 MiB. A caller never waits on the disk:
 a full queue drops the record and counts it, and a failing disk prints one
 line to stderr. `trinetra-web` cannot write the daemon's files, so its handler
-batches records (every 2 seconds or 50 records) and sends them over the
-control socket with `Errors.Report`, which needs the full-grant token. The
+batches records (every 2 seconds or 50 records), folds repeats of one error in
+a batch into a count, and sends them over the control socket with `Errors.Report`, which needs the full-grant token. The
 daemon accepts at most 50 records a call and 600 a minute, files them under
 `web`, stamps its own host and version, and passes them through the secret
 redactor. When the daemon cannot be reached the batch is dropped and one line

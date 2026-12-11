@@ -16,6 +16,7 @@ import (
 const (
 	reportMaxCall   = 50
 	reportMaxMinute = 600
+	reportMaxCount  = 100_000
 	groupsCacheFor  = 5 * time.Second
 	reportPast      = 10 * time.Minute
 	reportFuture    = time.Minute
@@ -123,7 +124,7 @@ func (a *errorsAPI) admit(now time.Time, n int) int {
 
 func (a *errorsAPI) forwarded(r core.ErrorRecord, now time.Time) core.ErrorRecord {
 	r = errlog.Clean(errlog.ForPlugin(errlog.Clean(r)))
-	r.Host, r.Version, r.Count = a.host, "", 1
+	r.Host, r.Version, r.Count = a.host, "", max(1, min(r.Count, reportMaxCount))
 	rewritten := r.Component != "web" && !strings.HasPrefix(r.Component, "web:")
 	if rewritten {
 		r.Component = "web"

@@ -901,9 +901,10 @@ children send records; none of them is trusted with the shape of a record.
   stripped of terminal escapes, cut at a line boundary so no half-line of a
   secret survives the cut, redacted, and kept only in `stderr_tail`.
 - `trinetra-web` holds the full-grant token, as before. Its records are capped
-  at 600 a minute, filed under `web`, stamped with the daemon's host and
-  version, and redacted, and fields carrying output or command lines are
-  dropped.
+  at 600 a minute after repeats are folded, so a client that makes one line
+  repeat on every request does not use up the budget. They are filed under
+  `web`, stamped with the daemon's host and version, and redacted, and fields
+  carrying output or command lines are dropped.
 - Fleet children are untrusted input. See
   [Fleet: Errors from the children](13-fleet.md#errors-from-the-children): the
   master sets the host from the authenticated node, scopes the `err_id` to the

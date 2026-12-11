@@ -236,3 +236,56 @@ func TestRenderSlotPanicIsFailedCard(t *testing.T) {
 		t.Fatalf("panic render: %s", out)
 	}
 }
+
+func TestForwarderFoldsRepeatsBeforeSending(t *testing.T) {
+	sink := &reportSink{}
+	f := newForwarder(sink.report, errlog.For("web"), time.Now, time.Hour)
+	semi := errlog.Record{Level: errlog.LevelWarn, Component: "stdlog", ErrID: errlog.ErrID("stdlog", "http: URL query contains semicolon", ""),
+		Msg: "http: URL query contains semicolon, which is no longer a supported separator"}
+	for range 200 {
+		f.Write(semi)
+	}
+	f.Write(errlog.Record{Level: errlog.LevelError, Component: "web", ErrID: errlog.ErrID("web", "panic", "h"), Msg: "panic: boom"})
+	f.Close()
+	recs, _ := sink.snapshot()
+	counts := map[string]int{}
+	for _, r := range recs {
+		counts[r.Msg] += max(1, r.Count)
+	}
+	if len(recs) != 2 || counts[semi.Msg] != 200 || counts["panic: boom"] != 1 {
+		t.Fatalf("sent %d records: %v", len(recs), counts)
+	}
+}
+
+func TestForwarderFloodLeavesBudgetForRealErrors(t *testing.T) {
+	const budget = 600
+	var mu sync.Mutex
+	used, kept := 0, map[string]int{}
+	report := func(recs []core.ErrorRecord) error {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, r := range recs {
+			if used == budget {
+				return nil
+			}
+			used++
+			kept[r.Msg] += max(1, r.Count)
+		}
+		return nil
+	}
+	f := newForwarder(report, errlog.For("web"), time.Now, 20*time.Millisecond)
+	semi := errlog.Record{Level: errlog.LevelWarn, Component: "stdlog", ErrID: errlog.ErrID("stdlog", "semicolon", ""), Msg: "semicolon"}
+	for i := range 6000 {
+		f.Write(semi)
+		if i%100 == 0 {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	f.Write(errlog.Record{Level: errlog.LevelError, Component: "web", ErrID: errlog.ErrID("web", "panic", "h"), Msg: "panic: boom"})
+	f.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if kept["panic: boom"] != 1 || used > 100 {
+		t.Fatalf("budget used %d, kept %v", used, kept)
+	}
+}

@@ -63,7 +63,11 @@ func TestReportForcesComponentAndHost(t *testing.T) {
 	}
 	byMsg := map[string]errlog.Record{}
 	for _, r := range got {
-		if r.Host != "me" || r.Version != "v9" || r.Count != 1 {
+		want := 1
+		if r.Msg == "daemon spoof" {
+			want = 500
+		}
+		if r.Host != "me" || r.Version != "v9" || r.Count != want {
 			t.Errorf("host/version/count not forced: %+v", r)
 		}
 		byMsg[r.Msg] = r
@@ -191,5 +195,26 @@ func TestReportRewrittenComponentGetsNewErrID(t *testing.T) {
 	}
 	if total != 2 {
 		t.Fatalf("count %d", total)
+	}
+}
+
+func TestReportFoldedCountCostsOneAndIsCapped(t *testing.T) {
+	api, j, _ := newTestErrorsAPI(t)
+	recs := []core.ErrorRecord{
+		{Level: errlog.LevelWarn, Component: "stdlog", Msg: "http: URL query contains semicolon", Count: 5000},
+		{Level: errlog.LevelWarn, Component: "web", Msg: "huge", Count: 1 << 40},
+	}
+	if err := api.Report(recs); err != nil {
+		t.Fatal(err)
+	}
+	if api.accepted != 2 {
+		t.Fatalf("budget used %d", api.accepted)
+	}
+	counts := map[string]int{}
+	for _, r := range closedRecords(t, j) {
+		counts[r.Msg] += r.Count
+	}
+	if counts["http: URL query contains semicolon"] != 5000 || counts["huge"] != reportMaxCount {
+		t.Fatalf("counts %v", counts)
 	}
 }

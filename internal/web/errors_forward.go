@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -82,11 +83,23 @@ func (f *Forwarder) run(context.Context) {
 	t := time.NewTicker(f.every)
 	defer t.Stop()
 	var batch []core.ErrorRecord
+	seen := map[string]int{}
+	flush := func() {
+		f.send(batch)
+		batch = nil
+		clear(seen)
+	}
 	add := func(r errlog.Record) {
-		batch = append(batch, errlog.Clean(r))
+		r = errlog.Clean(r)
+		r.Count = max(1, r.Count)
+		if i, ok := seen[r.ErrID]; ok && r.ErrID != "" {
+			batch[i].Count = min(batch[i].Count, math.MaxInt-r.Count) + r.Count
+			return
+		}
+		seen[r.ErrID] = len(batch)
+		batch = append(batch, r)
 		if len(batch) >= forwardBatch {
-			f.send(batch)
-			batch = nil
+			flush()
 		}
 	}
 	for {
@@ -94,8 +107,7 @@ func (f *Forwarder) run(context.Context) {
 		case r := <-f.queue:
 			add(r)
 		case <-t.C:
-			f.send(batch)
-			batch = nil
+			flush()
 		case <-f.quit:
 			for drained := false; !drained; {
 				select {
@@ -105,7 +117,7 @@ func (f *Forwarder) run(context.Context) {
 					drained = true
 				}
 			}
-			f.send(batch)
+			flush()
 			close(f.done)
 			return
 		}
