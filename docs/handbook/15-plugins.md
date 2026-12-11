@@ -117,6 +117,8 @@ sudo trinetra plugin enable uptime
 
 This lists each permission with its plain-language description, and under it the scope you are granting: the exact log file patterns for `logs.files`, and the requested memory, CPU and tasks next to the defaults for `resources.raise`. It then asks `Grant these permissions? [y/N]`. For scripts, `--accept=perm1,perm2` must list exactly the plugin's permissions; unverified plugins additionally need `--i-understand-the-risk`. The grant is recorded with who gave it, from where (`cli`, `web` or a fleet master) and for which version.
 
+Under the permissions, enable and install also list **Appears in**: the places on the core screens the plugin adds itself to (for example a column on Containers or a section on an alert). You approve them with the permissions. An update that adds a place waits for your approval, like one that adds a permission (see [Updating](#updating)). A plugin installed before 0.8.0-beta.3 keeps working with the places it already had.
+
 In the web UI, **Install** on a catalog entry (or the **Install from URL** box, which takes a catalog id such as `uptime` or `uptime@0.1.0`, or an `https://` URL; local files are CLI only) opens the plugin's page, and **Enable** leads to a consent page with the same list.
 
 Settings are described by the plugin and shown as a form on its Integrations page. From the CLI:
@@ -222,7 +224,7 @@ sudo trinetra plugin update uptime
 sudo trinetra plugin update --all
 ```
 
-Only plugins installed from the registry are updated this way, and only to a verified version. If the new version asks for **no new permissions**, it replaces the old one and restarts. If it asks for **new permissions**, or drops from verified to unverified, the new version is downloaded and held as pending: the old version keeps running on its old grant, and you are told to run `trinetra plugin enable <id>` to review and accept the new permissions (on the web, **Update** takes you to the consent page). A wider scope counts too: a version that adds a log file pattern, or asks for more memory, CPU or tasks than you granted, waits for consent even though the permission name is the same. Nothing is widened without a fresh consent. This holds for `plugin update`, `plugin install <id>@<version>` over an enabled plugin and the web **Update** button alike; a disabled or failed plugin is updated with no grant at all and asks for every permission when you enable it. There is no automatic plugin update.
+Only plugins installed from the registry are updated this way, and only to a verified version. If the new version asks for **no new permissions**, it replaces the old one and restarts. If it asks for **new permissions**, or drops from verified to unverified, the new version is downloaded and held as pending: the old version keeps running on its old grant, and you are told to run `trinetra plugin enable <id>` to review and accept the new permissions (on the web, **Update** takes you to the consent page). A new place the plugin appears in counts too (see **Appears in** under [Install, enable, configure](#install-enable-configure)). A wider scope counts too: a version that adds a log file pattern, or asks for more memory, CPU or tasks than you granted, waits for consent even though the permission name is the same. Nothing is widened without a fresh consent. This holds for `plugin update`, `plugin install <id>@<version>` over an enabled plugin and the web **Update** button alike; a disabled or failed plugin is updated with no grant at all and asks for every permission when you enable it. There is no automatic plugin update.
 
 ## First-party plugins
 
@@ -374,6 +376,19 @@ Reports and log lines from one plugin share a budget of 60 records and 256 KiB a
 **Link widgets.** With host API 1.4 a plugin's panel can show up to 4 links as buttons, each opening an `https://` page in a new tab and showing the destination host. A link the web UI considers unsafe (not `https`, an IP address, a user name in the URL, bidi controls in the label, or a URL that seems to carry a secret) turns the panel into an error card instead.
 
 Host API 1.4 comes with Trinetra 0.8.0-beta.2 and SDK v0.3.0. A plugin that needs it shows as `incompatible` on an older Trinetra.
+
+## Plugins on the core screens
+
+With host API 1.5 a plugin can add row actions, columns and drawer sections to Containers, Monitoring, Fleet, Errors and Alerts, an `alert.section` to the alert page, and nav pages under Monitor or Settings. `alert.section` and those nav pages need host API 1.5 and `alert.section` always needs `alerts.read`. The consent screen lists them under **Appears in**.
+
+- **Buttons.** A plugin button opens a confirmation dialog. It says what Trinetra will run (permission, verb, target, node), shows the plugin's own text (at most 160 characters) apart, and has no checkbox. A critical action also asks for the typed host name and a passkey. Every action runs by POST with the CSRF token; opening the link only shows the dialog. A button is disabled, with the reason, when Trinetra would refuse the target as protected. For a container that was created but never started, the reason is that Docker reports no network files for it, so Trinetra cannot rule out that it shares its own network; start it once with Docker.
+- **Sidebar.** At most 4 plugin pages sit under each core heading (Monitor, for example); the rest go under Plugins. A page your role cannot open is not listed.
+- **Dashboard tiles.** A plugin tile whose value does not start with a digit is drawn small, like "Online", with no tone. You can pick at most 4 tiles; more shows "Pick at most 4 tiles."
+- **Limits.** Meters outside 0 to 1 are set to the nearest end (a NaN meter is dropped). A cell over 120 bytes is cut and ends in "…". A title, label, key, column header or action text with a bidi or C1 control character is refused and only that widget shows a refusal card.
+- **Page links.** A link such as `trinetra:page/<id>?<key>=<val>` may carry one parameter. Trinetra gives it to that plugin's own page only.
+- **Older plugins.** A plugin that declares host API 1.4 or older and has sections is treated as appearing in those sections for consent. Its consent digest changed in 0.8.0-beta.3, so a fleet push of such a plugin between versions before and after it is refused until both sides are upgraded.
+
+Host API 1.5 comes with Trinetra 0.8.0-beta.3 and SDK v0.4.0. A plugin that needs it shows as `incompatible` on an older Trinetra.
 
 ## Troubleshooting
 

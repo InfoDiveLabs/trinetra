@@ -814,6 +814,11 @@ host, never around it:
   seconds, bound to the plugin, permission, verb, target and user. A plugin
   cannot mint one. A call without a ticket works only for a permission the
   admin granted for unattended use, and is capped at 6 per target per hour.
+- **Confirmation.** A plugin button opens a dialog written by Trinetra. The
+  plugin's own text is cut to 160 characters and shown apart, and an action
+  runs only by POST with the CSRF token, so a link cannot run one. A
+  placement a plugin adds on a core screen needs your consent like a
+  permission does.
 - **Critical actions** (reboot, package upgrade, `commands.run`) need one
   fresh passkey assertion per action, with a PIN or biometric, and the typed
   server name (`server.name`, else the hostname).

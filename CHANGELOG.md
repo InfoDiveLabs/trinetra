@@ -8,6 +8,33 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+## [0.8.0-beta.3] - 2026-12-11
+
+### Added
+
+- Plugin actions, columns and drawer sections on the core screens (host_api 1.5): plugin row actions, columns and drawer sections now appear on Containers, Monitoring, Fleet, Errors and Alerts, and an alert page can carry a plugin section (`alert.section`). Plugin authors: see `sdk/CHANGELOG.md` for SDK v0.4.0.
+- A confirmation dialog for every plugin action. It names the plugin, permission, verb, target and node, and shows the plugin's own text, cut to 160 runes, apart from Trinetra's. A critical action still asks for the typed host name and a passkey.
+- A page reference may carry one parameter: `trinetra:page/<id>?<key>=<val>`. Trinetra passes it to that plugin's own page only, never to another slot or plugin.
+- Sidebar: at most 4 plugin pages sit under each core heading (Monitor and the others); the rest go under Plugins. A page your role cannot open is not listed.
+- `systemd.read` (tier low) and `proc.read` (tier medium) can be granted. They open no host method; they gate service and process columns.
+
+### Changed
+
+- Placement consent. Installing or updating a plugin now shows "Appears in", the places on the core screens it adds itself to, on the web consent and plan pages and in the CLI. An update that adds a place waits for your approval, as one that adds a permission does. It is enforced for every slot that appears on a core screen, at every host_api, through the same list the consent digest covers. Plugins installed before this release keep working and need no new approval.
+- Older plugins with sections get new consent digests. A plugin that declares host_api ^1.4 or older and has sections (or nav pages) now has its sections counted as places, so its digest differs from beta.2's. A fleet push of such a plugin between a master and a node on different versions is refused, failing closed, until both are upgraded.
+- New slots need host_api 1.5. `alert.section`, and nav pages under Monitor or Settings, are refused for a plugin that declares less. `alert.section` always needs `alerts.read`.
+- A title, label, key, column header or action text with a bidi or C1 control character is refused at every host_api, including plugins that declared 1.4 or older. Only the widget that holds it is dropped, with a refusal card; the rest of the view renders.
+- Every plugin action runs by POST with the CSRF token. Opening the confirmation by GET only shows it, so a link from another site cannot run an action.
+- A meter outside 0 to 1 is set to the nearest end; a NaN meter is dropped. A cell longer than the limit is cut and ends in "…".
+- A plugin dashboard tile whose value does not start with a digit is drawn in the small word style (like "Online") and takes no tone. Saving the dashboard with more than 4 tiles shows "Pick at most 4 tiles."
+- The refusal shown for a container that was created but never started names the reason and says to start it once with Docker.
+- Empty plugin cells use the same dash as core cells in the same table.
+
+### Known limits
+
+- The `sdk/plugincheck` tests take about 6 minutes.
+- SDK v0.4.0 is published as its own tag, `sdk/v0.4.0`, after this release is merged. Until then the module builds against `./sdk`.
+
 ## [0.8.0-beta.2] - 2026-12-11
 
 ### Added
@@ -990,6 +1017,7 @@ and management tooling move out of process.
   collection, threshold and anomaly detection, and Telegram alerting.
 
 [Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.7.0-beta.4...HEAD
+[0.8.0-beta.3]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.8.0-beta.3
 [0.7.0-beta.4]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.4
 [0.7.0-beta.3]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.3
 [0.7.0-beta.2]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.2
