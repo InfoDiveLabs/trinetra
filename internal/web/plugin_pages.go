@@ -192,7 +192,7 @@ func actionBackPath(r *http.Request) string {
 
 // actionRefusal returns the host's own reason for an action it refused, which the admin should see.
 func actionRefusal(err error) (string, bool) {
-	for _, e := range []error{protocol.ErrBusy, protocol.ErrTicket, protocol.ErrRateLimited, protocol.ErrReauthRequired, protocol.ErrTypedHost, protocol.ErrPermissionDenied, protocol.ErrNeedsRoot, protocol.ErrNotAvailable, protocol.ErrActionMismatch, protocol.ErrNotRunning, errReauth} {
+	for _, e := range []error{protocol.ErrBusy, protocol.ErrTicket, protocol.ErrRateLimited, protocol.ErrReauthRequired, protocol.ErrTypedHost, protocol.ErrPermissionDenied, protocol.ErrNeedsRoot, protocol.ErrNotAvailable, protocol.ErrActionMismatch, protocol.ErrNotRunning, protocol.ErrUnavailable, protocol.ErrNotFound, errReauth} {
 		if errors.Is(err, e) {
 			return flashReason(err), true
 		}

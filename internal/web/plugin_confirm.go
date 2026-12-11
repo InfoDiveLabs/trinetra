@@ -38,7 +38,6 @@ type actionCall struct {
 	decl            manifest.ActionDecl
 	info            manifest.PermInfo
 	ticketed        bool
-	gone            bool
 	role            manifest.Role
 	node, container string
 	params          map[string]string
@@ -47,9 +46,14 @@ type actionCall struct {
 
 var refusedText sync.Map
 
-// pluginText returns s, or fallback when s carries a bidi or C1 control character; each refusal is logged once.
+const maxActionText = 160
+
+// pluginText returns s cut to maxActionText runes, or fallback when s carries a bidi or C1 control character; each refusal is logged once.
 func pluginText(pluginID, key, field, s, fallback string) string {
 	if !plugin.HasBidiOrC1(s) {
+		if r := []rune(s); len(r) > maxActionText {
+			return string(r[:maxActionText-1]) + "…"
+		}
 		return s
 	}
 	if _, seen := refusedText.LoadOrStore(pluginID+"\x00"+key+"\x00"+field, true); !seen {
@@ -83,7 +87,6 @@ func actionButton(av ActionView) template.HTML {
 
 func isHTMX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }
 
-// actionParams reads param.* and, for the dialog's own URL only, target.
 func actionParams(vals url.Values, withTarget bool) map[string]string {
 	params := map[string]string{}
 	if v := vals.Get("param.target"); v != "" && len(v) <= protocol.MaxWidgetString {
@@ -100,7 +103,6 @@ func actionParams(vals url.Values, withTarget bool) map[string]string {
 	return params
 }
 
-// localPath returns p when it is a path on this site, else "".
 func localPath(p string) string {
 	u, err := url.Parse(p)
 	if err != nil || p == "" || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, "\\\r\n") {
@@ -109,11 +111,24 @@ func localPath(p string) string {
 	return p
 }
 
-// resolveAction checks the request against the running manifest and the viewer's role; it answers the request itself when it returns false.
+// actionError answers an htmx request with a compact host body and any other with the page.
+func actionError(w http.ResponseWriter, r *http.Request, d Deps, status int, msg string) {
+	if isHTMX(r) {
+		writeDialog(w, status, "pc-error", msg)
+		return
+	}
+	switch status {
+	case http.StatusNotFound:
+		renderNotFound(w, r, d, msg)
+	default:
+		http.Error(w, msg, status)
+	}
+}
+
 func resolveAction(w http.ResponseWriter, r *http.Request, d Deps, vals url.Values, withTarget bool) (*actionCall, bool) {
 	m := pluginManager(d)
 	if m == nil {
-		renderNotFound(w, r, d, "plugins are unavailable")
+		actionError(w, r, d, http.StatusNotFound, "Plugins are unavailable.")
 		return nil, false
 	}
 	pid, aid := vals.Get("plugin"), vals.Get("action")
@@ -124,16 +139,17 @@ func resolveAction(w http.ResponseWriter, r *http.Request, d Deps, vals url.Valu
 	}
 	st, err := m.Get(pid)
 	switch {
-	case errors.Is(err, protocol.ErrNotFound) && manifest.IDPattern.MatchString(pid):
-		c.st.ID, c.decl, c.gone = pid, manifest.ActionDecl{ID: aid, Label: aid}, true
-		return c, true
+	case errors.Is(err, protocol.ErrNotFound):
+		actionError(w, r, d, http.StatusNotFound, "No such plugin is installed.")
+		return nil, false
 	case err != nil:
-		renderPluginErr(w, r, d, err)
+		webLog.Errorf("web: plugin: %v", err)
+		actionError(w, r, d, http.StatusInternalServerError, "The plugin manager failed.")
 		return nil, false
 	}
 	decl, ok := st.Manifest.ActionDecl(aid)
 	if !ok {
-		renderNotFound(w, r, d, "no such action")
+		actionError(w, r, d, http.StatusNotFound, "No such action.")
 		return nil, false
 	}
 	c.st, c.decl, c.info = st, decl, manifest.InfoOf(decl.Permission)
@@ -150,8 +166,9 @@ func resolveAction(w http.ResponseWriter, r *http.Request, d Deps, vals url.Valu
 		writeDialog(w, http.StatusForbidden, "pc-denied", confirmView{ActionView: ActionView{Needs: needs}, Back: c.back})
 		return nil, false
 	}
-	if c.ticketed && (c.container != "" && !protocol.ValidRowKey(c.container) || c.params["target"] != "" && !protocol.ValidRowKey(c.params["target"])) {
-		http.Error(w, "invalid target", http.StatusBadRequest)
+	t := c.params["target"]
+	if c.ticketed && (c.container != "" && !protocol.ValidRowKey(c.container) || t != "" && !protocol.ValidRowKey(t)) || c.container != "" && t != "" && c.container != t {
+		actionError(w, r, d, http.StatusBadRequest, "The action's target is not valid.")
 		return nil, false
 	}
 	return c, true
@@ -168,14 +185,9 @@ func (c *actionCall) view(r *http.Request, d Deps) ActionView {
 	if sess, ok := sessionFromContext(r); ok {
 		csrf = sess.CSRF
 	}
-	av := newActionView(c.st, c.decl.ID, c.params, widgetCtx{CSRF: csrf, Node: c.node, Container: c.container, Role: c.role, NodeName: nodeDisplayName(r, d, c.node)})
-	if c.gone {
-		av.PluginName, av.Label = c.st.ID, c.decl.ID
-	}
-	return av
+	return newActionView(c.st, c.decl.ID, c.params, widgetCtx{CSRF: csrf, Node: c.node, Container: c.container, Role: c.role, NodeName: nodeDisplayName(r, d, c.node)})
 }
 
-// button names the act: the label and, for a ticketed action on a named target, the target.
 func (v confirmView) button() string {
 	if v.Ticketed && v.Target != "host" {
 		return v.Label + " " + v.Target
@@ -183,13 +195,10 @@ func (v confirmView) button() string {
 	return v.Label
 }
 
-// grantRefusal is the host's reason it will not run c now, or "" when the daemon should be asked.
+// grantRefusal mirrors the daemon's checks for a local action, without calling the plugin.
 func (c *actionCall) grantRefusal() string {
 	st := c.st
 	name := pluginText(st.ID, c.decl.ID, "name", st.Manifest.Name, st.ID)
-	if c.gone {
-		return st.ID + " is no longer installed"
-	}
 	if c.node == "" {
 		switch {
 		case st.State != plugin.StateEnabled:
@@ -209,13 +218,13 @@ func (c *actionCall) grantRefusal() string {
 	if len(c.info.Verbs) > 0 && !ps.AllowsVerb(c.decl.Verb) {
 		return fmt.Sprintf("%s %s is outside the grant of %s", perm, c.decl.Verb, name)
 	}
-	if t := actionTarget(c.info, c.container, c.params); c.info.Targets != "" && !manifest.TargetMatch(ps.Targets, t, true) {
+	if t := actionTarget(c.info, c.container, c.params); c.info.Targets != "" && t != "host" && !manifest.TargetMatch(ps.Targets, t, true) {
 		return fmt.Sprintf("%s is not among the targets %s was granted", t, name)
 	}
 	return ""
 }
 
-// confirmBody builds the dialog body; it mints the nonce of a ticketed action, the only place one is minted.
+// confirmBody is the only place a nonce is minted.
 func (c *actionCall) confirmBody(r *http.Request, d Deps) confirmView {
 	v := confirmView{ActionView: c.view(r, d), Back: c.back}
 	if v.Refusal = c.grantRefusal(); v.Refusal != "" {
@@ -228,13 +237,13 @@ func (c *actionCall) confirmBody(r *http.Request, d Deps) confirmView {
 	return v
 }
 
-// pluginConfirmHandler serves the dialog body: GET for buttons, POST (CSRF-checked) for form widgets.
+// pluginConfirmHandler renders the dialog for GET and runs nothing; a CSRF-checked POST from a form widget runs a non-mutating action directly.
 func pluginConfirmHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vals := r.URL.Query()
 		if r.Method == http.MethodPost {
 			if err := r.ParseForm(); err != nil {
-				http.Error(w, "invalid form", http.StatusBadRequest)
+				actionError(w, r, d, http.StatusBadRequest, "The form could not be read.")
 				return
 			}
 			vals = r.PostForm
@@ -243,7 +252,7 @@ func pluginConfirmHandler(d Deps) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if !c.gone && !c.decl.Mutating && !c.ticketed {
+		if r.Method == http.MethodPost && !c.decl.Mutating && !c.ticketed {
 			runAction(w, r, d, c)
 			return
 		}
@@ -257,6 +266,7 @@ func pluginConfirmHandler(d Deps) http.HandlerFunc {
 	}
 }
 
+// PluginActionPageData is the no-JavaScript page around a dialog body or result.
 type PluginActionPageData struct {
 	PageData
 	Body template.HTML
@@ -273,7 +283,6 @@ func renderActionPage(w http.ResponseWriter, r *http.Request, d Deps, c *actionC
 	}
 }
 
-// resultBack is where the no-JavaScript result page leads: the container's drawer when the action had one.
 func (c *actionCall) resultBack() string {
 	if c.container == "" {
 		return c.back
@@ -297,11 +306,10 @@ func writeResult(w http.ResponseWriter, r *http.Request, d Deps, c *actionCall, 
 	renderActionPage(w, r, d, c, execWidgetTemplate("pc-result", v), status)
 }
 
-// pluginActionHandler runs a confirmed action and answers with the host-written outcome.
 func pluginActionHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
-			http.Error(w, "invalid form", http.StatusBadRequest)
+			actionError(w, r, d, http.StatusBadRequest, "The form could not be read.")
 			return
 		}
 		c, ok := resolveAction(w, r, d, r.PostForm, false)
@@ -309,20 +317,19 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		if c.decl.Mutating && r.PostForm.Get("confirmed") != "1" {
-			http.Error(w, "this action needs confirmation", http.StatusBadRequest)
+			actionError(w, r, d, http.StatusBadRequest, "This action needs confirmation.")
 			return
 		}
 		runAction(w, r, d, c)
 	}
 }
 
-// runAction checks the nonce and the grant, invokes the action, audits it and writes the result.
 func runAction(w http.ResponseWriter, r *http.Request, d Deps, c *actionCall) {
 	sess, _ := sessionFromContext(r)
 	v := resultView{ActionView: c.view(r, d)}
 	if c.ticketed && (sess == nil || !actionNonces.take(r.PostForm.Get("nonce"), nonceBind{CSRF: sess.CSRF, Plugin: c.st.ID, Action: c.decl.ID, Perm: string(c.decl.Permission), Verb: c.decl.Verb,
 		Node: c.node, Container: c.container, Target: c.params["target"]}, sess.UserID)) {
-		v.Outcome, v.Note = "already sent", "This dialog was already used or is out of date. Close it and open the action again."
+		v.Outcome, v.Note = "out of date or already sent", "Close this dialog and open the action again."
 		writeResult(w, r, d, c, v, http.StatusConflict)
 		return
 	}
@@ -358,10 +365,8 @@ func runAction(w http.ResponseWriter, r *http.Request, d Deps, c *actionCall) {
 		v.Outcome, v.Note = "refused", "The action failed. Details are in the plugin's log."
 		if msg, shown := actionRefusal(err); shown {
 			v.Note = msg
-		} else {
-			v.Ran, v.Outcome = true, "failed"
 		}
-		if errors.Is(err, errReauth) {
+		if errors.Is(err, errReauth) || errors.Is(err, protocol.ErrReauthRequired) {
 			v.Outcome = "the passkey check failed"
 		}
 		if errors.Is(err, protocol.ErrReauthRequired) || errors.Is(err, protocol.ErrTypedHost) || errors.Is(err, errReauth) {
@@ -402,6 +407,9 @@ func (c *actionCall) audit(d Deps, r *http.Request, err error, res protocol.Acti
 	}
 	if c.container != "" {
 		target = strings.TrimSpace(target + " container " + c.container)
+	}
+	if !c.ticketed && err != nil {
+		target = strings.TrimSpace(target + " [refused]")
 	}
 	if c.ticketed {
 		outcome := "sent"

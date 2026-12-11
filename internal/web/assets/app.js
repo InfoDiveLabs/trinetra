@@ -1854,14 +1854,14 @@
   // A slot whose request fails shows a host-written error card instead of "Loading…".
   function swSlotFailed(e){
     var el=e.detail&&e.detail.elt;
-    if(!el||!el.getAttribute||(el.getAttribute('hx-get')||'').indexOf('/plugins/slot')<0) return;
+    if(!el||!el.getAttribute||(el.getAttribute('hx-get')||el.getAttribute('data-src')||'').indexOf('/plugins/slot')<0) return;
     var card=mkEl('div','plugin-slot plugin-error');
     card.appendChild(mkEl('span','led warn'));
     card.appendChild(document.createTextNode(' '));
     card.appendChild(mkEl('b',null,el.getAttribute('data-plugin-name')||'A plugin'));
     card.appendChild(document.createTextNode(' could not be loaded. '));
     card.appendChild(mkEl('span','note','Reload the page to try again.'));
-    el.removeAttribute('hx-get');
+    el.removeAttribute('hx-get'); el.removeAttribute('data-src');
     el.replaceChildren(card);
   }
   document.addEventListener('htmx:responseError',swSlotFailed);
@@ -1898,7 +1898,18 @@
       load('POST',f.getAttribute('action'),f);
     });
     document.addEventListener('htmx:beforeSwap',function(e){
-      if(e.detail.target===dlg){ e.detail.shouldSwap=true; e.detail.isError=false; }
+      if(e.detail.target!==dlg) return;
+      e.detail.shouldSwap=true; e.detail.isError=false;
+      if((e.detail.serverResponse||'').indexOf('class="pc')<0){
+        e.detail.shouldSwap=false;
+        var box=mkEl('div','pc pc-error');
+        var h=mkEl('h2',null,'Cannot open this action'); h.id='pc-title'; box.appendChild(h);
+        box.appendChild(mkEl('p','pc-note','Trinetra answered '+e.detail.xhr.status+'. Reload the page and try again.'));
+        var act=mkEl('div','dialog-actions'), close=mkEl('button','btn','Close'); close.type='button'; close.setAttribute('data-pc-close','');
+        act.appendChild(close); box.appendChild(act);
+        dlg.replaceChildren(box);
+        if(!dlg.open) dlg.showModal();
+      }
     });
     document.addEventListener('htmx:afterSwap',function(e){
       if(e.detail.target!==dlg) return;
@@ -1915,7 +1926,7 @@
     // The default refresh re-reads the slot the button sat in.
     document.addEventListener('plugin-refresh',function(e){
       var s=e.target.closest&&e.target.closest('.plugin-slot[data-src]');
-      if(s) htmx.ajax('GET',s.getAttribute('data-src'),{target:s,swap:'outerHTML'});
+      if(s) htmx.ajax('GET',s.getAttribute('data-src'),{source:s,target:s,swap:'outerHTML'});
     });
   })();
 

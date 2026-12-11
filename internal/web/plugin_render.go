@@ -192,7 +192,7 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 		return errorCard(name, "is not running"), false, ""
 	}
 	if st.Manifest.Name != "" {
-		name = st.Manifest.Name
+		name = pluginText(st.ID, req.Request.SlotID, "name", st.Manifest.Name, st.ID)
 	}
 	if req.Request.User.Name == "" {
 		if u, ok := userFromContext(r); ok {

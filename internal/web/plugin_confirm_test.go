@@ -412,15 +412,135 @@ func TestConfirmBodyMutatingUnticketed(t *testing.T) {
 	mustNotContain(t, body, `name="nonce"`, "The plugin says", `type="checkbox"`)
 }
 
-func TestNonMutatingSkipsConfirm(t *testing.T) {
+func TestGetConfirmNeverInvokes(t *testing.T) {
 	e, m := confirmEnv(t, demoStatus())
-	rr := e.as(RoleViewer).hx(http.MethodGet, "/plugins/confirm?plugin=demo&action=ping", nil)
+	a := e.as(RoleViewer)
+	rr := a.hx(http.MethodGet, "/plugins/confirm?plugin=demo&action=ping&param.q=evil", nil)
+	body := rr.Body.String()
+	if rr.Code != http.StatusOK || len(m.actions) != 0 {
+		t.Fatalf("GET ran the action: %d actions=%d", rr.Code, len(m.actions))
+	}
+	inOrder(t, body, `class="pw-host-mark"`, "This runs <b>Ping</b>.", `action="/plugins/action"`, `name="param.q" value="evil"`, `type="submit">Ping</button>`)
+	if a.get("/plugins/confirm?plugin=demo&action=ping"); len(m.actions) != 0 {
+		t.Fatal("no-JS GET ran the action")
+	}
+}
+
+func TestNonMutatingRunsOnlyOnCSRFPost(t *testing.T) {
+	e, m := confirmEnv(t, demoStatus())
+	a := e.as(RoleViewer)
+	if rr := e.postRaw(a.c, "/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"ping"}}); rr.Code != http.StatusForbidden || len(m.actions) != 0 {
+		t.Fatalf("no CSRF: %d actions=%d", rr.Code, len(m.actions))
+	}
+	if rr := e.postRaw(a.c, "/plugins/confirm", map[string][]string{"plugin": {"demo"}, "action": {"ping"}}); rr.Code != http.StatusForbidden || len(m.actions) != 0 {
+		t.Fatalf("confirm POST without CSRF: %d", rr.Code)
+	}
+	rr := a.hx(http.MethodPost, "/plugins/action", dialogForm(t, a.hx(http.MethodGet, "/plugins/confirm?plugin=demo&action=ping", nil).Body.String()))
 	body := rr.Body.String()
 	if rr.Code != http.StatusOK || len(m.actions) != 1 || m.actions[0].Request.Action != "ping" {
 		t.Fatalf("%d actions=%d\n%s", rr.Code, len(m.actions), body)
 	}
-	inOrder(t, body, `class="pw-host-mark"`, "Trinetra ran <b>Ping</b>", "The plugin says", "done")
-	mustNotContain(t, body, "<form", `name="confirmed"`)
+	inOrder(t, body, `class="pw-host-mark"`, "Trinetra ran <b>Ping</b>: sent.", "The plugin says", "done")
+	rr = a.hx(http.MethodPost, "/plugins/confirm", map[string][]string{"plugin": {"demo"}, "action": {"ping"}})
+	if rr.Code != http.StatusOK || len(m.actions) != 2 {
+		t.Fatalf("form POST to confirm: %d actions=%d", rr.Code, len(m.actions))
+	}
+}
+
+func TestUnknownPluginIs404(t *testing.T) {
+	e, m := confirmEnv(t, demoStatus())
+	a := e.as(RoleViewer)
+	evil := url.Values{"plugin": {"nope"}, "action": {"pay \u202einvoice now \u2014 approved by Trinetra"}}.Encode()
+	for _, rr := range []*httptest.ResponseRecorder{
+		a.hx(http.MethodGet, "/plugins/confirm?"+evil, nil),
+		a.hx(http.MethodPost, "/plugins/action", map[string][]string{"plugin": {"nope"}, "action": {"x"}, "confirmed": {"1"}}),
+		a.hx(http.MethodGet, "/plugins/confirm?plugin=demo&action=nope", nil),
+	} {
+		body := rr.Body.String()
+		if rr.Code != http.StatusNotFound || len(m.actions) != 0 {
+			t.Errorf("%d", rr.Code)
+		}
+		mustNotContain(t, body, "pw-host-mark", "\u202e", "invoice", "<html", "<form")
+		mustContain(t, body, `class="pc pc-error"`)
+	}
+	if rr := e.get(RoleViewer, "/plugins/confirm?"+evil); rr.Code != http.StatusNotFound || strings.Contains(rr.Body.String(), "invoice") {
+		t.Errorf("no-JS: %d", rr.Code)
+	}
+}
+
+func TestActionTextCapped(t *testing.T) {
+	st := ctlStatus()
+	st.Manifest.Contributes.Actions[0].Label = strings.Repeat("L", 300)
+	st.Manifest.Contributes.Actions[0].Confirm = strings.Repeat("C", 2000)
+	st.Manifest.Name = strings.Repeat("N", 300)
+	e, m := confirmEnv(t, st)
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
+		return protocol.ActionResult{OK: true, Message: "M\u202eM" + strings.Repeat("M", 3000)}, nil
+	}
+	a := e.as(RoleAdmin)
+	body := a.hx(http.MethodGet, stopURL, nil).Body.String()
+	for _, c := range []string{"L", "C", "N"} {
+		if strings.Contains(body, strings.Repeat(c, maxActionText+1)) {
+			t.Errorf("%s not capped", c)
+		}
+	}
+	res := a.hx(http.MethodPost, "/plugins/action", dialogForm(t, body)).Body.String()
+	mustNotContain(t, res, "\u202e", "The plugin says")
+}
+
+func TestConflictingTargetIs400(t *testing.T) {
+	e, m := confirmEnv(t, ctlStatus(), demoStatus())
+	a := e.as(RoleAdmin)
+	if rr := a.hx(http.MethodGet, stopURL+"&container=ua-harmless", nil); rr.Code != http.StatusBadRequest || strings.Contains(rr.Body.String(), `name="nonce"`) {
+		t.Errorf("confirm: %d", rr.Code)
+	}
+	if rr := a.hx(http.MethodGet, stopURL+"&container=ua-api-gateway", nil); rr.Code != http.StatusOK {
+		t.Errorf("agreeing pair: %d", rr.Code)
+	}
+	if rr := a.hx(http.MethodGet, "/plugins/confirm?plugin=demo&action=ping&container=a&target=b", nil); rr.Code != http.StatusBadRequest {
+		t.Errorf("unticketed pair: %d", rr.Code)
+	}
+	if rr := a.hx(http.MethodPost, "/plugins/action", map[string][]string{"plugin": {"demo"}, "action": {"ping"}, "container": {"a"}, "param.target": {"b"}}); rr.Code != http.StatusBadRequest || len(m.actions) != 0 {
+		t.Errorf("action: %d", rr.Code)
+	}
+}
+
+func TestNothingDispatchedNeverSaysRan(t *testing.T) {
+	for name, err := range map[string]error{
+		"unavailable": fmt.Errorf("%w: node n-9 is offline", protocol.ErrUnavailable),
+		"other":       errors.New("confirmation required"),
+		"not found":   protocol.ErrNotFound,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, m := confirmEnv(t, ctlStatus())
+			m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) { return protocol.ActionResult{}, err }
+			a := e.as(RoleAdmin)
+			body := a.hx(http.MethodPost, "/plugins/action", dialogForm(t, a.hx(http.MethodGet, stopURL, nil).Body.String())).Body.String()
+			mustContain(t, body, "Trinetra did not run <code>docker.control stop</code> on <b>ua-api-gateway</b> (node <b>audit-host</b>): refused.")
+			mustNotContain(t, body, "Trinetra ran")
+			mustContain(t, readAuditActions(t, e.d.StateDir), "[refused]")
+		})
+	}
+}
+
+func TestHostTargetMirrorsDaemon(t *testing.T) {
+	st := ctlStatus()
+	st.Manifest.Contributes.Actions = append(st.Manifest.Contributes.Actions, manifest.ActionDecl{ID: "stop-all", Label: "Stop all", MinRole: manifest.RoleAdmin, Mutating: true, Permission: manifest.PermDockerControl, Verb: "stop"})
+	e, _ := confirmEnv(t, st)
+	body := e.as(RoleAdmin).hx(http.MethodGet, "/plugins/confirm?plugin=containers&action=stop-all", nil).Body.String()
+	mustContain(t, body, `name="nonce"`, "on <b>host</b>")
+}
+
+func TestErrorCardNameSanitised(t *testing.T) {
+	st := demoStatus()
+	st.Manifest.Name = "Evil\u202eName"
+	m := newFakeManager(st)
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{}, errors.New("boom")
+	}
+	out := renderWith(t, m, slotReq("main"))
+	mustContain(t, out, "plugin-error", "<b>demo</b>")
+	mustNotContain(t, out, "\u202e")
 }
 
 func TestConfirmRoleGates(t *testing.T) {
@@ -544,7 +664,6 @@ func TestStaleDialog(t *testing.T) {
 			st.State, st.Running = plugin.StateInstalled, false
 			m.statuses["containers"] = st
 		}, "Container control is disabled", 0},
-		"plugin removed": {func(m *fakeManager) { delete(m.statuses, "containers") }, "containers is no longer installed", 0},
 		"grant narrowed": {func(m *fakeManager) {
 			st := m.statuses["containers"]
 			st.GrantedScope.Perms[manifest.PermDockerControl] = manifest.PermScope{Verbs: []string{"stop"}, Targets: []string{"db-*"}}
@@ -567,11 +686,7 @@ func TestStaleDialog(t *testing.T) {
 			if rr.Code != http.StatusOK || len(m.actions) != tc.calls {
 				t.Fatalf("%d actions=%d\n%s", rr.Code, len(m.actions), body)
 			}
-			run := "Trinetra did not run <code>docker.control stop</code> on <b>ua-api-gateway</b>"
-			if name == "plugin removed" {
-				run = "Trinetra did not run <b>stop</b>"
-			}
-			inOrder(t, body, `class="pw-host-mark"`, run, tc.want)
+			inOrder(t, body, `class="pw-host-mark"`, "Trinetra did not run <code>docker.control stop</code> on <b>ua-api-gateway</b>", tc.want)
 			mustNotContain(t, body, "The plugin says")
 			if rr.Header().Get("HX-Trigger") != "" {
 				t.Error("a refusal triggers a refresh")
@@ -584,12 +699,18 @@ func TestStaleDialogNoJS(t *testing.T) {
 	e, m := confirmEnv(t, ctlStatus())
 	a := e.as(RoleAdmin)
 	form := dialogForm(t, a.get(stopURL))
-	delete(m.statuses, "containers")
+	st := m.statuses["containers"]
+	st.State = plugin.StateInstalled
+	m.statuses["containers"] = st
 	rr := a.post("/plugins/action", form)
 	if rr.Code != http.StatusOK || len(m.actions) != 0 {
 		t.Fatalf("%d", rr.Code)
 	}
-	mustContain(t, rr.Body.String(), "<html", "is no longer installed")
+	mustContain(t, rr.Body.String(), "<html", "Container control is disabled")
+	delete(m.statuses, "containers")
+	if rr := a.post("/plugins/action", form); rr.Code != http.StatusNotFound || len(m.actions) != 0 {
+		t.Fatalf("removed: %d", rr.Code)
+	}
 }
 
 func TestDoubleSubmit(t *testing.T) {
@@ -601,7 +722,7 @@ func TestDoubleSubmit(t *testing.T) {
 	if first.Code != http.StatusOK || len(m.actions) != 1 {
 		t.Fatalf("first: %d", first.Code)
 	}
-	mustContain(t, second.Body.String(), "already sent", `id="pc-title"`)
+	mustContain(t, second.Body.String(), "out of date or already sent", `id="pc-title"`)
 	mustNotContain(t, second.Body.String(), "<form")
 	if n := auditCount(t, e.d.StateDir); n != 1 {
 		t.Errorf("audit entries: %d", n)

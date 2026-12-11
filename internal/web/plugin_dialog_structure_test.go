@@ -157,7 +157,7 @@ func TestDialogCSSAndScript(t *testing.T) {
 	for _, want := range []string{
 		"closest('a[data-plugin-confirm]')", "form[data-plugin-confirm]", "dlg.showModal()", "'plugin-action-done'", "'plugin-refresh'",
 		"htmx:responseError", "htmx:sendError", "could not be loaded", "f.requestSubmit()",
-		"swPluginContainerSlots(actionRow,body,d.name)",
+		"swPluginContainerSlots(actionRow,body,d.name)", "pc pc-error",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js missing %q", want)
