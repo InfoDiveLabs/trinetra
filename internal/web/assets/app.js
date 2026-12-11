@@ -1797,6 +1797,7 @@
       var host=mkEl('div',p[1]===head?'plugin-slot-host dh-actions':'plugin-slot-host');
       host.setAttribute('hx-get',nodeURL('/plugins/slot?slot='+encodeURIComponent(p[0])+'&container='+encodeURIComponent(name)));
       host.setAttribute('hx-trigger','load');
+      if(p[1]===body) host.setAttribute('hx-swap','outerHTML');
       p[1].appendChild(host);
     });
   }

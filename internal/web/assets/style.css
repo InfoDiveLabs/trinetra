@@ -847,6 +847,7 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .plugin-slot{display:grid; gap:12px; min-width:0}
 .plugin-panel{min-width:0}
 .plugin-panel-head{display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin:0 2px 8px}
+.plugin-band:has(>.plugin-panels):not(:has(.plugin-panel)){display:none}
 .plugin-chart{min-height:180px; min-width:0}
 .plugin-chart .uplot{width:100%}
 .plugin-chart .u-legend{font-size:11px; text-align:left; margin:6px 0 0; white-space:normal}

@@ -1,5 +1,9 @@
 {{define "pw-error"}}<div class="plugin-slot plugin-error"><span class="led warn"></span> <b>{{.Name}}</b> {{.Class}}. <span class="note">Details are in the plugin's log.</span></div>{{end}}
 
+{{define "pw-wrap"}}{{if .Panel}}<div class="plugin-panel"><div class="plugin-panel-head"><span class="eyebrow">{{.Title}}</span><span class="note">{{.Plugin}}</span></div>{{.Body}}</div>{{else}}{{with .Title}}<div class="section-label"><span class="eyebrow">{{.}}</span></div>{{end}}{{.Body}}{{end}}{{end}}
+
+{{define "pw-empty"}}<div class="plugin-slot plugin-empty"><div class="panel"><div class="note">{{if .Unconfigured}}{{.Name}} is not set up yet.{{with .Settings}} <a href="{{.}}">Open settings</a>{{end}}{{else}}Nothing to show yet.{{end}}</div></div></div>{{end}}
+
 {{define "pw-slot"}}<div class="plugin-slot" data-plugin="{{.PluginID}}">{{range .Items}}{{if .Refused}}{{template "pw-refused" .Refused}}{{else if .Group}}{{template "pw-group" .}}{{else}}{{template "pw-widget" .}}{{end}}{{end}}</div>{{end}}
 
 {{define "pw-refused"}}<div class="panel plugin-widget plugin-error"><span class="led warn"></span> {{.Lead}}: {{.Why}}. <span class="note">Details are in the plugin's log.</span></div>{{end}}

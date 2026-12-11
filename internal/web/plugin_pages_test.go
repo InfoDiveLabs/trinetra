@@ -375,13 +375,20 @@ func TestContainerSectionPlaceholderNamesThePlugin(t *testing.T) {
 	a.Title = "ActionTitle"
 	m.offers = []plugin.SlotOffer{o, a}
 	e := newPluginEnv(t, m)
-	_, body := fragment(t, e, RoleViewer, "/plugins/slot?slot=container.section&container=web")
-	if !strings.Contains(body, "Resource &lt;watch&gt;") {
-		t.Errorf("section placeholder lacks its title: %s", body)
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{statW("1")}}, nil
 	}
-	_, body = fragment(t, e, RoleViewer, "/plugins/slot?slot=container.action&container=web")
+	_, body := fragment(t, e, RoleViewer, "/plugins/slot?slot=container.section&container=web")
+	if !strings.Contains(body, "Loading Plugin demo") {
+		t.Errorf("section placeholder lacks the plugin name: %s", body)
+	}
+	_, body = fragment(t, e, RoleViewer, "/plugins/slot?slot=container.section&plugin=demo&slot_id=cs&container=web&wrap=1")
+	if !strings.Contains(body, `<span class="eyebrow">Resource &lt;watch&gt;</span>`) {
+		t.Errorf("section lacks its label: %s", body)
+	}
+	_, body = fragment(t, e, RoleViewer, "/plugins/slot?slot=container.action&plugin=demo&slot_id=ca&container=web&wrap=1")
 	if strings.Contains(body, "ActionTitle") {
-		t.Errorf("action placeholder should not carry a section heading: %s", body)
+		t.Errorf("action should not carry a section heading: %s", body)
 	}
 }
 
@@ -390,16 +397,13 @@ func TestDashboardPanelKeepsItsTitleAfterLoading(t *testing.T) {
 	o := offer("a", manifest.SlotDashboardPanel, "one", manifest.RoleViewer)
 	o.Title = "Uptime overview"
 	m.offers = []plugin.SlotOffer{o}
-	e := newPluginEnv(t, m)
-	e.post(RoleViewer, "/dashboard/panels", map[string][]string{"panel": {"a/one"}})
-	_, dash := fragment(t, e, RoleViewer, "/")
-	i := strings.Index(dash, `class="plugin-panel"`)
-	if i < 0 {
-		t.Fatal("no plugin panel")
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{statW("1")}}, nil
 	}
-	panel := dash[i:]
-	title, loader := strings.Index(panel, "Uptime overview"), strings.Index(panel, "hx-get=")
-	if title < 0 || loader < 0 || title > loader {
-		t.Errorf("panel title must sit outside the element htmx replaces:\n%.400s", panel)
+	e := newPluginEnv(t, m)
+	_, body := fragment(t, e, RoleViewer, "/plugins/slot?slot=dashboard.panel&plugin=a&slot_id=one&wrap=1")
+	title, slot := strings.Index(body, "Uptime overview"), strings.Index(body, `class="plugin-slot"`)
+	if !strings.HasPrefix(body, `<div class="plugin-panel">`) || title < 0 || slot < 0 || title > slot {
+		t.Errorf("wrapped panel must carry its title above the slot:\n%.400s", body)
 	}
 }

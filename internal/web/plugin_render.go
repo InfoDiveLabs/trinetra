@@ -170,19 +170,20 @@ func isNotRunning(err error) bool {
 }
 
 // renderSlot fetches, validates and renders one slot; any failure yields the error card for that slot only.
-func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIRequest) template.HTML {
+// empty reports a successful render with zero widgets, and state is the plugin's declared state.
+func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIRequest) (html template.HTML, empty bool, state string) {
 	name := req.PluginID
 	var mgr plugin.Manager
 	if d.Plugins != nil {
 		mgr = d.Plugins()
 	}
 	if mgr == nil {
-		return errorCard(name, "is not running")
+		return errorCard(name, "is not running"), false, ""
 	}
 	st, err := mgr.Get(req.PluginID)
 	if err != nil {
 		webLog.Warnf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, err)
-		return errorCard(name, "is not running")
+		return errorCard(name, "is not running"), false, ""
 	}
 	if st.Manifest.Name != "" {
 		name = st.Manifest.Name
@@ -213,22 +214,25 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 	case out = <-ch:
 	case <-ctx.Done():
 		webLog.Warnf("web: plugin %s slot %s: web deadline exceeded", req.PluginID, req.Request.SlotID)
-		return errorCard(name, "timed out")
+		return errorCard(name, "timed out"), false, ""
 	}
 	if out.err != nil {
 		webLog.Warnf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, out.err)
 		switch {
 		case errors.Is(out.err, protocol.ErrDeadline) || errors.Is(out.err, context.DeadlineExceeded):
-			return errorCard(name, "timed out")
+			return errorCard(name, "timed out"), false, ""
 		case isNotRunning(out.err):
-			return errorCard(name, "is not running")
+			return errorCard(name, "is not running"), false, ""
 		}
-		return errorCard(name, "failed")
+		return errorCard(name, "failed"), false, ""
 	}
 	refused, err := validateView(out.res, st)
 	if err != nil {
 		webLog.Warnf("web: plugin %s slot %s: invalid view: %v", req.PluginID, req.Request.SlotID, err)
-		return errorCard(name, "returned an invalid view")
+		return errorCard(name, "returned an invalid view"), false, ""
+	}
+	if len(out.res.Widgets) == 0 {
+		return "", true, out.res.State
 	}
 	for i := range out.res.Widgets {
 		if why, ok := refused[i]; ok {
@@ -244,7 +248,7 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 		CSRF: csrf, Node: req.Node, Container: req.Request.Context.Container, Role: manifest.Role(currentRole(r)), NodeName: hostNameFor(r, d),
 		IDPrefix: "pc-" + req.PluginID + "-" + req.Request.SlotID, Refused: refused,
 		SlotTitle: decl.Title, PluginName: st.Manifest.Name, NodePrefix: nodeFrom(r).Prefix,
-	})
+	}), false, out.res.State
 }
 
 type widgetCtx struct {

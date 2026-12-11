@@ -17,6 +17,8 @@ import (
 
 type pluginSlotRef struct {
 	Plugin, SlotID, Title, Src string
+	// Wrap is Src asking for the whole wrapper, swapped in with outerHTML.
+	Wrap string
 }
 
 // pluginNodeID is the fleet node a request is scoped to, or "" for this host.
@@ -53,7 +55,8 @@ func slotRefFor(r *http.Request, o plugin.SlotOffer, container string) pluginSlo
 	if container != "" {
 		q.Set("container", container)
 	}
-	return pluginSlotRef{Plugin: o.PluginName, SlotID: o.SlotID, Title: o.Title, Src: nodeHref(nodeFrom(r).Prefix, "/plugins/slot?"+q.Encode())}
+	src := nodeHref(nodeFrom(r).Prefix, "/plugins/slot?"+q.Encode())
+	return pluginSlotRef{Plugin: o.PluginName, SlotID: o.SlotID, Title: o.Title, Src: src, Wrap: src + "&wrap=1"}
 }
 
 func slotRefs(r *http.Request, d Deps, slot manifest.Slot) []pluginSlotRef {
@@ -113,12 +116,8 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 		pid, sid := q.Get("plugin"), q.Get("slot_id")
 		if pid == "" {
 			for _, o := range offers {
-				ref := slotRefFor(r, o, container)
-				if slot == manifest.SlotContainerSection && o.Title != "" {
-					fmt.Fprintf(w, `<div class="section-label plugin-section-label"><span class="eyebrow">%s</span></div>`, html.EscapeString(o.Title))
-				}
-				fmt.Fprintf(w, `<div class="plugin-slot-host" hx-get="%s" hx-trigger="load" hx-swap="innerHTML"><div class="note">Loading %s&hellip;</div></div>`,
-					html.EscapeString(ref.Src), html.EscapeString(o.PluginName))
+				fmt.Fprintf(w, `<div class="plugin-slot-host" hx-get="%s" hx-trigger="load" hx-swap="outerHTML"><div class="note">Loading %s&hellip;</div></div>`,
+					html.EscapeString(slotRefFor(r, o, container).Wrap), html.EscapeString(o.PluginName))
 			}
 			return
 		}
@@ -129,11 +128,53 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 			req := plugin.UIRequest{PluginID: pid, Node: pluginNodeID(r), Request: protocol.SlotRequest{
 				Slot: slot, SlotID: sid, Context: protocol.SlotContext{Node: pluginNodeID(r), Container: container},
 			}}
-			_, _ = w.Write([]byte(renderSlot(r.Context(), d, r, req)))
+			body, empty, state := renderSlot(r.Context(), d, r, req)
+			switch {
+			case slot == manifest.SlotNavPage:
+				if empty {
+					body = emptyPage(r, o, state)
+				}
+			case q.Get("wrap") == "1":
+				if empty {
+					return
+				}
+				body = wrapSlot(o, body)
+			}
+			_, _ = w.Write([]byte(body))
 			return
 		}
 		http.NotFound(w, r)
 	}
+}
+
+type slotWrapView struct {
+	Panel         bool
+	Title, Plugin string
+	Body          template.HTML
+}
+
+// wrapSlot puts the host-written panel head or section label around a rendered slot.
+func wrapSlot(o plugin.SlotOffer, body template.HTML) template.HTML {
+	v := slotWrapView{Panel: o.Slot == manifest.SlotDashboardPanel, Plugin: o.PluginName, Body: body}
+	switch o.Slot {
+	case manifest.SlotDashboardPanel, manifest.SlotHostSection, manifest.SlotContainerSection, manifest.SlotAlertSection:
+		v.Title = o.Title
+	}
+	return execWidgetTemplate("pw-wrap", v)
+}
+
+type emptyPageView struct {
+	Unconfigured   bool
+	Name, Settings string
+}
+
+// emptyPage is the host-written state of a nav.page that rendered no widgets.
+func emptyPage(r *http.Request, o plugin.SlotOffer, state string) template.HTML {
+	v := emptyPageView{Unconfigured: state == "unconfigured", Name: o.PluginName}
+	if v.Unconfigured && currentRole(r) == string(RoleAdmin) {
+		v.Settings = "/integrations/" + url.PathEscape(o.PluginID)
+	}
+	return execWidgetTemplate("pw-empty", v)
 }
 
 type PluginActionPageData struct {

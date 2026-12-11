@@ -23,7 +23,8 @@ func renderWith(t *testing.T, m *fakeManager, req plugin.UIRequest) string {
 	t.Helper()
 	d := Deps{Plugins: func() plugin.Manager { return m }}
 	r := httptest.NewRequest(http.MethodGet, "/p/demo/main", nil)
-	return string(renderSlot(context.Background(), d, r, req))
+	h, _, _ := renderSlot(context.Background(), d, r, req)
+	return string(h)
 }
 
 func TestRenderSlotErrorCardOnError(t *testing.T) {
