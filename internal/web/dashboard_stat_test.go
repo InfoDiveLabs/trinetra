@@ -1,7 +1,10 @@
 package web
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -240,5 +243,29 @@ func TestDashboardStatWordValueIsSmall(t *testing.T) {
 	b, _ := assetsFS.ReadFile("assets/style.css")
 	if !strings.Contains(string(b), ".count .n.word{") {
 		t.Error("style.css has no .count .n.word rule")
+	}
+}
+
+func TestDashboardStatLogsRealErrorsButNotAnOldChild(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		warn bool
+	}{{"old child", fmt.Errorf("node n1: %w", protocol.ErrUnavailable), false}, {"real error", errors.New("kaboom-real"), true}} {
+		t.Run(c.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			prev := log.Writer()
+			log.SetOutput(&buf)
+			defer log.SetOutput(prev)
+			m := newFakeManager()
+			m.offers = []plugin.SlotOffer{offer("a", manifest.SlotDashboardStat, "s", manifest.RoleViewer)}
+			m.statsFn = func(string, manifest.Role) ([]plugin.StatTile, error) { return nil, c.err }
+			e := newPluginEnv(t, m)
+			optInStat(e, "stat:a/s")
+			e.get(RoleViewer, "/")
+			if got := strings.Contains(buf.String(), "plugin stat tiles"); got != c.warn {
+				t.Fatalf("warned=%v want %v: %s", got, c.warn, buf.String())
+			}
+		})
 	}
 }

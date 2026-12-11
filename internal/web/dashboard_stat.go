@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -65,7 +66,9 @@ func dashboardStatTiles(r *http.Request, d Deps) []statTileView {
 		return nil
 	}
 	if res.err != nil {
-		webLog.Warnf("web: plugin stat tiles: %v", res.err)
+		if !errors.Is(res.err, protocol.ErrUnavailable) {
+			webLog.Warnf("web: plugin stat tiles: %v", res.err)
+		}
 		return nil
 	}
 	offered := map[string]bool{}
