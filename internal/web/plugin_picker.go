@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
@@ -78,10 +79,19 @@ func inventoryNames(r *http.Request, d Deps) map[string][]string {
 	return inv
 }
 
-func attachPickers(lines []permLine, inv map[string][]string) {
+// attachPickers adds each line's picker, preselecting the targets in cur.
+func attachPickers(lines []permLine, inv map[string][]string, cur map[manifest.Permission][]string) {
 	for i := range lines {
-		lines[i].Picker = buildPicker(manifest.Permission(lines[i].Name), inv, nil)
+		lines[i].Picker = buildPicker(manifest.Permission(lines[i].Name), inv, cur[manifest.Permission(lines[i].Name)])
 	}
+}
+
+// keptTargets returns the stored targets an enable of st keeps when the form names none.
+func keptTargets(st plugin.Status) map[manifest.Permission][]string {
+	if st.State != plugin.StateEnabled && st.State != plugin.StateFailed {
+		return nil
+	}
+	return manifest.TargetsOf(st.GrantedScope)
 }
 
 // targetsFromForm collects the picked targets of each target-taking permission in perms; with keepEmpty a permission with no choice is included, to clear it.

@@ -321,7 +321,7 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides)+len(p.Rebind) > 0 {
 			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected, Rebind: p.Rebind}
 		}
-		attachPickers(data.Perms, inventoryNames(r, d))
+		attachPickers(data.Perms, inventoryNames(r, d), keptTargets(st))
 		data.Groups = groupByTier(data.Perms)
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true
@@ -411,7 +411,7 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 			accepted = mf.Permissions
 		}
 		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending, ConsentDigest: r.PostForm.Get("consent_digest"),
-			Targets: targetsFromForm(r.PostForm, mf.Permissions, false), TypedID: typedID})
+			Targets: targetsFromForm(r.PostForm, mf.Permissions, keptTargets(st) != nil), TypedID: typedID})
 		if err != nil {
 			webLog.Errorf("web: plugin enable %q: %v", id, err)
 			if errors.Is(err, protocol.ErrUnverifiedDisallowed) {
