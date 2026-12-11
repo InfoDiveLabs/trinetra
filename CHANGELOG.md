@@ -33,6 +33,11 @@ Planned as 0.8.0-beta.2.
 - TLS handshake errors from the web server and the fleet listener are logged at info level, so internet scanners do not fill the journal. IP addresses in a message no longer split its `err_id`, so repeats from different peers fold.
 - `trinetra alerts --since` accepts whole days (`7d`), as its help text says, and `trinetra alerts --since 24h` without `list` lists. It now refuses zero and negative values.
 
+### Fixed
+
+- Re-enabling a plugin that had `failed` no longer drops its container targets. The consent page shows the kept targets and can clear them.
+- Accepting a plugin update on the web no longer touches the targets of permissions the update does not show.
+
 ## [0.8.0-beta.1] - 2026-12-11
 
 ### Added
