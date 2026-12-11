@@ -149,3 +149,37 @@ func TestPanelPickerSplitsTilesFromPanelsAndMutesThePluginName(t *testing.T) {
 		t.Error("the plugin name is not muted beside the title")
 	}
 }
+
+func TestMonitoringRowShowsWhyAStartIsRefused(t *testing.T) {
+	st := hookStatus("containers", "Container control", "start", "stop")
+	for i, v := range []string{"start", "stop"} {
+		st.Manifest.Contributes.Actions[i].Permission = manifest.PermDockerControl
+		st.Manifest.Contributes.Actions[i].Verb = v
+	}
+	st.Granted = []manifest.Permission{manifest.PermDockerControl}
+	m := newFakeManager(st)
+	m.hooksFn = func(plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+		a := hookAction("containers", "Container control", "start", "Start")
+		a.Ticketed = true
+		return plugin.RowHooksResult{Actions: map[string][]plugin.RowAction{"fresh": {a}, "web": {a}}}, nil
+	}
+	m.refusalFn = func(plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+		return plugin.ActionRefusalResult{Reason: neverStartedReason, NeverStarted: true}, nil
+	}
+	d := monitoringTestDeps(t)
+	v := monitoringTestView()
+	v.Containers = []MonitoringContainerView{{Name: "web", State: "exited"}, {Name: "fresh", State: "created"}}
+	d.API = fakeAPI{monitoring: v}
+	d.Plugins = func() plugin.Manager { return m }
+	e := &pluginEnv{t: t, d: d, h: newHandler(d), m: m, users: newUserStore(d.StateDir), sessions: newSessionStore(d.StateDir)}
+	body := e.get(RoleAdmin, "/monitoring").Body.String()
+	if n := strings.Count(body, `<button type="button" class="btn ghost pw-open" disabled`); n != 1 {
+		t.Fatalf("disabled Start buttons = %d, want 1 (the created row only)", n)
+	}
+	if !strings.Contains(body, "Never started. Start it once with Docker first.") {
+		t.Error("the refused row does not say why next to the button")
+	}
+	if len(m.refusalReqs) != 1 || m.refusalReqs[0].Container != "fresh" {
+		t.Errorf("refusal requests = %+v, want one for the created container", m.refusalReqs)
+	}
+}

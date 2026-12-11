@@ -1073,3 +1073,18 @@ tr[data-alert-key]{cursor:pointer}
 .count .host{overflow-wrap:anywhere; font-size:11px;margin-top:2px;color:var(--faint)}
 .count .n.word{font-size:24px; line-height:1.15}
 @media (max-width:600px){.count .n.word{font-size:18px}}
+
+/* release design wave */
+@media (min-width:641px){
+  #tbl-containers td.card-title{min-width:16ch}
+  #tbl-containers .meter{min-width:60px}
+}
+.card-only{display:none}
+@media (max-width:640px){
+  .card-only{display:inline}
+  table.cards tr:has(td.pick){position:relative}
+  table.cards td.pick{position:absolute; top:2px; right:2px; width:44px; height:44px; min-height:0; padding:0; display:grid; place-items:center; z-index:1}
+  table.cards td.pick::before{display:none}
+  table.cards tr:has(td.pick) td.card-title{padding-right:48px}
+  #alerts-firing td.rh-row-actions,#alerts-firing td[data-label="Since"],#alerts-firing td[data-label="Noise"]{display:none}
+}

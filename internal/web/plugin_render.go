@@ -50,6 +50,7 @@ type ActionView struct {
 	Nonce         string
 	ConfirmHref   string
 	Reason        string
+	ReasonID      string
 	RowTarget     string
 }
 

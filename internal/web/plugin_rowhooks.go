@@ -25,6 +25,8 @@ const (
 	rowActionsMax   = 8
 	rowColumnsMax   = 4
 	rowHooksWarnGap = time.Minute
+	// rowRefuseMax bounds the refusal checks one table render makes; a row past it is decided by the dialog on click.
+	rowRefuseMax = 40
 )
 
 type rowCellView struct {
@@ -253,6 +255,7 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, node, object strin
 	if object == "container" {
 		nodeName = hostNameFor(r, d)
 	}
+	var refuse []refuseItem
 	for _, row := range rows {
 		hr := rowHookRow{}
 		for i, c := range cols {
@@ -281,6 +284,13 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, node, object strin
 				seen[ra.PluginID+"\x00"+ra.ActionID] = true
 				views = append(views, newActionView(*st, ra.ActionID, rowActionParams(object, row), widgetCtx{Node: node, Container: rowContainer(object, row.Key), Role: role, NodeName: nodeName}))
 			}
+			if object == "container" && row.State == "created" {
+				for i := range views {
+					if len(refuse) < rowRefuseMax {
+						refuse = append(refuse, refuseItem{container: row.Key, b: &views[i], short: true})
+					}
+				}
+			}
 			hr.Inline, hr.More = views, nil
 			if len(views) > rowInlineMax {
 				hr.Inline, hr.More = views[:rowInlineMax], views[rowInlineMax:]
@@ -289,6 +299,7 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, node, object strin
 		}
 		v.rows[row.Key] = hr
 	}
+	markRefusedAll(m, refuse)
 	for k, hr := range v.rows {
 		hr.HasActions = v.HasActions
 		v.rows[k] = hr
@@ -445,23 +456,40 @@ func hostFloor15Status(st plugin.Status) bool {
 	return err == nil && (major > 1 || major == 1 && minor >= 5)
 }
 
+// refuseItem is one ticketed button to check against one container.
+type refuseItem struct {
+	container string
+	b         *ActionView
+	short     bool
+}
+
 // markRefused asks, once per ticketed button, whether the node would refuse the action for this container, and disables the buttons it would; a check that fails or runs late leaves the button enabled and the dialog decides on click.
 func markRefused(m plugin.Manager, container string, buttons []ActionView) {
+	var items []refuseItem
+	for i := range buttons {
+		items = append(items, refuseItem{container: container, b: &buttons[i]})
+	}
+	markRefusedAll(m, items)
+}
+
+// markRefusedAll runs every check at once under one wait.
+func markRefusedAll(m plugin.Manager, items []refuseItem) {
 	type answer struct {
 		res plugin.ActionRefusalResult
 		err error
 	}
-	answers := make([]chan answer, len(buttons))
-	for i, b := range buttons {
-		if !b.Ticketed {
+	answers := make([]chan answer, len(items))
+	for i, it := range items {
+		if !it.b.Ticketed {
 			continue
 		}
 		ch := make(chan answer, 1)
 		answers[i] = ch
+		b := *it.b
 		safego.Once("web", func(context.Context) {
 			a := answer{err: errRowHooksPanicked}
 			defer func() { ch <- a }()
-			a.res, a.err = m.ActionRefusal(plugin.ActionRefusalRequest{PluginID: b.PluginID, Node: b.Node, Action: b.ID, Container: container, Params: map[string]string{"target": container}})
+			a.res, a.err = m.ActionRefusal(plugin.ActionRefusalRequest{PluginID: b.PluginID, Node: b.Node, Action: b.ID, Container: it.container, Params: map[string]string{"target": it.container}})
 		})
 	}
 	t := time.NewTimer(rowHooksWait)
@@ -473,7 +501,10 @@ func markRefused(m plugin.Manager, container string, buttons []ActionView) {
 		select {
 		case a := <-ch:
 			if a.err == nil && a.res.Reason != "" {
-				buttons[i].Reason = refusalSentence(buttons[i], a.res)
+				b := items[i].b
+				b.Reason = refusalSentence(*b, a.res, items[i].short)
+				sum := sha256.Sum256([]byte(items[i].container))
+				b.ReasonID = "pwr-" + b.PluginID + "-" + b.ID + "-" + hex.EncodeToString(sum[:4])
 			}
 		case <-t.C:
 			return
@@ -481,7 +512,11 @@ func markRefused(m plugin.Manager, container string, buttons []ActionView) {
 	}
 }
 
-func refusalSentence(b ActionView, res plugin.ActionRefusalResult) string {
+// refusalSentence says why the node would refuse b; short is the one-line form for a table row, which has no room for the drawer's full sentence.
+func refusalSentence(b ActionView, res plugin.ActionRefusalResult, short bool) string {
+	if short && res.NeverStarted {
+		return "Never started. Start it once with Docker first."
+	}
 	lead := "Trinetra cannot " + b.Verb + " " + b.Target + " from here: "
 	if res.NeverStarted {
 		return lead + "Docker reports no network files for a container that has never run, so Trinetra cannot rule out that it shares its own network. Start it once with Docker."
