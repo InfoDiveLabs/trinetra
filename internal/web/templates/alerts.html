@@ -4,8 +4,8 @@
   {{if .Flash}}<div class="flash{{if .FlashErr}} err{{end}}" role="status">{{.Flash}}</div>{{end}}
 
   <div class="grid g-4" style="margin-bottom:18px">
-    <div class="count bad"><div class="n">{{.FiringCount}}</div><div class="lb">Firing now</div></div>
-    <div class="count warnc"><div class="n">{{.AckedCount}}</div><div class="lb">Acknowledged</div></div>
+    <div class="count{{if .FiringCount}} bad{{end}}"><div class="n">{{.FiringCount}}</div><div class="lb">Firing now</div></div>
+    <div class="count{{if .AckedCount}} warnc{{end}}"><div class="n">{{.AckedCount}}</div><div class="lb">Acknowledged</div></div>
     <div class="count"><div class="n">{{.Resolved7d}}</div><div class="lb">Resolved · 7d</div></div>
     <div class="count good"><div class="n">{{if .HasUptime}}{{printf "%.2f" .UptimePct30d}}<span class="of">%</span>{{else}}--{{end}}</div><div class="lb">Uptime · 30d</div></div>
   </div>
@@ -17,9 +17,9 @@
       {{range $a := .ActiveAlerts}}
       <tr data-alert-key="{{$a.Key}}">
         <td data-label="Severity">
-          {{if $a.Acked}}<span class="badge">acknowledged</span>{{else}}<span class="badge crit"><span class="led crit"></span>active</span>{{end}}
+          {{if $a.Acked}}<span class="badge">acknowledged</span>{{else}}<span class="badge {{$a.SevClass}}"><span class="led {{$a.SevClass}}"></span>{{$a.SevWord}}</span>{{end}}
         </td>
-        <td class="card-title"><a class="alert-open" href="{{$a.Href}}"><b>{{if $a.Title}}{{$a.Title}}{{else}}{{$a.Key}}{{end}}</b></a><div class="note">{{if $a.Title}}<span class="mono">{{$a.Key}}</span> &middot; {{end}}{{$a.Reason}}</div></td>
+        <td class="card-title"><a class="alert-open" href="{{$a.Href}}"><b>{{if $a.Title}}{{$a.Title}}{{else}}{{$a.Key}}{{end}}</b></a><div class="note">{{if $a.From}}from {{$a.From}}{{else}}{{if $a.Title}}<span class="mono">{{$a.Key}}</span> &middot; {{end}}{{$a.Reason}}{{end}}</div></td>
         <td class="mono note" data-label="Since">{{$a.Since}}</td>
         {{template "rh-colcells" ($.Hooks.Row $a.Key)}}
         {{if or $.CanRespond $.Hooks.HasActions}}

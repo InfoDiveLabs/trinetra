@@ -21,10 +21,13 @@ func projectMountDaysToFull(store SampleStore, mount string, currentPct float64,
 	return projectDaysToFull(pts, currentPct)
 }
 
+// minTrendSpanSecs is the history a disk trend needs: less than 48h reads as a spike, not a trend.
+const minTrendSpanSecs = 48 * 3600
+
 // projectDaysToFull fits a linear least-squares trend line to pts.
 func projectDaysToFull(pts []Point, currentPct float64) (days float64, ok bool) {
 	n := len(pts)
-	if n < 2 {
+	if n < 2 || pts[n-1].TS-pts[0].TS < minTrendSpanSecs {
 		return 0, false
 	}
 	var sumX, sumY, sumXY, sumXX float64

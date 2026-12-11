@@ -99,9 +99,10 @@
       <span class="badge {{if .Alerts}}crit{{else}}ok{{end}}">{{len .Alerts}} firing</span></div>
       <div class="rows">
         {{if .Alerts}}
-        {{range .Alerts}}
-        <div class="row"><span class="led {{if .Acked}}warn{{else}}crit{{end}}"></span><div class="name"><b>{{if .Title}}{{.Title}}{{else}}{{.Key}}{{end}}</b><div class="note">{{if .Title}}<span class="mono">{{.Key}}</span> &middot; {{end}}{{.Reason}}</div></div></div>
+        {{range .AlertsShown}}
+        <div class="row"><span class="led {{if .Acked}}warn{{else}}crit{{end}}"></span><div class="name"><b>{{if .Title}}{{.Title}}{{else}}{{.Key}}{{end}}</b><div class="note">{{if .From}}from {{.From}}{{else}}{{if .Title}}<span class="mono">{{.Key}}</span> &middot; {{end}}{{.Reason}}{{end}}</div></div></div>
         {{end}}
+        {{if gt (len .Alerts) (len .AlertsShown)}}<a class="note" href="{{nodeHref .Node.Prefix "/alerts"}}">View all {{len .Alerts}} alerts →</a>{{end}}
         {{else}}
         <div class="row"><span class="led ok"></span><div class="name"><b>No active alerts</b><div class="note">everything is within threshold</div></div></div>
         {{end}}
@@ -135,7 +136,7 @@
       <tr><td class="mono card-title">{{.Mount}}</td><td class="mono note" data-label="Device">{{.Device}}</td>
         <td data-label="Usage"><div class="meter"><div class="bar {{ledClass .UsagePct (diskWarnPct) (diskCriticalPct)}}"><i style="width:{{printf "%.0f" .UsagePct}}%"></i></div><span class="pct">{{printf "%.0f" .UsagePct}}%</span></div></td>
         <td class="mono" data-label="Free">{{humanBytes .FreeBytes}}</td>
-        <td class="trend {{diskTrendClass .DaysToFull .DaysToFullKnown}}" data-label="Trend">{{diskTrendText .DaysToFull .DaysToFullKnown}}</td></tr>
+        <td class="trend {{diskTrendClass .DaysToFull .DaysToFullKnown}}" data-label="Trend"{{if not .DaysToFullKnown}} title="Needs 48 h of history"{{end}}>{{diskTrendText .DaysToFull .DaysToFullKnown}}</td></tr>
       {{else}}
       <tr><td colspan="5" class="note">no filesystems discovered</td></tr>
       {{end}}

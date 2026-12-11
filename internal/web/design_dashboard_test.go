@@ -1,0 +1,122 @@
+package web
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
+)
+
+func sixteenAlerts() []protocol.AlertRecord {
+	var recs []protocol.AlertRecord
+	for i := 0; i < 16; i++ {
+		recs = append(recs, protocol.AlertRecord{
+			Key: fmt.Sprintf("plugin.uptime.check.c%d.down", i), Title: fmt.Sprintf("c%d is down", i),
+			Severity: "critical", Source: "plugin:uptime", Time: int64(1700000000 + i),
+		})
+	}
+	return recs
+}
+
+func alertsEnv(t *testing.T, recs []protocol.AlertRecord) *pluginEnv {
+	t.Helper()
+	up := demoStatus()
+	up.ID, up.Manifest.ID, up.Manifest.Name = "uptime", "uptime", "Uptime"
+	e := newPluginEnv(t, newFakeManager(up))
+	e.d.API = fakeAPI{snap: dashboardTestView(), active: recs}
+	e.h = newHandler(e.d)
+	return e
+}
+
+func TestDashboardCapsActiveAlertsAtSix(t *testing.T) {
+	body := alertsEnv(t, sixteenAlerts()).get(RoleAdmin, "/").Body.String()
+	i := strings.Index(body, "Active alerts")
+	j := strings.Index(body[i:], "Top containers")
+	panel := body[i : i+j]
+	if n := strings.Count(panel, `<div class="row">`); n != 6 {
+		t.Errorf("active alert rows = %d, want 6", n)
+	}
+	if !strings.Contains(panel, `href="/alerts"`) || !strings.Contains(panel, "View all 16 alerts") {
+		t.Errorf("no View all 16 alerts link: %s", panel)
+	}
+}
+
+func TestDashboardFewAlertsHaveNoViewAll(t *testing.T) {
+	body := alertsEnv(t, sixteenAlerts()[:3]).get(RoleAdmin, "/").Body.String()
+	if strings.Contains(body, "View all") {
+		t.Error("View all link with only 3 alerts")
+	}
+}
+
+func TestAlertSubtitleNamesThePluginNotItsKey(t *testing.T) {
+	e := alertsEnv(t, sixteenAlerts()[:2])
+	dash := e.get(RoleAdmin, "/").Body.String()
+	if !strings.Contains(dash, "from Uptime") {
+		t.Errorf("dashboard does not say where the alert is from")
+	}
+	if strings.Contains(dash, `<span class="mono">plugin.uptime`) || strings.Contains(dash, "plugin:uptime") {
+		t.Error("dashboard shows the raw plugin key or source")
+	}
+	page := e.get(RoleAdmin, "/alerts").Body.String()
+	if !strings.Contains(page, "from Uptime") || strings.Contains(page, `<span class="mono">plugin.uptime`) || strings.Contains(page, ">plugin:uptime<") {
+		t.Error("alerts page shows the raw plugin key or source")
+	}
+}
+
+func TestCoreAlertSubtitleKeepsItsReason(t *testing.T) {
+	recs := []protocol.AlertRecord{{Key: "disk:/", Severity: "critical", Source: "disk:/ = 91.0 >= threshold 90.0", Time: 1700000000}}
+	body := alertsEnv(t, recs).get(RoleAdmin, "/").Body.String()
+	if !strings.Contains(body, "disk:/ = 91.0 &gt;= threshold 90.0") {
+		t.Error("a core alert lost its reason")
+	}
+}
+
+var sevCellRE = regexp.MustCompile(`(?s)<td data-label="Severity">(.*?)</td>`)
+
+func TestFiringSeverityShowsSeverityAndSortsCriticalFirst(t *testing.T) {
+	recs := []protocol.AlertRecord{
+		{Key: "w1", Title: "warn old", Severity: "warning", Source: "x", Time: 1700000000},
+		{Key: "c1", Title: "crit new", Severity: "critical", Source: "x", Time: 1700000500},
+		{Key: "c0", Title: "crit old", Severity: "critical", Source: "x", Time: 1700000100},
+	}
+	body := alertsEnv(t, recs).get(RoleAdmin, "/alerts").Body.String()
+	cells := sevCellRE.FindAllStringSubmatch(body, -1)
+	if len(cells) < 3 {
+		t.Fatalf("severity cells = %d", len(cells))
+	}
+	if strings.Contains(cells[0][1], ">active<") {
+		t.Error("severity column still says active")
+	}
+	if !strings.Contains(cells[0][1], "critical") || !strings.Contains(cells[2][1], "warning") {
+		t.Errorf("order/labels wrong: %q ... %q", cells[0][1], cells[2][1])
+	}
+	if strings.Index(body, "crit old") > strings.Index(body, "crit new") {
+		t.Error("within a severity the oldest alert should come first")
+	}
+}
+
+func TestZeroCountTilesAreNotToned(t *testing.T) {
+	body := alertsEnv(t, nil).get(RoleAdmin, "/alerts").Body.String()
+	if strings.Contains(body, `<div class="count bad"><div class="n">0</div>`) || strings.Contains(body, `<div class="count warnc"><div class="n">0</div>`) {
+		t.Error("a zero count is toned as a problem")
+	}
+}
+
+func TestDiskTrendWithoutHistoryIsADashWithAReason(t *testing.T) {
+	if got := diskTrendText(0, false); got != "–" {
+		t.Errorf("diskTrendText(unknown) = %q, want a dash, not a claim of stability", got)
+	}
+	e := alertsEnv(t, nil)
+	v := dashboardTestView()
+	for i := range v.Disks {
+		v.Disks[i].DaysToFullKnown = false
+	}
+	e.d.API = fakeAPI{snap: v}
+	e.h = newHandler(e.d)
+	body := e.get(RoleAdmin, "/").Body.String()
+	if !strings.Contains(body, `title="Needs 48 h of history"`) {
+		t.Error("the trend cell does not say why it is empty")
+	}
+}
