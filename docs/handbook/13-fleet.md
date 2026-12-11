@@ -561,8 +561,9 @@ untrusted input:
   minute for all children together (2 MiB burst), and child records never take
   more than half of the master's journal queue. When any of these is reached,
   the master answers "busy" (HTTP 429) and the child retries later. One child,
-  or the whole fleet at once, cannot push the master's own records out of its
-  journal.
+  or the whole fleet at once, cannot crowd the master's own records out of its
+  write queue, and under a full-fleet flood the journal still holds about the
+  last hour of records.
 - A batch the master has already applied is not applied twice.
 
 Plugins on the master with `errors.read` see the children's records only

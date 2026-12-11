@@ -793,11 +793,14 @@ func TestDoctorErrorsLine(t *testing.T) {
 		t.Fatalf("notes %q", notes)
 	}
 
-	for _, ts := range []string{"2026-12-11T09:00:00.5Z", "2026-12-11T10:00:00.25Z"} {
+	for i, ts := range []string{"2026-12-11T09:00:00.5Z", "2026-12-11T10:00:00.25Z"} {
 		if _, err := errlog.WriteCrash(dir, errlog.CrashReport{Time: ts, Process: "trinetra", Source: "panic"}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Millisecond)
+		if line, _ = doctorErrors(dir, now); i == 0 && line != "3 in the last 24 h, 1 crash report (latest 2026-12-11T09:00:00Z)" {
+			t.Fatalf("%q", line)
+		}
 	}
 	if line, _ = doctorErrors(dir, now); line != "3 in the last 24 h, 2 crash reports (latest 2026-12-11T10:00:00Z)" {
 		t.Fatalf("%q", line)

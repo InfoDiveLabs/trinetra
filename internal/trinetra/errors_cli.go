@@ -375,7 +375,10 @@ func doctorErrors(dir string, now time.Time) (string, []string) {
 	if err != nil {
 		return unreadable(err)
 	}
-	line := fmt.Sprintf("%d in the last 24 h, %d crash reports", n, len(crashes))
+	line := fmt.Sprintf("%d in the last 24 h, %d crash report", n, len(crashes))
+	if len(crashes) != 1 {
+		line += "s"
+	}
 	for _, c := range crashes {
 		if t, err := time.Parse(time.RFC3339Nano, c.Time); err == nil {
 			line += " (latest " + t.UTC().Truncate(time.Second).Format(time.RFC3339) + ")"
