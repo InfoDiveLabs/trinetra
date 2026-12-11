@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -184,5 +185,24 @@ func TestEnableInstalledWithNoPicksSendsNoTargets(t *testing.T) {
 	}
 	if m.enabled[0].Targets != nil {
 		t.Errorf("targets = %v", m.enabled[0].Targets)
+	}
+}
+
+func TestAcceptPendingUpdateKeepsUnshownTargets(t *testing.T) {
+	st := enabledDockerStatus()
+	perms := append(slices.Clone(st.Manifest.Permissions), manifest.PermHostInfo)
+	st.Pending = &plugin.PendingUpdate{
+		Version:        "2.0.0",
+		Manifest:       manifest.Manifest{ID: "demo", Version: "2.0.0", Permissions: perms, PermScopes: st.Manifest.PermScopes},
+		NewPermissions: []manifest.Permission{manifest.PermHostInfo},
+		Trust:          plugin.TrustVerified,
+	}
+	m := newFakeManager(st)
+	e := newPluginEnv(t, m)
+	if rr := e.post(RoleAdmin, "/integrations/demo/enable", map[string][]string{"pending": {"1"}, "version": {"2.0.0"}}); rr.Code != http.StatusSeeOther || len(m.enabled) != 1 {
+		t.Fatalf("status %d enables %d: %s", rr.Code, len(m.enabled), rr.Body.String())
+	}
+	if got, ok := m.enabled[0].Targets[manifest.PermDockerControl]; ok {
+		t.Errorf("unshown docker.control targets sent as %v; the stored web-* would be cleared", got)
 	}
 }

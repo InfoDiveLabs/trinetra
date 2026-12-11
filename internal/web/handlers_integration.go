@@ -410,8 +410,17 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 		if pending {
 			accepted = mf.Permissions
 		}
+		targets := targetsFromForm(r.PostForm, mf.Permissions, false)
+		if keptTargets(st) != nil {
+			for p, ts := range targetsFromForm(r.PostForm, perms, true) {
+				if targets == nil {
+					targets = map[manifest.Permission][]string{}
+				}
+				targets[p] = ts
+			}
+		}
 		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending, ConsentDigest: r.PostForm.Get("consent_digest"),
-			Targets: targetsFromForm(r.PostForm, mf.Permissions, keptTargets(st) != nil), TypedID: typedID})
+			Targets: targets, TypedID: typedID})
 		if err != nil {
 			webLog.Errorf("web: plugin enable %q: %v", id, err)
 			if errors.Is(err, protocol.ErrUnverifiedDisallowed) {
