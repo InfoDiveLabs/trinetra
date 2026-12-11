@@ -1,14 +1,18 @@
 package web
 
 import (
+	"fmt"
 	"html"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -86,14 +90,12 @@ func TestFleetNodeColumnAndAction(t *testing.T) {
 	if req.Node != "" || req.Role != "admin" || len(req.Rows) != 5 {
 		t.Fatalf("request = %+v", req)
 	}
-	if req.Rows[1] != (protocol.RowRef{Key: "web1", State: "online", Name: "web1"}) && req.Rows[0] != (protocol.RowRef{Key: "web1", State: "online", Name: "web1"}) {
-		found := false
-		for _, r := range req.Rows {
-			found = found || r == protocol.RowRef{Key: "web1", State: "online", Name: "web1"}
-		}
-		if !found {
-			t.Errorf("rows = %+v", req.Rows)
-		}
+	found := false
+	for _, r := range req.Rows {
+		found = found || r == protocol.RowRef{Key: "web1", State: "online", Name: "web1"}
+	}
+	if !found {
+		t.Errorf("rows = %+v", req.Rows)
 	}
 
 	pc := regexp.MustCompile(`hx-get="(/fleet/table\?[^"]*)"`).FindStringSubmatch(body)
@@ -118,18 +120,98 @@ func TestFleetPollReloadsWhenColumnsChange(t *testing.T) {
 	m.hooksFn = func(plugin.RowHooksRequest) (plugin.RowHooksResult, error) { return plugin.RowHooksResult{}, nil }
 	e := fleetHookEnv(t, m)
 	body := e.get(RoleAdmin, "/fleet").Body.String()
-	if strings.Contains(body, "pc=") || strings.Contains(body, "rh-actions") {
+	if strings.Contains(body, "pc=") || strings.Contains(body, "rh-actions") || strings.Contains(body, "table?&") {
 		t.Fatalf("a page without plugin hooks carries hook markup")
 	}
 	m.hooksFn = fn
 	rr := e.get(RoleAdmin, "/fleet/table?sort=name")
-	if rr.Header().Get("HX-Refresh") != "true" {
-		t.Errorf("a column that appeared after the page loaded did not ask for a reload")
+	if !strings.Contains(rr.Header().Get("HX-Trigger"), "fleet-columns") || rr.Header().Get("HX-Reswap") != "none" {
+		t.Errorf("a column that appeared after the page loaded did not ask for a reload: %v", rr.Header())
 	}
 	m.hooksFn = func(plugin.RowHooksRequest) (plugin.RowHooksResult, error) { return plugin.RowHooksResult{}, nil }
-	if rr := e.get(RoleAdmin, "/fleet/table?sort=name"); rr.Header().Get("HX-Refresh") != "" || strings.Contains(rr.Body.String(), "rh-row-actions") {
+	if rr := e.get(RoleAdmin, "/fleet/table?sort=name"); rr.Header().Get("HX-Trigger") != "" || strings.Contains(rr.Body.String(), "rh-row-actions") {
 		t.Errorf("no hooks, yet the fragment changed")
 	}
+}
+
+func TestFleetPollNeverReloadsOnFailedHooks(t *testing.T) {
+	m, fn := costHooks()
+	m.hooksFn = fn
+	e := fleetHookEnv(t, m)
+	body := e.get(RoleAdmin, "/fleet").Body.String()
+	pc := regexp.MustCompile(`hx-get="(/fleet/table\?[^"]*)"`).FindStringSubmatch(body)
+	u := html.UnescapeString(pc[1])
+	var mode atomic.Int32
+	m.hooksFn = func(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+		switch mode.Load() {
+		case 0, 3:
+			return plugin.RowHooksResult{}, fmt.Errorf("boom")
+		case 1:
+			return plugin.RowHooksResult{}, protocol.ErrUnavailable
+		}
+		time.Sleep(600 * time.Millisecond)
+		return fn(r)
+	}
+	for i := int32(0); i < 4; i++ {
+		mode.Store(i)
+		rr := e.get(RoleAdmin, u)
+		if rr.Header().Get("HX-Trigger") != "" || rr.Header().Get("HX-Refresh") != "" {
+			t.Errorf("cycle %d: failed hooks asked for a reload: %v", i, rr.Header())
+		}
+		if rr.Header().Get("HX-Reswap") != "none" {
+			t.Errorf("cycle %d: failed hooks replaced the rows (reswap %q)", i, rr.Header().Get("HX-Reswap"))
+		}
+	}
+}
+
+func TestFleetEmptyRowSpansEveryHeader(t *testing.T) {
+	m, fn := costHooks()
+	m.hooksFn = fn
+	e := fleetHookEnv(t, m)
+	body := e.get(RoleAdmin, "/fleet?q=zzzz-nothing").Body.String()
+	tbl := tableOf(body, "fleet-nodes")
+	heads := len(regexp.MustCompile(`<th[ >]`).FindAllString(tbl[:strings.Index(tbl, "</thead>")], -1))
+	span := regexp.MustCompile(`colspan="(\d+)" class="note">no fleet nodes`).FindStringSubmatch(tbl)
+	if span == nil || span[1] != fmt.Sprint(heads) {
+		t.Errorf("empty row colspan %v, header cells %d", span, heads)
+	}
+	if v := (rowHooksView{Columns: make([]rowColumnView, 2), HasActions: true}); v.Span(11) != 14 {
+		t.Errorf("Span = %d", v.Span(11))
+	}
+}
+
+func TestFleetViewerSeesColumnNotAdminAction(t *testing.T) {
+	m, fn := costHooks()
+	m.hooksFn = fn
+	e := fleetHookEnv(t, m)
+	body := e.get(RoleViewer, "/fleet").Body.String()
+	if strings.Contains(body, "pw-open") || !strings.Contains(body, ">Cost") {
+		t.Errorf("viewer fleet: action=%v column=%v", strings.Contains(body, "pw-open"), strings.Contains(body, ">Cost"))
+	}
+}
+
+func TestFleetNodeDialogNamesTheNode(t *testing.T) {
+	roster := []protocol.NodeSummary{{ID: protocol.SelfNodeID, Name: "self", Self: true, State: "online"}, {ID: "n-1", Name: "Web One", State: "online"}}
+	m := newFakeManager(assetsStatus())
+	e := fleetHookEnv(t, m)
+	e.d = fleetMasterDeps(t, roster)
+	e.d.Plugins = func() plugin.Manager { return m }
+	e.h = newHandler(e.d)
+	e.users, e.sessions = newUserStore(e.d.StateDir), newSessionStore(e.d.StateDir)
+	b := e.get(RoleAdmin, "/plugins/confirm?plugin=assets&action=note&target=n-1").Body.String()
+	if !strings.Contains(b, "This runs") || !strings.Contains(b, "<b>Note</b> on <b>Web One</b>") {
+		t.Errorf("dialog does not name the node:\n%s", b)
+	}
+	rr := e.post(RoleAdmin, "/plugins/action", map[string][]string{"plugin": {"assets"}, "action": {"note"}, "confirmed": {"1"}, "param.target": {"n-1"}})
+	if !strings.Contains(rr.Body.String(), "<b>Note</b> on <b>Web One</b>") {
+		t.Errorf("outcome does not name the node:\n%s", rr.Body.String())
+	}
+}
+
+func assetsStatus() plugin.Status {
+	st := hookStatus("assets", "Assets", "note")
+	st.Manifest.Contributes.Slots = []manifest.SlotDecl{{Slot: manifest.SlotNodeAction, ID: "note", MinRole: manifest.RoleAdmin}}
+	return st
 }
 
 func TestFleetPollKeepsActionsCellWhenRowsLoseActions(t *testing.T) {
@@ -151,7 +233,7 @@ func TestFleetPollKeepsActionsCellWhenRowsLoseActions(t *testing.T) {
 
 func TestFleetPageSurvivesHookFailure(t *testing.T) {
 	m, _ := costHooks()
-	slow := &slowHooks{fakeManager: m, d: 3 * 1000 * 1000 * 1000}
+	slow := &slowHooks{fakeManager: m, d: 3 * time.Second}
 	e := fleetHookEnv(t, m)
 	e.d.Plugins = func() plugin.Manager { return slow }
 	e.h = newHandler(e.d)

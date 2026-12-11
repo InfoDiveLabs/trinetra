@@ -1810,6 +1810,11 @@
     });
   }
   if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
+  document.addEventListener('fleet-columns',function(e){
+    var k='swfc:'+(e.detail&&e.detail.value);
+    try{ if(sessionStorage.getItem(k)) return; sessionStorage.setItem(k,'1'); }catch(_){ return; }
+    location.reload();
+  });
   document.addEventListener('click',function(e){
     document.querySelectorAll('details.rh-more[open]').forEach(function(d){
       if(!d.contains(e.target)||e.target.closest('.rh-menu a')) d.removeAttribute('open');

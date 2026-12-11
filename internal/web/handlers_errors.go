@@ -310,9 +310,7 @@ func buildErrorsPageData(r *http.Request, d Deps) ErrorsPageData {
 	data.Total = len(groups)
 	data.TotalPages = max(1, (len(groups)+errorsPageSize-1)/errorsPageSize)
 	data.Page = min(q.page, data.TotalPages)
-	start := (data.Page - 1) * errorsPageSize
-	end := min(start+errorsPageSize, len(groups))
-	for _, g := range groups[start:end] {
+	for _, g := range errorsPageGroups(groups, data.Page) {
 		data.Rows = append(data.Rows, newErrorGroupRow(g))
 	}
 	if data.Page > 1 {
@@ -323,6 +321,12 @@ func buildErrorsPageData(r *http.Request, d Deps) ErrorsPageData {
 	}
 
 	data.Hooks = rowHooksLocal(r, d, "error", errorRowRefs(data.Rows))
+	if data.Hooks.Reload != "" && r.URL.RawQuery != "" {
+		data.Hooks.Reload += "&" + r.URL.RawQuery
+		if data.Hooks.Refresh != "" {
+			data.Hooks.Refresh = data.Hooks.Reload
+		}
+	}
 
 	crashes, err := api.Crashes()
 	if err != nil {
@@ -332,6 +336,30 @@ func buildErrorsPageData(r *http.Request, d Deps) ErrorsPageData {
 		data.Crashes = append(data.Crashes, CrashRow{Name: c.Name, TimeText: recTimeText(c.Time), Process: c.Process, Source: c.Source, Msg: cutRunes(c.Msg, errorsMsgCut)})
 	}
 	return data
+}
+
+func errorsPageGroups(groups []core.ErrorGroup, page int) []core.ErrorGroup {
+	pages := max(1, (len(groups)+errorsPageSize-1)/errorsPageSize)
+	start := (min(max(page, 1), pages) - 1) * errorsPageSize
+	return groups[start:min(start+errorsPageSize, len(groups))]
+}
+
+// errorRowCells answers a rowcells request for the errors table with the rows the page shows for the same query.
+func errorRowCells(w http.ResponseWriter, r *http.Request, d Deps) {
+	if currentRole(r) != "admin" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var rows []protocol.RowRef
+	if api := errorsAPIFrom(d); api != nil {
+		q := parseErrorsQuery(r)
+		if groups, err := api.Groups(q.core(time.Now())); err == nil {
+			for _, g := range errorsPageGroups(groups, q.page) {
+				rows = append(rows, errorRowRefs([]ErrorGroupRow{newErrorGroupRow(g)})...)
+			}
+		}
+	}
+	writeRowCells(w, rowHooksLocal(r, d, "error", rows), rows)
 }
 
 // errorOrigin joins the hosts a group was seen on, cut at a host boundary to fit a widget string.

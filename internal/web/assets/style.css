@@ -1016,6 +1016,7 @@ th.rh-actions{width:1%}
   .rh-menu{position:static; margin-top:6px; box-shadow:none}
 }
 
+td[id^="rc-"] .badge{white-space:nowrap}
 .err-actions{display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:14px 0}
 @media (max-width:640px){table.cards td.rh-row-actions:empty{display:none}}
 

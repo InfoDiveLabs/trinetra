@@ -50,8 +50,10 @@ type rowHooksView struct {
 	HasActions bool
 	Refresh    string
 	Reload     string
-	object     string
-	rows       map[string]rowHookRow
+	// Failed is set when the plugin manager errored or was too slow; the zero view then means "unknown", not "no hooks".
+	Failed bool
+	object string
+	rows   map[string]rowHookRow
 }
 
 // Row returns the plugin cells and actions for one row key; a key with nothing gets em-dash cells.
@@ -160,13 +162,13 @@ func rowHooksAt(r *http.Request, d Deps, node, object string, rows []protocol.Ro
 	case out = <-ch:
 	case <-t.C:
 		warnRowHooks(object, errors.New("no answer in time"))
-		return rowHooksView{}
+		return rowHooksView{Failed: true}
 	}
 	if out.err != nil {
 		if !errors.Is(out.err, protocol.ErrUnavailable) {
 			warnRowHooks(object, out.err)
 		}
-		return rowHooksView{}
+		return rowHooksView{Failed: true}
 	}
 	return buildRowHooks(r, d, m, node, object, rows, out.res, role)
 }
@@ -282,7 +284,7 @@ func rowContainer(object, key string) string {
 }
 
 func rowCellsObject(object string) bool {
-	return object == "container" || object == "service" || object == "process"
+	return object == "container" || object == "service" || object == "process" || object == "error"
 }
 
 // monitoringRowRefs lists the rows of one Monitoring table as row hooks see them.
@@ -310,10 +312,12 @@ func pluginRowCellsHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		object := q.Get("object")
-		switch object {
-		case "container", "service", "process":
-		default:
+		if !rowCellsObject(object) {
 			http.Error(w, "unknown object", http.StatusBadRequest)
+			return
+		}
+		if object == "error" {
+			errorRowCells(w, r, d)
 			return
 		}
 		keys := q["keys"]
@@ -341,17 +345,20 @@ func pluginRowCellsHandler(d Deps) http.HandlerFunc {
 			}
 			rows = kept
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		hooks := rowHooksFor(r, d, object, rows)
-		var buf template.HTML
-		for _, row := range rows {
-			for _, c := range hooks.Row(row.Key).Cells {
-				c.OOB = true
-				buf += execWidgetTemplate("rh-cell", c)
-			}
-		}
-		_, _ = w.Write([]byte(buf))
+		writeRowCells(w, rowHooksFor(r, d, object, rows), rows)
 	}
+}
+
+func writeRowCells(w http.ResponseWriter, hooks rowHooksView, rows []protocol.RowRef) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	var buf template.HTML
+	for _, row := range rows {
+		for _, c := range hooks.Row(row.Key).Cells {
+			c.OOB = true
+			buf += execWidgetTemplate("rh-cell", c)
+		}
+	}
+	_, _ = w.Write([]byte(buf))
 }
 
 type drawerActionsView struct {

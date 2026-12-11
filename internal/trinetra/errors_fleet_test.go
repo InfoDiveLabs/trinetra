@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -849,7 +850,9 @@ func TestPluginErrorLookupSeesAgentNodes(t *testing.T) {
 	t.Cleanup(func() { daemonJournal = old })
 	daemonJournal = masterJournal(t)
 	daemonJournal.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", Msg: "local trouble"})
-	ingestChildErrors(daemonJournal, fakeNamer{nodeA: "web-1"}, newNodeLimiter("m"), nodeA, batch(1, 1, nil), masterNow)
+	if err := ingestChildErrors(daemonJournal, fakeNamer{nodeA: "web-1"}, newNodeLimiter("m"), nodeA, batch(1, 1, nil), masterNow); err != nil {
+		t.Fatal(err)
+	}
 	daemonJournal.Flush(5 * time.Second)
 
 	m := manifest.Manifest{ID: "issues", Version: "1.0.0", HostAPI: "^1.4", Permissions: []manifest.Permission{manifest.PermErrorsRead}}
@@ -866,9 +869,13 @@ func TestPluginErrorLookupSeesAgentNodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(resp)
-	if !strings.Contains(string(b), "web-1") || !strings.Contains(string(b), "local trouble") {
-		t.Fatalf("errors lookup lacks the agent node or the master's own group: %s", b)
+	var agent, local bool
+	for _, g := range resp.Groups {
+		agent = agent || slices.Contains(g.Hosts, "web-1")
+		local = local || g.Message == "local trouble"
+	}
+	if !agent || !local {
+		t.Fatalf("errors lookup lacks a web-1 group or the master's own group: %+v", resp.Groups)
 	}
 	d, err := h.Error("issues", protocol.ErrorRequest{ErrID: nodeErrID(nodeA, "collector", fmt.Sprintf("%012x", 1), "")})
 	if err != nil {

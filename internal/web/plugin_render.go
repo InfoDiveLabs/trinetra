@@ -47,6 +47,7 @@ type ActionView struct {
 	Nonce         string
 	ConfirmHref   string
 	Reason        string
+	RowTarget     string
 }
 
 type fieldView struct {

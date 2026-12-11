@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"html"
 	"net/http"
 	"net/url"
@@ -155,14 +156,11 @@ func TestErrorColumn(t *testing.T) {
 	tbl = tbl[:strings.Index(tbl, "</table>")]
 	head := tbl[:strings.Index(tbl, "</thead>")]
 	iCol, iMsg, iAct := strings.Index(head, ">Ticket"), strings.Index(head, ">Message<"), strings.Index(head, "rh-actions")
-	if iCol < 0 || !(iCol < iMsg && iMsg < iAct) {
+	if iMsg < 0 || !(iMsg < iCol && iCol < iAct) {
 		t.Errorf("header order (col %d, message %d, actions %d):\n%s", iCol, iMsg, iAct, head)
 	}
 	if !regexp.MustCompile(`data-label="Ticket"[^>]*>.*T-9`).MatchString(tbl) {
 		t.Errorf("cell missing:\n%s", tbl)
-	}
-	if !strings.Contains(tbl, `colspan="8"`) && strings.Contains(tbl, "No errors recorded") {
-		t.Errorf("empty-state colspan")
 	}
 	for _, r := range m.hooksReqs {
 		if r.Object == "error" && r.Role != manifest.RoleAdmin {
@@ -180,5 +178,106 @@ func TestErrorsPageSurvivesHookFailure(t *testing.T) {
 	rr := e.get(RoleAdmin, "/errors")
 	if rr.Code != http.StatusOK || time.Since(start) > 900*time.Millisecond || !strings.Contains(rr.Body.String(), "disk full") {
 		t.Errorf("errors page waited or failed: %d %v", rr.Code, time.Since(start))
+	}
+}
+
+func TestErrorsEmptyRowSpansEveryHeader(t *testing.T) {
+	m := newFakeManager(issuesStatus())
+	m.hooksFn = errorHooks
+	e := errorsHookEnv(t, m)
+	api := errorHookAPI()
+	api.groups = nil
+	e.d.Errors = func() core.ErrorsAPI { return api }
+	e.h = newHandler(e.d)
+	body := e.get(RoleAdmin, "/errors").Body.String()
+	tbl := body[strings.Index(body, `class="cards err-groups"`):]
+	tbl = tbl[:strings.Index(tbl, "</table>")]
+	heads := len(regexp.MustCompile(`<th[ >]`).FindAllString(tbl[:strings.Index(tbl, "</thead>")], -1))
+	span := regexp.MustCompile(`colspan="(\d+)" class="note">No errors`).FindStringSubmatch(tbl)
+	if span == nil || span[1] != fmt.Sprint(heads) {
+		t.Errorf("empty row colspan %v, header cells %d", span, heads)
+	}
+}
+
+func TestErrorColumnsRereadAfterColdCache(t *testing.T) {
+	m := newFakeManager(issuesStatus())
+	m.hooksFn = func(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+		res, _ := errorHooks(r)
+		res.Columns[0].Cells = nil
+		return res, nil
+	}
+	e := errorsHookEnv(t, m)
+	body := e.get(RoleAdmin, "/errors?since=7d").Body.String()
+	tag := regexp.MustCompile(`<table[^>]*err-groups[^>]*>`).FindString(body)
+	if !strings.Contains(tag, "data-rowcells-load") || !strings.Contains(tag, `data-rowcells="/plugins/rowcells?object=error&amp;since=7d"`) {
+		t.Fatalf("a cold errors table does not ask for a re-read: %s", tag)
+	}
+	m.hooksFn = errorHooks
+	rr := e.get(RoleAdmin, "/plugins/rowcells?object=error&since=7d")
+	b := rr.Body.String()
+	if rr.Code != http.StatusOK || !strings.Contains(b, `hx-swap-oob="outerHTML"`) || !strings.Contains(b, "T-9") || strings.Contains(b, "<html") {
+		t.Fatalf("rowcells for errors: %d\n%s", rr.Code, b)
+	}
+	var req plugin.RowHooksRequest
+	for _, r := range m.hooksReqs {
+		if r.Object == "error" {
+			req = r
+		}
+	}
+	if req.Node != "" || len(req.Rows) != 1 || req.Rows[0].Origin != "web1,web2" {
+		t.Errorf("request = %+v", req)
+	}
+	body = e.get(RoleAdmin, "/errors").Body.String()
+	if !strings.Contains(body, `data-rowcells="/plugins/rowcells?object=error"`) || strings.Contains(body, "data-rowcells-load") {
+		t.Errorf("a warm errors table must still reload after an action")
+	}
+	if rr := e.get(RoleViewer, "/plugins/rowcells?object=error"); rr.Code != http.StatusForbidden {
+		t.Errorf("viewer rowcells for errors = %d", rr.Code)
+	}
+}
+
+func TestErrorDialogNamesTheError(t *testing.T) {
+	st := issuesStatus()
+	m := newFakeManager(st)
+	e := errorsHookEnv(t, m)
+	b := e.get(RoleAdmin, "/plugins/confirm?plugin=issues&action=draft&target=cccccccccccc&param.origin=web1%2Cweb2").Body.String()
+	if !strings.Contains(b, "<b>Draft</b> on <b>error cccccccccccc</b>") {
+		t.Errorf("dialog does not name the error:\n%s", b)
+	}
+	rr := e.post(RoleAdmin, "/plugins/action", map[string][]string{"plugin": {"issues"}, "action": {"draft"}, "confirmed": {"1"}, "param.target": {"cccccccccccc"}})
+	if !strings.Contains(rr.Body.String(), "<b>Draft</b> on <b>error cccccccccccc</b>") {
+		t.Errorf("outcome does not name the error:\n%s", rr.Body.String())
+	}
+	b = e.get(RoleAdmin, "/plugins/confirm?plugin=issues&action=draft&target=%3Cb%3Ex").Body.String()
+	if strings.Contains(b, "<b>x") || strings.Contains(b, "error <b>") {
+		t.Errorf("a bad target must not appear as markup:\n%s", b)
+	}
+}
+
+func TestNonMutatingErrorActionRunsDirectly(t *testing.T) {
+	st := issuesStatus()
+	st.Manifest.Contributes.Actions[0].Mutating = false
+	m := newFakeManager(st)
+	m.hooksFn = func(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+		res, _ := errorHooks(r)
+		for k, as := range res.Actions {
+			as[0].Mutating = false
+			res.Actions[k] = as
+		}
+		return res, nil
+	}
+	e := errorsHookEnv(t, m)
+	body := e.get(RoleAdmin, "/errors").Body.String()
+	href := regexp.MustCompile(`href="(/plugins/confirm\?[^"]+)"`).FindStringSubmatch(body)
+	if href == nil {
+		t.Fatal("no Draft link")
+	}
+	dlg := e.get(RoleAdmin, html.UnescapeString(href[1])).Body.String()
+	if !strings.Contains(dlg, `name="param.origin" value="web1,web2"`) {
+		t.Errorf("origin does not travel with the dialog form:\n%s", dlg)
+	}
+	rr := e.post(RoleAdmin, "/plugins/confirm", map[string][]string{"plugin": {"issues"}, "action": {"draft"}, "param.target": {"cccccccccccc"}, "param.origin": {"web1,web2"}})
+	if rr.Code != http.StatusOK || len(m.actions) != 1 || m.actions[0].Request.Params["origin"] != "web1,web2" || m.actions[0].Request.Params["target"] != "cccccccccccc" {
+		t.Fatalf("direct run: %d %+v", rr.Code, m.actions)
 	}
 }

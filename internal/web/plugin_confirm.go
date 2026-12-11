@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -199,8 +200,12 @@ func resolveAction(w http.ResponseWriter, r *http.Request, d Deps, vals url.Valu
 
 // isErrorAction reports whether the manifest offers the action on an error row, the only place the host adds an origin.
 func isErrorAction(m manifest.Manifest, id string) bool {
+	return hasSlotAction(m, manifest.SlotErrorAction, id)
+}
+
+func hasSlotAction(m manifest.Manifest, slot manifest.Slot, id string) bool {
 	for _, d := range m.Contributes.Slots {
-		if d.Slot == manifest.SlotErrorAction && d.ActionID() == id {
+		if d.Slot == slot && d.ActionID() == id {
 			return true
 		}
 	}
@@ -218,7 +223,32 @@ func (c *actionCall) view(r *http.Request, d Deps) ActionView {
 	if sess, ok := sessionFromContext(r); ok {
 		csrf = sess.CSRF
 	}
-	return newActionView(c.st, c.decl.ID, c.params, widgetCtx{CSRF: csrf, Node: c.node, Container: c.container, Role: c.role, NodeName: nodeDisplayName(r, d, c.node)})
+	av := newActionView(c.st, c.decl.ID, c.params, widgetCtx{CSRF: csrf, Node: c.node, Container: c.container, Role: c.role, NodeName: nodeDisplayName(r, d, c.node)})
+	av.RowTarget = c.rowTarget(r, d)
+	return av
+}
+
+// rowTarget names what an unticketed core-row action runs on: the node of a node action, the short id of an error action. It is host data, never plugin text.
+func (c *actionCall) rowTarget(r *http.Request, d Deps) string {
+	t := c.params["target"]
+	if c.ticketed || c.container != "" || t == "" || !protocol.ValidRowKey(t) {
+		return ""
+	}
+	if isErrorAction(c.st.Manifest, c.decl.ID) {
+		if errIDRE.MatchString(t) {
+			return "error " + t
+		}
+		return ""
+	}
+	if hasSlotAction(c.st.Manifest, manifest.SlotNodeAction, c.decl.ID) {
+		return cutRunes(strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, nodeDisplayName(r, d, t)), 64)
+	}
+	return ""
 }
 
 func (v confirmView) button() string {
