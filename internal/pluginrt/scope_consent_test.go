@@ -52,7 +52,7 @@ func TestPlanUpdateIncludesWidenedScope(t *testing.T) {
 	e.addScopedPackage("demo", "1.0.1", logsManifest("/var/log/nginx/*.log", "/var/log/mysql/*.log"))
 	rec, _ := e.store.Load("demo")
 	next := testManifest("demo", logsManifest("/var/log/nginx/*.log", "/var/log/mysql/*.log"))
-	if got := PlanUpdate(rec, next); !reflect.DeepEqual(got, []manifest.Permission{manifest.PermLogsFiles}) {
+	if got, _ := PlanUpdate(rec, next); !reflect.DeepEqual(got, []manifest.Permission{manifest.PermLogsFiles}) {
 		t.Fatalf("PlanUpdate = %v", got)
 	}
 	if !needsConsent(rec, next, rec.Trust) {

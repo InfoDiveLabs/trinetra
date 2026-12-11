@@ -81,6 +81,8 @@
   <div class="grid g-2">
     <div class="panel"><div class="head"><span class="eyebrow">Permissions</span></div>
       {{if .Perms}}{{range .Perms}}<div class="row"><span class="mono">{{.Name}}</span><div class="note">{{.Desc}}</div>{{range .Details}}<div class="note mono perm-detail">{{.}}</div>{{end}}</div>{{end}}{{else}}<div class="note">No special permissions.</div>{{end}}
+      {{if .Placements}}<div class="head" style="margin-top:14px"><span class="eyebrow">Appears in</span></div>
+      {{range .Placements}}<div class="note">{{.}}</div>{{end}}{{end}}
       {{if .Consents}}<div class="head" style="margin-top:14px"><span class="eyebrow">Consents</span></div>
       {{range .Consents}}<div class="note">{{timeText .Time}} &middot; {{.Actor}} via {{.Via}} &middot; v{{.Version}}</div>{{end}}{{end}}
     </div>
@@ -134,6 +136,7 @@
         {{range .Push.Nodes}}<label class="chk"><input type="checkbox" name="node" value="{{.ID}}"> {{.Name}}</label> {{end}}
       </div>
       <div class="note">Each node applies its own limits and log roots; a node that refuses shows failed with the reason.</div>
+      {{if .Push.Placements}}<div class="note">On each node it appears in: {{range $i, $p := .Push.Placements}}{{if $i}}; {{end}}{{$p}}{{end}}</div>{{end}}
       {{if .Push.Gate}}<div class="note">A node accepts a plugin that can change the host only when its own plugins.accept_pushed_control is true. A node that refuses shows failed with the reason.</div>{{end}}
       {{if .Push.Pickers}}<div class="note">A pushed update that adds a permission taking targets arrives with no targets on the child, and the child's admin must pick them. A pushed update never replaces the child's own targets.</div>{{end}}
       {{range .Push.Pickers}}<div class="row perm-row"><div><span class="mono">{{.Name}}</span> {{template "picker" .Picker}}</div></div>{{end}}

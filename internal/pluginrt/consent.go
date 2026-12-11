@@ -80,14 +80,14 @@ func highestPerm(perms []manifest.Permission) manifest.Permission {
 	return best
 }
 
-// PlanUpdate returns the permissions next adds over the current grant, including those whose scope it widens.
-func PlanUpdate(cur plugin.Installed, next manifest.Manifest) []manifest.Permission {
-	out := manifest.Missing(cur.Granted, next.Permissions)
+// PlanUpdate returns the permissions next adds over the current grant, including those whose scope it widens, and the placements it adds.
+func PlanUpdate(cur plugin.Installed, next manifest.Manifest) (perms []manifest.Permission, placements []string) {
+	perms = manifest.Missing(cur.Granted, next.Permissions)
 	for _, p := range plugin.ScopeWidened(cur.GrantedScope, next.Scope()) {
-		if !containsPermission(out, p) {
-			out = append(out, p)
+		if !containsPermission(perms, p) {
+			perms = append(perms, p)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
+	sort.Slice(perms, func(i, j int) bool { return perms[i] < perms[j] })
+	return perms, plugin.PlacementsAdded(cur.GrantedPlacements, manifest.Placements(next))
 }

@@ -144,8 +144,11 @@ func ConsentLines(m manifest.Manifest, perms []manifest.Permission) []ConsentLin
 	return out
 }
 
-// HasConsentDetails reports whether consent for m shows any scope detail lines.
+// HasConsentDetails reports whether consent for m shows any scope detail lines or core-screen placements.
 func HasConsentDetails(m manifest.Manifest) bool {
+	if len(consentPlacements(m)) > 0 {
+		return true
+	}
 	for _, l := range ConsentLines(m, m.Permissions) {
 		if len(l.Details) > 0 {
 			return true
@@ -154,7 +157,7 @@ func HasConsentDetails(m manifest.Manifest) bool {
 	return false
 }
 
-// ConsentDigest is the sha256 hex of the plugin id, version and package sha256, the permission names and scope details of m for perms, and its requires and provides; it excludes description text, and consent is bound to it.
+// ConsentDigest is the sha256 hex of the plugin id, version and package sha256, the permission names and scope details of m for perms, its requires and provides, and its placements; it excludes description text, and consent is bound to it.
 func ConsentDigest(m manifest.Manifest, perms []manifest.Permission, packageSHA string) string {
 	var caps []string
 	for _, q := range m.Requires {
@@ -168,6 +171,9 @@ func ConsentDigest(m manifest.Manifest, perms []manifest.Permission, packageSHA 
 		caps = append(caps, "provides "+p)
 	}
 	sort.Strings(caps)
+	for _, p := range consentPlacements(m) {
+		caps = append(caps, "placement "+p)
+	}
 	caps = append(caps, "package "+strings.ToLower(packageSHA))
 	return digestLines(m.ID, m.Version, ConsentLines(m, perms), caps...)
 }

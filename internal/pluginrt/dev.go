@@ -81,7 +81,7 @@ func (m *Manager) DevAttach(req plugin.DevRequest) (plugin.DevSession, error) {
 	sock := filepath.Join(os.TempDir(), "trinetra-plugin-dev-"+mf.ID+".sock")
 	now := m.now()
 	rec := plugin.Installed{ID: mf.ID, Version: mf.Version, Trust: plugin.TrustDev, Manifest: mf, State: plugin.StateEnabled,
-		Granted: req.Accepted, GrantedScope: scope, Source: "dev:" + req.Dir, InstalledAt: now, UpdatedAt: now}
+		Granted: req.Accepted, GrantedScope: scope, GrantedPlacements: manifest.Placements(mf), Source: "dev:" + req.Dir, InstalledAt: now, UpdatedAt: now}
 	m.rmu.Lock()
 	m.dev[mf.ID] = devSession{rec: rec, token: tok, socket: sock, contracts: contracts}
 	m.rmu.Unlock()

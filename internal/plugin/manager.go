@@ -30,6 +30,7 @@ type InstallResult struct {
 	Trust          Trust                 `json:"trust"`
 	Permissions    []manifest.Permission `json:"permissions"`
 	NewPermissions []manifest.Permission `json:"new_permissions,omitempty"`
+	NewPlacements  []string              `json:"new_placements,omitempty"`
 	Enabled        bool                  `json:"enabled"`
 	Updated        bool                  `json:"updated"`
 	Pending        bool                  `json:"pending,omitempty"` // an update is staged awaiting consent
@@ -65,13 +66,14 @@ type UpdateRequest struct {
 }
 
 type UpdateResult struct {
-	ID           string                `json:"id"`
-	From         string                `json:"from"`
-	To           string                `json:"to"`
-	NeedsConsent []manifest.Permission `json:"needs_consent,omitempty"`
-	Pending      bool                  `json:"pending,omitempty"`      // an update is staged awaiting consent
-	NeedsEnable  bool                  `json:"needs_enable,omitempty"` // updated, but the plugin was not enabled, so it is not running
-	Error        string                `json:"error,omitempty"`
+	ID              string                `json:"id"`
+	From            string                `json:"from"`
+	To              string                `json:"to"`
+	NeedsConsent    []manifest.Permission `json:"needs_consent,omitempty"`
+	NeedsPlacements []string              `json:"needs_placements,omitempty"`
+	Pending         bool                  `json:"pending,omitempty"`      // an update is staged awaiting consent
+	NeedsEnable     bool                  `json:"needs_enable,omitempty"` // updated, but the plugin was not enabled, so it is not running
+	Error           string                `json:"error,omitempty"`
 }
 
 type SetConfigRequest struct {

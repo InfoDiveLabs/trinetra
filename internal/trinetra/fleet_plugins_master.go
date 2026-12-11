@@ -274,6 +274,9 @@ func scopeDetails(mf manifest.Manifest) []string {
 			out = append(out, l.Name+": "+d)
 		}
 	}
+	for _, l := range plugin.PlacementLabels(mf) {
+		out = append(out, "appears in "+l)
+	}
 	return out
 }
 

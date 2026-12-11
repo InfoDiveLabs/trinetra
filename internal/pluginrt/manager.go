@@ -339,7 +339,7 @@ func (m *Manager) ApplyRevocations(rv []plugin.Revocation) {
 			if h := m.host(); h != nil {
 				h.ResolveAll(rec.ID, "plugin revoked")
 			}
-			rec.Granted, rec.GrantedScope = nil, manifest.Scope{}
+			rec.Granted, rec.GrantedScope, rec.GrantedPlacements = nil, manifest.Scope{}, nil
 			m.setStateLocked(rec, plugin.StateRevoked, r.Reason, "plugin.revoked")
 			break
 		}
@@ -599,15 +599,15 @@ func (m *Manager) commitInstall(req plugin.InstallRequest, v *verified) (plugin.
 func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v *verified, res *plugin.InstallResult) (pending bool, err error) {
 	mf := v.pkg.Manifest
 	res.Updated = true
-	newPerms := PlanUpdate(cur, mf)
+	newPerms, newPlaces := PlanUpdate(cur, mf)
 	if m.needsConsent(cur, mf, v.trust) {
 		d := m.capDelta(cur, mf, v.trust)
 		cur.Pending = &plugin.PendingUpdate{Version: mf.Version, Manifest: mf, PackageSHA256: v.pkg.SHA256, Trust: v.trust, NewPermissions: newPerms,
-			NewRequires: d.newRequires, NewProvides: d.newProvides, RemovedProvides: d.removed, Affected: d.affected, Rebind: d.rebind}
+			NewPlacements: newPlaces, NewRequires: d.newRequires, NewProvides: d.newProvides, RemovedProvides: d.removed, Affected: d.affected, Rebind: d.rebind}
 		if err := m.d.Store.Save(cur); err != nil {
 			return false, err
 		}
-		res.NewPermissions = newPerms
+		res.NewPermissions, res.NewPlacements = newPerms, newPlaces
 		res.Updated, res.Pending = false, true
 		m.audit(req.Actor, req.Via, "plugin.update", cur.ID, mf.Version, "pending consent")
 		return true, nil
@@ -621,8 +621,10 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	cur.PackageSHA256, cur.UpdatedAt, cur.Pending = v.pkg.SHA256, m.now(), nil
 	cur.Granted = slices.DeleteFunc(slices.Clone(cur.Granted), func(p manifest.Permission) bool { return !slices.Contains(mf.Permissions, p) })
 	cur.GrantedScope = keepTargets(grantedScope(cur.Granted, mf), cur.GrantedScope, cur.Granted)
+	next := manifest.Placements(mf)
+	cur.GrantedPlacements = slices.DeleteFunc(slices.Clone(cur.GrantedPlacements), func(l string) bool { return !slices.Contains(next, l) })
 	if !wasEnabled {
-		cur.State, cur.Reason, cur.Granted, cur.GrantedScope = plugin.StateInstalled, "", nil, manifest.Scope{}
+		cur.State, cur.Reason, cur.Granted, cur.GrantedScope, cur.GrantedPlacements = plugin.StateInstalled, "", nil, manifest.Scope{}, nil
 	}
 	if wasEnabled {
 		if err := m.startLocked(&cur); err != nil {
@@ -655,7 +657,8 @@ func keepTargets(next, old manifest.Scope, granted []manifest.Permission) manife
 // needsConsent reports whether replacing enabled cur with mf at trust must wait for consent.
 func needsConsent(cur plugin.Installed, mf manifest.Manifest, trust plugin.Trust) bool {
 	downgrade := cur.Trust == plugin.TrustVerified && trust != plugin.TrustVerified
-	return cur.State == plugin.StateEnabled && (len(PlanUpdate(cur, mf)) > 0 || downgrade)
+	perms, places := PlanUpdate(cur, mf)
+	return cur.State == plugin.StateEnabled && (len(perms) > 0 || len(places) > 0 || downgrade)
 }
 
 // needsConsent adds the capability changes an update makes to the package-level rule.
@@ -739,7 +742,7 @@ func (m *Manager) enableLocked(req plugin.EnableRequest) error {
 			return err
 		}
 	}
-	next.Granted, next.GrantedScope = consent.Permissions, consent.Scope
+	next.Granted, next.GrantedScope, next.GrantedPlacements = consent.Permissions, consent.Scope, manifest.Placements(next.Manifest)
 	next.Consents = append(append([]plugin.ConsentRecord(nil), rec.Consents...), consent)
 	next.State, next.Reason, next.UpdatedAt = plugin.StateEnabled, "", m.now()
 	m.stopLocked(next.ID)
@@ -838,7 +841,7 @@ func (m *Manager) disableLocked(id, actor, via, detail string) error {
 	if rec.State == plugin.StateEnabled || rec.State == plugin.StateFailed {
 		rec.State, rec.Reason = plugin.StateInstalled, ""
 	}
-	rec.Granted, rec.GrantedScope, rec.UpdatedAt = nil, manifest.Scope{}, m.now()
+	rec.Granted, rec.GrantedScope, rec.GrantedPlacements, rec.UpdatedAt = nil, manifest.Scope{}, nil, m.now()
 	if err := m.d.Store.Save(rec); err != nil {
 		return err
 	}
@@ -898,7 +901,7 @@ func (m *Manager) Update(req plugin.UpdateRequest) ([]plugin.UpdateResult, error
 		if err != nil {
 			ur.Error = err.Error()
 		} else if !ir.Updated {
-			ur.NeedsConsent, ur.Pending = ir.NewPermissions, ir.Pending
+			ur.NeedsConsent, ur.NeedsPlacements, ur.Pending = ir.NewPermissions, ir.NewPlacements, ir.Pending
 		} else {
 			ur.NeedsEnable = !ir.Enabled
 		}

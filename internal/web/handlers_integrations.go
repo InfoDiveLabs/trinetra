@@ -240,7 +240,7 @@ func integrationsUpdateHandler(d Deps) http.HandlerFunc {
 		logAudit(d, r, "plugin.update", id, "", "")
 		flash := "updated"
 		for _, u := range res {
-			if len(u.NeedsConsent) > 0 || u.Pending {
+			if len(u.NeedsConsent) > 0 || len(u.NeedsPlacements) > 0 || u.Pending {
 				http.Redirect(w, r, "/integrations/"+url.PathEscape(id)+"/enable?pending=1", http.StatusSeeOther)
 				return
 			}

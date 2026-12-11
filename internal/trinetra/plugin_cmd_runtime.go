@@ -191,6 +191,7 @@ func pluginInstall(args []string) error {
 		fmt.Fprintln(stdout, "permissions:")
 		printConsentLines(shown, res.Permissions)
 	}
+	printPlacements(shown)
 	if plugin.HasConsentDetails(shown) {
 		fmt.Fprintf(stdout, "consent digest: %s\n", plugin.ConsentDigest(shown, shown.Permissions, shownSHA))
 	}
@@ -295,7 +296,8 @@ func pluginEnable(args []string) error {
 			if plugin.HasConsentDetails(mf) && req.ConsentDigest == "" {
 				fmt.Fprintf(stdout, "%s %s requests:\n", name, ver)
 				printConsentLines(mf, perms)
-				return fmt.Errorf("this plugin's permissions have a scope; review it above and pass --consent %s with --accept", plugin.ConsentDigest(mf, mf.Permissions, sha))
+				printPlacements(mf)
+				return fmt.Errorf("this plugin's permissions have a scope or it appears on core screens; review it above and pass --consent %s with --accept", plugin.ConsentDigest(mf, mf.Permissions, sha))
 			}
 		} else if unverified {
 			fmt.Fprintln(stdout, manifest.RiskWarning(name, ver, publisher))
@@ -303,6 +305,7 @@ func pluginEnable(args []string) error {
 				return errors.New("aborted; nothing granted")
 			}
 			req.AcknowledgedRisk = true
+			printPlacements(mf)
 			for _, l := range plugin.ConsentLines(mf, perms) {
 				printConsentDetails(l)
 				if !in.yes(fmt.Sprintf("Allow %s (%s)? [y/N] ", manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(l.Desc))) {
@@ -318,6 +321,7 @@ func pluginEnable(args []string) error {
 		} else {
 			fmt.Fprintf(stdout, "%s %s requests:\n", name, ver)
 			printConsentLines(mf, perms)
+			printPlacements(mf)
 			if !in.yes("Grant these permissions? [y/N] ") {
 				return errors.New("aborted; nothing granted")
 			}
@@ -385,6 +389,7 @@ func pluginInfo(args []string) error {
 		for _, l := range plugin.ConsentLines(st.Manifest, st.Manifest.Permissions) {
 			fmt.Fprintf(stdout, "  %-9s %s: %s\n", l.Tier, manifest.SanitizePrintable(l.Name), manifest.SanitizePrintable(l.Desc))
 		}
+		printPlacements(st.Manifest)
 		printGrantedScope(st.GrantedScope)
 		return nil
 	})
@@ -462,6 +467,9 @@ func pluginScope(args []string) error {
 // printCapabilityChanges lists what a pending update changes in the plugin's capabilities, and the consent notes.
 func printCapabilityChanges(st plugin.Status) {
 	p := st.Pending
+	for _, l := range plugin.PlacementLabelsFor(p.Manifest, p.NewPlacements) {
+		fmt.Fprintf(stdout, "  adds placement: %s\n", l)
+	}
 	for _, k := range p.NewRequires {
 		fmt.Fprintf(stdout, "  adds requirement: %s\n", manifest.SanitizePrintable(k))
 	}
@@ -574,8 +582,15 @@ func pluginUpdate(args []string) error {
 		case r.Error != "":
 			failed = true
 			fmt.Fprintf(stdout, "%s: %s\n", r.ID, r.Error)
-		case len(r.NeedsConsent) > 0:
-			fmt.Fprintf(stdout, "%s %s -> %s: run: trinetra plugin enable %s (new permissions: %s)\n", r.ID, r.From, r.To, r.ID, permNames(r.NeedsConsent))
+		case len(r.NeedsConsent) > 0 || len(r.NeedsPlacements) > 0:
+			var why []string
+			if len(r.NeedsConsent) > 0 {
+				why = append(why, "new permissions: "+permNames(r.NeedsConsent))
+			}
+			if len(r.NeedsPlacements) > 0 {
+				why = append(why, "new placements: "+manifest.SanitizePrintable(strings.Join(r.NeedsPlacements, ", ")))
+			}
+			fmt.Fprintf(stdout, "%s %s -> %s: run: trinetra plugin enable %s (%s)\n", r.ID, r.From, r.To, r.ID, strings.Join(why, "; "))
 		case r.Pending:
 			fmt.Fprintf(stdout, "%s %s -> %s: pending review; run: trinetra plugin enable %s\n", r.ID, r.From, r.To, r.ID)
 		case r.NeedsEnable:
@@ -877,6 +892,18 @@ func printConsentLines(mf manifest.Manifest, perms []manifest.Permission) {
 		for _, d := range l.Details {
 			fmt.Fprintf(stdout, "        %s\n", manifest.SanitizePrintable(d))
 		}
+	}
+}
+
+// printPlacements lists the core screens mf appears on.
+func printPlacements(mf manifest.Manifest) {
+	ls := plugin.PlacementLabels(mf)
+	if len(ls) == 0 {
+		return
+	}
+	fmt.Fprintln(stdout, "  Appears in:")
+	for _, l := range ls {
+		fmt.Fprintf(stdout, "    - %s\n", l)
 	}
 }
 
