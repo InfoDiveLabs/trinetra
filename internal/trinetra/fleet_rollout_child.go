@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/rollout"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
@@ -86,7 +88,7 @@ type rolloutAgentDeps struct {
 	running func() string
 	src     func() update.Source
 	now     func() time.Time
-	logf    func(string, ...any)
+	log     errlog.Logger
 	apply   func(ctx context.Context, u updater, c *config.Config, opts applyOptions) error
 }
 
@@ -102,9 +104,6 @@ type rolloutAgent struct {
 func newRolloutAgent(d rolloutAgentDeps) *rolloutAgent {
 	if d.now == nil {
 		d.now = time.Now
-	}
-	if d.logf == nil {
-		d.logf = func(string, ...any) {}
 	}
 	if d.apply == nil {
 		d.apply = func(ctx context.Context, u updater, c *config.Config, opts applyOptions) error {
@@ -155,7 +154,7 @@ func (a *rolloutAgent) save() {
 		}
 	}
 	if err != nil {
-		a.d.logf("fleet: save rollout offer record: %v", err)
+		a.d.log.Errorf("fleet: save rollout offer record: %v", err)
 	}
 }
 
@@ -233,7 +232,7 @@ func (a *rolloutAgent) offer(d fleet.UpdateOfferData) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
 	a.set(rec, "accepted", "", "")
-	go a.run(ctx, cancel, done, rec, c)
+	safego.Once("rollout:agent", func(context.Context) { a.run(ctx, cancel, done, rec, c) })
 }
 
 // rolledBackSince reports whether the guard rolled back the update an offer led to, after the
@@ -255,8 +254,14 @@ func (a *rolloutAgent) updaterFor(c *config.Config, rolloutID string) updater {
 
 func (a *rolloutAgent) run(ctx context.Context, cancel context.CancelFunc, done func(error), rec agentRecord, c *config.Config) {
 	defer cancel()
-	err := a.d.apply(ctx, a.updaterFor(c, rec.RolloutID), c, applyOptions{Version: rec.Version, Origin: "fleet:" + rec.RolloutID})
-	done(err)
+	err := errUpdatePanicked
+	defer func() { a.finish(rec, err) }()
+	err = releasing(done, func() error {
+		return a.d.apply(ctx, a.updaterFor(c, rec.RolloutID), c, applyOptions{Version: rec.Version, Origin: "fleet:" + rec.RolloutID})
+	})
+}
+
+func (a *rolloutAgent) finish(rec agentRecord, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if cur := a.rec; cur == nil || cur.RolloutID != rec.RolloutID || cur.State != "accepted" {
@@ -267,12 +272,13 @@ func (a *rolloutAgent) run(ctx context.Context, cancel context.CancelFunc, done 
 		return
 	}
 	class := classifyApplyError(err)
-	state := "error"
 	if class == rollout.ClassCancelled {
-		state = "cancelled"
+		a.d.log.Infof("fleet: rollout %s update to %s: %v", rec.RolloutID, rec.Version, err)
+		a.set(rec, "cancelled", string(class), err.Error())
+		return
 	}
-	a.d.logf("fleet: rollout %s update to %s: %v", rec.RolloutID, rec.Version, err)
-	a.set(rec, state, string(class), err.Error())
+	a.d.log.Errorf("fleet: rollout %s update to %s: %v", rec.RolloutID, rec.Version, err)
+	a.set(rec, "error", string(class), err.Error())
 }
 
 func (a *rolloutAgent) cancelOffer(id string) {

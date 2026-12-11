@@ -60,7 +60,7 @@ func TestSupervisorResetsHelloBeforeEverySpawn(t *testing.T) {
 	failed := make(chan string, 2)
 	clock := time.Unix(1_700_000_000, 0)
 	var cmu sync.Mutex
-	d := &pluginDeps{hostReg: reg, deliverAlert: func(Alert) {}, logf: func(string, ...any) {}, now: func() time.Time {
+	d := &pluginDeps{hostReg: reg, deliverAlert: func(Alert) {}, log: testLog(t), now: func() time.Time {
 		cmu.Lock()
 		defer cmu.Unlock()
 		clock = clock.Add(10 * time.Second)
@@ -96,7 +96,7 @@ func TestCrashLoopReasonNamesOldSDK(t *testing.T) {
 	failed := make(chan string, 2)
 	clock := time.Unix(1_700_000_000, 0)
 	var cmu sync.Mutex
-	d := &pluginDeps{hostReg: reg, deliverAlert: sink.add, logf: func(string, ...any) {}, now: func() time.Time {
+	d := &pluginDeps{hostReg: reg, deliverAlert: sink.add, log: testLog(t), now: func() time.Time {
 		cmu.Lock()
 		defer cmu.Unlock()
 		clock = clock.Add(10 * time.Second)

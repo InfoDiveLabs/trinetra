@@ -1,0 +1,79 @@
+{{define "content"}}
+<div id="errors-page">
+  {{if .Unavailable}}
+  <div class="panel"><p class="note" style="margin:0">{{.Unavailable}}</p></div>
+  {{else}}
+  {{if .ReadErr}}<div class="flash err" role="status">The error journal could not be read: {{.ReadErr}}</div>{{end}}
+
+  <div class="toolbar">
+    <div class="legend seg" role="group" aria-label="Time range">
+      {{range .SinceOpts}}<a class="chip{{if .On}} on{{end}}" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+    </div>
+    <span class="spacer"></span>
+    <form method="get" action="/errors" class="err-filter">
+      {{if ne .Since "24h"}}<input type="hidden" name="since" value="{{.Since}}">{{end}}
+      <select name="component" aria-label="Component">
+        <option value="">all components</option>
+        {{range .Components}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+      {{if gt (len .Hosts) 1}}
+      <select name="host" aria-label="Host">
+        <option value="">all hosts</option>
+        {{range .Hosts}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+      {{end}}
+      <button class="btn" type="submit">Filter</button>
+      {{if or .Component .Host}}<a class="btn ghost" href="/errors{{if ne .Since "24h"}}?since={{.Since}}{{end}}">Clear</a>{{end}}
+    </form>
+  </div>
+
+  <div class="panel pad0 cardpanel"><div class="tablewrap"><table class="cards err-groups">
+    <thead><tr><th>Level</th><th>Last seen</th><th class="num">Count</th><th>Component</th><th>Host</th><th>Message</th></tr></thead>
+    <tbody>
+      {{range .Rows}}
+      <tr{{if .Panic}} class="is-panic"{{end}}>
+        <td class="err-lvl" data-label="Level"><span class="badge{{if .LevelClass}} {{.LevelClass}}{{end}}">{{.LevelWord}}</span></td>
+        <td class="mono note nowrap" data-label="Last seen"><span title="{{.LastText}}">{{.LastAgo}}</span></td>
+        <td class="mono num" data-label="Count">{{.Count}}</td>
+        <td class="mono nowrap" data-label="Component">{{.Component}}</td>
+        <td class="mono note" data-label="Host">{{range $i, $h := .HostList}}{{if $i}}, {{end}}<span class="nowrap">{{$h}}</span>{{end}}</td>
+        <td class="card-title err-msg"><a href="/errors/{{.ErrID}}"><span class="mono">{{.Msg}}</span></a></td>
+      </tr>
+      {{else}}
+      <tr><td colspan="6" class="note">No errors recorded{{if ne .Since "all"}} in the last {{.Since}}{{end}}{{if or .Component .Host}} for this filter{{end}}.</td></tr>
+      {{end}}
+    </tbody>
+  </table></div></div>
+
+  {{if gt .TotalPages 1}}
+  <div class="toolbar" style="margin:12px 0 0">
+    <p class="note" style="margin:0">page {{.Page}} of {{.TotalPages}}, {{.Total}} groups</p>
+    <span class="spacer"></span>
+    {{if .PrevHref}}<a class="btn ghost" href="{{.PrevHref}}">Prev</a>{{end}}
+    {{if .NextHref}}<a class="btn ghost" href="{{.NextHref}}">Next</a>{{end}}
+  </div>
+  {{end}}
+
+  <div class="section-label"><span class="eyebrow">Crash reports</span>{{if not .CrashErr}}<span class="note mono">{{len .Crashes}} kept</span>{{end}}</div>
+  <div class="panel pad0 cardpanel"><div class="tablewrap"><table class="cards">
+    <thead><tr><th>Time</th><th>Process</th><th>Source</th><th>Message</th></tr></thead>
+    <tbody>
+      {{range .Crashes}}
+      <tr>
+        <td class="mono note" data-label="Time">{{.TimeText}}</td>
+        <td class="mono" data-label="Process">{{.Process}}</td>
+        <td class="mono note" data-label="Source">{{.Source}}</td>
+        <td class="card-title err-msg"><a href="/errors/crash/{{.Name}}"><span class="mono">{{if .Msg}}{{.Msg}}{{else}}{{.Name}}{{end}}</span></a></td>
+      </tr>
+      {{else}}
+      {{if $.CrashErr}}
+      <tr><td colspan="4" class="err-readfail">Couldn't read crash reports: <span class="mono">{{$.CrashErr}}</span></td></tr>
+      {{else}}
+      <tr><td colspan="4" class="note">No crash reports. A process that dies on a panic or fatal error leaves one here.</td></tr>
+      {{end}}
+      {{end}}
+    </tbody>
+  </table></div></div>
+  {{end}}
+</div>
+{{end}}

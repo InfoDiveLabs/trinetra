@@ -20,7 +20,7 @@ func installLocalPluginUI(t *testing.T, ui plugin.UI) {
 func connectRelayChild(t *testing.T, m *rpcTestMaster, name string) string {
 	t.Helper()
 	var sh *fleet.Shipper
-	nodeID, childSh, stop := m.connect(name, func(f fleet.Frame) { handleRPCFrame(fakeLogsAPI{}, sh, t.Logf, f) })
+	nodeID, childSh, stop := m.connect(name, func(f fleet.Frame) { handleRPCFrame(fakeLogsAPI{}, sh, funcLog(t.Logf), f) })
 	sh = childSh
 	t.Cleanup(stop)
 	t.Cleanup(func() { drainRPCSemForTest(t) })

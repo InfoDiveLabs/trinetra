@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // sessionCookieName is the cookie a signed-in session lives under.
@@ -276,17 +278,17 @@ func (s *jsonSessionStore) GC(now int64) {
 func (s *jsonSessionStore) startGC(interval time.Duration) (stop func()) {
 	done := make(chan struct{})
 	ticker := time.NewTicker(interval)
-	go func() {
-		defer ticker.Stop()
+	safego.Go("web:gc:"+filepath.Base(s.path), func(context.Context) {
 		for {
 			select {
 			case <-ticker.C:
 				s.GC(time.Now().Unix())
 			case <-done:
+				ticker.Stop()
 				return
 			}
 		}
-	}()
+	})
 	return func() { close(done) }
 }
 

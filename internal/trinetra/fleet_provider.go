@@ -61,7 +61,10 @@ type fleetAwareAPI struct {
 	*fleetProvider
 	status  *statusPageRuntime
 	plugins plugin.Manager
+	errors  core.ErrorsAPI
 }
+
+func (a *fleetAwareAPI) Errors() core.ErrorsAPI { return a.errors }
 
 // Plugins implements plugin.ManagerProvider.
 func (a *fleetAwareAPI) Plugins() plugin.Manager { return a.plugins }

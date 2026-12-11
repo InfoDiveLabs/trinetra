@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"log"
 	"net/http"
 	"sort"
 
@@ -123,7 +122,7 @@ func buildDashboardPageData(r *http.Request, d Deps) DashboardPageData {
 	v, err := snapshotViaAPI(r, d)
 	if err != nil {
 		if !errors.Is(err, errNoAPI) {
-			log.Printf("web: dashboard API.Snapshot: %v", err)
+			webLog.Warnf("web: dashboard API.Snapshot: %v", err)
 		}
 	} else {
 		view = v

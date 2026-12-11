@@ -13,6 +13,8 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -45,7 +47,7 @@ func ServeAuth(api core.API, host plugin.Host, ln net.Listener, auth Authorizer)
 		if err != nil {
 			return err
 		}
-		go serveConn(api, host, conn, auth)
+		safego.Once("control", func(context.Context) { serveConn(api, host, conn, auth) })
 	}
 }
 
@@ -174,6 +176,8 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 			result, callErr = dispatchFleet(api, req.Method, req.Params)
 		case strings.HasPrefix(req.Method, "StatusPage."):
 			result, callErr = dispatchStatusPage(api, req.Method, req.Params)
+		case strings.HasPrefix(req.Method, "Errors."):
+			result, callErr = dispatchErrors(api, req.Method, req.Params)
 		default:
 			target, err := resolveNode(api, req.Node)
 			if err != nil {
@@ -186,6 +190,10 @@ func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 		if callErr != nil {
 			resp.OK = false
 			resp.Error = callErr.Error()
+			var fe manifest.FieldErrors
+			if errors.As(callErr, &fe) && len(fe) > 0 {
+				resp.Fields = fe
+			}
 		} else {
 			resp.OK = true
 			resp.Result = result
@@ -218,14 +226,14 @@ func streamSubscribe(api core.API, conn net.Conn, r *bufio.Reader, reqID int) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
+	safego.Once("control", func(context.Context) {
 		for {
 			if _, err := r.ReadByte(); err != nil {
 				cancel()
 				return
 			}
 		}
-	}()
+	})
 
 	ch, err := api.Subscribe(ctx)
 	if err != nil {
@@ -259,14 +267,14 @@ func streamFollowLogs(api core.API, conn net.Conn, r *bufio.Reader, reqID int, n
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
+	safego.Once("control", func(context.Context) {
 		for {
 			if _, err := r.ReadByte(); err != nil {
 				cancel()
 				return
 			}
 		}
-	}()
+	})
 
 	ch, err := api.FollowContainerLogs(ctx, name, tail)
 	if err != nil {

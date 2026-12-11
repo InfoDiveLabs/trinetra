@@ -43,12 +43,17 @@ type Plugin struct {
 	hello    protocol.HelloResponse
 	cfg      Config
 	host     *hostConn
+	reports  chan struct{}
+	rl       reportLimit
+
+	reportClock func() time.Time
 }
 
 // New returns a Plugin.
 func New(opts Options) *Plugin {
 	return &Plugin{
 		opts: opts, getenv: os.Getenv, args: func() []string { return os.Args }, out: os.Stdout,
+		reports: make(chan struct{}, maxReportsInFlight),
 		slots:   map[string]func(context.Context, protocol.SlotRequest) ([]protocol.Widget, error){},
 		actions: map[string]func(context.Context, protocol.ActionRequest) (protocol.ActionResult, error){},
 		deliver: map[string]func(context.Context, map[string]string, protocol.DeliverAlert) error{},

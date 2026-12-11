@@ -17,6 +17,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
@@ -798,7 +799,7 @@ func configMatchesValues(c *config.Config, values map[string]string) bool {
 
 // reconcileManagedValuesAtStart re-imposes mc's committed managed values (if any) onto the
 // live config immediately at child startup.
-func reconcileManagedValuesAtStart(mc *managedChild, logf func(string, ...any)) {
+func reconcileManagedValuesAtStart(mc *managedChild, log errlog.Logger) {
 	if mc == nil {
 		return
 	}
@@ -812,9 +813,7 @@ func reconcileManagedValuesAtStart(mc *managedChild, logf func(string, ...any)) 
 	}
 	clone, err := cloneConfigJSON(cfg)
 	if err != nil {
-		if logf != nil {
-			logf("fleet: managed config: could not check for drift at startup: %v", err)
-		}
+		log.Warnf("fleet: managed config: could not check for drift at startup: %v", err)
 		return
 	}
 	reimposeManagedValues(mc, clone)
@@ -822,9 +821,7 @@ func reconcileManagedValuesAtStart(mc *managedChild, logf func(string, ...any)) 
 		return
 	}
 	if err := mc.self.ApplyConfig(clone); err != nil {
-		if logf != nil {
-			logf("fleet: managed config: could not persist reconciled values at startup: %v", err)
-		}
+		log.Errorf("fleet: managed config: could not persist reconciled values at startup: %v", err)
 	}
 }
 

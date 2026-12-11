@@ -16,6 +16,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/plugintest"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
@@ -128,7 +129,7 @@ func startE2EDaemonFleet(t *testing.T, root string, keys update.KeySet, cfg *con
 		stateDir: stateDir, libDir: filepath.Join(root, "lib"), hostDir: filepath.Join(root, "h"),
 		getCfg: func() *config.Config { return cfg }, self: api,
 		submitSeries: sink.submit, deliverAlert: sink.deliver,
-		logf: t.Logf, now: time.Now, coreVersion: "0.6.0", fleet: fp,
+		log: errlog.For("plugins"), now: time.Now, coreVersion: "0.6.0", fleet: fp,
 	}
 	mgr, stop := startPlugins(d)
 	t.Cleanup(stop)

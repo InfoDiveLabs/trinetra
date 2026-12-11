@@ -25,12 +25,12 @@ func TestHostAPICompatible(t *testing.T) {
 	if err := HostAPICompatible("^1.1"); err != nil {
 		t.Fatal(err)
 	}
-	for _, in := range []string{"^1.4", "^2.0", "^0.9", "bogus"} {
+	for _, in := range []string{"^1.5", "^2.0", "^0.9", "bogus"} {
 		if err := HostAPICompatible(in); err == nil {
 			t.Fatalf("%q should be incompatible", in)
 		}
 	}
-	if HostAPIString() != "1.3" {
+	if HostAPIString() != "1.4" {
 		t.Fatal(HostAPIString())
 	}
 }

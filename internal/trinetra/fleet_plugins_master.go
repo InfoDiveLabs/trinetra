@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
@@ -46,7 +47,7 @@ type pluginPusher struct {
 	revoked []plugin.Revocation
 
 	statePath string
-	logf      func(string, ...any)
+	log       errlog.Logger
 }
 
 func newPluginPusher(lifecycle func() plugin.Lifecycle, nodes func() []fleet.Node, push func(string, fleet.Frame) bool,
@@ -198,37 +199,39 @@ func (p *pluginPusher) Push(req plugin.PushRequest) (plugin.PushResult, error) {
 	}
 	offer.Consent.Scope = offer.Consent.Scope.WithTargets(req.Targets)
 	res := plugin.PushResult{Deps: depSteps, DepsDigest: depsDigest}
-	p.mu.Lock()
-	for _, n := range tooOld {
-		ns := plugin.NodeState{Node: n.ID, NodeName: n.Name, Version: st.Version, Phase: phaseFailed, Error: needsMsg(st.Manifest.MinTrinetra, n.Version)}
-		p.setStateLocked(req.ID, ns)
-		res.Targets = append(res.Targets, ns)
-	}
-	for _, n := range targets {
-		if p.offers[n.ID] == nil {
-			p.offers[n.ID] = map[string]*pluginOfferState{}
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, n := range tooOld {
+			ns := plugin.NodeState{Node: n.ID, NodeName: n.Name, Version: st.Version, Phase: phaseFailed, Error: needsMsg(st.Manifest.MinTrinetra, n.Version)}
+			p.setStateLocked(req.ID, ns)
+			res.Targets = append(res.Targets, ns)
 		}
-		for sha, o := range p.offers[n.ID] {
-			if o.offer.ID == req.ID {
-				delete(p.offers[n.ID], sha)
+		for _, n := range targets {
+			if p.offers[n.ID] == nil {
+				p.offers[n.ID] = map[string]*pluginOfferState{}
 			}
-		}
-		delete(p.removes[n.ID], req.ID)
-		for _, d := range depPkgs {
 			for sha, o := range p.offers[n.ID] {
-				if o.offer.ID == d.offer.ID {
+				if o.offer.ID == req.ID {
 					delete(p.offers[n.ID], sha)
 				}
 			}
-			p.offers[n.ID][d.offer.SHA256] = &pluginOfferState{offer: d.offer, path: d.path, expires: now.Add(pluginOfferTTL)}
+			delete(p.removes[n.ID], req.ID)
+			for _, d := range depPkgs {
+				for sha, o := range p.offers[n.ID] {
+					if o.offer.ID == d.offer.ID {
+						delete(p.offers[n.ID], sha)
+					}
+				}
+				p.offers[n.ID][d.offer.SHA256] = &pluginOfferState{offer: d.offer, path: d.path, expires: now.Add(pluginOfferTTL)}
+			}
+			p.offers[n.ID][pkg.SHA256] = &pluginOfferState{offer: offer, path: pkg.Path, expires: now.Add(pluginOfferTTL)}
+			ns := plugin.NodeState{Node: n.ID, NodeName: n.Name, Version: st.Version, Phase: phaseOffered, Size: pkg.Size}
+			p.setStateLocked(req.ID, ns)
+			res.Targets = append(res.Targets, ns)
 		}
-		p.offers[n.ID][pkg.SHA256] = &pluginOfferState{offer: offer, path: pkg.Path, expires: now.Add(pluginOfferTTL)}
-		ns := plugin.NodeState{Node: n.ID, NodeName: n.Name, Version: st.Version, Phase: phaseOffered, Size: pkg.Size}
-		p.setStateLocked(req.ID, ns)
-		res.Targets = append(res.Targets, ns)
-	}
-	p.saveLocked()
-	p.mu.Unlock()
+		p.saveLocked()
+	}()
 	for _, n := range targets {
 		p.sendOffer(n.ID, offer)
 	}
@@ -370,24 +373,26 @@ func (p *pluginPusher) pushRemove(req plugin.PushRequest, targets []fleet.Node) 
 	rm := fleet.PluginRemove{ID: req.ID, Reason: "removed by " + req.Actor}
 	names := make([]string, len(targets))
 	res := plugin.PushResult{}
-	p.mu.Lock()
-	for i, n := range targets {
-		names[i] = n.Name
-		for sha, o := range p.offers[n.ID] {
-			if o.offer.ID == req.ID {
-				delete(p.offers[n.ID], sha)
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for i, n := range targets {
+			names[i] = n.Name
+			for sha, o := range p.offers[n.ID] {
+				if o.offer.ID == req.ID {
+					delete(p.offers[n.ID], sha)
+				}
 			}
+			if p.removes[n.ID] == nil {
+				p.removes[n.ID] = map[string]fleet.PluginRemove{}
+			}
+			p.removes[n.ID][req.ID] = rm
+			ns := plugin.NodeState{Node: n.ID, NodeName: n.Name, Phase: phaseOffered}
+			p.setStateLocked(req.ID, ns)
+			res.Targets = append(res.Targets, ns)
 		}
-		if p.removes[n.ID] == nil {
-			p.removes[n.ID] = map[string]fleet.PluginRemove{}
-		}
-		p.removes[n.ID][req.ID] = rm
-		ns := plugin.NodeState{Node: n.ID, NodeName: n.Name, Phase: phaseOffered}
-		p.setStateLocked(req.ID, ns)
-		res.Targets = append(res.Targets, ns)
-	}
-	p.saveLocked()
-	p.mu.Unlock()
+		p.saveLocked()
+	}()
 	for _, n := range targets {
 		p.sendRemove(n.ID, rm)
 	}
@@ -459,33 +464,38 @@ func (p *pluginPusher) Open(nodeID, sha string) (io.ReadSeekCloser, int64, error
 // OnConnect re-sends offers and removals the node has not completed, and the known revocations.
 func (p *pluginPusher) OnConnect(nodeID string) {
 	now := p.now()
-	p.mu.Lock()
-	var offers []fleet.PluginOffer
-	expired := false
-	for sha, o := range p.offers[nodeID] {
-		if !now.Before(o.expires) {
-			delete(p.offers[nodeID], sha)
-			expired = true
-			continue
+	var (
+		offers  []fleet.PluginOffer
+		removes []fleet.PluginRemove
+		revoked []plugin.Revocation
+	)
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		expired := false
+		for sha, o := range p.offers[nodeID] {
+			if !now.Before(o.expires) {
+				delete(p.offers[nodeID], sha)
+				expired = true
+				continue
+			}
+			if o.offer.For != "" {
+				continue
+			}
+			if ph := p.states[o.offer.ID][nodeID].Phase; ph == "" || ph == phaseOffered || ph == phaseDownloading {
+				offers = append(offers, o.offer)
+			}
 		}
-		if o.offer.For != "" {
-			continue
+		for id, r := range p.removes[nodeID] {
+			if p.states[id][nodeID].Phase != phaseRemoved {
+				removes = append(removes, r)
+			}
 		}
-		if ph := p.states[o.offer.ID][nodeID].Phase; ph == "" || ph == phaseOffered || ph == phaseDownloading {
-			offers = append(offers, o.offer)
+		revoked = slices.Clone(p.revoked)
+		if expired {
+			p.saveLocked()
 		}
-	}
-	var removes []fleet.PluginRemove
-	for id, r := range p.removes[nodeID] {
-		if p.states[id][nodeID].Phase != phaseRemoved {
-			removes = append(removes, r)
-		}
-	}
-	revoked := slices.Clone(p.revoked)
-	if expired {
-		p.saveLocked()
-	}
-	p.mu.Unlock()
+	}()
 	for _, o := range offers {
 		p.sendOffer(nodeID, o)
 	}
@@ -656,7 +666,7 @@ func (p *pluginPusher) saveLocked() {
 	if err == nil {
 		err = writeFileAtomicSynced(p.statePath, b, 0o600)
 	}
-	if err != nil && p.logf != nil {
-		p.logf("plugin push: saving %s: %v", p.statePath, err)
+	if err != nil {
+		p.log.Errorf("plugin push: saving %s: %v", p.statePath, err)
 	}
 }

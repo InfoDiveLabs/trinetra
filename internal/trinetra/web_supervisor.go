@@ -1,13 +1,16 @@
 package trinetra
 
 import (
-	"log"
+	"context"
 	"os"
 	"os/exec"
 	"sync/atomic"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
+	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
 
 // This file implements the web supervisor: the goroutine IN the core trinetra daemon that
@@ -22,10 +25,14 @@ type supervisedProc interface {
 
 // execProc adapts *exec.Cmd to supervisedProc.
 type execProc struct {
-	cmd *exec.Cmd
+	cmd  *exec.Cmd
+	tail *tailBuffer
 }
 
 func (p *execProc) Wait() error { return p.cmd.Wait() }
+
+// Tail returns the cleaned last output of the process, if it was captured.
+func (p *execProc) Tail() string { return p.tail.Tail() }
 
 // Kill sends an immediate kill (SIGKILL via os.Process.Kill) rather than a graceful
 // SIGTERM-then-wait. trinetra-web holds no state of its own.
@@ -55,7 +62,7 @@ var resolveWebPlugin = func() (string, error) {
 var supervisorSleep = func(d time.Duration) { time.Sleep(d) }
 
 // supervisorLog is the seam over logging.
-var supervisorLog = log.Printf
+var supervisorLog = errlog.For("web").Stamped()
 
 // timeNow is the seam over the clock, so tests can freeze time for the
 // "healthy child resets backoff" logic.
@@ -77,10 +84,14 @@ func shouldStartWeb(cfg *config.Config, socketUp bool) bool {
 // loop to exit, kills any running child, and blocks until the loop has actually exited.
 // stop is safe to call more than once.
 func startWeb(socketPath, token string) (stop func()) {
+	env := os.Environ()
+	if dir := daemonJournal.Dir(); dir != "" {
+		env = append(env, "TRINETRA_ERRORS_DIR="+dir)
+	}
 	return startCompanion(companionSpec{
 		Name:    "web",
 		Resolve: func() (string, error) { return resolveWebPlugin() },
-		Env: append(os.Environ(),
+		Env: append(env,
 			"TRINETRA_CONTROL_SOCKET="+socketPath,
 			"TRINETRA_CONTROL_TOKEN="+token,
 			// Compat: kept for one release so a pre-rename serverwatch-web binary (which only reads
@@ -88,8 +99,19 @@ func startWeb(socketPath, token string) (stop func()) {
 			"SERVERWATCH_CONTROL_SOCKET="+socketPath,
 			"SERVERWATCH_CONTROL_TOKEN="+token,
 		),
-		Start: func(path string, env []string) (supervisedProc, error) { return startWebProc(path, env) },
+		Start:  func(path string, env []string) (supervisedProc, error) { return startWebProc(path, env) },
+		OnExit: func(error, time.Duration) bool { adoptWebCrash(daemonJournal); return true },
+		Log:    supervisorLog,
 	})
+}
+
+func adoptWebCrash(j *errlog.Journal) {
+	if j == nil {
+		return
+	}
+	if _, err := errlog.AdoptCrashOutput(j.Dir(), "trinetra-web", j, version.String()); err != nil {
+		supervisorLog.Warnf("web: crash output: adopt failed: %v", err)
+	}
 }
 
 // nextBackoff doubles d, capped at webBackoffMax.
@@ -102,10 +124,10 @@ func nextBackoff(d time.Duration) time.Duration {
 func sleepOrStop(d time.Duration, stopCh <-chan struct{}) bool {
 	slept := make(chan struct{})
 	sleep := supervisorSleep
-	go func() {
+	safego.Once("companion:sleep", func(context.Context) {
 		sleep(d)
 		close(slept)
-	}()
+	})
 	select {
 	case <-slept:
 		return true

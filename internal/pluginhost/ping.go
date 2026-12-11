@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/icmpecho"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -156,10 +157,10 @@ func (h *Host) pingTarget(r protocol.PingRequest) (net.IP, error) {
 		err error
 	}
 	ch := make(chan result, 1)
-	go func() {
+	safego.Once("plugins:ping", func(context.Context) {
 		ips, err := h.pingResolve(ctx, r.Network, r.Host)
 		ch <- result{ips, err}
-	}()
+	})
 	var res result
 	select {
 	case res = <-ch:

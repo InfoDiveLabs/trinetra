@@ -285,3 +285,51 @@ func TestComposeUpdateDispatch(t *testing.T) {
 		t.Fatalf("docker.control and docker.prune reached ComposeUpdate: %+v", r)
 	}
 }
+
+func (h *fakeHost) ReportError(id string, r protocol.ErrorReport) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ids = append(h.ids, id+"/"+r.Message)
+	return nil
+}
+
+func (h *fakeHost) Errors(id string, q protocol.ErrorsQuery) (protocol.ErrorsResponse, error) {
+	return protocol.ErrorsResponse{Groups: []protocol.ErrorGroup{{ErrID: id + "/" + q.Component}}}, nil
+}
+
+func (h *fakeHost) Error(id string, r protocol.ErrorRequest) (protocol.ErrorDetail, error) {
+	return protocol.ErrorDetail{ErrorGroup: protocol.ErrorGroup{ErrID: id + "/" + r.ErrID}}, nil
+}
+
+func TestErrorMethodsDispatch(t *testing.T) {
+	h := &fakeHost{}
+	tk := NewTokens()
+	tk.Set("tok", Grant{PluginID: "alpha", Methods: protocol.AllowedMethods([]manifest.Permission{manifest.PermErrorsRead})})
+	tk.Set("none", Grant{PluginID: "beta", Methods: protocol.AllowedMethods(nil)})
+	env, _ := dialAuth(t, &fakeAPI{}, h, tk, "tok")
+	r := env.call(t, 1, protocol.MethodErrors, protocol.ErrorsQuery{Component: "daemon"}, "")
+	var groups protocol.ErrorsResponse
+	if !r.OK || json.Unmarshal(r.Result, &groups) != nil || len(groups.Groups) != 1 || groups.Groups[0].ErrID != "alpha/daemon" {
+		t.Fatalf("%+v", r)
+	}
+	r = env.call(t, 2, protocol.MethodError, protocol.ErrorRequest{ErrID: "e1"}, "")
+	var d protocol.ErrorDetail
+	if !r.OK || json.Unmarshal(r.Result, &d) != nil || d.ErrID != "alpha/e1" {
+		t.Fatalf("%+v", r)
+	}
+	none, _ := dialAuth(t, &fakeAPI{}, h, tk, "none")
+	if r := none.call(t, 1, protocol.MethodErrors, protocol.ErrorsQuery{}, ""); r.OK {
+		t.Fatalf("Errors without errors.read: %+v", r)
+	}
+	if r := none.call(t, 2, protocol.MethodError, protocol.ErrorRequest{ErrID: "e1"}, ""); r.OK {
+		t.Fatalf("Error without errors.read: %+v", r)
+	}
+	if r := none.call(t, 3, protocol.MethodReportError, protocol.ErrorReport{Message: "boom"}, ""); !r.OK {
+		t.Fatalf("ReportError: %+v", r)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.ids) == 0 || h.ids[len(h.ids)-1] != "beta/boom" {
+		t.Fatalf("%v", h.ids)
+	}
+}

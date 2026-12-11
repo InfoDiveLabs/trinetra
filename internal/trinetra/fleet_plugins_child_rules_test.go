@@ -13,7 +13,7 @@ import (
 func newTestPluginChild(t *testing.T, lc *fleetFakeLifecycle, allowUnverified bool) *pluginChild {
 	t.Helper()
 	return newPluginChild(func() plugin.Lifecycle { return lc }, func() plugin.Registry { return nil },
-		func() bool { return allowUnverified }, func() bool { return false }, "master-1", t.TempDir(), nil)
+		func() bool { return allowUnverified }, func() bool { return false }, "master-1", t.TempDir(), funcLog(nil))
 }
 
 func offerFrame(t *testing.T, data []byte, trust plugin.Trust, cfg map[string]string) (fleet.Frame, chunkFetcher) {
@@ -131,7 +131,7 @@ func (r *revokingLifecycle) ApplyRevocations(rv []plugin.Revocation) {
 func TestChildRevokeMatchesEquivalentVersionsAndMarksRevoked(t *testing.T) {
 	lc := &revokingLifecycle{fleetFakeLifecycle: newFleetFakeLifecycle()}
 	lc.installed["y"] = plugin.Status{Installed: plugin.Installed{ID: "y", Version: "2.0.0", State: plugin.StateEnabled}}
-	c := newPluginChild(func() plugin.Lifecycle { return lc }, nil, func() bool { return false }, func() bool { return false }, "master-1", t.TempDir(), nil)
+	c := newPluginChild(func() plugin.Lifecycle { return lc }, nil, func() bool { return false }, func() bool { return false }, "master-1", t.TempDir(), funcLog(nil))
 	rv, _ := json.Marshal(fleet.PluginRevoke{Revocations: []plugin.Revocation{{ID: "y", Versions: []string{"v2.0.0"}, Reason: "bad"}}})
 	c.HandleFrame(fleet.Frame{Type: fleet.FramePluginRevoke, Data: rv}, nil)
 	c.wg.Wait()

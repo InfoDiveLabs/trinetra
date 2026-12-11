@@ -12,6 +12,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 const maxEchoCount = 16
@@ -133,7 +135,10 @@ func Echo(ctx context.Context, ip net.IP, count int, timeout, interval time.Dura
 		return nil, err
 	}
 	defer pc.Close()
-	stop := context.AfterFunc(ctx, func() { _ = pc.SetReadDeadline(time.Unix(1, 0)) })
+	stop := context.AfterFunc(ctx, func() {
+		defer safego.Catch("icmpecho", nil)
+		_ = pc.SetReadDeadline(time.Unix(1, 0))
+	})
 	defer stop()
 
 	var ids [4]byte

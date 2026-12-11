@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -86,6 +87,10 @@ type FakeHost struct {
 	contActs  []protocol.ContainerActionRequest
 	pruneFn   func(protocol.DockerPruneRequest) (protocol.DockerPruneResponse, error)
 	updateFn  func(protocol.ComposeUpdateRequest) (protocol.ComposeUpdateResponse, error)
+	reports   []protocol.ErrorReport
+	errResp   protocol.ErrorsResponse
+	errDetail map[string]protocol.ErrorDetail
+	refused   map[string]bool
 	cancel    context.CancelFunc
 	done      chan struct{}
 }
@@ -509,12 +514,23 @@ func (h *FakeHost) Logs() []protocol.LogEntry {
 	return append([]protocol.LogEntry(nil), h.logs...)
 }
 
-// Render calls the plugin's RenderSlot for slotID as an admin user.
+// Render calls the plugin's RenderSlot for slotID as an admin user and refuses a link widget the web would not show.
 func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.RenderResult, error) {
 	var out protocol.RenderResult
 	err := h.Call(protocol.CallRenderSlot, protocol.SlotRequest{SlotID: slotID, Context: ctx,
 		User: protocol.UserContext{Name: "tester", Role: manifest.RoleAdmin}}, &out)
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	for i, w := range out.Widgets {
+		if w.Kind != protocol.WidgetLink {
+			continue
+		}
+		if err := checkLinkWidget(w.Link); err != nil {
+			return out, fmt.Errorf("pluginsdktest: widget %d: %w", i, err)
+		}
+	}
+	return out, nil
 }
 
 // Invoke calls the plugin's InvokeAction.
@@ -622,7 +638,16 @@ func (h *FakeHost) serve(c net.Conn) {
 		if protocol.ReadFrame(r, &req) != nil {
 			return
 		}
-		if !h.allowed[req.Method] {
+		h.mu.Lock()
+		refused := h.refused[req.Method]
+		h.mu.Unlock()
+		if refused {
+			if protocol.WriteFrame(c, protocol.Response{ID: req.ID, Error: fmt.Sprintf("control: unknown method %q", req.Method)}) != nil {
+				return
+			}
+			continue
+		}
+		if !h.allowed[req.Method] && req.Method != protocol.MethodErrors && req.Method != protocol.MethodError {
 			_ = protocol.WriteFrame(c, protocol.Response{ID: req.ID, Error: "control: method \"" + req.Method + "\" not permitted for this token"})
 			continue
 		}
@@ -720,7 +745,7 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 	if err := h.spend(req); err != nil {
 		return nil, err
 	}
-	if req.Method != protocol.MethodHello && h.declared != "" {
+	if req.Method != protocol.MethodHello && req.Method != protocol.MethodReportError && h.declared != "" {
 		if err := protocol.MethodAllowedFor(req.Method, h.declared); err != nil {
 			return nil, err
 		}
@@ -912,6 +937,37 @@ func (h *FakeHost) handle(req protocol.Request) (any, error) {
 		return out, nil
 	case protocol.MethodActiveAlerts:
 		return h.active, nil
+	case protocol.MethodReportError:
+		var r protocol.ErrorReport
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		h.reports = append(h.reports, r)
+	case protocol.MethodErrors:
+		var q protocol.ErrorsQuery
+		if err := decode(req, &q); err != nil {
+			return nil, err
+		}
+		if err := h.needErrorsRead(); err != nil {
+			return nil, err
+		}
+		return h.journalErrors(q), nil
+	case protocol.MethodError:
+		var r protocol.ErrorRequest
+		if err := decode(req, &r); err != nil {
+			return nil, err
+		}
+		if err := h.needErrorsRead(); err != nil {
+			return nil, err
+		}
+		if !errIDRE.MatchString(r.ErrID) {
+			return nil, fmt.Errorf("invalid error id %.40q", r.ErrID)
+		}
+		d, ok := h.errDetail[r.ErrID]
+		if !ok {
+			return nil, fmt.Errorf("no error with id %s", r.ErrID)
+		}
+		return d, nil
 	case protocol.MethodReportStatus:
 		var s protocol.StatusReport
 		if err := decode(req, &s); err != nil {
@@ -1149,6 +1205,8 @@ var brokerCalls = map[string]func(params json.RawMessage) (perm manifest.Permiss
 	},
 }
 
+var errIDRE = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
 var composeProjectRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 var containerNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -1320,4 +1378,86 @@ func (h *FakeHost) ValidateConfig(values map[string]any) (protocol.ValidateConfi
 	var out protocol.ValidateConfigResult
 	err := h.Call(protocol.CallValidateConfig, req, &out)
 	return out, err
+}
+
+// ErrorReports returns the Plugin.ReportError reports received, in order.
+func (h *FakeHost) ErrorReports() []protocol.ErrorReport {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.reports)
+}
+
+// SetJournalErrors sets the groups Plugin.Errors filters by Since, Component (the name or a prefix ending at ":", as the host does) and Limit, and the details Plugin.Error returns by err_id; the fake has no read rate limit.
+func (h *FakeHost) SetJournalErrors(resp protocol.ErrorsResponse, details map[string]protocol.ErrorDetail) {
+	h.mu.Lock()
+	h.errResp, h.errDetail = resp, details
+	h.mu.Unlock()
+}
+
+// RefuseMethod makes the fake host answer method with "unknown method", as a daemon older than the method does.
+func (h *FakeHost) RefuseMethod(method string) {
+	h.mu.Lock()
+	if h.refused == nil {
+		h.refused = map[string]bool{}
+	}
+	h.refused[method] = true
+	h.mu.Unlock()
+}
+
+func (h *FakeHost) needErrorsRead() error {
+	if len(manifest.Missing(h.granted, []manifest.Permission{manifest.PermErrorsRead})) > 0 {
+		return fmt.Errorf("%w: %s lacks %s", protocol.ErrPermissionDenied, h.id, manifest.PermErrorsRead)
+	}
+	return nil
+}
+
+func (h *FakeHost) journalErrors(q protocol.ErrorsQuery) protocol.ErrorsResponse {
+	limit := q.Limit
+	if limit <= 0 || limit > protocol.MaxErrorGroups {
+		limit = protocol.MaxErrorGroups
+	}
+	out := protocol.ErrorsResponse{Groups: []protocol.ErrorGroup{}, Truncated: h.errResp.Truncated, Env: h.errResp.Env}
+	for _, g := range h.errResp.Groups {
+		if g.Last < q.Since || q.Component != "" && g.Component != q.Component && !strings.HasPrefix(g.Component, q.Component+":") {
+			continue
+		}
+		if len(out.Groups) == limit {
+			out.Truncated = true
+			break
+		}
+		out.Groups = append(out.Groups, g)
+	}
+	return out
+}
+
+func checkLinkWidget(l *protocol.LinkWidget) error {
+	if l == nil || len(l.Links) == 0 || len(l.Links) > protocol.MaxLinksPerWidget {
+		return fmt.Errorf("a link widget needs 1 to %d links", protocol.MaxLinksPerWidget)
+	}
+	for _, k := range l.Links {
+		if len(k.Label) == 0 || len(k.Label) > protocol.MaxLinkLabel {
+			return fmt.Errorf("a link label must be 1 to %d bytes", protocol.MaxLinkLabel)
+		}
+		if err := checkLinkURL(k.URL); err != nil {
+			return fmt.Errorf("link %.40q: %w", k.URL, err)
+		}
+	}
+	return nil
+}
+
+func checkLinkURL(raw string) error {
+	if len(raw) > protocol.MaxLinkURL {
+		return fmt.Errorf("a link URL must be at most %d bytes", protocol.MaxLinkURL)
+	}
+	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return errors.New("a link URL may not hold a space or control character")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(raw, "https:") || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return errors.New("a link URL must be https with a host and no user info")
+	}
+	return nil
 }

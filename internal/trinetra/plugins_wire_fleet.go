@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
@@ -49,9 +50,9 @@ func wireFleetMaster(d *pluginDeps, lifecycle func() plugin.Lifecycle) {
 		return configStrings(cfg.Values)
 	}
 	pusher := newPluginPusher(lifecycle, m.reg.List, m.hub.Push, m.hub.Connected, m.audit, configFor, d.now)
-	pusher.logf = d.logf
-	if err := pusher.persistTo(filepath.Join(fleetMasterDir(d.stateDir), "plugin-offers.json")); err != nil && d.logf != nil {
-		d.logf("plugin push: ignoring unreadable offer state: %v", err)
+	pusher.log = errlog.For("fleet")
+	if err := pusher.persistTo(filepath.Join(fleetMasterDir(d.stateDir), "plugin-offers.json")); err != nil {
+		pusher.log.Warnf("plugin push: ignoring unreadable offer state: %v", err)
 	}
 	relay := &pluginRelay{hub: m.hub, rpc: m.sink.rpc, resolve: nodeResolver(m.reg.List)}
 	d.fleetOps = &pluginFleetOps{pluginPusher: pusher, pluginRelay: relay}
@@ -81,7 +82,7 @@ func wireFleetChild(d *pluginDeps, lifecycle func() plugin.Lifecycle) {
 	registry := func() plugin.Registry { return d.registry }
 	allow := func() bool { return d.getCfg == nil || d.getCfg() == nil || d.getCfg().PluginsAllowUnverified() }
 	accept := func() bool { return d.getCfg != nil && d.getCfg() != nil && d.getCfg().PluginsAcceptPushedControl() }
-	pc := newPluginChild(lifecycle, registry, allow, accept, masterID, filepath.Join(d.stateDir, "plugin-fleet-dl"), d.logf)
+	pc := newPluginChild(lifecycle, registry, allow, accept, masterID, filepath.Join(d.stateDir, "plugin-fleet-dl"), errlog.For("fleet"))
 	activePluginChild.Store(pc)
 	if d.ui != nil {
 		setLocalPluginUI(d.ui)

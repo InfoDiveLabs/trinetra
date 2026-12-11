@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 )
 
 const (
@@ -53,7 +54,7 @@ type stateFileV1 struct {
 func statusPageDir(stateDir string) string { return filepath.Join(stateDir, "status") }
 
 // loadStatusJSON decodes path into v.
-func loadStatusJSON(path string, v any, logf func(string, ...any)) {
+func loadStatusJSON(path string, v any, log errlog.Logger) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return
@@ -66,19 +67,19 @@ func loadStatusJSON(path string, v any, logf func(string, ...any)) {
 	aside := fmt.Sprintf("%s.corrupt-%d", path, time.Now().Unix())
 	renErr := os.Rename(path, aside)
 	if renErr != nil {
-		logf("status page: %s unreadable (%v); could not move to %s (%v); starting empty", path, err, aside, renErr)
+		log.Warnf("status page: %s unreadable (%v); could not move to %s (%v); starting empty", path, err, aside, renErr)
 	} else {
-		logf("status page: %s unreadable (%v); moved to %s and starting empty", path, err, aside)
+		log.Warnf("status page: %s unreadable (%v); moved to %s and starting empty", path, err, aside)
 	}
 }
 
-func loadStatusPage(dir string, logf func(string, ...any)) *statusPageData {
+func loadStatusPage(dir string, log errlog.Logger) *statusPageData {
 	var sf servicesFileV1
 	var inf incidentsFileV1
 	var stf stateFileV1
-	loadStatusJSON(filepath.Join(dir, "services.json"), &sf, logf)
-	loadStatusJSON(filepath.Join(dir, "incidents.json"), &inf, logf)
-	loadStatusJSON(filepath.Join(dir, "state.json"), &stf, logf)
+	loadStatusJSON(filepath.Join(dir, "services.json"), &sf, log)
+	loadStatusJSON(filepath.Join(dir, "incidents.json"), &inf, log)
+	loadStatusJSON(filepath.Join(dir, "state.json"), &stf, log)
 	d := &statusPageData{Services: sf.Services, Incidents: inf.Incidents, State: stf.Services}
 	if d.State == nil {
 		d.State = map[string]*serviceRuntimeState{}

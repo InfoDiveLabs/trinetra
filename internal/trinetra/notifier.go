@@ -3,12 +3,13 @@ package trinetra
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/telegram"
 )
 
@@ -201,10 +202,11 @@ func (d *Dispatcher) dispatchMatched(a Alert, matched []Channel) []DeliveryResul
 	var wg sync.WaitGroup
 	for i, c := range matched {
 		wg.Add(1)
-		go func(i int, n Notifier) {
+		n := c.N
+		safego.Once("notifier:fanout", func(context.Context) {
 			defer wg.Done()
 			results[i] = DeliveryResult{Channel: n.Name(), Err: d.collect(n, a)}
-		}(i, c.N)
+		})
 	}
 	wg.Wait()
 
@@ -215,7 +217,7 @@ func (d *Dispatcher) dispatchMatched(a Alert, matched []Channel) []DeliveryResul
 // it returns within roughly d.timeout even if n.Send ignores its context and never returns.
 func (d *Dispatcher) collect(n Notifier, a Alert) error {
 	done := make(chan error, 1)
-	go func() { done <- sendSafely(n, a, d.timeout) }()
+	safego.Once("notifier:send", func(context.Context) { done <- sendSafely(n, a, d.timeout) })
 
 	select {
 	case err := <-done:
@@ -231,11 +233,9 @@ func sendSafely(n Notifier, a Alert, timeout time.Duration) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("notifier %s panicked: %v", n.Name(), r)
-		}
-	}()
+	defer safego.Catch("notifier", func(r any) {
+		err = fmt.Errorf("notifier %s panicked: %v", n.Name(), r)
+	})
 
 	return n.Send(ctx, a)
 }
@@ -446,7 +446,7 @@ func (q *NotifierQueue) nextRetry(it queuedAlert, results []DeliveryResult) (nex
 	attempt := it.attempt + 1
 	if attempt >= maxAttempts || now.Sub(it.firstEnqueued) >= window {
 		q.permanentlyFailed.Add(1)
-		log.Printf("notifier: alert %s permanently undelivered to %v after %d attempts over %s",
+		errlog.For("notifier").Stamped().Errorf("notifier: alert %s permanently undelivered to %v after %d attempts over %s",
 			it.a.Key, failed, attempt, now.Sub(it.firstEnqueued).Round(time.Second))
 		return queuedAlert{}, false
 	}

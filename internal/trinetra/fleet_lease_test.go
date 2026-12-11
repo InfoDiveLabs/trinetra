@@ -952,7 +952,7 @@ func TestReceiptNeverLeaksIntoAlertlogOrOutbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ob.Close()
-	tee := newOutboxTee(ob, nil)
+	tee := newOutboxTee(ob, funcLog(nil))
 	alog.SetTee(tee.Alert)
 
 	// The routed fire, exactly as enqueueAndLog (via alertRoute) would have

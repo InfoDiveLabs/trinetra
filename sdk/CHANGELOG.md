@@ -1,5 +1,23 @@
 # SDK changelog
 
+## v0.3.0
+
+- host_api 1.4
+- `errors.read` is grantable (host_api 1.4, tier medium, read): "can read Trinetra's error reports from all components and fleet nodes, which may include host names and file paths; secrets are redacted on a best-effort basis".
+- Host methods: `Plugin.ReportError` (`protocol.MethodReportError`, `protocol.ErrorReport`) sends an error or panic to the host's error journal and needs no permission. `Plugin.Errors` (`protocol.MethodErrors`, `protocol.ErrorsQuery`, `protocol.ErrorsResponse`, `protocol.ErrorGroup`, `protocol.ErrorEnv`) returns at most `protocol.MaxErrorGroups` (100) error groups without stacks, plus the host's Trinetra version, OS, architecture and isolation tier. `Plugin.Error` (`protocol.MethodError`, `protocol.ErrorRequest`, `protocol.ErrorDetail`, `protocol.ErrorOccurrence`) returns one group with its stack (at most `protocol.MaxErrorStack`, 16 KiB) and up to `protocol.MaxErrorOccurrences` (5) recent occurrences. Both need `errors.read`. Times are Unix seconds. On a fleet master, an occurrence from a child carries the child's own `err_id` as the field `origin_err_id` in `ErrorOccurrence.Fields`.
+- Error limits: `protocol.MaxErrorMessage` (2048 bytes), `protocol.MaxErrorFields` (16), `protocol.ErrorReportsPerMinute` (60) and `protocol.ErrorReadsPerMinute` (120).
+- `(*pluginsdk.Plugin).ReportError(err, fields)` sends a report in the background with a 2 s deadline. It never blocks or panics (a typed-nil `err` is reported by its type), a nil `err` does nothing, and the fields map is copied. At most 8 reports are in flight and 60 go out a minute; the number dropped travels as the field `reports_dropped` on the next report. A daemon older than host_api 1.4 refuses the report, and the SDK drops it.
+- A handler panic is reported the same way as `panic: <value>`, with its stack cut to `protocol.MaxErrorStack`, the first frame outside the runtime and `pluginsdk`, and the field `call` (`RenderSlot`, `InvokeAction` and so on). The error the host gets back is unchanged.
+- `(*pluginsdk.Plugin).JournalErrors(q)` and `JournalError(errID)` call `Plugin.Errors` and `Plugin.Error`. They need `errors.read`. They are not named `Errors` and `Error`, so `err.Error()` is never mistaken for a host call.
+- The `link` widget (`protocol.WidgetLink`, `protocol.LinkWidget`, `protocol.Link`, re-exported as `pluginsdk.WidgetLink` and `pluginsdk.LinkWidget`) shows optional text and 1 to `protocol.MaxLinksPerWidget` (4) links that open in a new tab. A label is 1 to `protocol.MaxLinkLabel` (80) bytes and a URL at most `protocol.MaxLinkURL` (8192) bytes, starting with `https://`. The host also refuses IP hosts, user names or passwords in the URL, spaces, control characters and backslashes, bidi and C1 controls in labels and text, and URLs that carry something its secret redactor would remove. `pluginsdk.Link(title, text, links...)` builds one.
+- `plugincheck`: a source calling `JournalErrors` or `JournalError` without `errors.read` is `perm-undeclared`; `ReportError`, `JournalErrors` and `JournalError` need host_api ^1.4 (`method-api`). `err.Error()` and other methods named `Error` or `Errors` are not host calls.
+- `pluginsdktest`:
+  - `FakeHost.ErrorReports`, `FakeHost.SetJournalErrors` and `FakeHost.RefuseMethod`, which answers `unknown method` as an older daemon does.
+  - The fake refuses `Plugin.Errors` and `Plugin.Error` without `errors.read` with `ErrPermissionDenied`, as the host does. It filters by `Component` as the host does, matching the name and the names under it (`plugin` matches `plugin:<id>`), caps `Limit` at `protocol.MaxErrorGroups`, refuses an id that is not 12 hex characters with `invalid error id`, and answers an unknown id with `no error with id <x>`.
+  - The fake's `Render` refuses a link widget with a bad count, label or URL shape.
+- `manifest.ValidateValues` reports a `pattern` failure as `does not match the expected format: <description>`, or with the pattern when the property has no description, instead of `does not match the required pattern`.
+- A host call made with a context (`Call`, `Ping`) keeps to the context's deadline during the connection handshake too.
+
 ## v0.2.1
 
 - host_api 1.3

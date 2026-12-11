@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -28,7 +29,7 @@ type Options struct {
 	HTTP      *http.Client // 30s timeout
 	Now       func() time.Time
 	Installed func() map[string]string // id -> version, for catalog flags
-	Logf      func(string, ...any)
+	Log       errlog.Logger
 }
 
 // Registry serves the verified plugin catalog.
@@ -55,9 +56,6 @@ func New(o Options) *Registry {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	if o.Logf == nil {
-		o.Logf = func(string, ...any) {}
-	}
 	r := &Registry{o: o}
 	r.loadCache()
 	return r
@@ -72,7 +70,7 @@ func (r *Registry) loadCache() {
 	r.loadCapState()
 	st, err := LoadState(r.path("state.json"))
 	if err != nil {
-		r.o.Logf("registry: state: %v", err)
+		r.o.Log.Warnf("registry: state: %v", err)
 		return
 	}
 	b, err := os.ReadFile(r.path("index.json"))
@@ -85,7 +83,7 @@ func (r *Registry) loadCache() {
 	}
 	ix, nst, err := verifyIndex(r.o.Keys, b, sig, r.o.Now(), st, false)
 	if err != nil {
-		r.o.Logf("registry: cached index rejected: %v", err)
+		r.o.Log.Warnf("registry: cached index rejected: %v", err)
 		return
 	}
 	nst.FetchedAt = st.FetchedAt
@@ -98,7 +96,7 @@ func (r *Registry) loadCapState() {
 	if err != nil {
 		r.capErr = fmt.Sprintf("registry: capability state unreadable: %v", err)
 		r.capBlocked = true
-		r.o.Logf("%s", r.capErr)
+		r.o.Log.Errorf("registry: capability state unreadable: %v", err)
 		return
 	}
 	r.capState = st
@@ -120,7 +118,7 @@ func (r *Registry) loadCapCache() {
 	c, nst, err := VerifyCapCatalog(r.o.Keys, b, sig, r.o.Now(), st, 0)
 	if err != nil {
 		if !errors.Is(err, ErrCapExpired) {
-			r.o.Logf("registry: cached capability catalog rejected: %v", err)
+			r.o.Log.Warnf("registry: cached capability catalog rejected: %v", err)
 		}
 		return
 	}
@@ -148,7 +146,7 @@ func (r *Registry) Refresh(ctx context.Context) error {
 	}
 	r.mu.Unlock()
 	if err != nil && !errors.Is(err, protocol.ErrNoRegistryKeys) {
-		r.o.Logf("registry: refresh failed: %v", err)
+		r.o.Log.Warnf("registry: refresh failed: %v", err)
 	}
 	return err
 }
@@ -203,7 +201,7 @@ func (r *Registry) refreshCapCatalog(ctx context.Context) {
 		r.mu.Lock()
 		r.capErr = err.Error()
 		r.mu.Unlock()
-		r.o.Logf("registry: capability catalog refused: %v", err)
+		r.o.Log.Errorf("registry: capability catalog refused: %v", err)
 		return
 	}
 	perr := r.persistCap(b, sig, st)

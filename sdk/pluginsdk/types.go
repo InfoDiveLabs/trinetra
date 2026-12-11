@@ -41,6 +41,7 @@ type (
 	ActionWidget        = protocol.ActionWidget
 	TextWidget          = protocol.TextWidget
 	StatusWidget        = protocol.StatusWidget
+	LinkWidget          = protocol.LinkWidget
 	DashboardView       = protocol.DashboardView
 	ProcessCounts       = protocol.ProcessCounts
 	ContainerView       = protocol.ContainerView
@@ -101,6 +102,7 @@ const (
 	WidgetAction     = protocol.WidgetAction
 	WidgetText       = protocol.WidgetText
 	WidgetStatus     = protocol.WidgetStatus
+	WidgetLink       = protocol.WidgetLink
 
 	MaxWidgetsPerSlot = protocol.MaxWidgetsPerSlot
 	MaxTableRows      = protocol.MaxTableRows

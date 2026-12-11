@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -134,7 +133,7 @@ func integrationPushHandler(d Deps) http.HandlerFunc {
 			req.Targets, req.TypedID = targetsFromForm(r.PostForm, st.Manifest.Permissions, false), r.PostForm.Get("typed_id")
 		}
 		if _, err := m.Push(req); err != nil {
-			log.Printf("web: plugin push %q: %v", id, err)
+			webLog.Errorf("web: plugin push %q: %v", id, err)
 			redirectIntegrations(w, r, "/integrations/"+url.PathEscape(id), "push-error")
 			return
 		}

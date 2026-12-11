@@ -1,9 +1,14 @@
 package trinetra
 
 import (
+	"context"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // companionSpec describes one supervised companion process.
@@ -15,7 +20,9 @@ type companionSpec struct {
 	OnExit  func(exitErr error, uptime time.Duration) (retry bool)
 	// OnStartFail, when set, sees every resolve or spawn failure; returning false stops supervision.
 	OnStartFail func(err error) (retry bool)
-	Logf        func(format string, args ...any)
+	Log         errlog.Logger
+	// QuietExit logs the exit line at info because OnExit journals the exit itself.
+	QuietExit bool
 }
 
 // firstPartyCompanionNames returns the bundled companions ("ctl", "web").
@@ -28,10 +35,7 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 	// Pdeathsig fires when the spawning thread exits; pinning this goroutine to its thread
 	// keeps the runtime from retiring that thread while the child runs.
 	runtime.LockOSThread()
-	logf := spec.Logf
-	if logf == nil {
-		logf = func(format string, args ...any) { supervisorLog(format, args...) }
-	}
+	log := spec.Log
 	bin := "trinetra-" + spec.Name
 
 	backoff := webBackoffMin
@@ -44,7 +48,7 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 
 		path, err := spec.Resolve()
 		if err != nil {
-			logf("%s: refusing to start %s: %v (run `trinetra install` after a rebuild)", spec.Name, bin, err)
+			log.Warnf("%s: refusing to start %s: %v (run `trinetra install` after a rebuild)", spec.Name, bin, err)
 			if spec.OnStartFail != nil && !spec.OnStartFail(err) {
 				return
 			}
@@ -57,7 +61,7 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 
 		proc, err := spec.Start(path, spec.Env)
 		if err != nil {
-			logf("%s: failed to spawn %s: %v", spec.Name, path, err)
+			log.Warnf("%s: failed to spawn %s: %v", spec.Name, path, err)
 			if spec.OnStartFail != nil && !spec.OnStartFail(err) {
 				return
 			}
@@ -70,14 +74,18 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 
 		start := timeNow()
 		waitCh := make(chan error, 1)
-		go func() { waitCh <- proc.Wait() }()
+		safego.Once("companion:"+spec.Name+":wait", func(context.Context) { waitCh <- proc.Wait() })
 		select {
 		case <-stopCh:
 			_ = proc.Kill()
 			<-waitCh
 			return
 		case werr := <-waitCh:
-			logf("%s: %s exited: %v", spec.Name, bin, werr)
+			if spec.QuietExit {
+				log.Infof("%s: %s exited: %v", spec.Name, bin, werr)
+			} else {
+				log.Warnf("%s: %s exited: %v", spec.Name, bin, werr)
+			}
 			uptime := timeNow().Sub(start)
 			if spec.OnExit != nil && !spec.OnExit(werr, uptime) {
 				return
@@ -93,14 +101,29 @@ func superviseCompanion(spec companionSpec, stopCh <-chan struct{}, done chan<- 
 	}
 }
 
-// startCompanion runs superviseCompanion in a goroutine and returns a blocking stop func that is safe to call more than once.
+// startCompanion supervises spec under safego with restarts and returns a stop func that blocks until supervision has ended; safe to call more than once.
 func startCompanion(spec companionSpec) (stop func()) {
 	stopCh := make(chan struct{})
 	done := make(chan struct{})
-	go superviseCompanion(spec, stopCh, done)
+	var running atomic.Bool
+	safego.Go("companion:"+spec.Name, func(context.Context) {
+		running.Store(true)
+		defer running.Store(false)
+		superviseCompanion(spec, stopCh, make(chan struct{}))
+		close(done)
+	})
 	var once sync.Once
 	return func() {
 		once.Do(func() { close(stopCh) })
-		<-done
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(50 * time.Millisecond):
+				if !running.Load() {
+					return
+				}
+			}
+		}
 	}
 }

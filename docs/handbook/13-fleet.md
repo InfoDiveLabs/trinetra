@@ -509,6 +509,74 @@ and each child records the install in its own `update/audit.jsonl` with the acto
 `fleet:<rollout id>`. The **Updates** page in the web UI shows the same state;
 see [The web UI: Updates](08-web-ui.md#fleetupdates-staged-rollouts).
 
+## Errors from the children
+
+Each child sends its [error journal](09-storage-and-data-model.md#the-error-journal-what-went-wrong-inside-trinetra)
+to the master, so `trinetra errors` and the Errors page on the master show the
+whole fleet. Filter by host (`trinetra errors --host web1`, or the host select
+on `/errors`) to see one node.
+
+**What a child sends.** The records its own daemon, `trinetra-web`, plugins and
+brokers wrote, at most one batch a minute of at most 200 records and 128 KiB.
+Before a record leaves the child its message, stack and fields go through the
+secret redactor, the stack is cut to 4 KiB, a field whose name looks like a
+secret becomes `[redacted]`, and the fields that carry command lines or output
+(`argv`, `stderr_tail`, `stdout_tail` and any other `*_tail`) are dropped. A
+record over 8 KiB loses its largest fields. The full record stays in the
+child's own journal: read it there with `sudo trinetra errors show <err_id>`.
+When more than 200 records pile up between batches, the oldest are dropped and
+the count travels with the next batch. A child with nothing to report sends
+nothing.
+
+Batches go through their own small spool, `/var/lib/trinetra/outbox-errors/`
+(4 MiB at most; the oldest batches are dropped past that, with a warning),
+never through the outbox that carries metrics and alerts, so error records can
+never hold up or cost you monitoring data. The child sends them on its own lane
+of the fleet link. When the master answers "busy", the child keeps the batch and
+tries again later, so error records are delayed rather than lost. A batch the
+master refuses outright is dropped and counted in the child's log.
+
+**What the master does with them.** The master treats a child's records as
+untrusted input:
+
+- The host is always the node's name from the registry (or its node id when
+  that name is unusable, for example equal to the master's own host name), and
+  a `node_id` field is added. A child cannot write records under another host.
+- The `err_id` is recomputed from the node and the child's id, so a child's
+  error is its own group and can never change how a master group or another
+  node's group is shown. The same error on two nodes is two groups. The child's
+  own id is kept in an `origin_err_id` field, shown as "origin id" on the error
+  page. Use it to find the same bug across nodes, or with
+  `sudo trinetra errors show <origin id>` on the child.
+- Each record is checked and capped again, the same way the child does it: an
+  unknown component shape becomes `unknown`, a node can use at most 64
+  components, times are kept within 7 days in the past and 5 minutes in the
+  future, counts are capped, secrets, tails and command lines are stripped
+  again, the stack is cut to 4 KiB, and the record to 8 KiB.
+- Each node may send 200 records a minute, with a burst of 2,000. What is
+  refused there is counted in one `fleet: N error records from <node> dropped`
+  warning a minute per node. Drops the child reports itself are logged
+  separately, as `fleet: <node> reports N error records dropped on the node`.
+- Bytes are limited as well: 256 KiB a minute per node (1 MiB burst), 512 KiB a
+  minute for all children together (2 MiB burst), and child records never take
+  more than half of the master's journal queue. When any of these is reached,
+  the master answers "busy" (HTTP 429) and the child retries later. One child,
+  or the whole fleet at once, cannot crowd the master's own records out of its
+  write queue, and under a full-fleet flood the journal still holds about the
+  last hour of records.
+- A batch the master has already applied is not applied twice.
+
+Plugins on the master with `errors.read` see the children's records only
+through the same redacted view as any other record (see
+[Security: The error journal and plugins](14-security.md#the-error-journal-and-plugins)).
+
+**Mixed versions.** A child older than 0.8.0-beta.2 sends no error records,
+and its errors stay on the child. An older master ignores the batches of a
+newer child and acknowledges them, so nothing else is affected; the child's
+errors stay local. If a child is rolled back to an older version, batches
+still waiting in `outbox-errors/` are not sent; they go once the child is
+upgraded again. Metrics and alerts are never affected.
+
 ## Operations and troubleshooting
 
 **"Why didn't this alert page me?"** Start with `trinetra fleet explain

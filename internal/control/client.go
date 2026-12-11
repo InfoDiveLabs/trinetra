@@ -12,6 +12,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -199,10 +201,15 @@ func (c *Client) callWithin(timeout time.Duration, method string, params any, re
 	id := c.nextID
 
 	req := request{ID: id, Method: method, Params: rawParams, Node: c.node}
+	if err := c.conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		c.poison()
+		return err
+	}
 	if err := writeFrame(c.conn, req); err != nil {
 		c.poison()
 		return err
 	}
+	c.conn.SetWriteDeadline(time.Time{})
 
 	if err := c.conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 		c.poison()
@@ -227,6 +234,9 @@ func (c *Client) callWithin(timeout time.Duration, method string, params any, re
 		return errors.New("control: daemon does not support fleet node routing (upgrade trinetra)")
 	}
 	if !resp.OK {
+		if len(resp.Fields) > 0 {
+			return manifest.FieldErrors(resp.Fields)
+		}
 		return reconstructWireErr(resp.Error)
 	}
 	if result == nil {
@@ -443,15 +453,15 @@ func (c *Client) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 
 	// Forces dc closed as soon as ctx is done, unblocking the reader; exits without
 	// doing so if the reader finishes first, so it never outlives the subscription.
-	go func() {
+	safego.Once("control:client", func(context.Context) {
 		select {
 		case <-ctx.Done():
 			dc.Close()
 		case <-stopped:
 		}
-	}()
+	})
 
-	go func() {
+	safego.Once("control:client", func(context.Context) {
 		defer close(out)
 		defer dc.Close()
 		defer close(stopped)
@@ -473,7 +483,7 @@ func (c *Client) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 				return
 			}
 		}
-	}()
+	})
 
 	return out, nil
 }
@@ -521,14 +531,14 @@ func (c *Client) FollowContainerLogs(ctx context.Context, name string, tail int)
 
 	out := make(chan core.LogLine)
 	stopped := make(chan struct{})
-	go func() {
+	safego.Once("control:client", func(context.Context) {
 		select {
 		case <-ctx.Done():
 			dc.Close()
 		case <-stopped:
 		}
-	}()
-	go func() {
+	})
+	safego.Once("control:client", func(context.Context) {
 		defer close(out)
 		defer dc.Close()
 		defer close(stopped)
@@ -550,7 +560,7 @@ func (c *Client) FollowContainerLogs(ctx context.Context, name string, tail int)
 				return
 			}
 		}
-	}()
+	})
 	return out, nil
 }
 

@@ -105,7 +105,7 @@ func (r *pruneRig) wait(id string) protocol.JobStatus {
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		if st.State != protocol.JobRunning && !r.hostBusy() {
+		if audit, _ := r.snapshot(); st.State != protocol.JobRunning && !r.hostBusy() && resultsAudited(audit) {
 			return st
 		}
 	}

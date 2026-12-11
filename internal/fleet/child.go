@@ -17,6 +17,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // ErrRevoked means the master refused this node's certificate.
@@ -244,11 +247,13 @@ type ShipperConfig struct {
 	Pin       string
 	Identity  *Identity
 	Outbox    *Outbox
+	// Errors, if set, is a separate spool of KindErrors records sent by backfill.
+	Errors    *Outbox
 	Gaps      GapFiller
 	Live      func() (LiveUpdate, error)
 	LiveEvery time.Duration
 	Now       func() time.Time
-	Logf      func(format string, args ...any)
+	Log       errlog.Logger
 	// OnFrame, if set, starts a stream client goroutine in Run that hands every non-ping frame
 	// to OnFrame.
 	OnFrame func(Frame)
@@ -295,6 +300,10 @@ type Shipper struct {
 	// backoff computes the data-loop retry delay; tests shorten it.
 	backoff func(attempt int) time.Duration
 
+	errWait    time.Time
+	errFails   int
+	errDropped int
+
 	// gapFailSeq/gapFailN count consecutive GapFiller.Fill failures for the gap being repaired
 	// (keyed by FirstSeq), reset when the oldest gap changes or Fill succeeds.
 	gapFailSeq uint64
@@ -305,9 +314,6 @@ type Shipper struct {
 func NewShipper(cfg ShipperConfig) *Shipper {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
-	}
-	if cfg.Logf == nil {
-		cfg.Logf = func(string, ...any) {}
 	}
 	if cfg.LiveEvery <= 0 {
 		cfg.LiveEvery = 5 * time.Second
@@ -397,21 +403,66 @@ type retryAfterError struct {
 
 func (e *retryAfterError) Error() string { return e.msg }
 
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
+
 // Run ships until ctx is done or the node is revoked.
 func (s *Shipper) Run(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); s.liveLoop(ctx) }()
-	go func() { defer wg.Done(); s.renewLoop(ctx) }()
+	loops := []*subLoop{runLoop(ctx, "fleet:live", s.liveLoop), runLoop(ctx, "fleet:renew", s.renewLoop)}
 	if s.cfg.OnFrame != nil {
-		wg.Add(1)
-		go func() { defer wg.Done(); s.streamLoop(ctx) }()
+		loops = append(loops, runLoop(ctx, "fleet:stream", s.streamLoop))
 	}
 	s.dataLoop(ctx)
 	cancel()
-	wg.Wait()
+	for _, l := range loops {
+		l.wait()
+	}
+}
+
+type subLoop struct {
+	done    chan struct{}
+	once    sync.Once
+	running atomic.Bool
+}
+
+func runLoop(ctx context.Context, component string, loop func(context.Context)) *subLoop {
+	l := &subLoop{done: make(chan struct{})}
+	finish := func() { l.once.Do(func() { close(l.done) }) }
+	safego.Go(component, func(context.Context) {
+		l.running.Store(true)
+		defer func() {
+			l.running.Store(false)
+			if ctx.Err() != nil {
+				finish()
+			}
+		}()
+		if ctx.Err() == nil {
+			loop(ctx)
+		}
+		finish()
+	})
+	return l
+}
+
+func (l *subLoop) wait() {
+	t := time.NewTicker(10 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-l.done:
+			return
+		case <-t.C:
+			if !l.running.Load() {
+				return
+			}
+		}
+	}
 }
 
 // backoffBase is backoffDelay's unit: attempt 0 waits in [backoffBase, 2*backoffBase),
@@ -469,12 +520,12 @@ func (s *Shipper) streamLoop(ctx context.Context) {
 		// which the check above caught.
 		if errors.Is(err, ErrRevoked) {
 			s.revoked.Store(true)
-			s.cfg.Logf("fleet: %v; stream stopped", err)
+			s.cfg.Log.Warnf("fleet: %v; stream stopped", err)
 			return
 		}
 		if errors.Is(err, errStreamNotFound) {
 			if !loggedOldMaster {
-				s.cfg.Logf("fleet: %v", err)
+				s.cfg.Log.Warnf("fleet: %v", err)
 				loggedOldMaster = true
 			}
 			if !sleepCtx(ctx, s.backoff(maxBackoffAttempt)) {
@@ -531,7 +582,7 @@ func (s *Shipper) streamOnce(ctx context.Context) (established bool, err error) 
 	lastRead.Store(time.Now().UnixNano())
 	watchdogDone := make(chan struct{})
 	defer close(watchdogDone)
-	go func() {
+	safego.Once("fleet:stream:watchdog", func(context.Context) {
 		t := time.NewTicker(streamIdleCheckInterval())
 		defer t.Stop()
 		for {
@@ -545,7 +596,7 @@ func (s *Shipper) streamOnce(ctx context.Context) (established bool, err error) 
 				}
 			}
 		}
-	}()
+	})
 
 	dec := json.NewDecoder(resp.Body)
 	for {
@@ -607,7 +658,7 @@ func (s *Shipper) dataLoop(ctx context.Context) {
 			s.setErr(true, err)
 			if errors.Is(err, ErrRevoked) {
 				s.revoked.Store(true)
-				s.cfg.Logf("fleet: %v; shipping stopped, data kept locally", err)
+				s.cfg.Log.Errorf("fleet: %v; shipping stopped, data kept locally", err)
 				return
 			}
 			d := s.backoff(attempt)
@@ -654,13 +705,13 @@ func (s *Shipper) shipOnce(ctx context.Context) (bool, error) {
 					// the gap instead of losing it.
 					return false, fmt.Errorf("fleet: gap %d-%d fill attempt %d/%d failed: %w", g.FirstSeq, g.LastSeq, s.gapFailN, gapFillMaxAttempts, err)
 				}
-				s.cfg.Logf("fleet: gap %d-%d abandoned after %d failed local rebuilds: %v", g.FirstSeq, g.LastSeq, s.gapFailN, err)
+				s.cfg.Log.Errorf("fleet: gap %d-%d abandoned after %d failed local rebuilds: %v", g.FirstSeq, g.LastSeq, s.gapFailN, err)
 				recs = nil
 			} else {
 				s.gapFailN = 0
 			}
 		} else {
-			s.cfg.Logf("fleet: gap %d-%d dropped (no local history to repair from)", g.FirstSeq, g.LastSeq)
+			s.cfg.Log.Warnf("fleet: gap %d-%d dropped (no local history to repair from)", g.FirstSeq, g.LastSeq)
 		}
 		for len(recs) > 0 {
 			n := batchSize(recs)
@@ -692,6 +743,10 @@ func (s *Shipper) shipOnce(ctx context.Context) (bool, error) {
 		prioritySent = true
 	}
 
+	if s.shipErrors(ctx) {
+		prioritySent = true
+	}
+
 	recs, err := s.cfg.Outbox.Read(s.cfg.Outbox.Acked(), MaxBatchBytes, MaxBatchRecords)
 	if err != nil {
 		// The priority send made durable progress even though the backlog read failed,
@@ -716,7 +771,7 @@ func (s *Shipper) shipOnce(ctx context.Context) (bool, error) {
 			return false, err
 		}
 		// Already repaired by Ack (gap recorded, numbering moved past the master's).
-		s.cfg.Logf("fleet: WARNING %v", div)
+		s.cfg.Log.Warnf("fleet: WARNING %v", div)
 	}
 	s.setOK(true)
 	return true, nil
@@ -734,6 +789,56 @@ func batchSize(recs []Record) int {
 		n++
 	}
 	return n
+}
+
+// errorsPerPost is how many KindErrors records one errors-lane POST carries.
+const errorsPerPost = 16
+
+// shipErrors sends one POST from the errors spool, backing off on failure and dropping a batch the master refuses.
+func (s *Shipper) shipErrors(ctx context.Context) bool {
+	ob := s.cfg.Errors
+	if ob == nil {
+		return false
+	}
+	now := s.cfg.Now()
+	if now.Before(s.errWait) {
+		return false
+	}
+	if gaps := ob.Gaps(); len(gaps) > 0 {
+		var n uint64
+		for _, g := range gaps {
+			n += g.LastSeq - g.FirstSeq + 1
+			_ = ob.ResolveGap(g.FirstSeq)
+		}
+		s.cfg.Log.Warnf("fleet: errors spool full, %d error batches dropped", n)
+	}
+	recs, err := ob.Read(ob.Acked(), MaxBatchBytes, errorsPerPost)
+	if err != nil || len(recs) == 0 {
+		return false
+	}
+	last := recs[len(recs)-1].Seq
+	if _, err := s.post(ctx, PathBackfill, recs); err != nil {
+		var se *statusError
+		if errors.As(err, &se) && se.code/100 == 4 {
+			s.errDropped += len(recs)
+			s.cfg.Log.Warnf("fleet: master refused %d error batches (%d), dropped (%d so far)", len(recs), se.code, s.errDropped)
+			s.errFails, s.errWait = 0, time.Time{}
+			return ob.Ack(last) == nil
+		}
+		wait := s.backoff(s.errFails)
+		var ra *retryAfterError
+		if errors.As(err, &ra) && ra.wait > wait {
+			wait = ra.wait
+		}
+		if s.errFails == 0 {
+			s.cfg.Log.Warnf("fleet: error records not sent, retrying: %v", err)
+		}
+		s.errFails++
+		s.errWait = now.Add(wait)
+		return false
+	}
+	s.errFails, s.errWait = 0, time.Time{}
+	return ob.Ack(last) == nil
 }
 
 func (s *Shipper) post(ctx context.Context, path string, recs []Record) ([]byte, error) {
@@ -765,7 +870,7 @@ func (s *Shipper) do(req *http.Request) ([]byte, error) {
 		secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
 		return nil, &retryAfterError{wait: time.Duration(secs) * time.Second, msg: fmt.Sprintf("fleet: master busy (%d)", resp.StatusCode)}
 	case resp.StatusCode/100 != 2:
-		return nil, fmt.Errorf("fleet: master returned %d: %s", resp.StatusCode, bytes.TrimSpace(body))
+		return nil, &statusError{code: resp.StatusCode, msg: fmt.Sprintf("fleet: master returned %d: %s", resp.StatusCode, bytes.TrimSpace(body))}
 	}
 	return body, nil
 }
@@ -813,10 +918,11 @@ func (s *Shipper) liveOnce(ctx context.Context, timeout time.Duration) {
 		err error
 	}
 	ch := make(chan result, 1)
-	go func() {
+	safego.Once("fleet:livecb", func(context.Context) {
+		defer safego.Catch("fleet:livecb", func(v any) { ch <- result{err: fmt.Errorf("live snapshot panicked: %v", v)} })
 		u, err := s.cfg.Live()
 		ch <- result{u, err}
-	}()
+	})
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	var r result
@@ -824,7 +930,7 @@ func (s *Shipper) liveOnce(ctx context.Context, timeout time.Duration) {
 	case <-ctx.Done():
 		return
 	case <-timer.C:
-		s.cfg.Logf("fleet: live snapshot callback did not return within %s, skipping this tick", timeout)
+		s.cfg.Log.Warnf("fleet: live snapshot callback did not return within %s, skipping this tick", timeout)
 		return
 	case r = <-ch:
 	}
@@ -860,9 +966,9 @@ func (s *Shipper) renewLoop(ctx context.Context) {
 	for {
 		if s.cfg.Identity.NeedsRenew(s.cfg.Now()) {
 			if err := s.cfg.Identity.Renew(ctx, s.client, s.cfg.MasterURL); err != nil {
-				s.cfg.Logf("fleet: certificate renewal failed (expires %s): %v", s.cfg.Identity.NotAfter().Format(time.RFC3339), err)
+				s.cfg.Log.Errorf("fleet: certificate renewal failed (expires %s): %v", s.cfg.Identity.NotAfter().Format(time.RFC3339), err)
 			} else {
-				s.cfg.Logf("fleet: certificate renewed, now valid until %s", s.cfg.Identity.NotAfter().Format(time.RFC3339))
+				s.cfg.Log.Infof("fleet: certificate renewed, now valid until %s", s.cfg.Identity.NotAfter().Format(time.RFC3339))
 			}
 		}
 		if !sleepCtx(ctx, time.Hour) {

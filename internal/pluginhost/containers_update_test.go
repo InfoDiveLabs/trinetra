@@ -44,6 +44,7 @@ type updRig struct {
 	pruneFn  func(ctx context.Context) error
 	events   []protocol.EventNotice
 	state    string
+	journal  *memJournal
 }
 
 func updScope(unattended bool, targets ...string) manifest.Scope {
@@ -69,8 +70,9 @@ func newUpdRig(t *testing.T, scope manifest.Scope) *updRig {
 		},
 	}
 	r.state = t.TempDir()
+	r.journal = &memJournal{}
 	s, err := NewService(ServiceDeps{
-		StateDir: r.state, Inventory: func() plugin.Inventory { return r.inv }, Core: &fakeCore{}, NodeID: "n1", CoreVersion: "v1",
+		StateDir: r.state, Inventory: func() plugin.Inventory { return r.inv }, Core: &fakeCore{}, NodeID: "n1", CoreVersion: "v1", Errors: r.journal,
 		Now: func() time.Time { return time.Unix(1_800_000_000, 0) },
 		Own: func() Own { r.mu.Lock(); defer r.mu.Unlock(); return r.own },
 		Audit: func(e plugin.AuditEntry) error {
@@ -180,7 +182,7 @@ func (r *updRig) wait(id string) protocol.JobStatus {
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		if st.State != protocol.JobRunning && !r.busy("project\x00shop") && !r.busy("host\x00host") {
+		if audit, _, _, _ := r.snapshot(); st.State != protocol.JobRunning && !r.busy("project\x00shop") && !r.busy("host\x00host") && resultsAudited(audit) {
 			return st
 		}
 	}

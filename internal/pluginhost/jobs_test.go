@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -290,7 +291,8 @@ func TestJobDoneEvent(t *testing.T) {
 	}
 }
 
-func TestJobPanicFails(t *testing.T) {
+func TestJobPanicRecorded(t *testing.T) {
+	_, records := withJournal(t)
 	e := newJobEnv()
 	calls := make(chan error, 3)
 	id, _ := e.j.Start("p", KindHost, "h", JobOpts{Done: func(err error) { calls <- err }}, func(context.Context, io.Writer) (any, error) {
@@ -306,6 +308,15 @@ func TestJobPanicFails(t *testing.T) {
 	}
 	if _, err := e.j.Start("p", KindHost, "h", JobOpts{}, func(context.Context, io.Writer) (any, error) { return nil, nil }); err != nil {
 		t.Fatalf("target still busy: %v", err)
+	}
+	var got []errlog.Record
+	for _, r := range records() {
+		if r.Component == "plugins" && r.Stack != "" && strings.Contains(r.Msg, "boom") {
+			got = append(got, r)
+		}
+	}
+	if len(got) != 1 {
+		t.Fatalf("job panic records = %+v", records())
 	}
 }
 

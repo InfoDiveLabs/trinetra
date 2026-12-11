@@ -246,3 +246,19 @@ func TestResolveEnrollRoleRejectsInvalidTokenRole(t *testing.T) {
 		t.Errorf("responder token = %q, %v", r, err)
 	}
 }
+
+func TestErrorsPageAdminOnly(t *testing.T) {
+	api := sampleErrors()
+	h, users, sessions := errorsTestServer(t, api)
+	for _, role := range []Role{RoleViewer, RoleResponder} {
+		for _, route := range []string{"/errors", "/errors/bbbbbbbbbbbb", "/errors/crash/crash-20261211T101010.000Z.json"} {
+			rr := getAs(t, h, users, sessions, role, route)
+			if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "Higher role needed") {
+				t.Errorf("%s GET %s = %d, want the denied page", role, route, rr.Code)
+			}
+		}
+	}
+	if api.calls != 0 {
+		t.Errorf("ErrorsAPI called %d times for denied requests", api.calls)
+	}
+}

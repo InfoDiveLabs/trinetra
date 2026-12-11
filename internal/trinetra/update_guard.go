@@ -2,6 +2,7 @@
 package trinetra
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -318,10 +320,10 @@ func boundedProbe[T any](fn func() (T, error)) (T, error) {
 		err error
 	}
 	ch := make(chan res, 1)
-	go func() {
+	safego.Once("updateguard:probe", func(context.Context) {
 		v, err := fn()
 		ch <- res{v, err}
-	}()
+	})
 	select {
 	case r := <-ch:
 		return r.v, r.err

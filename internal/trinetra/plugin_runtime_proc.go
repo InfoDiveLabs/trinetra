@@ -2,12 +2,16 @@ package trinetra
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -15,11 +19,14 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginsandbox"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -45,12 +52,7 @@ type pluginRun struct {
 	mu       sync.Mutex
 	restarts int
 	up       bool
-}
-
-func (r *pluginRun) setUp(v bool) {
-	r.mu.Lock()
-	r.up = v
-	r.mu.Unlock()
+	last     supervisedProc
 }
 
 func (r *pluginRun) stop() {
@@ -73,11 +75,7 @@ func newPluginSupervisor(d *pluginDeps, onFailed func(id, reason string, current
 	return &pluginSupervisor{d: d, onFailed: onFailed, runs: map[string]*pluginRun{}}
 }
 
-func (s *pluginSupervisor) logf(format string, args ...any) {
-	if s.d != nil && s.d.logf != nil {
-		s.d.logf(format, args...)
-	}
-}
+func pluginLog(id string) errlog.Logger { return errlog.For("plugin:" + id) }
 
 func (s *pluginSupervisor) clock() func() time.Time {
 	if s.d != nil && s.d.now != nil {
@@ -98,11 +96,15 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 	run := &pluginRun{stopCh: make(chan struct{}), done: make(chan struct{})}
 	breaker := pluginrt.NewBreaker(s.clock())
 	id := rec.ID
+	log := pluginLog(id)
 	crashed := func(cause error) bool {
 		run.mu.Lock()
 		run.restarts++
 		run.up = false
+		restarts, last := run.restarts, run.last
+		run.last = nil
 		run.mu.Unlock()
+		journalPluginExit(rec, restarts, last, cause, run.stopCh)
 		if !breaker.Crash() {
 			return true
 		}
@@ -117,7 +119,7 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 				reason = "host refused the plugin's hello: " + rf.Error()
 			}
 		}
-		s.logf("plugin %s: %s", id, reason)
+		log.Errorf("plugin %s: %s", id, reason)
 		if s.d != nil && s.d.deliverAlert != nil {
 			s.d.deliverAlert(Alert{Key: "plugin." + id + ".crashloop", Severity: SevInfo, Kind: "fire", Source: "plugin",
 				Title: fmt.Sprintf("Plugin %s stopped after repeated crashes; re-enable it to retry", rec.Manifest.Name),
@@ -135,36 +137,40 @@ func (s *pluginSupervisor) Start(rec plugin.Installed, binPath, token string) er
 				s.d.hostReg.ResetHello(id)
 			}
 			p, err := pluginStartProc(rec, path, token)
+			run.mu.Lock()
+			run.last = nil
 			if err == nil {
-				run.setUp(true)
+				run.up, run.last = true, p
 			}
+			run.mu.Unlock()
 			return p, err
 		},
 		OnExit: func(exitErr error, _ time.Duration) bool { return crashed(exitErr) },
 		OnStartFail: func(err error) bool {
 			if errors.Is(err, errDaemonStopping) {
-				s.logf("plugin %s: %v", id, err)
+				log.Infof("plugin %s: %v", id, err)
 				return false
 			}
 			if errors.Is(err, pluginrt.ErrHostPolicy) {
-				s.logf("plugin %s: %v", id, err)
+				log.Warnf("plugin %s: %v", id, err)
 				s.failRun(id, run, pluginrt.PolicyReasonPrefix+err.Error())
 				return false
 			}
 			if errors.Is(err, pluginrt.ErrNoIsolation) {
 				reason := noIsolationReason(s.d)
-				s.logf("plugin %s: %s", id, reason)
+				log.Warnf("plugin %s: %s", id, reason)
 				s.failRun(id, run, reason)
 				return false
 			}
 			return crashed(err)
 		},
-		Logf: s.logf,
+		Log:       log,
+		QuietExit: true,
 	}
 	s.mu.Lock()
 	s.runs[id] = run
 	s.mu.Unlock()
-	go superviseCompanion(spec, run.stopCh, run.done)
+	safego.Once("plugin:"+id, func(context.Context) { superviseCompanion(spec, run.stopCh, run.done) })
 	return nil
 }
 
@@ -173,10 +179,12 @@ func (s *pluginSupervisor) failRun(id string, run *pluginRun, reason string) {
 	if s.onFailed == nil {
 		return
 	}
-	go s.onFailed(id, reason, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.runs[id] == run
+	safego.Once("plugins:failed", func(context.Context) {
+		s.onFailed(id, reason, func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.runs[id] == run
+		})
 	})
 }
 
@@ -236,6 +244,7 @@ type unitProc struct {
 	unit  string
 	x     Exec
 	sleep func(time.Duration)
+	inv   string
 }
 
 func pluginUnitName(id string) string { return "trinetra-plugin@" + id + ".service" }
@@ -280,7 +289,7 @@ func startUnitProc(x Exec, id string) (*unitProc, error) {
 func (p *unitProc) Wait() error {
 	for {
 		p.sleep(pluginUnitPollInterval)
-		out, err := p.x.Run("systemctl", "show", "-p", "ActiveState,Result", p.unit)
+		out, err := p.x.Run("systemctl", "show", "-p", "ActiveState,Result,InvocationID", p.unit)
 		if err != nil {
 			return fmt.Errorf("systemctl show %s: %w", p.unit, err)
 		}
@@ -292,6 +301,10 @@ func (p *unitProc) Wait() error {
 				state = v
 			case "Result":
 				result = v
+			case "InvocationID":
+				if invocationRE.MatchString(v) {
+					p.inv = v
+				}
 			}
 		}
 		switch state {
@@ -304,6 +317,23 @@ func (p *unitProc) Wait() error {
 			return fmt.Errorf("unit %s exited (%s)", p.unit, result)
 		}
 	}
+}
+
+var invocationRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// Tail returns the cleaned last lines the unit's last run wrote to the journal, or "" when journalctl fails.
+func (p *unitProc) Tail() string {
+	args := []string{"-u", p.unit}
+	if p.inv != "" {
+		args = append(args, "_SYSTEMD_INVOCATION_ID="+p.inv)
+	}
+	out, err := p.x.Run("journalctl", append(args, "-n", "40", "-o", "cat", "--no-pager")...)
+	if err != nil {
+		return ""
+	}
+	var t tailBuffer
+	_, _ = t.Write(out)
+	return t.Tail()
 }
 
 func (p *unitProc) Kill() error {
@@ -465,6 +495,7 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 	}
 	var cmd *exec.Cmd
 	var jail *pluginsandbox.Spec
+	var tail *tailBuffer
 	limFlush := func() {}
 	if mode != procUnisolated || pluginIsRoot() {
 		var c *exec.Cmd
@@ -486,14 +517,11 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 				proc, startErr = nil, serr
 			}
 		}()
-		logf := func(string, ...any) {}
-		if d := currentPluginDeps; d != nil && d.logf != nil {
-			logf = d.logf
-		}
+		log := pluginLog(rec.ID)
 		if !pluginsandbox.CgroupApplied(cmd) {
-			logf("plugin %s: running without cgroup limits (rlimits only)", rec.ID)
+			log.Warnf("plugin %s: running without cgroup limits (rlimits only)", rec.ID)
 		}
-		limFlush = wirePluginOutput(cmd, rec.ID, logf)
+		limFlush, tail = wirePluginOutput(cmd, rec.ID, log)
 	} else {
 		dataDir, err := unprivilegedPluginDataDir(tokenPath)
 		if err != nil {
@@ -504,7 +532,9 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 		}
 		cmd.Env = pluginEnv(rec.ID, hostSock, tokenPath, dataDir)
 		setParentDeathSignal(cmd)
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		tail = &tailBuffer{}
+		cmd.Stdout, cmd.Stderr = io.MultiWriter(lenient{os.Stdout}, tail), io.MultiWriter(lenient{os.Stderr}, tail)
+		cmd.WaitDelay = pluginWaitDelay
 	}
 	if err := cmd.Start(); err != nil {
 		if jail != nil {
@@ -513,22 +543,196 @@ func startProc(rec plugin.Installed, binPath, hostSock, tokenPath string, mode p
 		return nil, err
 	}
 	if jail != nil {
-		return &jailProc{execProc: execProc{cmd: cmd}, spec: *jail, flush: limFlush}, nil
+		return &jailProc{execProc: execProc{cmd: cmd, tail: tail}, spec: *jail, flush: limFlush}, nil
 	}
-	return &execProc{cmd: cmd}, nil
+	return &execProc{cmd: cmd, tail: tail}, nil
 }
 
 // pluginWaitDelay bounds how long Wait waits for the output pipes after the plugin exits, since a grandchild may still hold them.
 var pluginWaitDelay = 5 * time.Second
 
-// wirePluginOutput sends the plugin's stdout and stderr through the rate-limited line logger and returns the flush to call once the process has exited.
-func wirePluginOutput(cmd *exec.Cmd, id string, logf func(string, ...any)) func() {
+// wirePluginOutput sends the plugin's stdout and stderr through the rate-limited line logger and a shared tail, and returns the flush to call once the process has exited.
+func wirePluginOutput(cmd *exec.Cmd, id string, log errlog.Logger) (flush func(), tail *tailBuffer) {
 	prefix := "plugin " + id + ": "
 	lim := &logLimiter{now: time.Now}
-	cmd.Stdout = &lineLogger{logf: logf, prefix: prefix, lim: lim}
-	cmd.Stderr = &lineLogger{logf: logf, prefix: prefix, lim: lim}
+	tail = &tailBuffer{}
+	cmd.Stdout = io.MultiWriter(&lineLogger{log: log, prefix: prefix, lim: lim}, tail)
+	cmd.Stderr = io.MultiWriter(&lineLogger{log: log, prefix: prefix, lim: lim}, tail)
 	cmd.WaitDelay = pluginWaitDelay
-	return func() { lim.flush(logf, prefix) }
+	return func() { lim.flush(log, prefix) }, tail
+}
+
+const tailMax = 4096
+
+// pluginTailWait bounds how long a crash waits for the plugin's output tail.
+var pluginTailWait = 2 * time.Second
+
+type outputTailer interface{ Tail() string }
+
+// lenient passes writes to w and never fails, so a broken daemon stdout cannot stop a plugin's output copy.
+type lenient struct{ w io.Writer }
+
+func (l lenient) Write(b []byte) (int, error) {
+	_, _ = l.w.Write(b)
+	return len(b), nil
+}
+
+// tailBuffer is an io.Writer that keeps the last max bytes (tailMax when zero) written to it.
+type tailBuffer struct {
+	max  int
+	mu   sync.Mutex
+	buf  []byte
+	pos  int
+	full bool
+	cut  bool
+}
+
+func (t *tailBuffer) Write(b []byte) (int, error) {
+	n := len(b)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.buf == nil {
+		t.buf = make([]byte, cmp.Or(t.max, tailMax))
+	}
+	if n > len(t.buf) {
+		b, t.cut = b[n-len(t.buf):], true
+	}
+	for len(b) > 0 {
+		t.cut = t.cut || t.full
+		c := copy(t.buf[t.pos:], b)
+		b = b[c:]
+		if t.pos += c; t.pos == len(t.buf) {
+			t.pos, t.full = 0, true
+		}
+	}
+	return n, nil
+}
+
+func (t *tailBuffer) String() string { return string(t.Bytes()) }
+
+// Bytes returns a copy of the kept bytes, oldest first.
+func (t *tailBuffer) Bytes() []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.full {
+		return append([]byte(nil), t.buf[:t.pos]...)
+	}
+	return append(append([]byte(nil), t.buf[t.pos:]...), t.buf[:t.pos]...)
+}
+
+// Tail returns the kept output, minus a first line cut by the ring, with escape sequences and control characters removed and secrets redacted.
+func (t *tailBuffer) Tail() string {
+	if t == nil {
+		return ""
+	}
+	s := string(t.Bytes())
+	t.mu.Lock()
+	cut := t.cut
+	t.mu.Unlock()
+	if cut {
+		_, s, _ = strings.Cut(s, "\n")
+	}
+	lines := strings.Split(stripEscapes(s), "\n")
+	for i, l := range lines {
+		lines[i] = sanitizeLogLine([]byte(l))
+	}
+	return errlog.RedactSecrets(strings.TrimRight(strings.Join(lines, "\n"), "\n"))
+}
+
+func stripEscapes(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == 0x9b:
+			i = skipCSI(s, i+n)
+		case r == 0x9d:
+			i = skipOSC(s, i+n)
+		case r == 0x1b && i+1 < len(s) && s[i+1] == '[':
+			i = skipCSI(s, i+2)
+		case r == 0x1b && i+1 < len(s) && s[i+1] == ']':
+			i = skipOSC(s, i+2)
+		case r == 0x1b && i+1 < len(s) && s[i+1] >= 0x20 && s[i+1] < 0x30:
+			i += 2
+			if i < len(s) && s[i] >= 0x30 && s[i] < 0x7f {
+				i++
+			}
+		case r == 0x1b:
+			i += n
+			if i < len(s) && s[i] >= 0x30 && s[i] < 0x7f {
+				i++
+			}
+		default:
+			b.WriteString(s[i : i+n])
+			i += n
+		}
+	}
+	return b.String()
+}
+
+func skipCSI(s string, i int) int {
+	for i < len(s) && s[i] >= 0x20 {
+		c := s[i]
+		i++
+		if c >= 0x40 && c <= 0x7e {
+			break
+		}
+	}
+	return i
+}
+
+func skipOSC(s string, i int) int {
+	for i < len(s) && s[i] != '\n' {
+		if s[i] == 0x07 {
+			return i + 1
+		}
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+			return i + 2
+		}
+		i++
+	}
+	return i
+}
+
+// collectTail returns p's output tail, giving up after pluginTailWait or when stop closes.
+func collectTail(p supervisedProc, stop <-chan struct{}) string {
+	t, ok := p.(outputTailer)
+	if !ok || p == nil {
+		return ""
+	}
+	ch := make(chan string, 1)
+	safego.Once("plugins:tail", func(context.Context) { ch <- t.Tail() })
+	timer := time.NewTimer(pluginTailWait)
+	defer timer.Stop()
+	select {
+	case s := <-ch:
+		return s
+	case <-timer.C:
+	case <-stop:
+	}
+	return ""
+}
+
+// journalPluginExit records an exit the daemon did not ask for, with the plugin's last output.
+func journalPluginExit(rec plugin.Installed, restarts int, last supervisedProc, cause error, stop <-chan struct{}) {
+	j := daemonJournal
+	if j == nil {
+		return
+	}
+	why := "exit status 0"
+	if cause != nil {
+		why = cause.Error()
+	}
+	ver := rec.Version
+	if ver == "" {
+		ver = rec.Manifest.Version
+	}
+	f := map[string]string{"restarts": strconv.Itoa(restarts), "plugin_version": ver}
+	if t := collectTail(last, stop); t != "" {
+		f["stderr_tail"] = t
+	}
+	c := "plugin:" + rec.ID
+	j.Write(errlog.Record{Level: errlog.LevelError, Component: c, Msg: errlog.RedactSecrets("plugin exited: " + why), Fields: f, ErrID: errlog.ErrID(c, "plugin exited", "")})
 }
 
 // pluginUserIDs is the uid and gid of the shared trinetra-plugin user.
@@ -620,14 +824,14 @@ type logLimiter struct {
 	dropped int
 }
 
-// allow reports whether another line may be logged, emitting a one-line summary through logf when a window that dropped lines ends.
-func (l *logLimiter) allow(logf func(string, ...any), prefix string) bool {
+// allow reports whether another line may be logged, emitting a one-line summary through log when a window that dropped lines ends.
+func (l *logLimiter) allow(log errlog.Logger, prefix string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
 	if now.Sub(l.start) >= time.Second {
 		if l.dropped > 0 {
-			logf("%s%d lines dropped", prefix, l.dropped)
+			log.Infof("%s%d lines dropped", prefix, l.dropped)
 		}
 		l.start, l.n, l.dropped = now, 0, 0
 	}
@@ -639,18 +843,18 @@ func (l *logLimiter) allow(logf func(string, ...any), prefix string) bool {
 	return true
 }
 
-func (l *logLimiter) flush(logf func(string, ...any), prefix string) {
+func (l *logLimiter) flush(log errlog.Logger, prefix string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.dropped > 0 {
-		logf("%s%d lines dropped", prefix, l.dropped)
+		log.Infof("%s%d lines dropped", prefix, l.dropped)
 		l.dropped = 0
 	}
 }
 
-// lineLogger writes each complete line it receives through logf, with control characters removed, long lines cut and the rate limited.
+// lineLogger writes each complete line it receives through log, with control characters removed, long lines cut and the rate limited.
 type lineLogger struct {
-	logf   func(string, ...any)
+	log    errlog.Logger
 	prefix string
 	lim    *logLimiter
 	mu     sync.Mutex
@@ -672,8 +876,8 @@ func sanitizeLogLine(b []byte) string {
 }
 
 func (l *lineLogger) emit(line []byte) {
-	if l.lim == nil || l.lim.allow(l.logf, l.prefix) {
-		l.logf("%s%s", l.prefix, sanitizeLogLine(line))
+	if l.lim == nil || l.lim.allow(l.log, l.prefix) {
+		l.log.Infof("%s%s", l.prefix, sanitizeLogLine(line))
 	}
 }
 

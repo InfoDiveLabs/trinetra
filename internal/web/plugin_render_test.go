@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -163,5 +164,111 @@ func TestRenderSlotPassesUserAndNode(t *testing.T) {
 	renderSlot(context.Background(), d, r, req)
 	if len(m.renders) != 1 || m.renders[0].Node != "n1" {
 		t.Errorf("node not passed: %+v", m.renders)
+	}
+}
+
+func TestLinkWidgetRendersSafely(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{
+			Text:  `<img src=x onerror=alert(1)> panic in sampler`,
+			Links: []protocol.Link{{Label: `<script>x</script>`, URL: `https://github.com/o/r/issues/new?title="a"&body=b<c>`}},
+		}}}}, nil
+	}
+	out := renderWith(t, m, slotReq("main"))
+	for _, bad := range []string{"<script>", "<img", `"a"`, "&body", "<c>", "javascript:", "ZgotmplZ"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("unescaped %q in:\n%s", bad, out)
+		}
+	}
+	for _, want := range []string{
+		"&lt;script&gt;x&lt;/script&gt;", "&lt;img src=x onerror=alert(1)&gt; panic in sampler",
+		`href="https://github.com/o/r/issues/new?title=%22a%22&amp;body=b%3cc%3e"`,
+		`target="_blank" rel="noopener noreferrer nofollow"`, ">github.com<",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if n, m := strings.Count(out, `target="_blank"`), strings.Count(out, `rel="noopener noreferrer nofollow"`); n != 1 || m != 1 {
+		t.Errorf("target=%d rel=%d", n, m)
+	}
+}
+
+func TestLinkWidgetRendersEveryLinkWithItsHost(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{
+			Links: []protocol.Link{{Label: "One", URL: "https://github.com/a"}, {Label: "Two", URL: "https://docs.example.org:8443/b"}},
+		}}}}, nil
+	}
+	out := renderWith(t, m, slotReq("main"))
+	for _, want := range []string{">One<", ">Two<", ">github.com<", ">docs.example.org:8443<"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, `rel="noopener noreferrer nofollow"`) != 2 || strings.Contains(out, "pw-link-text") {
+		t.Errorf("unexpected output:\n%s", out)
+	}
+}
+
+func TestLinkWidgetShowsLookalikeHostAsPunycode(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{
+			Links: []protocol.Link{{Label: "File on GitHub", URL: "https://g\u0456thub.com/o/r/issues/new"}},
+		}}}}, nil
+	}
+	out := renderWith(t, m, slotReq("main"))
+	if !strings.Contains(out, `<span class="note pw-link-host">xn--gthub-n2e.com</span>`) {
+		t.Errorf("punycode host not shown:\n%s", out)
+	}
+	if strings.Contains(out, ">g\u0456thub.com<") || strings.Contains(out, ">github.com<") {
+		t.Errorf("lookalike host shown as unicode:\n%s", out)
+	}
+}
+
+func TestRefusedLinkWidgetLeavesOthersRendered(t *testing.T) {
+	sink := &reportSink{}
+	_, fwd := withForwardDefault(t, sink.report)
+	m := newFakeManager(demoStatus())
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{
+			{Kind: protocol.WidgetStat, Title: "First", Stat: &protocol.StatWidget{Value: "11"}},
+			{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{Links: []protocol.Link{{Label: "Bad", URL: "https://1.2.3.4/x"}}}},
+			{Kind: protocol.WidgetStat, Title: "Third", Stat: &protocol.StatWidget{Value: "33"}},
+		}}, nil
+	}
+	out := renderWith(t, m, slotReq("main"))
+	for _, want := range []string{"First", ">11<", "Third", ">33<", "plugin-error", "this link was refused: link 0: url host is an ip address"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "invalid view") || strings.Contains(out, "1.2.3.4") || strings.Contains(out, ">Bad<") {
+		t.Errorf("refused link leaked or whole view refused:\n%s", out)
+	}
+	fwd.Close()
+	recs, _ := sink.snapshot()
+	found := false
+	for _, r := range recs {
+		found = found || r.Level == errlog.LevelWarn && strings.Contains(r.Msg, "widget 1") && strings.Contains(r.Msg, "url host is an ip address")
+	}
+	if !found {
+		t.Errorf("reason not journaled: %+v", recs)
+	}
+}
+
+func TestStructuralErrorStillRefusesWholeView(t *testing.T) {
+	m := newFakeManager(demoStatus())
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{
+			{Kind: protocol.WidgetLink, Link: &protocol.LinkWidget{Links: []protocol.Link{{Label: "Bad", URL: "http://x.example/"}}}},
+			{Kind: protocol.WidgetLink},
+		}}, nil
+	}
+	if out := renderWith(t, m, slotReq("main")); !strings.Contains(out, "returned an invalid view") {
+		t.Errorf("want invalid view: %s", out)
 	}
 }

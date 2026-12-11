@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -133,7 +134,7 @@ func (j *Jobs) Start(pluginID string, kind TargetKind, target string, o JobOpts,
 	}
 	j.mu.Unlock()
 
-	go j.run(ctx, jb, o, fn)
+	safego.Once("plugins:job", func(context.Context) { j.run(ctx, jb, o, fn) })
 	return id, nil
 }
 
@@ -144,6 +145,7 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 	var t *time.Timer
 	if o.Timeout > 0 {
 		t = time.AfterFunc(o.Timeout, func() {
+			defer safego.Catch("plugins:job", nil)
 			j.mu.Lock()
 			if jb.running {
 				jb.st.State = protocol.JobTimeout
@@ -157,11 +159,7 @@ func (j *Jobs) run(ctx context.Context, jb *job, o JobOpts, fn JobFunc) {
 	var raw []byte
 	var err error
 	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				err = fmt.Errorf("job panicked: %v", r)
-			}
-		}()
+		defer safego.Catch("plugins", func(v any) { err = fmt.Errorf("job panicked: %v", v) })
 		var res any
 		if res, err = fn(ctx, jb.out); err == nil && res != nil {
 			raw, err = json.Marshal(res)
@@ -255,7 +253,7 @@ func (j *Jobs) StopAll() {
 	}
 	j.mu.Unlock()
 	done := make(chan struct{})
-	go func() { j.wg.Wait(); close(done) }()
+	safego.Once("plugins:jobs", func(context.Context) { j.wg.Wait(); close(done) })
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):

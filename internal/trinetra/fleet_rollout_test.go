@@ -125,7 +125,7 @@ func (h *rolloutHarness) build(store *rolloutStore) *rolloutEngine {
 		keys:       testKeys(),
 		checkEvery: func() time.Duration { return 24 * time.Hour },
 		now:        func() time.Time { return h.now },
-		logf:       h.t.Logf,
+		log:        funcLog(h.t.Logf),
 		async:      func(f func()) { f() },
 		start:      h.now,
 	})

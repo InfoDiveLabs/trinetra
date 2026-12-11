@@ -127,3 +127,18 @@ func TestEnableMapsCapErrorsTo403(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorsReadShownAsMedium(t *testing.T) {
+	st := demoStatus()
+	st.Trust = plugin.TrustVerified
+	st.State = plugin.StateInstalled
+	st.Running = false
+	st.Granted = nil
+	st.Manifest.Permissions = []manifest.Permission{manifest.PermErrorsRead}
+	e := newPluginEnv(t, newFakeManager(st))
+	body := e.get(RoleAdmin, "/integrations/demo/enable").Body.String()
+	med, line := strings.Index(body, ">Medium<"), strings.Index(body, "error reports from all components and fleet nodes, which may include host names and file paths; secrets are redacted on a best-effort basis")
+	if med < 0 || line < med || !strings.Contains(body, "errors.read") {
+		t.Errorf("errors.read not under Medium (medium %d line %d):\n%s", med, line, body)
+	}
+}

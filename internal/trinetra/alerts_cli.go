@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -15,8 +16,8 @@ const usageAlerts = `usage:
   trinetra alerts unack <key>`
 
 func cmdAlerts(args []string) int {
-	if len(args) == 0 {
-		return cmdAlertsList(nil)
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return cmdAlertsList(args)
 	}
 	switch args[0] {
 	case "list":
@@ -75,7 +76,7 @@ func cmdAlertsList(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	sinceDur, err := time.ParseDuration(*since)
+	sinceDur, err := parseSince(*since)
 	if err != nil {
 		fmt.Fprintln(stderr, "invalid --since:", err)
 		return 2

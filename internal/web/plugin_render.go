@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -59,6 +59,7 @@ type statusItemView struct {
 }
 
 type widgetView struct {
+	Refused   string
 	Kind      string
 	Title     string
 	ChartID   string
@@ -75,6 +76,12 @@ type widgetView struct {
 	TextHTML  template.HTML
 	TextPlain string
 	Items     []statusItemView
+	LinkText  string
+	Links     []linkView
+}
+
+type linkView struct {
+	Label, Href, Host string
 }
 
 type tableRowView struct {
@@ -114,16 +121,18 @@ func widgetTemplates() (*template.Template, error) {
 func execWidgetTemplate(name string, data any) template.HTML {
 	t, err := widgetTemplates()
 	if err != nil {
-		log.Printf("web: plugin widget templates: %v", err)
+		webLog.Errorf("web: plugin widget templates: %v", err)
 		return ""
 	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, name, data); err != nil {
-		log.Printf("web: plugin widget template %s: %v", name, err)
+		webLog.Errorf("web: plugin widget template %s: %v", name, err)
 		return ""
 	}
 	return template.HTML(buf.String())
 }
+
+var errRenderPanicked = errors.New("render panicked")
 
 func errorCard(name, class string) template.HTML {
 	return execWidgetTemplate("pw-error", errorCardView{Name: name, Class: class})
@@ -145,7 +154,7 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 	}
 	st, err := mgr.Get(req.PluginID)
 	if err != nil {
-		log.Printf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, err)
+		webLog.Warnf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, err)
 		return errorCard(name, "is not running")
 	}
 	if st.Manifest.Name != "" {
@@ -167,19 +176,20 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 		err error
 	}
 	ch := make(chan result, 1)
-	go func() {
-		res, err := mgr.RenderSlot(req)
-		ch <- result{res, err}
-	}()
+	safego.Once("web", func(context.Context) {
+		out := result{err: errRenderPanicked}
+		defer func() { ch <- out }()
+		out.res, out.err = mgr.RenderSlot(req)
+	})
 	var out result
 	select {
 	case out = <-ch:
 	case <-ctx.Done():
-		log.Printf("web: plugin %s slot %s: web deadline exceeded", req.PluginID, req.Request.SlotID)
+		webLog.Warnf("web: plugin %s slot %s: web deadline exceeded", req.PluginID, req.Request.SlotID)
 		return errorCard(name, "timed out")
 	}
 	if out.err != nil {
-		log.Printf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, out.err)
+		webLog.Warnf("web: plugin %s slot %s: %v", req.PluginID, req.Request.SlotID, out.err)
 		switch {
 		case errors.Is(out.err, protocol.ErrDeadline) || errors.Is(out.err, context.DeadlineExceeded):
 			return errorCard(name, "timed out")
@@ -188,9 +198,15 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 		}
 		return errorCard(name, "failed")
 	}
-	if err := validateRender(out.res, st); err != nil {
-		log.Printf("web: plugin %s slot %s: invalid view: %v", req.PluginID, req.Request.SlotID, err)
+	refused, err := validateView(out.res, st)
+	if err != nil {
+		webLog.Warnf("web: plugin %s slot %s: invalid view: %v", req.PluginID, req.Request.SlotID, err)
 		return errorCard(name, "returned an invalid view")
+	}
+	for i := range out.res.Widgets {
+		if why, ok := refused[i]; ok {
+			webLog.Warnf("web: plugin %s slot %s: widget %d refused: %s", req.PluginID, req.Request.SlotID, i, why)
+		}
 	}
 	csrf := ""
 	if sess, ok := sessionFromContext(r); ok {
@@ -198,13 +214,14 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 	}
 	return renderWidgets(st, out.res.Widgets, widgetCtx{
 		CSRF: csrf, Node: req.Node, Container: req.Request.Context.Container, Role: manifest.Role(currentRole(r)), NodeName: hostNameFor(r, d),
-		IDPrefix: "pc-" + req.PluginID + "-" + req.Request.SlotID,
+		IDPrefix: "pc-" + req.PluginID + "-" + req.Request.SlotID, Refused: refused,
 	})
 }
 
 type widgetCtx struct {
 	CSRF, Node, Container, IDPrefix, NodeName string
 	Role                                      manifest.Role
+	Refused                                   map[int]string
 }
 
 // nodeDisplayName is the roster name of a relayed node id, or the host's own name when node is empty.
@@ -245,6 +262,10 @@ func actionTarget(info manifest.PermInfo, container string, params map[string]st
 func renderWidgets(st plugin.Status, ws []protocol.Widget, c widgetCtx) template.HTML {
 	sv := slotView{PluginID: st.ID}
 	for i, w := range ws {
+		if why, ok := c.Refused[i]; ok {
+			sv.Widgets = append(sv.Widgets, widgetView{Refused: why})
+			continue
+		}
 		sv.Widgets = append(sv.Widgets, buildWidgetView(st, w, c, i))
 	}
 	return execWidgetTemplate("pw-slot", sv)
@@ -358,6 +379,13 @@ func buildWidgetView(st plugin.Status, w protocol.Widget, c widgetCtx, idx int) 
 			v.TextHTML = sanitizeText(w.Text.Text)
 		} else {
 			v.TextPlain = w.Text.Text
+		}
+	case protocol.WidgetLink:
+		v.LinkText = w.Link.Text
+		for _, l := range w.Link.Links {
+			if host, err := linkURLHost(l.URL); err == nil {
+				v.Links = append(v.Links, linkView{Label: l.Label, Href: l.URL, Host: host})
+			}
 		}
 	case protocol.WidgetStatus:
 		for _, it := range w.Status.Items {

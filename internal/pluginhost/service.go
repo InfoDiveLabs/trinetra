@@ -14,7 +14,9 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -37,10 +39,12 @@ type ServiceDeps struct {
 	NodeID      string
 	NodeName    func() string
 	CoreVersion string
+	Isolation   func() string
 	Submit      func(ts int64, ms map[string]float64) bool
 	Deliver     func(AlertOut)
 	Report      func(AlertOut)
-	Logf        func(format string, args ...any)
+	Log         errlog.Logger
+	Errors      ErrorJournal
 	Now         func() time.Time
 	LogRoots    func() []string
 	ControlDeny func() []string
@@ -73,8 +77,6 @@ type Service struct {
 	Logs      *LogSink
 	Actions   *Actions
 	Jobs      *Jobs
-	// BrokerErrors is the broker error report; nil without a state dir.
-	BrokerErrors *BrokerErrors
 
 	notice func(id string, n protocol.EventNotice)
 	now    func() time.Time
@@ -99,7 +101,7 @@ func NewService(d ServiceDeps) (*Service, error) {
 	tokens := control.NewTokens()
 	reg := NewRegistrar(tokens)
 	series := NewSeriesGate(d.StateDir, d.Submit, d.Now)
-	logs := NewLogSink(d.Logf, d.Now)
+	logs := NewLogSink(d.Log, d.Now)
 	caller := NewCaller(d.Inventory)
 	caller.helloed = reg.Helloed
 	var reports *Reports
@@ -129,27 +131,23 @@ func NewService(d ServiceDeps) (*Service, error) {
 		Emit:  svc.Broadcast,
 		Now:   d.Now,
 	})
-	var brokerErrs *BrokerErrors
-	if d.StateDir != "" {
-		brokerErrs = NewBrokerErrors(BrokerErrorsPath(d.StateDir), d.Logf, d.Now)
-	}
 	jobs := NewJobs(d.Now, func(id, kind string, payload any) { svc.notifyOne(id, kind, payload) })
 	host := NewHost(HostDeps{
 		Actions: actions, Jobs: jobs,
 		Inventory: d.Inventory, Registrar: reg, Series: series, Alerts: book, Logs: logs, Reports: reports, Core: d.Core, Caps: d.Caps,
 		Serve: caller.Serve, Catalog: d.Catalog,
-		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Now: d.Now,
+		Fleet: d.Fleet, NodeAPI: d.NodeAPI, NodeID: d.NodeID, CoreVersion: d.CoreVersion, Isolation: d.Isolation, Now: d.Now,
 		LogRoots: d.LogRoots,
 		ProbeRun: d.ProbeRun, ProbeRead: d.ProbeRead, DockerPrefix: d.DockerPrefix,
-		ContainerDetails: d.ContainerDetails, Logf: d.Logf,
+		ContainerDetails: d.ContainerDetails, Log: d.Log,
 		ContainerResolve: d.ContainerResolve, ContainerExec: d.ContainerExec, DockerPrune: d.DockerPrune,
-		ContainerVerify: d.ContainerVerify, BrokerErrors: brokerErrs,
+		ContainerVerify: d.ContainerVerify, Errors: d.Errors,
 		ComposeProject: d.ComposeProject, ComposeCheck: d.ComposeCheck, ComposeRun: d.ComposeRun,
 	})
 	ui := NewUI(d.Inventory, caller, reg, actions, d.NodeName)
 	ui.refuses = host.wouldRefuse
 	*svc = Service{Host: host, UI: ui, Caller: caller, Registrar: reg, Alerts: book,
-		Series: series, Logs: logs, Actions: actions, Jobs: jobs, BrokerErrors: brokerErrs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
+		Series: series, Logs: logs, Actions: actions, Jobs: jobs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
 	return svc, nil
 }
 
@@ -181,7 +179,7 @@ func (s *Service) Listen(hostDir string) error {
 	s.mu.Lock()
 	s.ln, s.sock = ln, sock
 	s.mu.Unlock()
-	go func() { _ = control.ServeAuth(s.core, s.Host, ln, s.tokens) }()
+	safego.Go("plugins:host", func(context.Context) { _ = control.ServeAuth(s.core, s.Host, ln, s.tokens) })
 	return nil
 }
 
@@ -202,7 +200,6 @@ func (s *Service) Close() error {
 	if s.Jobs != nil {
 		s.Jobs.StopAll()
 	}
-	s.BrokerErrors.Close()
 	s.mu.Lock()
 	ln, sock := s.ln, s.sock
 	s.ln = nil

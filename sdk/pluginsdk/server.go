@@ -119,6 +119,7 @@ func (p *Plugin) dispatch(ctx context.Context, req protocol.Request) (res any, e
 	defer func() {
 		if r := recover(); r != nil {
 			res, err = nil, fmt.Errorf("plugin handler panic: %v", r)
+			p.reportPanic(r, req.Method)
 		}
 	}()
 	switch req.Method {

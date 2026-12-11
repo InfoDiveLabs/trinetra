@@ -3,7 +3,6 @@ package web
 import (
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -103,7 +102,7 @@ func renderPluginErr(w http.ResponseWriter, r *http.Request, d Deps, err error) 
 		renderNotFound(w, r, d, "no such plugin")
 		return
 	}
-	log.Printf("web: plugin: %v", err)
+	webLog.Errorf("web: plugin: %v", err)
 	http.Error(w, "plugin manager error", http.StatusInternalServerError)
 }
 
@@ -183,7 +182,7 @@ func renderIntegrationDetail(w http.ResponseWriter, r *http.Request, d Deps, id 
 	}
 	rc, err := m.Config(id)
 	if err != nil {
-		log.Printf("web: plugin %s config: %v", id, err)
+		webLog.Warnf("web: plugin %s config: %v", id, err)
 	}
 	data := IntegrationPageData{
 		PageData: newPageData(r, d, st.Manifest.Name, "Integration details"),
@@ -218,7 +217,7 @@ func renderIntegrationDetail(w http.ResponseWriter, r *http.Request, d Deps, id 
 	data.Caps = buildCapsView(m, st)
 	data.ForceRemove, data.ForceWhom = opts.Force, opts.ForceWhom
 	if err := renderIntegrationsPageStatus(w, "integration.html", data, status); err != nil {
-		log.Printf("web: render integration: %v", err)
+		webLog.Errorf("web: render integration: %v", err)
 	}
 }
 
@@ -322,7 +321,7 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides)+len(p.Rebind) > 0 {
 			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected, Rebind: p.Rebind}
 		}
-		attachPickers(data.Perms, inventoryNames(r, d))
+		attachPickers(data.Perms, inventoryNames(r, d), keptTargets(st))
 		data.Groups = groupByTier(data.Perms)
 		if isUnverifiedTrust(trust) {
 			data.Unverified = true
@@ -335,7 +334,7 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 			data.Warning = []string{strings.ReplaceAll(manifest.RiskWarning(mf.Name, mf.Version, mf.Publisher), "\n", " ")}
 		}
 		if err := renderIntegrationsPageStatus(w, "plugin_consent.html", data, http.StatusOK); err != nil {
-			log.Printf("web: render consent: %v", err)
+			webLog.Errorf("web: render consent: %v", err)
 		}
 	}
 }
@@ -411,10 +410,19 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 		if pending {
 			accepted = mf.Permissions
 		}
+		targets := targetsFromForm(r.PostForm, mf.Permissions, false)
+		if keptTargets(st) != nil {
+			for p, ts := range targetsFromForm(r.PostForm, perms, true) {
+				if targets == nil {
+					targets = map[manifest.Permission][]string{}
+				}
+				targets[p] = ts
+			}
+		}
 		err = m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: accepted, AcknowledgedRisk: ack, Pending: pending, ConsentDigest: r.PostForm.Get("consent_digest"),
-			Targets: targetsFromForm(r.PostForm, mf.Permissions, false), TypedID: typedID})
+			Targets: targets, TypedID: typedID})
 		if err != nil {
-			log.Printf("web: plugin enable %q: %v", id, err)
+			webLog.Errorf("web: plugin enable %q: %v", id, err)
 			if errors.Is(err, protocol.ErrUnverifiedDisallowed) {
 				http.Error(w, "unverified plugins are disabled", http.StatusForbidden)
 				return
@@ -454,7 +462,7 @@ func integrationTargetsHandler(d Deps) http.HandlerFunc {
 		err = m.SetTargets(plugin.SetTargetsRequest{ID: id, Targets: ts, Actor: auditUser(r), Via: "web"})
 		var restart *plugin.ScopeRestartError
 		if err != nil && !errors.As(err, &restart) {
-			log.Printf("web: plugin targets %q: %v", id, err)
+			webLog.Errorf("web: plugin targets %q: %v", id, err)
 			renderIntegrationDetail(w, r, d, id, integrationPageOpts{Flash: "The targets were not saved: " + flashReason(err), FlashErr: true}, http.StatusUnprocessableEntity)
 			return
 		}
@@ -467,7 +475,7 @@ func integrationTargetsHandler(d Deps) http.HandlerFunc {
 			logAudit(d, r, "plugin.scope", id, "", strings.Join(perms, " "))
 		}
 		if restart != nil {
-			log.Printf("web: plugin targets %q: %v", id, err)
+			webLog.Errorf("web: plugin targets %q: %v", id, err)
 			renderIntegrationDetail(w, r, d, id, integrationPageOpts{Flash: "The targets were saved, but the plugin could not be restarted with them and is now marked failed: " + flashReason(restart.Err) + ". Re-enable it to retry.", FlashErr: true}, http.StatusOK)
 			return
 		}

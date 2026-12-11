@@ -49,7 +49,7 @@ func TestLiveUpdateWithoutPluginsUnchanged(t *testing.T) {
 }
 
 func TestChildIgnoresUnknownFrameTypes(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(funcLog(nil))
 	f := newMasterFixture(t, func(c *MasterConfig) { c.Hub = hub })
 	frames := make(chan Frame, 4)
 	_, id, _ := startShipperWithFrames(t, f, func(fr Frame) { frames <- fr }, false)

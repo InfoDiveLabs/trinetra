@@ -40,7 +40,7 @@ func newFleetPluginRig(t *testing.T) *fleetPluginRig {
 }
 
 func (r *fleetPluginRig) newHub() {
-	r.m.hub = fleet.NewHub(r.t.Logf)
+	r.m.hub = fleet.NewHub(funcLog(r.t.Logf))
 	r.m.hub.OnConnect(func(id string) { masterPlugins.onConnect(id) })
 }
 

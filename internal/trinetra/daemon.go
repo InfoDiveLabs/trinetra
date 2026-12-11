@@ -17,7 +17,9 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/rollout"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/telegram"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
@@ -509,13 +511,37 @@ func reloadOnHUP(cfgPath string, reload func(*config.Config) error) (msg string,
 	defer reloadMu.Unlock()
 	c, loadErr := config.Load(cfgPath)
 	if loadErr != nil {
-		fmt.Fprintf(stderr, "config reload skipped: %v\n", loadErr)
+		errlog.For("config").Warnf("config reload skipped: %v", loadErr)
 		return "", nil
 	}
 	if err := reload(c); err != nil {
 		return "", err
 	}
 	return "config reloaded", nil
+}
+
+// reloadLoop reloads the config from cfgPath on each signal from hup.
+func reloadLoop(hup <-chan os.Signal, reload func(*config.Config) error) {
+	for range hup {
+		msg, err := reloadOnHUP(cfgPath, reload)
+		if err != nil {
+			errlog.For("config").Errorf("config reload failed: %v", err)
+			continue
+		}
+		if msg != "" {
+			fmt.Fprintln(stdout, msg)
+		}
+	}
+}
+
+// loadDaemonConfig loads path, falling back to the defaults when it cannot be read.
+func loadDaemonConfig(path string) *config.Config {
+	cfg, err := config.Load(path)
+	if err != nil {
+		errlog.For("config").Warnf("config load failed, using defaults: %v", err)
+		return config.Default()
+	}
+	return cfg
 }
 
 // enqueueAndLog records the alert to the AlertLog and the live event bus, then hands
@@ -632,6 +658,11 @@ func cmdDaemon(args []string) int {
 	_ = os.MkdirAll(stateDir, 0o755)
 	_ = os.WriteFile(pidFile(), []byte(strconv.Itoa(os.Getpid())), 0o644)
 
+	j := startErrorJournal(stateDir, fleetErrorsOnWrite)
+	daemonJournal = j
+	defer recoverMain(j)
+	defer j.Close()
+
 	x := osExec{}
 	fs := osFS{}
 	clock := realClock{}
@@ -642,15 +673,12 @@ func cmdDaemon(args []string) int {
 	// and the watchdog); the SIGTERM/SIGINT handler below cancels it.
 	daemonCtx, daemonCancel := context.WithCancel(context.Background())
 	defer daemonCancel()
+	safego.Init(safegoConfig(daemonCtx))
 
 	// config with hot reload
 	var mu sync.RWMutex
 	// config.Load returns (nil, err) on unreadable/corrupt JSON.
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		fmt.Fprintln(stderr, "config load failed, using defaults:", err)
-		cfg = config.Default()
-	}
+	cfg := loadDaemonConfig(cfgPath)
 	// Apply the operator-tuned per-command hang-breaker before ANY external collector runs
 	// (probeDocker below and the slow-collector goroutine).
 	if cfg.ExecTimeout > 0 {
@@ -661,7 +689,7 @@ func cmdDaemon(args []string) int {
 	store, err := openConfiguredStore(cfg)
 	if err != nil {
 		// Not fatal: degrade to store-writes-disabled.
-		fmt.Fprintln(stderr, "sample store open failed, store writes disabled:", err)
+		errlog.For("store").Errorf("sample store open failed, store writes disabled: %v", err)
 		store = nil
 	}
 	if store != nil {
@@ -671,7 +699,7 @@ func cmdDaemon(args []string) int {
 	var sw *storeWriter
 	if store != nil {
 		sw = newStoreWriter(store, 8)
-		go sw.run(daemonCtx)
+		safego.Go("storewriter", sw.run)
 	}
 	// NOTE: the store is opened once here and is NOT re-opened on a SIGHUP config reload below
 	// -- if storage.backend/retention changes on reload.
@@ -684,7 +712,7 @@ func cmdDaemon(args []string) int {
 	// q is the async notifier queue: Enqueue is non-blocking, delivery happens on its own
 	// worker goroutine, so a slow/hung Telegram uplink can never stall the sampler loop.
 	q := NewNotifierQueue(dispatcher, 64)
-	go q.Run(daemonCtx)
+	safego.Go("notifier", q.Run)
 	// applyConfig swaps the shared cfg pointer and rebuilds the dispatcher under mu (mirroring
 	// setChatID's pointer-swap pattern below).
 	applyConfig := func(c *config.Config) {
@@ -703,15 +731,15 @@ func cmdDaemon(args []string) int {
 	var onTerm shutdownHooks
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM, syscall.SIGINT)
-	go func() {
-		<-term
-		markShuttingDown()
-		_ = writeCleanStop(st.CleanStopPath(), clock.Now())
-		daemonCancel()
-		runStops(&fleetStop)
-		onTerm.run(10 * time.Second)
-		os.Exit(0)
-	}()
+	safego.Once("shutdown", func(context.Context) {
+		shutdownOnSignal(term, j, func() {
+			markShuttingDown()
+			_ = writeCleanStop(st.CleanStopPath(), clock.Now())
+			daemonCancel()
+			runStops(&fleetStop)
+			onTerm.run(10 * time.Second)
+		})
+	})
 	getCfg := func() *config.Config { mu.RLock(); defer mu.RUnlock(); return cfg }
 	// managedRef holds this child's managedChild once startFleet/startChild has built one (nil
 	// forever on solo/master, and briefly nil on a child too, until the Store below runs).
@@ -730,30 +758,21 @@ func cmdDaemon(args []string) int {
 	// edit can diverge a managed key from its committed value.
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, sighup)
-	go func() {
-		for range hup {
-			msg, err := reloadOnHUP(cfgPath, reload)
-			if err != nil {
-				fmt.Fprintf(stderr, "config reload failed: %v\n", err)
-				continue
-			}
-			if msg != "" {
-				fmt.Fprintln(stdout, msg)
-			}
-		}
-	}()
+	safego.Go("reload", func(context.Context) { reloadLoop(hup, reload) })
 	// setChatID race-safely records an auto-captured chat id by pointer-SWAPPING the shared
 	// cfg (mirroring the SIGHUP reload above).
 	setChatID := func(id string) {
-		mu.Lock()
-		nc := *withChatID(cfg, id)
-		// Saved (which overlays the on-disk fleet keys onto nc, so a `fleet join` made since
-		// start is never wiped) BEFORE the swap.
-		_ = saveDaemonCfg(&nc)
-		cfg = &nc // swap pointer; existing readers keep old struct
-		nd := NewDispatcher(channelsFromConfig(cfg), dispatcherTimeout)
-		dispatcher = nd
-		mu.Unlock()
+		nd := func() *Dispatcher {
+			mu.Lock()
+			defer mu.Unlock()
+			nc := *withChatID(cfg, id)
+			// Saved (which overlays the on-disk fleet keys onto nc, so a `fleet join` made since
+			// start is never wiped) BEFORE the swap.
+			_ = saveDaemonCfg(&nc)
+			cfg = &nc // swap pointer; existing readers keep old struct
+			dispatcher = NewDispatcher(channelsFromConfig(cfg), dispatcherTimeout)
+			return dispatcher
+		}()
 		// Propagate the rebuilt dispatcher to the async notifier worker, mirroring applyConfig:
 		// delivery runs off the queue's own dispatcher pointer.
 		q.SetDispatcher(nd)
@@ -788,6 +807,8 @@ func cmdDaemon(args []string) int {
 	// bus is the daemon's live in-process event fan-out (eventbus.go): enqueueAndLog publishes
 	// every alert onto it.
 	bus := newEventBus()
+	alertStopped := func(a Alert) { enqueueAndLog(alog, bus, q, a, quietNow(getCfg().QuietHours, mute, time.Now())) }
+	daemonAlerts.Store(&alertStopped)
 
 	// control socket: serves the daemon's own core.API over a unix socket under
 	// RUNTIME_DIRECTORY (or /run/trinetra) for the out-of-process plugins.
@@ -814,7 +835,7 @@ func cmdDaemon(args []string) int {
 		alertFallback: func(a Alert, silences *pushedSilences, prefix string) {
 			deliverFallback(silences, alog, bus, q, a, quietNow(getCfg().QuietHours, mute, time.Now()), time.Now().Unix(), prefix)
 		},
-		logf: func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) },
+		log: errlog.For("fleet"),
 	})
 	fleetStop.Store(&fleetRT.stop)
 	defer fleetRT.stop()
@@ -832,14 +853,14 @@ func cmdDaemon(args []string) int {
 		getCfg,
 		nil, // the daemon ticks via TickWith, passing inputs from the sampler loop
 		func(text string, channels []string) {
-			go func() {
+			safego.Once("statuspage:echo", func(context.Context) {
 				if !dispatchOnlyTo(q, Alert{Key: "status-page", Title: text, Severity: SevWarning, Kind: "fire", Source: "status-page", Time: time.Now().Unix()},
 					quietNow(getCfg().QuietHours, mute, time.Now()), channels) {
-					fmt.Fprintf(stderr, "status page: echo to %s not delivered (filtered by routes/quiet hours, or every channel failed)\n", strings.Join(channels, ","))
+					errlog.For("statuspage").Warnf("status page: echo to %s not delivered (filtered by routes/quiet hours, or every channel failed)", strings.Join(channels, ","))
 				}
-			}()
+			})
 		},
-		func(f string, a ...any) { fmt.Fprintf(stderr, f+"\n", a...) })
+		errlog.For("statuspage"))
 	pd := &pluginDeps{
 		stateDir: stateDir, libDir: pluginLibDir, hostDir: pluginHostDir, getCfg: getCfg,
 		self: controlAPI, fleet: fleetRT.provider, docker: da,
@@ -855,7 +876,7 @@ func cmdDaemon(args []string) int {
 		deliverReport: func(a Alert) {
 			enqueueReport(alog, bus, q, a, inQuietHours(getCfg().QuietHours, time.Now()))
 		},
-		logf:        func(format string, args ...any) { fmt.Fprintf(stderr, format+"\n", args...) },
+		log:         errlog.For("plugins"),
 		now:         time.Now,
 		coreVersion: version.String(),
 	}
@@ -863,10 +884,8 @@ func cmdDaemon(args []string) int {
 	stopPlugins = sync.OnceFunc(stopPlugins)
 	onTerm.add(stopPlugins)
 	defer stopPlugins()
-	stopControl, socketPath, token, err := serveControlSocket(&fleetAwareAPI{API: controlAPI, fleetProvider: fleetRT.provider, status: statusRT, plugins: pluginMgr})
-	if err != nil {
-		fmt.Fprintln(stderr, "control socket: failed to start, continuing without it:", err)
-	} else {
+	stopControl, socketPath, token, ok := startControl(&fleetAwareAPI{API: controlAPI, fleetProvider: fleetRT.provider, status: statusRT, plugins: pluginMgr, errors: daemonErrorsAPI(j)})
+	if ok {
 		defer stopControl()
 		// web UI: when enabled, supervise the trinetra-web plugin as a verified child process (it
 		// dials the control socket above).
@@ -923,18 +942,18 @@ func cmdDaemon(args []string) int {
 			return s
 		},
 	}
-	go func() {
+	safego.Go("collector", func(context.Context) {
 		collector.runOnce()
 		ticker := time.NewTicker(time.Duration(getCfg().SampleInterval) * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
 			collector.runOnce()
 		}
-	}()
+	})
 
 	// healthchecks-pinger goroutine: the external healthchecks.io dead-man ping stays on the
 	// slow cadence but off the sampler loop -- httpPing is bounded at 10s.
-	go func() {
+	safego.Go("healthchecks", func(context.Context) {
 		for {
 			c := getCfg()
 			interval := c.SampleInterval
@@ -945,14 +964,16 @@ func cmdDaemon(args []string) int {
 			pingHealthchecks(c.Healthchecks.URL, func(u string) error { return httpPingGuarded(u, block) })
 			time.Sleep(time.Duration(interval) * time.Second)
 		}
-	}()
+	})
 
 	// watchdog goroutine: the SOLE sender of the systemd WATCHDOG=1 ping now (removed from the
 	// sampler loop).
-	go runWatchdog(daemonCtx,
-		livenessGate{lastTick: &lastTick, lastSlowSuccess: &lastSlowSuccess, samplerStaleSec: 30, collectorStaleSec: 300},
-		watchdogPeriodSec(), func() int64 { return clock.Now().Unix() },
-		func() error { return sdNotify("WATCHDOG=1") })
+	safego.Go("watchdog", func(ctx context.Context) {
+		runWatchdog(ctx,
+			livenessGate{lastTick: &lastTick, lastSlowSuccess: &lastSlowSuccess, samplerStaleSec: 30, collectorStaleSec: 300},
+			watchdogPeriodSec(), func() int64 { return clock.Now().Unix() },
+			func() error { return sdNotify("WATCHDOG=1") })
+	})
 
 	// boot/recovery report from heartbeat gap, deduped against a previous start the same gap,
 	// recomputed from an unchanged heartbeat on a restart, reports only once.
@@ -973,12 +994,12 @@ func cmdDaemon(args []string) int {
 					_ = writeCleanStop(st.LastReportedDowntimePath(), time.Unix(ev.End, 0))
 					// Collect the report's status snapshot on a goroutine and hand the finished Alert back
 					// to the sampler loop. collectSnapshot does an uncached full SMART scan.
-					go func() {
+					safego.Once("bootreport", func(context.Context) {
 						var bootCPU CPUStat
 						now := clock.Now().Unix()
 						snap := collectSnapshot(x, fs, &bootCPU, da, c0, store, now)
 						bootReportCh <- bootReportAlert([]DownEvent{ev}, renderStatus(snap, c0), now)
-					}()
+					})
 				}
 			}
 		}
@@ -994,15 +1015,19 @@ func cmdDaemon(args []string) int {
 		m := fleetRT.provider.master
 		return m != nil && m.rollout.Mode() != rollout.ModeOff
 	}
-	go startUpdateLoop(daemonCtx, getCfg, updLoop, func(a Alert) {
-		if m := fleetRT.provider.master; m != nil && m.rollout.coversOwnAlert(a) {
-			return
-		}
-		enqueueAndLog(alog, bus, q, a, false)
+	safego.Go("update", func(ctx context.Context) {
+		startUpdateLoop(ctx, getCfg, updLoop, func(a Alert) {
+			if m := fleetRT.provider.master; m != nil && m.rollout.coversOwnAlert(a) {
+				return
+			}
+			enqueueAndLog(alog, bus, q, a, false)
+		})
 	})
 
 	// telegram long-poller (owns its own prevCPU internally)
-	go pollLoop(getCfg, setChatID, store, x, fs, da, enroll, fleetRT.provider.Fleet(), mute, st.AlertStatePath())
+	safego.Go("telegram", func(context.Context) {
+		pollLoop(getCfg, setChatID, store, x, fs, da, enroll, fleetRT.provider.Fleet(), mute, st.AlertStatePath())
+	})
 
 	// sampler loop: ticks at fast_interval and does NO blocking subprocess or network I/O --
 	// that all lives on the slow-collector / healthchecks / notifier goroutines now.
@@ -1246,13 +1271,13 @@ func pollLoop(getCfg func() *config.Config, setChatID func(string), store Sample
 		// only by "/start <pin>", not by whoever messages first. enroll.
 		pin, _ := enroll.PIN(c)
 		if c.Telegram.ChatID == "" && !announced {
-			fmt.Fprintf(stderr, "telegram: bot not yet enrolled. From your Telegram account, message the bot: /start %s\n", pin)
+			errlog.For("telegram").Infof("telegram: bot not yet enrolled. From your Telegram account, message the bot: /start %s", pin)
 			announced = true
 		}
 		tg := telegram.New(c.Telegram.Token, c.Telegram.ChatID)
 		if !menuSet && c.Telegram.ChatID != "" {
 			if err := tg.SetMyCommands(context.Background(), tgCommandMenu()); err != nil {
-				fmt.Fprintln(stderr, "telegram setMyCommands:", err)
+				errlog.For("telegram").Warnf("telegram setMyCommands: %v", err)
 			} else {
 				menuSet = true
 			}
@@ -1274,7 +1299,7 @@ func pollLoop(getCfg func() *config.Config, setChatID func(string), store Sample
 				v.UptimeSec = nowUnix - bt.Unix()
 			}
 			if err := client.SendMessage(handleCommand(u.Text, v)); err != nil {
-				fmt.Fprintln(stderr, "telegram send:", err)
+				errlog.For("telegram").Errorf("telegram send: %v", err)
 			}
 		}
 		// setChatID's reload already tells the daemon it's enrolled; wrap it to also clear
@@ -1289,7 +1314,7 @@ func pollLoop(getCfg func() *config.Config, setChatID func(string), store Sample
 			text := telegramCallbackAnswer(fleetAPI, cc.Telegram.ChatID, u, time.Now)
 			client := telegram.New(cc.Telegram.Token, cc.Telegram.ChatID)
 			if err := client.AnswerCallbackQuery(context.Background(), u.CallbackID, text); err != nil {
-				fmt.Fprintln(stderr, "telegram answer callback:", err)
+				errlog.For("telegram").Errorf("telegram answer callback: %v", err)
 			}
 		}
 		offset, c = processUpdates(ups, offset, c, enroll, time.Now, getCfg, onEnroll, reply, onCallback)

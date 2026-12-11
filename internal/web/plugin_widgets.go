@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -17,15 +18,41 @@ var (
 
 // validateRender enforces widget limits and that charts and actions reference only what the plugin may use.
 func validateRender(res protocol.RenderResult, st plugin.Status) error {
-	if len(res.Widgets) > protocol.MaxWidgetsPerSlot {
-		return fmt.Errorf("too many widgets: %d", len(res.Widgets))
+	refused, err := validateView(res, st)
+	if err != nil {
+		return err
 	}
-	for i, w := range res.Widgets {
-		if err := validateWidget(w, st); err != nil {
-			return fmt.Errorf("widget %d: %w", i, err)
+	for i := range res.Widgets {
+		if why, ok := refused[i]; ok {
+			return fmt.Errorf("widget %d: %s", i, why)
 		}
 	}
 	return nil
+}
+
+type linkRefusal struct{ error }
+
+// validateView is validateRender with refused link widgets returned by index instead of failing the view.
+func validateView(res protocol.RenderResult, st plugin.Status) (map[int]string, error) {
+	if len(res.Widgets) > protocol.MaxWidgetsPerSlot {
+		return nil, fmt.Errorf("too many widgets: %d", len(res.Widgets))
+	}
+	var refused map[int]string
+	for i, w := range res.Widgets {
+		err := validateWidget(w, st)
+		var lr linkRefusal
+		switch {
+		case err == nil:
+		case errors.As(err, &lr):
+			if refused == nil {
+				refused = map[int]string{}
+			}
+			refused[i] = lr.Error()
+		default:
+			return nil, fmt.Errorf("widget %d: %w", i, err)
+		}
+	}
+	return refused, nil
 }
 
 func validateWidget(w protocol.Widget, st plugin.Status) error {
@@ -33,7 +60,7 @@ func validateWidget(w protocol.Widget, st plugin.Status) error {
 		protocol.WidgetTimeseries: w.Timeseries != nil, protocol.WidgetStat: w.Stat != nil,
 		protocol.WidgetTable: w.Table != nil, protocol.WidgetKV: w.KV != nil, protocol.WidgetLog: w.Log != nil,
 		protocol.WidgetForm: w.Form != nil, protocol.WidgetAction: w.Action != nil,
-		protocol.WidgetText: w.Text != nil, protocol.WidgetStatus: w.Status != nil,
+		protocol.WidgetText: w.Text != nil, protocol.WidgetStatus: w.Status != nil, protocol.WidgetLink: w.Link != nil,
 	}
 	known, ok := set[w.Kind]
 	if !ok {
@@ -143,6 +170,10 @@ func validateWidget(w protocol.Widget, st plugin.Status) error {
 		if f := w.Text.Format; f != "" && f != "plain" && f != "lite" {
 			return fmt.Errorf("bad text format %q", f)
 		}
+	case protocol.WidgetLink:
+		if err := validateLinks(w.Link); err != nil {
+			return linkRefusal{err}
+		}
 	case protocol.WidgetStatus:
 		for _, it := range w.Status.Items {
 			if !widgetStates[it.State] {
@@ -151,6 +182,35 @@ func validateWidget(w protocol.Widget, st plugin.Status) error {
 			if err := checkStrings(it.Name, it.Detail); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func validateLinks(l *protocol.LinkWidget) error {
+	if err := checkStrings(l.Text); err != nil {
+		return err
+	}
+	if strings.ContainsFunc(l.Text, unsafeRune) {
+		return errors.New("link text has a bidi or C1 control character")
+	}
+	if len(l.Links) == 0 || len(l.Links) > protocol.MaxLinksPerWidget {
+		return fmt.Errorf("link widget needs 1-%d links", protocol.MaxLinksPerWidget)
+	}
+	for i, k := range l.Links {
+		if len(k.Label) == 0 || len(k.Label) > protocol.MaxLinkLabel {
+			return fmt.Errorf("link %d: label needs 1-%d bytes", i, protocol.MaxLinkLabel)
+		}
+		for j := 0; j < len(k.Label); j++ {
+			if c := k.Label[j]; c < 0x20 || c == 0x7f {
+				return fmt.Errorf("link %d: label has a control character", i)
+			}
+		}
+		if strings.ContainsFunc(k.Label, unsafeRune) {
+			return fmt.Errorf("link %d: label has a bidi or C1 control character", i)
+		}
+		if _, err := linkURLHost(k.URL); err != nil {
+			return fmt.Errorf("link %d: %w", i, err)
 		}
 	}
 	return nil

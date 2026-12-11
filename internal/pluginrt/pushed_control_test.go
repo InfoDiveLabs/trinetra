@@ -207,3 +207,38 @@ func TestLocalInstallWithConsentNeedsTypedIDForUnverifiedHigh(t *testing.T) {
 		}
 	}
 }
+
+func TestReenableAfterFailedKeepsTargets(t *testing.T) {
+	tg := func(v ...string) map[manifest.Permission][]string {
+		return map[manifest.Permission][]string{manifest.PermDockerControl: v}
+	}
+	cases := []struct {
+		name  string
+		again map[manifest.Permission][]string
+		want  []string
+	}{
+		{"omitted", nil, []string{"ejvictim"}},
+		{"replaced", tg("other"), []string{"other"}},
+		{"cleared", tg(), nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			grantable(t, manifest.PermDockerControl)
+			e.addDockerPkg("1.0.0", []manifest.Permission{manifest.PermDockerControl}, dockerScope)
+			if _, err := e.m.Install(plugin.InstallRequest{Ref: "demo", Actor: "root", Via: "cli"}); err != nil {
+				t.Fatal(err)
+			}
+			e.enableLocal([]manifest.Permission{manifest.PermDockerControl}, tg("ejvictim"))
+			e.m.MarkFailed("demo", "crash loop: 5 crashes in 10 minutes")
+			if rec, _ := e.store.Load("demo"); rec.State != plugin.StateFailed || !reflect.DeepEqual(rec.GrantedScope.Perms[manifest.PermDockerControl].Targets, []string{"ejvictim"}) {
+				t.Fatalf("after failed: state %s scope %+v", rec.State, rec.GrantedScope)
+			}
+			e.enableLocal([]manifest.Permission{manifest.PermDockerControl}, c.again)
+			rec, _ := e.store.Load("demo")
+			if got := rec.GrantedScope.Perms[manifest.PermDockerControl].Targets; rec.State != plugin.StateEnabled || !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("state %s targets %v, want %v", rec.State, got, c.want)
+			}
+		})
+	}
+}

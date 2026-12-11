@@ -174,3 +174,17 @@ func TestRedactDropsSecrets(t *testing.T) {
 		t.Fatal("input mutated")
 	}
 }
+
+func TestPatternFailureNamesTheFormat(t *testing.T) {
+	s := &ConfigSchema{Type: "object", Properties: map[string]*SchemaProp{
+		"own_repo": {Type: "string", Title: "Repo", Description: "owner/repo, for example acme/infra", Pattern: "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"},
+		"code":     {Type: "string", Title: "Code", Pattern: "[a-z]{3}"},
+	}}
+	fe := ValidateValues(s, map[string]json.RawMessage{"own_repo": json.RawMessage(`"https://github.com/x/y"`), "code": json.RawMessage(`"ABCD"`)})
+	if fe["own_repo"] != "does not match the expected format: owner/repo, for example acme/infra" {
+		t.Errorf("own_repo: %q", fe["own_repo"])
+	}
+	if fe["code"] != "does not match the expected format [a-z]{3}" {
+		t.Errorf("code: %q", fe["code"])
+	}
+}

@@ -21,7 +21,7 @@ func newTestRuntime(t *testing.T, role string, in *statusInputs) (*statusPageRun
 	r := newStatusPageRuntime(statusPageDir(t.TempDir()), func() string { return role },
 		func() *config.Config { return cfg },
 		func(now time.Time) statusInputs { x := *in; x.Now = now; return x },
-		func(text string, ch []string) { echoed = append(echoed, text) }, t.Logf)
+		func(text string, ch []string) { echoed = append(echoed, text) }, testLog(t))
 	return r, &echoed
 }
 
@@ -72,7 +72,7 @@ func TestRuntimeTickOpensIncidentAndEchoes(t *testing.T) {
 		t.Fatalf("echo %v", *echoed)
 	}
 	// persisted
-	r2 := newStatusPageRuntime(r.dir, func() string { return config.RoleMaster }, r.getCfg, r.gather, nil, t.Logf)
+	r2 := newStatusPageRuntime(r.dir, func() string { return config.RoleMaster }, r.getCfg, r.gather, nil, testLog(t))
 	if incs, _ := r2.Incidents(false); len(incs) != 1 {
 		t.Fatal("incident not persisted")
 	}

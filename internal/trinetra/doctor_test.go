@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
@@ -190,8 +193,8 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 	}
 	got := out.String()
 	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
-	if len(lines) != 15 {
-		t.Fatalf("doctor printed %d lines, want 15; got:\n%s", len(lines), got)
+	if len(lines) != 17 {
+		t.Fatalf("doctor printed %d lines, want 17; got:\n%s", len(lines), got)
 	}
 	wantPrefixes := []string{
 		"docker: available=",
@@ -208,6 +211,8 @@ func TestCmdDoctorOutputUnchanged(t *testing.T) {
 		"plugin docker compose: ",
 		"docker compose plugin: ",
 		"plugin audit log: 0 B, 0 rotated files",
+		"errors: 0 in the last 24 h, 0 crash reports",
+		"  journal: " + filepath.Join(stateDir, "errors") + " does not exist; the daemon creates it at start: sudo systemctl restart trinetra",
 		"time-series: ",
 	}
 	for i, prefix := range wantPrefixes {
@@ -760,5 +765,205 @@ func TestDoctorAuditLogLine(t *testing.T) {
 	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", PluginAuditLog: "3.0 MiB, 2 rotated files"})
 	if !strings.Contains(buf.String(), "plugin audit log: 3.0 MiB, 2 rotated files\n") {
 		t.Fatalf("%s", buf.String())
+	}
+}
+
+func TestDoctorErrorsLine(t *testing.T) {
+	now := time.Now()
+	dir := filepath.Join(t.TempDir(), "errors")
+	line, notes := doctorErrors(dir, now)
+	if line != "0 in the last 24 h, 0 crash reports" {
+		t.Fatalf("missing dir: %q", line)
+	}
+	if want := []string{"journal: " + dir + " does not exist; the daemon creates it at start: sudo systemctl restart trinetra"}; !slices.Equal(notes, want) {
+		t.Fatalf("notes %q", notes)
+	}
+
+	writeJournal(t, dir,
+		journalRec("aaaaaaaaaaaa", "old", now.Add(-25*time.Hour), 7),
+		journalRec("aaaaaaaaaaaa", "a", now.Add(-2*time.Hour), 2),
+		journalRec("bbbbbbbbbbbb", "b", now.Add(-time.Minute), 1),
+	)
+	line, notes = doctorErrors(dir, now)
+	if line != "3 in the last 24 h, 0 crash reports" {
+		t.Fatalf("%q", line)
+	}
+	fi, _ := os.Stat(filepath.Join(dir, errlog.FileName))
+	if want := []string{"journal: " + dir + ", " + binarySize(fi.Size()) + " in 1 file"}; !slices.Equal(notes, want) {
+		t.Fatalf("notes %q", notes)
+	}
+
+	for i, ts := range []string{"2026-12-11T09:00:00.5Z", "2026-12-11T10:00:00.25Z"} {
+		if _, err := errlog.WriteCrash(dir, errlog.CrashReport{Time: ts, Process: "trinetra", Source: "panic"}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		if line, _ = doctorErrors(dir, now); i == 0 && line != "3 in the last 24 h, 1 crash report (latest 2026-12-11T09:00:00Z)" {
+			t.Fatalf("%q", line)
+		}
+	}
+	if line, _ = doctorErrors(dir, now); line != "3 in the last 24 h, 2 crash reports (latest 2026-12-11T10:00:00Z)" {
+		t.Fatalf("%q", line)
+	}
+
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, core.DoctorReport{StoreStats: "unavailable", Errors: line, ErrorsNotes: []string{"journal: x"}})
+	if !strings.Contains(buf.String(), "errors: 3 in the last 24 h, 2 crash reports (latest 2026-12-11T10:00:00Z)\n  journal: x\ntime-series: unavailable\n") {
+		t.Fatalf("%s", buf.String())
+	}
+}
+
+func TestDoctorErrorsHints(t *testing.T) {
+	now := time.Now()
+	root := t.TempDir()
+	dir := filepath.Join(root, "errors")
+	writeJournal(t, dir, journalRec("aaaaaaaaaaaa", "a", now, 1))
+	if err := os.WriteFile(filepath.Join(dir, errlog.FileName+".1"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, errlog.FileName+".1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, notes := doctorErrors(dir, now)
+	want := []string{
+		"journal: " + dir + ", ",
+		dir + " has mode 0755, want 0700; fix: sudo chmod 700 " + dir,
+		"1 file under " + dir + " is not mode 0600; fix: sudo find " + dir + " -type f -exec chmod 600 {} +",
+	}
+	if len(notes) != 3 || !strings.HasPrefix(notes[0], want[0]) || !strings.HasSuffix(notes[0], " in 2 files") || notes[1] != want[1] || notes[2] != want[2] {
+		t.Fatalf("notes %q", notes)
+	}
+
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := strings.TrimPrefix(notes[2], "1 file under "+dir+" is not mode 0600; fix: sudo ")
+	args := strings.Fields(cmd)
+	if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("chmod", "700", dir).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if _, notes = doctorErrors(dir, now); len(notes) != 1 {
+		t.Fatalf("hints did not fix it: %q", notes)
+	}
+
+	notDir := filepath.Join(root, "file")
+	if err := os.WriteFile(notDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	line, notes := doctorErrors(notDir, now)
+	if line != "unreadable: "+notDir+" is not a directory" ||
+		!slices.Equal(notes, []string{"fix: sudo mv " + notDir + " " + notDir + ".old, then sudo systemctl restart trinetra"}) {
+		t.Fatalf("%q %q", line, notes)
+	}
+
+	real := filepath.Join(root, "real")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	line, notes = doctorErrors(link, now)
+	if line != "0 in the last 24 h, 0 crash reports" ||
+		!slices.Equal(notes, []string{"journal: " + link + ", 0 B in 0 files", link + " is a symlink, so crash reports cannot be written; fix: sudo mv " + link + " " + link + ".old, then sudo systemctl restart trinetra"}) {
+		t.Fatalf("%q %q", line, notes)
+	}
+
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		line, notes = doctorErrors(dir, now)
+		if !strings.HasPrefix(line, "unreadable: ") || !strings.Contains(line, "permission denied") ||
+			!slices.Equal(notes, []string{"fix: run doctor as root: sudo trinetra doctor"}) {
+			t.Fatalf("mode 0 dir: %q %q", line, notes)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(dir, errlog.FileName), 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, errlog.FileName+".1")); err != nil {
+			t.Fatal(err)
+		}
+		line, notes = doctorErrors(dir, now)
+		if !strings.HasPrefix(line, "unreadable: ") || !slices.Contains(notes, "fix: run doctor as root: sudo trinetra doctor") {
+			t.Fatalf("%q %q", line, notes)
+		}
+	}
+}
+
+func TestDoctorLineOrder(t *testing.T) {
+	rep := core.DoctorReport{
+		DockerAccess:      "available=true method=socket",
+		SmartctlAvailable: true,
+		ZpoolAvailable:    true,
+		ZFSCollect:        "auto",
+		ThermalZones:      2,
+		TargetsDiscovered: 5,
+		ContainerStatsOn:  true,
+		ServicesOn:        true,
+		SmartAttrsOn:      true,
+		Isolation:         "namespace",
+		IsolationNotes:    []string{"n1"},
+		PluginPing:        "datagram",
+		PluginLogRoots:    "/var/log",
+		PluginControl:     []string{"read"},
+		OwnContainer:      "not in a container",
+		PluginUnisolated:  "off",
+		PluginDocker:      []string{"read: ok"},
+		ComposePlugin:     "installed",
+		PluginAuditLog:    "0 B, 0 rotated files",
+		Errors:            "3 in the last 24 h, 0 crash reports",
+		ErrorsNotes:       []string{"journal: /var/lib/trinetra/errors, 1.0 KiB in 1 file"},
+		StoreStats:        "3 series, 1.2 MB on disk (raw+1m)",
+		StoreWarning:      "w",
+	}
+	var buf bytes.Buffer
+	renderDoctorReport(&buf, rep)
+	want := "docker: available=true method=socket\n" +
+		"smartctl: ok\n" +
+		"zpool: ok (collect.zfs=auto)\n" +
+		"thermal zones: 2\n" +
+		"targets discovered: 5\n" +
+		"collectors: container_stats=on net_throughput=off services=on processes=off smart_attrs=on\n" +
+		"plugin isolation: namespace\n" +
+		"  n1\n" +
+		"plugin ping: datagram\n" +
+		"plugin log roots: /var/log\n" +
+		"plugin control: read\n" +
+		"Trinetra's own container: not in a container\n" +
+		"plugin unisolated: off\n" +
+		"plugin docker read: ok\n" +
+		"docker compose plugin: installed\n" +
+		"plugin audit log: 0 B, 0 rotated files\n" +
+		"errors: 3 in the last 24 h, 0 crash reports\n" +
+		"  journal: /var/lib/trinetra/errors, 1.0 KiB in 1 file\n" +
+		"time-series: 3 series, 1.2 MB on disk (raw+1m)\n" +
+		"WARNING: w\n"
+	if buf.String() != want {
+		t.Fatalf("got\n%s\nwant\n%s", buf.String(), want)
+	}
+}
+
+func TestBuildDoctorReportReadsJournal(t *testing.T) {
+	prev := stateDir
+	stateDir = t.TempDir()
+	t.Cleanup(func() { stateDir = prev })
+	writeJournal(t, errlog.Dir(stateDir), journalRec("aaaaaaaaaaaa", "a", time.Now(), 4))
+	rep := buildDoctorReport(fakeExec{fn: func(string, ...string) ([]byte, error) { return nil, errNotExist }}, fakeFS{}, config.Default(), nil)
+	if rep.Errors != "4 in the last 24 h, 0 crash reports" || len(rep.ErrorsNotes) != 1 {
+		t.Fatalf("%q %q", rep.Errors, rep.ErrorsNotes)
 	}
 }

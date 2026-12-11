@@ -869,9 +869,13 @@ limits:
 - **A container named like a removed container's id** is refused by a fresh
   inspect just before each action. A window of about 10 to 30 ms remains
   between that inspect and the action.
-- **The broker error report rotates.** Each Docker failure behind a plugin
-  action is written to `<state>/plugins/broker-errors.jsonl`. It keeps 1 MiB
-  and two older files, so it is a debugging aid. The plugin audit log is the
+- **Broker failures are in the error journal, which rotates.** Each Docker
+  failure behind a plugin action is a journal record with component
+  `broker:<permission>`, read with `trinetra errors --component broker` and
+  `trinetra errors show <err_id>`. The command and its output are redacted
+  and kept only in the `argv`, `stderr_tail` and `stdout_tail` fields;
+  plugins with `errors.read` never see the command or its output. The
+  journal rotates, so it is a debugging aid. The plugin audit log is the
   durable record.
 
 In the user-namespace tier (a non-root daemon), the jail binds `/usr`,
@@ -907,6 +911,90 @@ Container control has these further limits:
   docker-in-docker or with a cgroup v1 layout its tests have not covered, it
   treats its container as unknown and turns container control and Compose
   updates off.
+
+### The error journal and plugins
+
+The [error journal](09-storage-and-data-model.md#the-error-journal-what-went-wrong-inside-trinetra)
+is root-only (`0700` directory, `0600` files) and the daemon is its only
+writer. Admins read all of it through `trinetra errors` and the Errors page.
+
+**What goes in from outside the daemon.** Plugins, `trinetra-web` and fleet
+children send records; none of them is trusted with the shape of a record.
+
+- A plugin's record is always filed under `plugin:<its own id>` with this
+  host's name and version; `component`, `host`, `level`, `err_id` or `count`
+  sent as fields stay plain fields. At most 16 fields with plain keys are kept,
+  the message, stack and values are capped, control and bidi characters are
+  stripped, and everything goes through the secret redactor before it is
+  written. Each plugin may write 60 records and 256 KiB a minute, error reports
+  and `warn` or `error` log lines together, each record at most 16 KiB; the
+  rest is dropped and counted in one `plugin <id>: N records dropped (rate or
+  size budget)` record. One plugin cannot rotate the journal out from under the
+  daemon in minutes; at the full budget it takes about two hours.
+- A plugin's crash record is written by the daemon. Its last 4 KiB of output is
+  stripped of terminal escapes, cut at a line boundary so no half-line of a
+  secret survives the cut, redacted, and kept only in `stderr_tail`.
+- `trinetra-web` holds the full-grant token, as before. Its records are capped
+  at 600 a minute after repeats are folded, so a client that makes one line
+  repeat on every request does not use up the budget. They are filed under
+  `web`, stamped with the daemon's host and version, and redacted, and fields
+  carrying output or command lines are dropped.
+- Fleet children are untrusted input. See
+  [Fleet: Errors from the children](13-fleet.md#errors-from-the-children): the
+  master sets the host from the authenticated node, scopes the `err_id` to the
+  node so a child cannot merge into or change another group, strips tails and
+  command lines, redacts again and rate-limits each node.
+
+**The redactor is best effort.** It replaces known token shapes (GitHub,
+GitLab, Slack, AWS, Google and Telegram tokens, JWTs, PEM blocks), the values
+of `Authorization`, cookie and API-key headers, `user:password@` in URLs,
+values of keys named like `password`, `token`, `secret` or `api_key`, password
+flags of `curl`, `mysql` and `sshpass`, and long random-looking strings. It
+runs in linear time on any input. It cannot know a secret that has no
+recognisable shape or name, or one a writer split across two fields; such a
+secret can reach the journal and, if a plugin can read it, that plugin. It
+also redacts things that only look secret, such as a container's 64-character
+id.
+
+**`errors.read`.** A plugin that holds `errors.read` (tier medium, read,
+host_api 1.4) can call `Plugin.Errors` and `Plugin.Error`. Its consent line
+is: "can read Trinetra's error reports from all components and fleet nodes,
+which may include host names and file paths; secrets are redacted on a
+best-effort basis". It
+reads every component's records, other plugins' and the fleet's children's
+included, because a plugin that files bug reports needs them.
+
+- It sees: groups (id, component, level, message, hosts, count, first and
+  last seen), and for one group the stack of the latest occurrence (at most
+  16 KiB) and up to 5 recent occurrences with their remaining fields. Also the
+  host's Trinetra version, OS, architecture and isolation tier.
+- It never sees: command lines (`argv`), command output (`stderr_tail`,
+  `stdout_tail` and any other tail), Docker's error text from a broker
+  failure, or any field whose name contains, among others, `token`, `pass`, `secret`, `key`,
+  `auth`, `cookie`, `session`, `env`, `cmd`, `stdout`, `stderr` or `output`.
+  Every message, stack and remaining value goes through the redactor first.
+  A crash is visible only as its journal record; crash reports and their
+  goroutine dumps are not readable.
+- It is limited to 100 groups a call and 120 calls a minute, and an `err_id`
+  that is not 12 hex characters is refused before anything is read.
+- A plugin without the grant gets a permission error and nothing is read.
+
+Every plugin, granted or not, may send its own errors with
+`Plugin.ReportError`; it reads nothing.
+
+**Link widgets.** A plugin's panel can show links (the `link` widget,
+host_api 1.4), for example to open an issue. The web UI shows a link only
+when its URL starts with `https://`, is at most 8,192 bytes, has a real host
+name (no IP address, no user name or password, at most 253 bytes), and
+contains no space, control character or backslash. A URL that carries
+something the redactor would remove is refused, so a plugin cannot smuggle a
+secret out in a prefilled link. Labels and text may not contain bidi
+overrides or C1 controls, so a label cannot reorder the host shown beside it.
+Each link opens in a new tab with `rel="noopener noreferrer nofollow"`, and
+the button shows the destination host, in punycode when it is not plain ASCII,
+so a lookalike host is visible. A widget that breaks any rule turns into the
+plugin's error card. The link is plain HTML, so the content security policy
+is unchanged.
 
 ### Control socket
 

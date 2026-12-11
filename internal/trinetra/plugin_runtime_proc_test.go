@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -71,7 +73,7 @@ func TestPluginCompanionCrashLoopRaisesOneInfoAlert(t *testing.T) {
 	failed := make(chan string, 4)
 	clock := time.Unix(1_700_000_000, 0)
 	var cmu sync.Mutex
-	d := &pluginDeps{deliverAlert: sink.add, logf: func(string, ...any) {}, now: func() time.Time {
+	d := &pluginDeps{deliverAlert: sink.add, log: testLog(t), now: func() time.Time {
 		cmu.Lock()
 		defer cmu.Unlock()
 		clock = clock.Add(10 * time.Second)
@@ -122,7 +124,7 @@ func TestPluginCompanionRestartsAfterCrash(t *testing.T) {
 		procs = append(procs, p)
 		return p, nil
 	})
-	sup := newPluginSupervisor(&pluginDeps{logf: func(string, ...any) {}}, func(string, string, func() bool) { t.Error("unexpected failure") })
+	sup := newPluginSupervisor(&pluginDeps{log: testLog(t)}, func(string, string, func() bool) { t.Error("unexpected failure") })
 	_ = sup.Start(rec, bin, "tok")
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -160,13 +162,8 @@ func TestPluginCompanionRefusesTamperedBinary(t *testing.T) {
 		started <- struct{}{}
 		return newFakeProc(), nil
 	})
-	var mu sync.Mutex
-	var logs []string
-	sup := newPluginSupervisor(&pluginDeps{logf: func(f string, a ...any) {
-		mu.Lock()
-		logs = append(logs, f)
-		mu.Unlock()
-	}}, nil)
+	buf, _ := withJournal(t)
+	sup := newPluginSupervisor(&pluginDeps{}, nil)
 	_ = sup.Start(rec, bin, "tok")
 	time.Sleep(150 * time.Millisecond)
 	_ = sup.Stop("demo")
@@ -175,10 +172,8 @@ func TestPluginCompanionRefusesTamperedBinary(t *testing.T) {
 		t.Fatal("tampered binary was started")
 	default:
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(logs) == 0 {
-		t.Fatal("refusal not logged")
+	if !strings.Contains(buf.String(), "plugin-demo: refusing to start trinetra-plugin-demo") {
+		t.Fatalf("refusal not logged: %q", buf.String())
 	}
 }
 
@@ -211,7 +206,7 @@ func TestPluginRuntimeUnitProcWaitReturnsOnFailed(t *testing.T) {
 	for _, c := range calls {
 		joined += strings.Join(c, " ") + "\n"
 	}
-	for _, want := range []string{"systemctl restart --job-mode=fail trinetra-plugin@demo.service", "systemctl show -p ActiveState,Result trinetra-plugin@demo.service", "systemctl stop trinetra-plugin@demo.service"} {
+	for _, want := range []string{"systemctl restart --job-mode=fail trinetra-plugin@demo.service", "systemctl show -p ActiveState,Result,InvocationID trinetra-plugin@demo.service", "systemctl stop trinetra-plugin@demo.service"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in\n%s", want, joined)
 		}
@@ -313,7 +308,7 @@ func TestPluginCompanionSpawnFailuresTripBreakerWithReason(t *testing.T) {
 	failed := make(chan string, 4)
 	clock := time.Unix(1_700_000_000, 0)
 	var cmu sync.Mutex
-	d := &pluginDeps{logf: func(string, ...any) {}, now: func() time.Time {
+	d := &pluginDeps{log: testLog(t), now: func() time.Time {
 		cmu.Lock()
 		defer cmu.Unlock()
 		clock = clock.Add(10 * time.Second)
@@ -348,7 +343,7 @@ func TestPluginCompanionTamperedBinaryTripsBreaker(t *testing.T) {
 	failed := make(chan string, 4)
 	clock := time.Unix(1_700_000_000, 0)
 	var cmu sync.Mutex
-	d := &pluginDeps{logf: func(string, ...any) {}, now: func() time.Time {
+	d := &pluginDeps{log: testLog(t), now: func() time.Time {
 		cmu.Lock()
 		defer cmu.Unlock()
 		clock = clock.Add(10 * time.Second)
@@ -394,43 +389,56 @@ func TestStartProcRootJailRequiresSandboxUID(t *testing.T) {
 	}
 }
 
+func lineMsgs(t *testing.T) (errlog.Logger, func() []string) {
+	log, lines := errlogtest.New(t)
+	seen := 0
+	return log, func() []string {
+		all := lines()
+		var out []string
+		for _, l := range all[seen:] {
+			if l.Level != "INFO" {
+				t.Errorf("line %q at %s, want INFO", l.Msg, l.Level)
+			}
+			out = append(out, l.Msg)
+		}
+		seen = len(all)
+		return out
+	}
+}
+
 func TestLineLoggerSplitsLines(t *testing.T) {
-	var got []string
-	l := &lineLogger{prefix: "p: ", logf: func(f string, a ...any) { got = append(got, fmt.Sprintf(f, a...)) }}
+	log, got := lineMsgs(t)
+	l := &lineLogger{prefix: "p: ", log: log}
 	_, _ = l.Write([]byte("one\ntw"))
 	_, _ = l.Write([]byte("o\r\nthree"))
-	if strings.Join(got, "|") != "p: one|p: two" {
-		t.Fatalf("got %q", got)
+	if g := got(); strings.Join(g, "|") != "p: one|p: two" {
+		t.Fatalf("got %q", g)
 	}
 }
 
 func TestLineLoggerSanitizesCutsAndRateLimits(t *testing.T) {
-	var got []string
-	logf := func(f string, a ...any) { got = append(got, fmt.Sprintf(f, a...)) }
+	log, got := lineMsgs(t)
 	now := time.Unix(1000, 0)
 	lim := &logLimiter{now: func() time.Time { return now }}
-	l := &lineLogger{prefix: "p: ", logf: logf, lim: lim}
+	l := &lineLogger{prefix: "p: ", log: log, lim: lim}
 	_, _ = l.Write([]byte("a\x1b[31mb\tc\x00\n"))
-	if got[0] != "p: a[31mb\tc" {
-		t.Fatalf("sanitize: %q", got[0])
+	if g := got(); g[0] != "p: a[31mb\tc" {
+		t.Fatalf("sanitize: %q", g[0])
 	}
-	got = nil
 	_, _ = l.Write([]byte(strings.Repeat("x", 5000) + "\n"))
-	if len(got[0]) != len("p: ")+pluginLogMaxLine {
-		t.Fatalf("line not cut: %d", len(got[0]))
+	if g := got(); len(g[0]) != len("p: ")+pluginLogMaxLine {
+		t.Fatalf("line not cut: %d", len(g[0]))
 	}
-	got = nil
 	for i := 0; i < 80; i++ {
 		_, _ = l.Write([]byte("line\n"))
 	}
-	if len(got) != pluginLogLinesPerS-2 {
-		t.Fatalf("logged %d lines in the window", len(got))
+	if g := got(); len(g) != pluginLogLinesPerS-2 {
+		t.Fatalf("logged %d lines in the window", len(g))
 	}
 	now = now.Add(2 * time.Second)
-	got = nil
 	_, _ = l.Write([]byte("next\n"))
-	if len(got) != 2 || !strings.Contains(got[0], "32 lines dropped") {
-		t.Fatalf("summary missing: %q", got)
+	if g := got(); len(g) != 2 || !strings.Contains(g[0], "32 lines dropped") {
+		t.Fatalf("summary missing: %q", g)
 	}
 }
 
@@ -499,7 +507,7 @@ func TestStartRefusedWhileDaemonStoppingIsNotACrash(t *testing.T) {
 	})
 	sink := &alertSink{}
 	failed := make(chan string, 4)
-	d := &pluginDeps{deliverAlert: sink.add, logf: func(string, ...any) {}}
+	d := &pluginDeps{deliverAlert: sink.add, log: testLog(t)}
 	sup := newPluginSupervisor(d, func(id, reason string, _ func() bool) { failed <- id + ":" + reason })
 	if err := sup.Start(rec, bin, "tok"); err != nil {
 		t.Fatal(err)

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -19,6 +20,9 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // Sink is where the master puts what children send.
@@ -54,7 +58,9 @@ type MasterConfig struct {
 	OnSkew func(nodeID string, now time.Time, sentAt int64)
 	// PluginPackages serves offered plugin packages on PathPluginPackage; nil answers 404.
 	PluginPackages PluginPackageSource
-	Logf           func(format string, args ...any)
+	Log            errlog.Logger
+	// ErrorLog receives the http.Server's own errors; nil uses the log package.
+	ErrorLog *log.Logger
 }
 
 // Master serves the fleet endpoints.
@@ -68,7 +74,7 @@ type Master struct {
 	downloads chan struct{}
 }
 
-// NewMaster builds a Master; nil Now/OnContact/Logf get defaults.
+// NewMaster builds a Master; nil Now/OnContact get defaults.
 func NewMaster(cfg MasterConfig) *Master {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -76,14 +82,11 @@ func NewMaster(cfg MasterConfig) *Master {
 	if cfg.OnContact == nil {
 		cfg.OnContact = func(string, time.Time, *LiveUpdate) {}
 	}
-	if cfg.Logf == nil {
-		cfg.Logf = func(string, ...any) {}
-	}
 	if cfg.OnSkew == nil {
 		cfg.OnSkew = func(string, time.Time, int64) {}
 	}
 	if cfg.Hub == nil {
-		cfg.Hub = NewHub(cfg.Logf)
+		cfg.Hub = NewHub(cfg.Log)
 	}
 	m := &Master{cfg: cfg, limiter: newIPLimiter(5, time.Minute, defaultIPLimiterCap), locks: map[string]*sync.Mutex{}, downloads: make(chan struct{}, maxReleaseDownloads)}
 	m.srv = &http.Server{
@@ -94,12 +97,53 @@ func NewMaster(cfg MasterConfig) *Master {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          cfg.ErrorLog,
 	}
 	return m
 }
 
-// Handler returns the fleet HTTP routes.
+// Handler returns the fleet HTTP routes; a panicking handler is recorded and answered with 500.
 func (m *Master) Handler() http.Handler {
+	return recovered(m.routes())
+}
+
+func recovered(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tw := &trackedWriter{ResponseWriter: w}
+		defer safego.Catch("fleet:listener", func(any) {
+			if !tw.wrote {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+			}
+		})
+		h.ServeHTTP(tw, r)
+	})
+}
+
+type trackedWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (w *trackedWriter) WriteHeader(code int) {
+	w.wrote = true
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *trackedWriter) Write(b []byte) (int, error) {
+	w.wrote = true
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *trackedWriter) Flush() {
+	w.wrote = true
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *trackedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (m *Master) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+PathJoin, m.handleJoin)
 	mux.HandleFunc("POST "+PathRenew, m.requireNode(m.handleRenew))
@@ -158,7 +202,7 @@ func (m *Master) requireNode(h nodeHandler) http.HandlerFunc {
 			// Renewed but the node has not switched yet (e.g. the renew
 			// response was lost): still honoured until it does.
 		default:
-			m.cfg.Logf("fleet: refused superseded certificate %s for node %s", serial, id)
+			m.cfg.Log.Warnf("fleet: refused superseded certificate %s for node %s", serial, id)
 			http.Error(w, "certificate superseded", http.StatusForbidden)
 			return
 		}
@@ -257,7 +301,7 @@ func (m *Master) handleJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	tok, err := m.cfg.Tokens.Consume(req.Token, now)
 	if err != nil {
-		m.cfg.Logf("fleet: join refused from %s: %v", remoteIP(r), err)
+		m.cfg.Log.Warnf("fleet: join refused from %s: %v", remoteIP(r), err)
 		http.Error(w, ErrTokenInvalid.Error(), http.StatusForbidden)
 		return
 	}
@@ -305,7 +349,7 @@ func (m *Master) handleJoin(w http.ResponseWriter, r *http.Request) {
 	if n, ok := m.cfg.Registry.Get(id); ok {
 		finalName = n.Name
 	}
-	m.cfg.Logf("fleet: node %s (%s) joined from %s (rebind=%v)", id, finalName, remoteIP(r), rebind)
+	m.cfg.Log.Infof("fleet: node %s (%s) joined from %s (rebind=%v)", id, finalName, remoteIP(r), rebind)
 	writeJSON(w, JoinResponse{NodeID: id, Name: finalName, Cert: string(certPEM), CA: string(m.cfg.CA.CertPEM)})
 }
 
@@ -375,7 +419,7 @@ func (m *Master) handleIngest(w http.ResponseWriter, r *http.Request, id string)
 	}
 	if len(fresh) > 0 {
 		if err := m.cfg.Sink.Apply(id, fresh); err != nil {
-			m.cfg.Logf("fleet: apply for %s failed: %v", id, err)
+			m.cfg.Log.Errorf("fleet: apply for %s failed: %v", id, err)
 			http.Error(w, "apply failed", http.StatusServiceUnavailable)
 			return
 		}
@@ -398,7 +442,12 @@ func (m *Master) handleBackfill(w http.ResponseWriter, r *http.Request, id strin
 	l.Lock()
 	defer l.Unlock()
 	if err := m.cfg.Sink.Backfill(id, recs); err != nil {
-		m.cfg.Logf("fleet: backfill for %s failed: %v", id, err)
+		if errors.Is(err, ErrBusy) {
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "busy", http.StatusTooManyRequests)
+			return
+		}
+		m.cfg.Log.Errorf("fleet: backfill for %s failed: %v", id, err)
 		http.Error(w, "backfill failed", http.StatusServiceUnavailable)
 		return
 	}
@@ -422,7 +471,7 @@ func (m *Master) handleLive(w http.ResponseWriter, r *http.Request, id string) {
 	l.Lock()
 	defer l.Unlock()
 	if err := m.cfg.Sink.Live(id, u); err != nil {
-		m.cfg.Logf("fleet: live update for %s failed: %v", id, err)
+		m.cfg.Log.Errorf("fleet: live update for %s failed: %v", id, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}

@@ -111,6 +111,7 @@ type replicaSink struct {
 	// onAckSync, if set, is called whenever a node's alerts.json actually changes (see Live):
 	// the master alerting engine's entry point for a child-side ack/unack.
 	onAckSync func(nodeID string, as json.RawMessage)
+	onErrors  func(nodeID string, d fleet.ErrorsData) error
 
 	// hub/rpc/incidents wire remote ack/unack and remote container logs into NodeAPI's
 	// replicaAPI.
@@ -292,7 +293,7 @@ func (r *replicaSink) Apply(id string, recs []fleet.Record) error {
 	if err != nil {
 		return err
 	}
-	if err := n.apply(id, recs, true, r.onAlert); err != nil {
+	if err := n.apply(id, recs, true, r.onAlert, r.onErrors); err != nil {
 		n.reseed()
 		return err
 	}
@@ -305,8 +306,10 @@ func (r *replicaSink) Backfill(id string, recs []fleet.Record) error {
 	if err != nil {
 		return err
 	}
-	if err := n.apply(id, recs, false, r.onAlert); err != nil {
-		n.reseed()
+	if err := n.apply(id, recs, false, r.onAlert, r.onErrors); err != nil {
+		if !errors.Is(err, fleet.ErrBusy) {
+			n.reseed()
+		}
 		return err
 	}
 	return nil
@@ -351,11 +354,12 @@ func (n *replicaNode) admit(metric string, res Resolution, ts int64) (bool, erro
 	return true, nil
 }
 
-func (n *replicaNode) apply(id string, recs []fleet.Record, sequenced bool, onAlert func(nodeID string, ev AlertEvent)) error {
+func (n *replicaNode) apply(id string, recs []fleet.Record, sequenced bool, onAlert func(nodeID string, ev AlertEvent), onErrors func(nodeID string, d fleet.ErrorsData) error) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	touched := map[string]bool{}
 	events := false
+	var busy error
 	var alerts bytes.Buffer
 	for _, rec := range recs {
 		switch rec.Kind {
@@ -459,6 +463,14 @@ func (n *replicaNode) apply(id string, recs []fleet.Record, sequenced bool, onAl
 			if onAlert != nil {
 				onAlert(id, ev)
 			}
+		case fleet.KindErrors:
+			var d fleet.ErrorsData
+			if onErrors == nil || json.Unmarshal(rec.Data, &d) != nil {
+				continue
+			}
+			if err := onErrors(id, d); err != nil && !sequenced {
+				busy = err
+			}
 		}
 	}
 	if alerts.Len() > 0 {
@@ -481,7 +493,10 @@ func (n *replicaNode) apply(id string, recs []fleet.Record, sequenced bool, onAl
 		n.st.AppliedSeq = recs[len(recs)-1].Seq
 	}
 	b, _ := json.Marshal(n.st)
-	return writeFileAtomicSynced(filepath.Join(n.dir, "ingest.state"), b, 0o600)
+	if err := writeFileAtomicSynced(filepath.Join(n.dir, "ingest.state"), b, 0o600); err != nil {
+		return err
+	}
+	return busy
 }
 
 func appendSynced(path string, b []byte) error {

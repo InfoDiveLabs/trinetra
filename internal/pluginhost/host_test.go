@@ -12,6 +12,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -44,7 +45,7 @@ func newHostRig(t *testing.T) *hostRig {
 	h := NewHost(HostDeps{
 		Inventory: func() plugin.Inventory { return inv }, Registrar: reg,
 		Series: NewSeriesGate(dir, func(int64, map[string]float64) bool { return true }, nil),
-		Alerts: book, Logs: NewLogSink(nil, nil), Core: fc, NodeID: "node-1", CoreVersion: "v9",
+		Alerts: book, Logs: NewLogSink(errlog.Logger{}, nil), Core: fc, NodeID: "node-1", CoreVersion: "v9",
 		Fleet: func() core.FleetAPI { return rig.fleet },
 		NodeAPI: func(id string) (core.API, error) {
 			if n, ok := rig.nodes[id]; ok {
@@ -83,7 +84,7 @@ func TestHelloReturnsGrantAndRejectsIncompatible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.PluginID != "probe" || resp.NodeID != "node-1" || resp.TrinetraVersion != "v9" || resp.HostAPI != "1.3" ||
+	if resp.PluginID != "probe" || resp.NodeID != "node-1" || resp.TrinetraVersion != "v9" || resp.HostAPI != "1.4" ||
 		len(resp.Granted) != 1 || resp.Granted[0] != manifest.PermMetricsRead {
 		t.Fatalf("%+v", resp)
 	}

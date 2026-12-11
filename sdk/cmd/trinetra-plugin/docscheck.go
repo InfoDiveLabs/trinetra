@@ -19,7 +19,7 @@ var docFields = []string{"schema", "id", "name", "version", "publisher", "descri
 	"min_role", "confirm", "mutating", "scope", "verb", "content_type", "x-order", "x-section", "format", "pattern", "default", "maxItems"}
 
 var widgetKinds = []protocol.WidgetKind{protocol.WidgetTimeseries, protocol.WidgetStat, protocol.WidgetTable, protocol.WidgetKV,
-	protocol.WidgetLog, protocol.WidgetForm, protocol.WidgetAction, protocol.WidgetText, protocol.WidgetStatus}
+	protocol.WidgetLog, protocol.WidgetForm, protocol.WidgetAction, protocol.WidgetText, protocol.WidgetStatus, protocol.WidgetLink}
 
 func docTerms() []string {
 	var terms []string

@@ -8,14 +8,39 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+Planned as 0.8.0-beta.2.
+
+### Added
+
+- An error journal: every warning, error and panic of the daemon, `trinetra-web`, the plugin brokers and the plugins is recorded in `/var/lib/trinetra/errors/journal.jsonl` (`0700` directory, `0600` files, rotated at 8 MiB with three old files kept). Repeats of the same error within a minute are folded into a count under one stable `err_id`. A full or read-only disk never blocks or stops the daemon. Stderr lines are unchanged.
+- Panic safety: every daemon goroutine runs under a recover. A panicking loop is journaled and restarted with a backoff from 1 s to 5 minutes; after 5 panics in 10 minutes it stops and raises one warning alert, `component <name> stopped after repeated panics`. The control socket, fleet and plugin host listeners stop at the first panic. Monitoring and alerting keep running. A test fails the build on a new bare `go` statement.
+- Crash reports: a panic on the main goroutine, a fatal exit, or a Go runtime crash of the daemon or `trinetra-web` leaves `errors/crash-<time>.json` with every goroutine's stack (at most 1 MiB, redacted), the version, uptime and the config file's SHA-256, never the config. The newest 10 are kept.
+- `trinetra errors [--since 24h] [--component C] [--host H] [--json]` and `trinetra errors show <err_id>`. They read through the daemon, or the files when the daemon is not running.
+- `trinetra doctor` prints `errors: N in the last 24 h, M crash reports (latest ...)`, with the journal's size and fixes for a missing, mis-permissioned or unreadable directory.
+- The Errors page (`/errors`, admins only): error groups with time, component and host filters, one page per error with its stack, fields and recent occurrences, and the crash reports.
+- `trinetra-web` sends its warnings, errors and panics to the daemon's journal, and a handler panic answers `500` instead of dropping the connection.
+- Every journal record is redacted as it is written, the daemon's own log lines included, so a Telegram bot token in a failed send's URL does not reach the Errors page or `trinetra errors show`. Stderr is unchanged.
+- Plugins: a handler panic (SDK v0.3.0), `ReportError`, `warn` and `error` log lines, and an unrequested exit with the last 4 KiB of output are journaled under `plugin:<id>`, capped at 60 records and 256 KiB a minute per plugin.
+- `errors.read` (tier medium, host_api 1.4): a plugin may read the journal, redacted, without command lines or command output, at most 100 groups a call and 120 calls a minute.
+- The `link` widget (host_api 1.4): up to 4 https links per widget, opened in a new tab, with the destination host shown in punycode. IP hosts, credentials in the URL, bidi and C1 controls in labels, and URLs that carry something the redactor would remove are refused. A refused link widget shows `this link was refused: <reason>` in its place, the reason is journaled, and the rest of the view still renders.
+- Fleet: children send their journal records to the master once a minute (at most 200 records and 128 KiB a batch), redacted and without command lines or output, through their own `outbox-errors/` spool. The master files them under the node's name, scopes their `err_id` to the node and rate-limits each node. An older master ignores them.
+- Plugin SDK v0.3.0 and host_api 1.4. See `sdk/CHANGELOG.md`.
+
 ### Changed
 
+- Behaviour change: failed plugin Docker actions are journal records under `broker:<permission>`, read with `trinetra errors --component broker`, and no longer go to `<state>/plugins/broker-errors.jsonl`. Existing `broker-errors.jsonl` files are imported into the journal once at the next start and removed.
+- The plugin crash-loop line is logged at error level.
+- TLS handshake errors from the web server and the fleet listener are logged at info level, so internet scanners do not fill the journal. IP addresses in a message no longer split its `err_id`, so repeats from different peers fold.
+- `trinetra alerts --since` accepts whole days (`7d`), as its help text says, and `trinetra alerts --since 24h` without `list` lists. It now refuses zero and negative values.
 - Plugin pages and container drawers no longer show an action button whose target Trinetra would refuse as protected: its own container, a container sharing its network or process namespace, a name in `plugins.control_deny`, or a Compose project holding one of these. The check at the click still decides.
 - The web audit line of a plugin action the plugin reported as failed now ends `[sent; plugin reported failure]` instead of `[sent]`.
 - The targets picker clears the ticked names when you choose **All** or **Only labelled**, and picks **Only the names below** when you tick a name.
 
 ### Fixed
 
+- A plugin setting that fails its schema (for example a `pattern`) is shown on the web settings form next to the field, with status 400, instead of an HTTP 500 and a generic message. The field errors were lost crossing the control socket. A pattern failure reads `does not match the expected format: <the field's description>`.
+- Re-enabling a plugin that had `failed` no longer drops its container targets. The consent page shows the kept targets and can clear them.
+- Accepting a plugin update on the web no longer touches the targets of permissions the update does not show.
 - A non-root daemon fell back to isolation tier `none` when a file or filesystem was mounted below `/usr`, `/lib*`, `/bin` or `/sbin`, as `docker run --init` does with `/sbin/docker-init`. In the user-namespace tier the jail now binds those directories with every mount below them, makes each of those mounts read-only, nosuid and nodev, and refuses to start a plugin if any is not. Files and sockets inside such mounts are reachable read-only from the jail, so do not mount sockets or secrets below these directories. The root tiers are unchanged and do not show those mounts. `doctor` no longer blames user namespaces when the jail's mounts are what failed.
 - `trinetra plugin info` prints the verbs and targets granted to each permission, as the handbook said it did.
 - `trinetra plugin enable <id> --consent <digest>` takes the digest as a separate argument, before or after the id. The usage lines list `--consent`.

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
@@ -19,7 +20,7 @@ type detailRig struct {
 	ret    []ContainerDetail
 	err    error
 	now    time.Time
-	logged []string
+	logged func() []errlogtest.Line
 }
 
 func newDetailRig(t *testing.T) *detailRig {
@@ -29,7 +30,7 @@ func newDetailRig(t *testing.T) *detailRig {
 		{Name: "db", State: "exited"},
 	}}
 	r.h.d.Now = func() time.Time { return r.now }
-	r.h.d.Logf = func(f string, a ...any) { r.logged = append(r.logged, fmt.Sprintf(f, a...)) }
+	r.h.d.Log, r.logged = errlogtest.New(t)
 	r.h.d.ContainerDetails = func(context.Context) ([]ContainerDetail, error) {
 		r.runs++
 		return r.ret, r.err
@@ -162,13 +163,13 @@ func TestDetailsFailureDegrades(t *testing.T) {
 	}
 	r.now = r.now.Add(30 * time.Second)
 	r.h.Containers("a")
-	if len(r.logged) != 1 || !strings.Contains(r.logged[0], "boom") {
-		t.Fatalf("logged %q", r.logged)
+	if l := r.logged(); len(l) != 1 || l[0].Level != "WARN" || !strings.Contains(l[0].Msg, "boom") {
+		t.Fatalf("logged %+v", l)
 	}
 	r.now = r.now.Add(31 * time.Second)
 	r.h.Containers("a")
-	if len(r.logged) != 2 {
-		t.Fatalf("logged %q", r.logged)
+	if l := r.logged(); len(l) != 2 {
+		t.Fatalf("logged %+v", l)
 	}
 }
 

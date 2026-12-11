@@ -285,3 +285,36 @@ func TestComposeUpdateMapsToDockerUpdate(t *testing.T) {
 	m.HostAPI = "^1.2"
 	eq(t, srcFindings(t, m, src), "method-api")
 }
+
+func TestErrorsCallNeedsErrorsRead(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.4"
+	m.Permissions = nil
+	src := mainHead + "func f() { _, _ = p.JournalErrors(protocol.ErrorsQuery{}); _, _ = p.JournalError(\"e\") }\n"
+	fs := srcFindings(t, m, src)
+	eq(t, fs, "perm-undeclared")
+	if !strings.Contains(fs[0].Msg, "errors.read") {
+		t.Fatalf("%+v", fs[0])
+	}
+	m.Permissions = []manifest.Permission{manifest.PermErrorsRead}
+	eq(t, srcFindings(t, m, src))
+	m.HostAPI = "^1.3"
+	eq(t, srcFindings(t, m, src), "method-api", "method-api")
+}
+
+func TestReportErrorNeedsNoPermission(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.4"
+	m.Permissions = nil
+	src := mainHead + "func f() { p.ReportError(nil, nil) }\n"
+	eq(t, srcFindings(t, m, src))
+}
+
+func TestErrorMethodOfErrorsIsNoFinding(t *testing.T) {
+	m := goodManifest()
+	m.HostAPI = "^1.3"
+	m.Permissions = nil
+	src := "package main\n\nimport \"errors\"\n\ntype v struct{}\n\nfunc (v) Errors() []error { return nil }\n\n" +
+		"func f(err error, x interface{ Errors() []error }) string {\n\t_ = x.Errors()\n\treturn err.Error() + errors.Join(err).Error()\n}\n"
+	eq(t, srcFindings(t, m, src))
+}

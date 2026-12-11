@@ -73,7 +73,7 @@ func (m *Master) serveRelease(w http.ResponseWriter, r *http.Request, open func(
 			http.NotFound(w, r)
 			return
 		}
-		m.cfg.Logf("fleet: release store: %v", err)
+		m.cfg.Log.Errorf("fleet: release store: %v", err)
 		http.Error(w, "release unavailable", http.StatusInternalServerError)
 		return
 	}

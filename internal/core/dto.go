@@ -180,6 +180,9 @@ type DoctorReport struct {
 	ComposePlugin string `json:"compose_plugin,omitempty"`
 	// PluginAuditLog is the plugin audit log's size and rotated file count.
 	PluginAuditLog string `json:"plugin_audit_log,omitempty"`
+	// Errors is the error journal's count over the last 24 h and its crash reports; ErrorsNotes are its size and any fix hints.
+	Errors      string   `json:"errors,omitempty"`
+	ErrorsNotes []string `json:"errors_notes,omitempty"`
 }
 
 // Event is one live daemon event pushed to a core.API.Subscribe stream.

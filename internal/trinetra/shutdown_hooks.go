@@ -1,8 +1,11 @@
 package trinetra
 
 import (
+	"context"
 	"sync"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // shutdownHooks are run by the SIGTERM handler, which exits without unwinding deferred calls.
@@ -23,12 +26,12 @@ func (h *shutdownHooks) run(timeout time.Duration) {
 	fs := append([]func(){}, h.fs...)
 	h.mu.Unlock()
 	done := make(chan struct{})
-	go func() {
+	safego.Once("shutdown:hooks", func(context.Context) {
 		for i := len(fs) - 1; i >= 0; i-- {
 			fs[i]()
 		}
 		close(done)
-	}()
+	})
 	select {
 	case <-done:
 	case <-time.After(timeout):

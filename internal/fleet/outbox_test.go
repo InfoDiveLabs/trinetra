@@ -699,3 +699,61 @@ func TestOutboxWritesNeverRecreateRemovedDir(t *testing.T) {
 		t.Fatalf("outbox dir recreated after removal: %v", err)
 	}
 }
+
+func TestOutboxKnowsErrorsKind(t *testing.T) {
+	dir := t.TempDir()
+	o, err := OpenOutbox(dir, 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Append(KindErrors, 7, []byte(`{"records":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	appendN(t, o, 8, 1)
+	o.Close()
+	o, err = OpenOutbox(dir, 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	recs, err := o.Read(0, 1<<20, 10)
+	if err != nil || len(recs) != 2 || recs[0].Kind != KindErrors || recs[0].TS != 7 || string(recs[0].Data) != `{"records":[]}` || recs[1].Kind != KindSamples {
+		t.Fatalf("read %+v %v", recs, err)
+	}
+}
+
+func TestOutboxKeepsFramesOfUnknownKind(t *testing.T) {
+	dir := t.TempDir()
+	o, err := OpenOutbox(dir, 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendN(t, o, 1, 1)
+	o.Close()
+	seg := ""
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if strings.HasSuffix(e.Name(), ".seg") || strings.HasPrefix(e.Name(), "seg") {
+			seg = filepath.Join(dir, e.Name())
+		}
+	}
+	if seg == "" {
+		t.Fatalf("no segment in %v", ents)
+	}
+	f, err := os.OpenFile(seg, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Write(encodeFrame(2, 200, 2, []byte(`{}`)))
+	f.Write(encodeFrame(3, kindCode[KindSamples], 3, []byte(`{"ts":3}`)))
+	f.Close()
+	o, err = OpenOutbox(dir, 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	recs, err := o.Read(0, 1<<20, 10)
+	if err != nil || len(recs) != 3 || recs[2].Seq != 3 || recs[1].Kind == KindSamples || recs[1].Kind == "" {
+		t.Fatalf("read %+v %v", recs, err)
+	}
+}

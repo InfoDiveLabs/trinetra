@@ -1,13 +1,18 @@
 package trinetra
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 )
 
 // fakeProc is a concurrency-safe fake of supervisedProc.
@@ -60,7 +65,7 @@ type webTestHarness struct {
 	mu     sync.Mutex
 	spawns []spawnCall
 	sleeps []time.Duration
-	logs   []string
+	logs   func() []errlogtest.Line
 
 	// spawnCh delivers the fakeProc created by each startWebProc call, so
 	// tests can wait for a spawn to happen without ever sleeping.
@@ -102,11 +107,7 @@ func setupWebTest(t *testing.T) *webTestHarness {
 		h.sleeps = append(h.sleeps, d)
 		h.mu.Unlock()
 	}
-	supervisorLog = func(format string, args ...any) {
-		h.mu.Lock()
-		h.logs = append(h.logs, fmt.Sprintf(format, args...))
-		h.mu.Unlock()
-	}
+	supervisorLog, h.logs = errlogtest.New(t)
 	timeNow = time.Now
 
 	return h
@@ -143,10 +144,8 @@ func (h *webTestHarness) sleepDurations() []time.Duration {
 }
 
 func (h *webTestHarness) logsContaining(substr string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, l := range h.logs {
-		if contains(l, substr) {
+	for _, l := range h.logs() {
+		if contains(l.Msg, substr) {
 			return true
 		}
 	}
@@ -154,9 +153,11 @@ func (h *webTestHarness) logsContaining(substr string) bool {
 }
 
 func (h *webTestHarness) logsSnapshot() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return append([]string(nil), h.logs...)
+	var out []string
+	for _, l := range h.logs() {
+		out = append(out, l.Msg)
+	}
+	return out
 }
 
 // contains is a tiny substring check kept local to the test file so this
@@ -407,4 +408,46 @@ func TestRunStops_SkipsUnsetAndToleratesDeferredStop(t *testing.T) {
 
 	runStops(&unset, &webStop)
 	stop()
+}
+
+func TestStartWebPassesErrorsDir(t *testing.T) {
+	h := setupWebTest(t)
+	dir := filepath.Join(t.TempDir(), "custom-state")
+	prev := daemonJournal
+	daemonJournal = errlog.Open(errlog.Options{Dir: errlog.Dir(dir)})
+	t.Cleanup(func() { daemonJournal.Close(); daemonJournal = prev })
+
+	stop := startWeb("/run/trinetra/control.sock", "tok123")
+	h.nextSpawn(t)
+	stop()
+	if call := h.lastSpawn(); !containsEnv(call.env, "TRINETRA_ERRORS_DIR="+errlog.Dir(dir)) {
+		t.Fatalf("spawn env missing TRINETRA_ERRORS_DIR, got %v", call.env)
+	}
+}
+
+func TestStartWebAdoptsCrashOutputOnExit(t *testing.T) {
+	h := setupWebTest(t)
+	prev := daemonJournal
+	daemonJournal = errlog.Open(errlog.Options{Dir: errlog.Dir(t.TempDir())})
+	t.Cleanup(func() { daemonJournal.Close(); daemonJournal = prev })
+	dir := daemonJournal.Dir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "crash-output-trinetra-web.txt"), []byte("fatal error: concurrent map writes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := startWeb("/run/trinetra/control.sock", "tok")
+	h.nextSpawn(t).exit(errors.New("exit status 2"))
+	h.nextSpawn(t)
+	stop()
+
+	crashes, err := errlog.Crashes(dir)
+	if err != nil || len(crashes) != 1 || crashes[0].Process != "trinetra-web" {
+		t.Fatalf("crashes %+v %v", crashes, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "crash-output-trinetra-web.txt")); len(b) != 0 {
+		t.Fatalf("crash output not emptied: %q", b)
+	}
 }

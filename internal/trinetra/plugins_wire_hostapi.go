@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginrt"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
@@ -39,11 +41,50 @@ var pluginActionAudit = auditNotOpen
 
 func auditNotOpen(plugin.AuditEntry) error { return errors.New("the plugin audit log is not open") }
 
-func wireHost(d *pluginDeps) {
-	logf := d.logf
-	if logf == nil {
-		logf = func(string, ...any) {}
+type daemonErrorJournal struct{}
+
+func (daemonErrorJournal) Write(r errlog.Record) { daemonJournal.Write(r) }
+
+func (daemonErrorJournal) Groups(q errlog.Query) ([]errlog.Group, error) {
+	a := sharedErrorsAPI(daemonJournal)
+	if a == nil {
+		return nil, protocol.ErrUnavailable
 	}
+	return a.Groups(q)
+}
+
+func (daemonErrorJournal) Get(errID string) (errlog.Detail, bool, error) {
+	a := sharedErrorsAPI(daemonJournal)
+	if a == nil {
+		return errlog.Detail{}, false, protocol.ErrUnavailable
+	}
+	d, err := a.Get(errID)
+	if errors.Is(err, core.ErrNotFound) {
+		return errlog.Detail{}, false, nil
+	}
+	return d, err == nil, err
+}
+
+var sharedErrors struct {
+	sync.Mutex
+	j *errlog.Journal
+	a *errorsAPI
+}
+
+func sharedErrorsAPI(j *errlog.Journal) *errorsAPI {
+	if j.Dir() == "" {
+		return nil
+	}
+	sharedErrors.Lock()
+	defer sharedErrors.Unlock()
+	if sharedErrors.j != j {
+		host, _ := os.Hostname()
+		sharedErrors.j, sharedErrors.a = j, newErrorsAPI(j, host, time.Now)
+	}
+	return sharedErrors.a
+}
+
+func wireHost(d *pluginDeps) {
 	nodeID := protocol.SelfNodeID
 	var fleetFn func() core.FleetAPI
 	var nodeAPI func(string) (core.API, error)
@@ -59,7 +100,7 @@ func wireHost(d *pluginDeps) {
 		submit = func(ts int64, ms map[string]float64) bool { return d.submitSeries(ts, MetricSet(ms)) }
 	}
 	own, ownMsg := detectOwnContainer()
-	logf("plugins: %s", ownMsg)
+	d.log.Infof("plugins: %s", ownMsg)
 	svc, err := pluginhost.NewService(pluginhost.ServiceDeps{
 		StateDir:  d.stateDir,
 		Inventory: func() plugin.Inventory { return d.inventory },
@@ -76,6 +117,7 @@ func wireHost(d *pluginDeps) {
 			return d.getCfg().ServerName()
 		},
 		CoreVersion: d.coreVersion,
+		Isolation:   func() string { return string(currentIsolation(d).Tier) },
 		Submit:      submit,
 		Deliver: func(a pluginhost.AlertOut) {
 			if d.deliverAlert != nil {
@@ -87,8 +129,9 @@ func wireHost(d *pluginDeps) {
 				d.deliverReport(alertFromPlugin(a))
 			}
 		},
-		Logf: logf,
-		Now:  d.now,
+		Log:    d.log,
+		Errors: daemonErrorJournal{},
+		Now:    d.now,
 
 		LogRoots: func() []string { return pluginHostPolicy(d).LogRoots },
 		ControlDeny: func() []string {
@@ -129,7 +172,7 @@ func wireHost(d *pluginDeps) {
 		},
 	})
 	if err != nil {
-		logf("plugins: host API unavailable: %v", err)
+		d.log.Errorf("plugins: host API unavailable: %v", err)
 		return
 	}
 	d.hostReg = svc
@@ -143,11 +186,11 @@ func wireHost(d *pluginDeps) {
 		}
 		if pluginIsRoot() && currentIsolation(d).Tier != pluginrt.TierSystemd {
 			if err := pluginEnsureUser(); err != nil {
-				logf("plugins: %v", err)
+				d.log.Errorf("plugins: %v", err)
 			}
 		}
 		if err := svc.Listen(d.hostDir); err != nil {
-			logf("plugins: host socket: %v", err)
+			d.log.Errorf("plugins: host socket: %v", err)
 		}
 	})
 	d.stops = append(d.stops, func() {
@@ -235,11 +278,11 @@ func readHostProbeFile(ctx context.Context, path string, max int) ([]byte, error
 		err error
 	}
 	ch := make(chan result, 1)
-	go func() {
+	safego.Once("plugins:probe", func(context.Context) {
 		defer f.Close()
 		b, err := io.ReadAll(io.LimitReader(f, int64(max)))
 		ch <- result{b, err}
-	}()
+	})
 	select {
 	case r := <-ch:
 		return r.b, r.err
@@ -276,7 +319,7 @@ func (e combinedExec) Run(name string, args ...string) ([]byte, error) {
 	cmd, k := killableCmd(e.ctx, name, args...)
 	var mu sync.Mutex
 	var out lastBytes
-	so, se := &tailWriter{max: traceTail}, &tailWriter{max: traceTail}
+	so, se := &tailBuffer{max: traceTail}, &tailBuffer{max: traceTail}
 	cmd.Stdout, cmd.Stderr = lockedWriter{&mu, &out, so}, lockedWriter{&mu, &out, se}
 	rec, err := runKillable(e.ctx, cmd, k)
 	rec.Stdout, rec.Stderr = so.String(), se.String()
@@ -293,7 +336,7 @@ const keepOutput = 64 << 10
 type lockedWriter struct {
 	mu   *sync.Mutex
 	out  *lastBytes
-	tail *tailWriter
+	tail *tailBuffer
 }
 
 func (w lockedWriter) Write(p []byte) (int, error) {

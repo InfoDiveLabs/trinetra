@@ -85,8 +85,10 @@ falls back to defaults rather than crashing (under `Restart=always` a crash
 would become a crash-loop). If the time-series store fails to open, store
 writes are disabled and the daemon keeps running. If the web supervisor fails
 to verify or spawn `trinetra-web`, or the control socket fails to start,
-that failure is logged and the daemon carries on without it. The guiding rule
-is that enhancements are never a reason to take
+that failure is logged and the daemon carries on without it. A panic in one
+goroutine is caught and journaled, and that goroutine alone is restarted or
+stopped (see [Errors, panics and crashes](#errors-panics-and-crashes)). The
+guiding rule is that enhancements are never a reason to take
 the monitor down.
 
 ## The tiered sampler
@@ -410,6 +412,76 @@ The same front-door checks, the same environment variables, and the same
 control socket transport are shared between the manual `trinetra web`
 front-door and this automatic supervisor; the only difference is who decides
 when to launch the child.
+
+## Errors, panics and crashes
+
+Every part of Trinetra logs through Go's `log/slog` into one handler
+(`internal/errlog`). It writes the same line to stderr as before, so
+`journalctl -u trinetra` reads as it always did, and sends `WARN` and `ERROR`
+records to the **error journal**, `/var/lib/trinetra/errors/journal.jsonl`
+(see [Storage: The error journal](09-storage-and-data-model.md#the-error-journal-what-went-wrong-inside-trinetra)).
+
+```mermaid
+graph LR
+  daemon[daemon code] -->|slog| journal[(errors/journal.jsonl)]
+  web[trinetra-web] -->|Errors.Report over the control socket| journal
+  plug[plugins] -->|ReportError, warn and error log lines| journal
+  broker[plugin brokers] -->|failed Docker actions| journal
+  child[fleet children] -->|errors records on the fleet link| journal
+  journal --> cli[trinetra errors and doctor]
+  journal --> page[Errors page]
+  journal -->|redacted view| reader[plugins with errors.read]
+```
+
+**One writer.** The daemon is the only process that writes the journal. One
+goroutine drains a queue of 1,024 records, folds repeats of the same error
+into a count and rotates the file at 8 MiB. A caller never waits on the disk:
+a full queue drops the record and counts it, and a failing disk prints one
+line to stderr. `trinetra-web` cannot write the daemon's files, so its handler
+batches records (every 2 seconds or 50 records), folds repeats of one error in
+a batch into a count, and sends them over the control socket with `Errors.Report`, which needs the full-grant token. The
+daemon accepts at most 50 records a call and 600 a minute, files them under
+`web`, stamps its own host and version, and passes them through the secret
+redactor. When the daemon cannot be reached the batch is dropped and one line
+a minute says so on stderr.
+
+**`safego`.** No daemon goroutine is started with a bare `go` statement. A
+test (`TestNoBareGo`, in `internal/safego`) parses every file and fails on a
+new `go`, `time.AfterFunc` or `WaitGroup.Go` outside a short list of
+exemptions (the journal writer itself, the crash exit timer, timers whose
+callback starts with `safego.Catch`, the plugin sandbox launcher and
+command-line tools). Everything else starts through one of three calls:
+
+- `safego.Go(name, fn)` for a service loop. A panic is journaled with its
+  stack, and then the loop's policy applies:
+  - **restart** (the default): run `fn` again after 1 s, doubling up to
+    5 minutes. Five panics within 10 minutes stop it, with one
+    warning alert, `component <name> stopped after repeated panics`.
+  - **stop**: one panic stops it, with the alert
+    `component <name> stopped after a panic`. Three components use it because
+    a listener's accept loop cannot safely be entered twice: `control` (the
+    control socket), `fleet:listener` (the fleet master's port) and
+    `plugins:host` (the socket plugins call the host on). Connections already
+    open keep running.
+
+  A stopped component stays down until the daemon restarts; sampling and
+  alerting carry on. Names are unique, so the alert names exactly one loop.
+- `safego.Once(name, fn)` for a task (one connection, one send, one job): a
+  panic is journaled and the goroutine ends. Running a one-shot task twice
+  would be a bug.
+- `defer safego.Catch(name, after)` inside callbacks such as an HTTP handler
+  or a timer, so the panic is journaled and `after` turns it into an error
+  result (a `500`, a failed job, a skipped tick).
+
+**Crashes.** What `safego` cannot catch still leaves a trace. A panic on the
+main goroutine, or a deliberate fatal exit, writes a crash report to
+`errors/crash-<time>.json` before the process exits. For crashes the Go runtime
+handles itself (a `fatal error`, `SIGQUIT`, an unrecovered panic), the daemon
+and `trinetra-web` send the runtime's crash output to
+`errors/crash-output-<process>.txt`. The next daemon start, or the web
+supervisor when the child exits, turns that file into a report. A report
+holds the stacks and the config file's SHA-256, never the config. See
+[Operations: Crash reports](10-operations.md#crash-reports).
 
 ## The control socket
 

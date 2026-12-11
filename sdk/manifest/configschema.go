@@ -132,7 +132,10 @@ func validateString(p *SchemaProp, s string) string {
 	if p.Pattern != "" {
 		re, err := regexp.Compile("^(?:" + p.Pattern + ")$")
 		if err != nil || !re.MatchString(s) {
-			return "does not match the required pattern"
+			if p.Description != "" {
+				return "does not match the expected format: " + p.Description
+			}
+			return "does not match the expected format " + p.Pattern
 		}
 	}
 	return ""

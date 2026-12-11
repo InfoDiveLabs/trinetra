@@ -28,6 +28,8 @@ type fakeSink struct {
 	// order records each Apply/Backfill call as "apply:<seqs>" / "backfill:<seqs>",
 	// so a test can assert call order without relying on timing.
 	order []string
+	// backfillErr, if set, is returned by Backfill instead of storing.
+	backfillErr error
 }
 
 func newFakeSink() *fakeSink {
@@ -49,6 +51,9 @@ func (s *fakeSink) Apply(id string, recs []Record) error {
 func (s *fakeSink) Backfill(id string, recs []Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.backfillErr != nil {
+		return s.backfillErr
+	}
 	s.backfill[id] = append(s.backfill[id], recs...)
 	s.order = append(s.order, fmt.Sprintf("backfill:%s", seqRangeOf(recs)))
 	return nil
@@ -778,11 +783,11 @@ func TestMasterLogsLiveSinkFailure(t *testing.T) {
 	var logs []string
 	f := newMasterFixture(t, func(c *MasterConfig) {
 		c.Sink = failingLiveSink{c.Sink}
-		c.Logf = func(format string, args ...any) {
+		c.Log = funcLog(func(format string, args ...any) {
 			mu.Lock()
 			logs = append(logs, fmt.Sprintf(format, args...))
 			mu.Unlock()
-		}
+		})
 	})
 	_, c := f.join(t, nil)
 	live, _ := json.Marshal(LiveUpdate{SentAt: time.Now().Unix()})
@@ -891,5 +896,18 @@ func TestHandleLiveSerializesConcurrentUpdatesForSameNode(t *testing.T) {
 	sink.mu.Unlock()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Sink.Live call order = %v, want %v", got, want)
+	}
+}
+
+func TestBackfillBusyIsRetryable(t *testing.T) {
+	f := newMasterFixture(t)
+	_, c := f.join(t, nil)
+	f.sink.mu.Lock()
+	f.sink.backfillErr = fmt.Errorf("node: %w", ErrBusy)
+	f.sink.mu.Unlock()
+	resp := postBatch(t, c, f.srv.URL+PathBackfill, []Record{{Kind: KindErrors, TS: 1, Data: json.RawMessage(`{}`)}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("status %d retry-after %q", resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
 }

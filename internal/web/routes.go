@@ -134,6 +134,9 @@ func newHandler(d Deps) http.Handler {
 	// /updates: self-update status + manual actions over
 	// core.API.UpdateStatus/UpdateCheck/UpdateApply/UpdateRollback.
 	mux.HandleFunc("GET /updates", requireRole(RoleAdmin, d, updatesPageHandler(d)))
+	mux.HandleFunc("GET /errors", requireRole(RoleAdmin, d, errorsPageHandler(d)))
+	mux.HandleFunc("GET /errors/{id}", requireRole(RoleAdmin, d, errorDetailHandler(d)))
+	mux.HandleFunc("GET /errors/crash/{name}", requireRole(RoleAdmin, d, crashPageHandler(d)))
 	mux.HandleFunc("POST /updates/check", updatesMutation(d, updatesCheckHandler(d)))
 	mux.HandleFunc("POST /updates/apply", updatesMutation(d, updatesApplyHandler(d)))
 	mux.HandleFunc("POST /updates/rollback", updatesMutation(d, updatesRollbackHandler(d)))
@@ -207,7 +210,7 @@ func newHandler(d Deps) http.Handler {
 	users := newUserStore(d.StateDir)
 	// gzipMiddleware is the outermost wrap: it compresses large responses (history/series
 	// JSON) for congested uplinks, gated on Accept-Encoding: gzip and a 1KB minimum.
-	return gzipMiddleware(securityHeaders(sessionMiddleware(sessions, userMiddleware(users, withFleetMemo(withNodeRouter(d, mux))))))
+	return recoverHandler(gzipMiddleware(securityHeaders(sessionMiddleware(sessions, userMiddleware(users, withFleetMemo(withNodeRouter(d, mux)))))))
 }
 
 // assetHandler wraps http.FileServer to force a deterministic Content-Type for the

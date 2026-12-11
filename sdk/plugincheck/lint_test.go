@@ -302,3 +302,15 @@ func TestProviderUnattendedWarns(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorsReadPermAPIRule(t *testing.T) {
+	m := scopedManifest([]manifest.Permission{manifest.PermErrorsRead}, nil, nil)
+	m.HostAPI = "^1.3"
+	fs := Manifest(m, ModeHost)
+	eq(t, fs, "perm-api")
+	if fs[0].Msg != "errors.read needs host_api ^1.4; plugin declares ^1.3" {
+		t.Fatalf("%+v", fs[0])
+	}
+	m.HostAPI = "^1.4"
+	eq(t, Manifest(m, ModeHost))
+}

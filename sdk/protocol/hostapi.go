@@ -64,6 +64,10 @@ var MethodPermissions = map[string][]manifest.Permission{
 	MethodContainerAction: {manifest.PermDockerControl},
 	MethodDockerPrune:     {manifest.PermDockerPrune},
 	MethodComposeUpdate:   {manifest.PermDockerUpdate},
+
+	MethodReportError: nil,
+	MethodErrors:      {manifest.PermErrorsRead},
+	MethodError:       {manifest.PermErrorsRead},
 }
 
 // AllowedMethods returns the Plugin.* methods whose required permissions are all in granted.

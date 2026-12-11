@@ -5,6 +5,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/capability"
 )
@@ -25,7 +26,7 @@ type pluginDeps struct {
 	submitSeries  func(ts int64, ms MetricSet) bool
 	deliverAlert  func(a Alert)
 	deliverReport func(a Alert)
-	logf          func(format string, args ...any)
+	log           errlog.Logger
 	now           func() time.Time
 	coreVersion   string
 	docker        dockerAccess

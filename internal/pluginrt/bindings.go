@@ -294,7 +294,7 @@ func (m *Manager) ensureBindings() error {
 func (m *Manager) loadBindings() error {
 	bs, err := m.d.Store.LoadBindings()
 	if errors.Is(err, errBindingsCorrupt) {
-		m.d.Logf("plugins: %v; starting with no bindings", err)
+		m.d.Log.Warnf("plugins: %v; starting with no bindings", err)
 		m.audit("system", "system", "plugin.unbind", "", "", err.Error())
 		bs, err = nil, nil
 	}
@@ -302,7 +302,7 @@ func (m *Manager) loadBindings() error {
 	defer m.bmu.Unlock()
 	m.bindErr = err
 	if err != nil {
-		m.d.Logf("plugins: bindings unavailable: %v", err)
+		m.d.Log.Errorf("plugins: bindings unavailable: %v", err)
 		return err
 	}
 	m.bindings = bs
@@ -364,7 +364,7 @@ func (m *Manager) resolveWith(actor, via string, override *plugin.Installed) {
 	}
 	r, err := m.records(override)
 	if err != nil {
-		m.d.Logf("plugins: bindings: %v", err)
+		m.d.Log.Errorf("plugins: bindings: %v", err)
 		return
 	}
 	old := m.bindingsSnapshot()
@@ -373,7 +373,7 @@ func (m *Manager) resolveWith(actor, via string, override *plugin.Installed) {
 		return
 	}
 	if err := m.d.Store.SaveBindings(next); err != nil {
-		m.d.Logf("plugins: save bindings: %v", err)
+		m.d.Log.Errorf("plugins: save bindings: %v", err)
 		return
 	}
 	m.bmu.Lock()

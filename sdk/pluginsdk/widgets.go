@@ -66,6 +66,11 @@ func Form(title, actionID, submit string, fields ...protocol.FormField) protocol
 	return protocol.Widget{Kind: protocol.WidgetForm, Title: title, Form: &protocol.FormWidget{Action: actionID, Fields: fields, Submit: submit}}
 }
 
+// Link is optional text and 1 to MaxLinksPerWidget https links that open in a new tab.
+func Link(title, text string, links ...protocol.Link) protocol.Widget {
+	return protocol.Widget{Kind: protocol.WidgetLink, Title: title, Link: &protocol.LinkWidget{Text: text, Links: links}}
+}
+
 func resolveLocal(ws []protocol.Widget, pluginID string) []protocol.Widget {
 	for i := range ws {
 		t := ws[i].Timeseries

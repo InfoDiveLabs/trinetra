@@ -867,6 +867,11 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .pw-kv dt{color:var(--muted); font-size:12px} .pw-kv dd{margin:0; overflow-wrap:anywhere}
 .plugin-log{margin:0; max-height:320px; overflow:auto; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere}
 .pw-text p{margin:0 0 8px} .pw-plain{white-space:pre-wrap}
+.pw-link-text{margin:0 0 10px; overflow-wrap:anywhere}
+.pw-links{display:flex; flex-wrap:wrap; gap:8px}
+.pw-links .btn{max-width:100%; min-width:0; text-decoration:none; overflow-wrap:anywhere}
+.pw-link-host{font-family:var(--font-mono); font-size:11.5px; font-weight:400}
+@media (max-width:640px){.pw-links .btn{flex:1 1 100%; justify-content:space-between}}
 .pw-form,.pw-action{display:grid; gap:8px; justify-items:start}
 .pw-form label.field{width:100%; max-width:420px; margin-bottom:6px}
 .pw-form input[type=text],.pw-form input[type=number],.pw-form input[type=password],.pw-form select,#integration-page input[type=text],#integration-page input[type=number],#integration-page input[type=password],#integration-page select,#integration-page textarea{width:100%; max-width:420px}
@@ -905,3 +910,42 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .pw-text .pw-host-mark,.pw-text .pw-run{display:none}
 .pw-run code{font-family:var(--mono, ui-monospace, monospace)}
 .pw-typed{display:block; margin:0 0 8px}
+
+/* errors page */
+.err-filter{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+.err-filter select{width:auto; min-width:150px}
+.err-groups .num,.err-table .num{text-align:right}
+.err-groups td.err-lvl{width:1%; white-space:nowrap}
+.err-readfail{color:var(--warn); font-size:13px}
+#errors-page a.chip{text-decoration:none}
+#errors-page a.chip:hover{color:var(--text)}
+.err-groups th,.err-groups .nowrap{white-space:nowrap}
+.err-groups tr.is-panic td:first-child{box-shadow:inset 3px 0 0 var(--crit)}
+.err-msg a{display:flex; gap:8px; align-items:baseline; text-decoration:none; color:var(--text); min-width:0}
+.err-msg a:hover .mono{text-decoration:underline; text-decoration-color:var(--faint); text-underline-offset:3px}
+.err-msg .mono{overflow-wrap:anywhere}
+.err-headline{display:flex; gap:12px; align-items:flex-start; margin-bottom:16px; padding:14px 16px; background:var(--surface); border:1px solid var(--border); border-radius:var(--r)}
+.err-headline.is-panic{border-left:3px solid var(--crit)}
+.err-msgline{margin:0; flex:1; min-width:0; font:600 14px/1.5 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere}
+.err-counts .count .n.err-n{font-size:18px; line-height:1.3; overflow-wrap:anywhere}
+.logbox.err-stack{max-height:480px; white-space:pre; overflow:auto}
+.err-field{margin-top:12px}
+.err-field .logbox{margin-top:4px; max-height:260px}
+.err-kv{max-width:640px; margin:0}
+.err-inline{margin:0; font:inherit; white-space:pre-wrap; overflow-wrap:anywhere}
+.err-kv dd{text-align:left; overflow-wrap:anywhere}
+.err-details{margin-top:14px}
+.err-details summary{cursor:pointer; font-size:13px; color:var(--muted)}
+.err-details[open] summary{margin-bottom:6px}
+@media (max-width:640px){
+  .err-filter{width:100%}
+  .err-filter select{flex:1 1 0; width:auto; min-width:0}
+  .err-filter .btn{flex:none; min-height:44px}
+  .err-headline{flex-direction:column; gap:8px}
+  .logbox.err-stack{font-size:11px}
+  .err-groups tr.is-panic td:first-child{box-shadow:none}
+  .err-groups tr.is-panic{box-shadow:inset 3px 0 0 var(--crit)}
+  table.cards td.err-msg{font-size:13.5px; font-weight:550}
+  .err-counts .count .n.err-n{font-size:15px}
+  .err-groups td.err-lvl{width:auto}
+}

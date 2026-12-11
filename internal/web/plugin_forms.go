@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -214,7 +213,7 @@ func integrationConfigHandler(d Deps) http.HandlerFunc {
 			if errors.As(err, &fe) {
 				opts.Errs = fe
 			} else {
-				log.Printf("web: plugin %s config: %v", id, err)
+				webLog.Errorf("web: plugin %s config: %v", id, err)
 				opts.Flash, opts.FlashErr = "The settings could not be saved. See the daemon log for details.", true
 				status = http.StatusInternalServerError
 			}

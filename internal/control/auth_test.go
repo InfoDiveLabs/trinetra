@@ -199,7 +199,7 @@ func goLiterals(t *testing.T, files ...string) map[string]bool {
 
 func allKnownMethods() []string {
 	set := map[string]bool{}
-	for _, l := range [][]string{CoreMethods, fleetMethods, statusPageMethods, PluginsMethods} {
+	for _, l := range [][]string{CoreMethods, fleetMethods, statusPageMethods, errorsMethods, PluginsMethods} {
 		for _, m := range l {
 			set[m] = true
 		}
@@ -216,7 +216,7 @@ func allKnownMethods() []string {
 }
 
 func TestMethodListsMatchDispatch(t *testing.T) {
-	cases := goLiterals(t, "server.go", "plugins.go", "plugin_host.go")
+	cases := goLiterals(t, "server.go", "errors.go", "plugins.go", "plugin_host.go")
 	known := map[string]bool{}
 	for _, m := range allKnownMethods() {
 		known[m] = true
@@ -226,7 +226,7 @@ func TestMethodListsMatchDispatch(t *testing.T) {
 			t.Errorf("dispatch handles %q but no method list names it", c)
 		}
 	}
-	for _, l := range [][]string{CoreMethods, fleetMethods, statusPageMethods, PluginsMethods} {
+	for _, l := range [][]string{CoreMethods, fleetMethods, statusPageMethods, errorsMethods, PluginsMethods} {
 		for _, m := range l {
 			if m != "Subscribe" && !cases[m] {
 				t.Errorf("method list names %q but no dispatch case handles it", m)

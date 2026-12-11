@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 var (
@@ -44,7 +45,10 @@ func killableCmd(ctx context.Context, name string, args ...string) (*exec.Cmd, *
 		k.signal(p, syscall.SIGTERM)
 		k.mu.Lock()
 		if !k.stopped {
-			k.timer = time.AfterFunc(killGrace, func() { k.signal(p, syscall.SIGKILL) })
+			k.timer = time.AfterFunc(killGrace, func() {
+				defer safego.Catch("exec:kill", nil)
+				k.signal(p, syscall.SIGKILL)
+			})
 		}
 		k.mu.Unlock()
 		return nil
@@ -156,18 +160,3 @@ func errnoName(err error) string {
 	}
 	return err.Error()
 }
-
-// tailWriter keeps the last max bytes written to it.
-type tailWriter struct {
-	max int
-	b   []byte
-}
-
-func (t *tailWriter) Write(p []byte) (int, error) {
-	if t.b = append(t.b, p...); len(t.b) > 2*t.max {
-		t.b = append(t.b[:0], t.b[len(t.b)-t.max:]...)
-	}
-	return len(p), nil
-}
-
-func (t *tailWriter) String() string { return string(t.b[max(0, len(t.b)-t.max):]) }

@@ -15,6 +15,7 @@ const (
 	WidgetAction     WidgetKind = "action"
 	WidgetText       WidgetKind = "text"
 	WidgetStatus     WidgetKind = "status"
+	WidgetLink       WidgetKind = "link"
 )
 
 const (
@@ -26,6 +27,9 @@ const (
 	MaxSeriesPerChart = 12
 	MaxRowActions     = 4
 	MaxActionRows     = 200
+	MaxLinksPerWidget = 4
+	MaxLinkURL        = 8192
+	MaxLinkLabel      = 80
 )
 
 type UserContext struct {
@@ -78,6 +82,7 @@ type Widget struct {
 	Action     *ActionWidget     `json:"action,omitempty"`
 	Text       *TextWidget       `json:"text,omitempty"`
 	Status     *StatusWidget     `json:"status,omitempty"`
+	Link       *LinkWidget       `json:"link,omitempty"`
 }
 
 type SeriesRef struct {
@@ -152,4 +157,16 @@ type StatusItem struct {
 
 type StatusWidget struct {
 	Items []StatusItem `json:"items"`
+}
+
+// Link is one https link a link widget shows as a button.
+type Link struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+// LinkWidget is optional text and 1 to MaxLinksPerWidget links that open in a new tab.
+type LinkWidget struct {
+	Text  string `json:"text,omitempty"`
+	Links []Link `json:"links"`
 }

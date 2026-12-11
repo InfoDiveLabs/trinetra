@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin/plugintest"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
@@ -97,7 +98,7 @@ func realPluginManager(t *testing.T) plugin.Manager {
 		Inventory: func() plugin.Inventory { return mgr.Inventory() },
 		Submit:    func(int64, map[string]float64) bool { return true },
 		Deliver:   func(pluginhost.AlertOut) {},
-		Logf:      t.Logf,
+		Log:       errlog.For("plugins"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +112,7 @@ func realPluginManager(t *testing.T) plugin.Manager {
 		Store: store, Host: func() plugin.HostRegistry { return svc }, Supervisor: sup,
 		AllowUnverified: func() bool { return true }, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Now: time.Now,
 		Validate: manifest.ValidateValues, Coerce: manifest.CoerceStrings, WithDefaults: manifest.WithDefaults, Redact: manifest.Redact,
-		Logf: t.Logf,
+		Log: errlog.For("plugins"),
 	})
 	t.Cleanup(mgr.StopAll)
 	return plugin.Compose(mgr, svc.UI, nil, nil)

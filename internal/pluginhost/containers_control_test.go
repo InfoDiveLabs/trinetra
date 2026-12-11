@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -13,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -45,7 +46,8 @@ type ctlRig struct {
 	verified []string
 	facts    func(ContainerFacts) ContainerFacts
 	state    string
-	logs     []string
+	logs     func() []errlogtest.Line
+	journal  *memJournal
 	details  []ContainerDetail
 }
 
@@ -62,21 +64,20 @@ var allVerbs = []string{"start", "stop", "restart", "pause", "unpause", "kill"}
 func newCtlRig(t *testing.T, scope manifest.Scope) *ctlRig {
 	t.Helper()
 	r := &ctlRig{t: t, inv: newFakeInv(), events: map[string][]protocol.EventNotice{}, labelled: map[string]bool{"lab": true},
-		ids: map[string]string{}, canon: map[string]string{}}
+		ids: map[string]string{}, canon: map[string]string{}, journal: &memJournal{}}
 	r.core = &fakeCore{}
 	for _, n := range ctlNames {
 		r.core.mon.Containers = append(r.core.mon.Containers, core.MonitoringContainerView{Name: n, State: "running"})
 	}
 	now := time.Unix(1_800_000_000, 0)
 	r.state = t.TempDir()
+	var log errlog.Logger
+	log, r.logs = errlogtest.New(t)
 	s, err := NewService(ServiceDeps{
 		StateDir: r.state, Inventory: func() plugin.Inventory { return r.inv }, Core: r.core, NodeID: "n1", CoreVersion: "v1",
-		Now: func() time.Time { return now },
-		Logf: func(f string, a ...any) {
-			r.mu.Lock()
-			r.logs = append(r.logs, fmt.Sprintf(f, a...))
-			r.mu.Unlock()
-		},
+		Now:         func() time.Time { return now },
+		Log:         log,
+		Errors:      r.journal,
 		Own:         func() Own { r.mu.Lock(); defer r.mu.Unlock(); return r.own },
 		ControlDeny: func() []string { r.mu.Lock(); defer r.mu.Unlock(); return r.deny },
 		Audit: func(e plugin.AuditEntry) error {
@@ -195,7 +196,7 @@ func (r *ctlRig) waitJob(id string) protocol.JobStatus {
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		if st.State != protocol.JobRunning && r.inflight() == 0 {
+		if audit, _, _ := r.snapshot(); st.State != protocol.JobRunning && r.inflight() == 0 && resultsAudited(audit) {
 			return st
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -214,6 +215,19 @@ func (r *ctlRig) busy(target string) bool {
 	r.s.Actions.mu.Lock()
 	defer r.s.Actions.mu.Unlock()
 	return r.s.Actions.busy[string(KindContainer)+"\x00"+target]
+}
+
+func resultsAudited(audit []string) bool {
+	allowed, results := 0, 0
+	for _, l := range audit {
+		switch {
+		case strings.HasSuffix(l, ": allowed"):
+			allowed++
+		case strings.Contains(l, ": ok ("), strings.Contains(l, ": failed: "):
+			results++
+		}
+	}
+	return results >= allowed
 }
 
 func hasLine(lines []string, sub string) bool {

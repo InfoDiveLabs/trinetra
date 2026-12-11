@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
 )
 
@@ -64,8 +65,8 @@ type pendingCall struct {
 
 // rpcRegistry is the master's pending-RPC registry: id -> {node, created.
 type rpcRegistry struct {
-	now  func() time.Time
-	logf func(format string, args ...any)
+	now func() time.Time
+	log errlog.Logger
 
 	mu      sync.Mutex
 	pending map[string]*pendingCall
@@ -75,14 +76,11 @@ type rpcRegistry struct {
 }
 
 // newRPCRegistry builds an rpcRegistry.
-func newRPCRegistry(now func() time.Time, logf func(string, ...any)) *rpcRegistry {
+func newRPCRegistry(now func() time.Time, log errlog.Logger) *rpcRegistry {
 	if now == nil {
 		now = time.Now
 	}
-	if logf == nil {
-		logf = func(string, ...any) {}
-	}
-	return &rpcRegistry{now: now, logf: logf, pending: map[string]*pendingCall{}, lastReject: map[string]time.Time{}}
+	return &rpcRegistry{now: now, log: log, pending: map[string]*pendingCall{}, lastReject: map[string]time.Time{}}
 }
 
 // logRejectRateLimited logs one Deliver-rejection line for nodeID, at most once per second
@@ -97,7 +95,7 @@ func (r *rpcRegistry) logRejectRateLimited(nodeID, format string, args ...any) {
 	}
 	r.lastReject[nodeID] = now
 	r.rejectMu.Unlock()
-	r.logf(format, args...)
+	r.log.Warnf(format, args...)
 }
 
 // randomRPCID returns 16 random bytes, hex-encoded.
@@ -201,7 +199,7 @@ func (r *rpcRegistry) Deliver(nodeID, id string, body []byte) {
 
 	var res rpcResultData
 	if err := json.Unmarshal(body, &res); err != nil {
-		r.logf("fleet: rpc result for id %s from node %s: invalid body: %v", id, nodeID, err)
+		r.log.Warnf("fleet: rpc result for id %s from node %s: invalid body: %v", id, nodeID, err)
 		return
 	}
 	p.ch <- res // buffered 1: Call is either still waiting or has already timed out (never reads again); this never blocks.

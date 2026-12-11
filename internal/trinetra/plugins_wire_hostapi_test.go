@@ -2,7 +2,7 @@ package trinetra
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +12,10 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/control"
+	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -243,7 +247,7 @@ func TestActionsAuditToLogOnceRuntimeIsWired(t *testing.T) {
 	restoreActionAudit(t)
 	old := pluginAudit
 	t.Cleanup(func() { pluginAudit = old })
-	d := &pluginDeps{stateDir: t.TempDir(), libDir: t.TempDir(), logf: func(string, ...any) {}, now: time.Now}
+	d := &pluginDeps{stateDir: t.TempDir(), libDir: t.TempDir(), log: testLog(t), now: time.Now}
 	wireRuntime(d)
 	d.inventory = newHostTestInventory(actionTestInstalled())
 	wireHost(d)
@@ -271,8 +275,8 @@ func TestWireHostOwnContainerReachesActions(t *testing.T) {
 	p.GrantedScope = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{
 		manifest.PermDockerControl: {Verbs: []string{"restart"}, Targets: []string{"all"}},
 	}}
-	var logs []string
-	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(p), now: time.Now, logf: func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }}
+	log, lines := errlogtest.New(t)
+	d := &pluginDeps{stateDir: t.TempDir(), inventory: newHostTestInventory(p), now: time.Now, log: log}
 	wireHost(d)
 	t.Cleanup(func() { d.stops[0]() })
 	acts := d.hostReg.(*pluginhost.Service).Actions
@@ -297,7 +301,106 @@ func TestWireHostOwnContainerReachesActions(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("detected %d times, want once at wiring", calls)
 	}
-	if !slices.Contains(logs, "plugins: own-container-detected") {
-		t.Fatalf("detection not logged: %q", logs)
+	if got := lines(); !slices.Contains(got, errlogtest.Line{Level: "INFO", Msg: "plugins: own-container-detected"}) {
+		t.Fatalf("detection not logged: %q", got)
+	}
+}
+
+func TestDaemonErrorJournalAdapter(t *testing.T) {
+	old := daemonJournal
+	t.Cleanup(func() { daemonJournal = old })
+	daemonJournal = nil
+	var j daemonErrorJournal
+	j.Write(errlog.Record{Msg: "x"})
+	if _, err := j.Groups(errlog.Query{}); !errors.Is(err, protocol.ErrUnavailable) {
+		t.Fatalf("groups without journal: %v", err)
+	}
+	if _, _, err := j.Get("0123456789ab"); !errors.Is(err, protocol.ErrUnavailable) {
+		t.Fatalf("get without journal: %v", err)
+	}
+	dir := t.TempDir()
+	daemonJournal = errlog.Open(errlog.Options{Dir: dir, Host: "h"})
+	defer daemonJournal.Close()
+	j.Write(errlog.Record{Level: errlog.LevelError, Component: "plugin:demo", Msg: "boom", ErrID: "0123456789ab"})
+	daemonJournal.Flush(5 * time.Second)
+	gs, err := j.Groups(errlog.Query{})
+	if err != nil || len(gs) != 1 || gs[0].Component != "plugin:demo" {
+		t.Fatalf("groups %+v %v", gs, err)
+	}
+	if _, ok, err := j.Get("0123456789ab"); !ok || err != nil {
+		t.Fatalf("get %v %v", ok, err)
+	}
+}
+
+func TestAdminViewUnaffectedByPluginRead(t *testing.T) {
+	old := daemonJournal
+	t.Cleanup(func() { daemonJournal = old })
+	daemonJournal = errlog.Open(errlog.Options{Dir: t.TempDir(), Host: "h"})
+	defer daemonJournal.Close()
+	const id = "0123456789ab"
+	tails := map[string]string{"argv": "docker restart db", "stderr_tail": "TAIL-ERR", "stdout_tail": "TAIL-OUT", "exit": "1"}
+	daemonJournal.Write(errlog.Record{Level: errlog.LevelError, Component: "broker:docker.control", ErrID: id, Msg: "restart failed", Fields: tails})
+	daemonJournal.Flush(5 * time.Second)
+
+	m := manifest.Manifest{ID: "issues", Version: "1.0.0", HostAPI: "^1.4", Permissions: []manifest.Permission{manifest.PermErrorsRead}}
+	inv := newHostTestInventory(plugin.Installed{ID: "issues", Version: "1.0.0", State: plugin.StateEnabled, Granted: m.Permissions, Manifest: m})
+	reg := pluginhost.NewRegistrar(control.NewTokens())
+	if _, err := reg.Register("issues", m.Permissions, false); err != nil {
+		t.Fatal(err)
+	}
+	h := pluginhost.NewHost(pluginhost.HostDeps{Inventory: func() plugin.Inventory { return inv }, Registrar: reg, Errors: daemonErrorJournal{}})
+	if _, err := h.Hello("issues", protocol.HelloRequest{HostAPI: m.HostAPI, PluginVersion: m.Version, PluginID: m.ID}); err != nil {
+		t.Fatal(err)
+	}
+	admin := daemonErrorsAPI(daemonJournal)
+	adminHasTails := func(when string) {
+		t.Helper()
+		d, err := admin.Get(id)
+		if err != nil || d.Latest.Fields["stderr_tail"] != "TAIL-ERR" || d.Latest.Fields["argv"] == "" || d.Recent[0].Fields["stdout_tail"] != "TAIL-OUT" {
+			t.Errorf("%s: admin detail %+v %v", when, d, err)
+		}
+		gs, err := admin.Groups(core.ErrorQuery{})
+		if err != nil || len(gs) != 1 || gs[0].Msg != "restart failed" {
+			t.Errorf("%s: admin groups %+v %v", when, gs, err)
+		}
+	}
+	pluginHasNoTails := func(when string) {
+		t.Helper()
+		resp, err := h.Errors("issues", protocol.ErrorsQuery{})
+		if err != nil || len(resp.Groups) != 1 {
+			t.Fatalf("%s: plugin groups %+v %v", when, resp, err)
+		}
+		d, err := h.Error("issues", protocol.ErrorRequest{ErrID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal([]any{resp, d})
+		if strings.Contains(string(b), "TAIL-") || strings.Contains(string(b), "argv") {
+			t.Errorf("%s: plugin saw tails: %s", when, b)
+		}
+	}
+	adminHasTails("before")
+	pluginHasNoTails("after admin read")
+	adminHasTails("after plugin read")
+	pluginHasNoTails("again")
+}
+
+func TestDaemonErrorJournalSharesAdminCache(t *testing.T) {
+	old := daemonJournal
+	t.Cleanup(func() { daemonJournal = old })
+	daemonJournal = errlog.Open(errlog.Options{Dir: t.TempDir(), Host: "h"})
+	defer daemonJournal.Close()
+	if daemonErrorsAPI(daemonJournal) != daemonErrorsAPI(daemonJournal) {
+		t.Fatal("each call builds a new errors API")
+	}
+	daemonJournal.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", ErrID: "0123456789ab", Msg: "one"})
+	daemonJournal.Flush(5 * time.Second)
+	if gs, err := daemonErrorsAPI(daemonJournal).Groups(core.ErrorQuery{}); err != nil || len(gs) != 1 {
+		t.Fatalf("admin %v %v", gs, err)
+	}
+	daemonJournal.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", ErrID: "0123456789ac", Msg: "two"})
+	daemonJournal.Flush(5 * time.Second)
+	if gs, err := (daemonErrorJournal{}).Groups(errlog.Query{}); err != nil || len(gs) != 1 {
+		t.Errorf("plugin path did not use the admin cache: %d groups %v", len(gs), err)
 	}
 }

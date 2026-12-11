@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,6 +149,61 @@ func TestTargetsFormSaysSavingRestarts(t *testing.T) {
 	e, _ := targetsEnv(t)
 	if body := e.get(RoleAdmin, "/integrations/demo").Body.String(); !strings.Contains(body, "Saving restarts the plugin") {
 		t.Errorf("no restart note on the targets form")
+	}
+}
+
+func failedDockerEnv(t *testing.T) (*pluginEnv, *fakeManager) {
+	st := enabledDockerStatus()
+	st.State = plugin.StateFailed
+	m := newFakeManager(st)
+	return newPluginEnv(t, m), m
+}
+
+func TestConsentForFailedPluginPrefillsTargets(t *testing.T) {
+	e, _ := failedDockerEnv(t)
+	body := e.get(RoleAdmin, "/integrations/demo/enable").Body.String()
+	mustContain(t, body, `name="targets.docker.control" value="web-*"`)
+}
+
+func TestReenableFailedWithNoPicksClearsTargets(t *testing.T) {
+	e, m := failedDockerEnv(t)
+	if rr := e.post(RoleAdmin, "/integrations/demo/enable", nil); rr.Code != http.StatusSeeOther || len(m.enabled) != 1 {
+		t.Fatalf("status %d enables %d: %s", rr.Code, len(m.enabled), rr.Body.String())
+	}
+	if got, ok := m.enabled[0].Targets[manifest.PermDockerControl]; !ok || len(got) != 0 {
+		t.Errorf("targets = %v", m.enabled[0].Targets)
+	}
+}
+
+func TestEnableInstalledWithNoPicksSendsNoTargets(t *testing.T) {
+	st := dockerControlStatus(plugin.TrustVerified)
+	st.State = plugin.StateInstalled
+	m := newFakeManager(st)
+	e := newPluginEnv(t, m)
+	if rr := e.post(RoleAdmin, "/integrations/demo/enable", nil); rr.Code != http.StatusSeeOther || len(m.enabled) != 1 {
+		t.Fatalf("status %d enables %d: %s", rr.Code, len(m.enabled), rr.Body.String())
+	}
+	if m.enabled[0].Targets != nil {
+		t.Errorf("targets = %v", m.enabled[0].Targets)
+	}
+}
+
+func TestAcceptPendingUpdateKeepsUnshownTargets(t *testing.T) {
+	st := enabledDockerStatus()
+	perms := append(slices.Clone(st.Manifest.Permissions), manifest.PermHostInfo)
+	st.Pending = &plugin.PendingUpdate{
+		Version:        "2.0.0",
+		Manifest:       manifest.Manifest{ID: "demo", Version: "2.0.0", Permissions: perms, PermScopes: st.Manifest.PermScopes},
+		NewPermissions: []manifest.Permission{manifest.PermHostInfo},
+		Trust:          plugin.TrustVerified,
+	}
+	m := newFakeManager(st)
+	e := newPluginEnv(t, m)
+	if rr := e.post(RoleAdmin, "/integrations/demo/enable", map[string][]string{"pending": {"1"}, "version": {"2.0.0"}}); rr.Code != http.StatusSeeOther || len(m.enabled) != 1 {
+		t.Fatalf("status %d enables %d: %s", rr.Code, len(m.enabled), rr.Body.String())
+	}
+	if got, ok := m.enabled[0].Targets[manifest.PermDockerControl]; ok {
+		t.Errorf("unshown docker.control targets sent as %v; the stored web-* would be cleared", got)
 	}
 }
 
