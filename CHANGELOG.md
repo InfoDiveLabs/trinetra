@@ -12,7 +12,7 @@ branch; stable releases are tagged on `main`.
 
 ### Added
 
-- Plugin actions, columns and drawer sections on the core screens (host_api 1.5): plugin row actions and columns now appear on Containers, Monitoring, Fleet, Errors and Alerts, and drawer sections in container details, the host page and alert details. An alert page can carry a plugin section (`alert.section`). Plugin authors: see `sdk/CHANGELOG.md` for SDK v0.4.0.
+- Plugin actions, columns and drawer sections on the core screens (host_api 1.5): plugin row actions and columns now appear on Monitoring (containers get actions and columns; services and processes get columns only), Fleet nodes, Alerts and Errors, and drawer sections in container details, the host page and alert details. A button runs from the row or the drawer, and the table and an open drawer refresh in place afterwards. An alert page can carry a plugin section (`alert.section`). Plugin authors: see `sdk/CHANGELOG.md` for SDK v0.4.0.
 - A confirmation dialog for every plugin action. It names the plugin, permission, verb, target and node, and shows the plugin's own text, cut to 160 runes, apart from Trinetra's. A critical action still asks for the typed host name and a passkey.
 - A page reference may carry one parameter: `trinetra:page/<id>?<key>=<val>`. Trinetra passes it to that plugin's own page only, never to another slot or plugin.
 - Sidebar: at most 4 plugin pages sit under each core heading (Monitor and the others); the rest go under Plugins. A page your role cannot open is not listed.
@@ -20,8 +20,9 @@ branch; stable releases are tagged on `main`.
 
 ### Changed
 
-- Placement consent. Installing or updating a plugin now shows "Appears in", the places on the core screens it adds itself to, on the web consent and plan pages and in the CLI. An update that adds a place waits for your approval, as one that adds a permission does. It is enforced for every slot that appears on a core screen, at every host_api, through the same list the consent digest covers. Plugins installed before this release keep working and need no new approval.
+- Placement consent. Installing or updating a plugin now shows "Appears in", the places on the core screens it adds itself to, on the web consent and plan pages and in the CLI. An update that adds a place waits for your approval, as one that adds a permission does, so an updated plugin that gains an action, column, section or tile (the first-party plugins that add one) waits for one re-consent. It is enforced for every slot that appears on a core screen, at every host_api, through the same list the consent digest covers. A plugin you approved before this release keeps the places it already had: an update that adds none asks for nothing and keeps its sections.
 - Older plugins with sections get new consent digests. A plugin that declares host_api ^1.4 or older and has sections (or nav pages) now has its sections counted as places, so its digest differs from beta.2's. A node that counts these sections refuses a push whose consent digest was made without them, so a push of such a plugin between a master and a node on different versions is refused, failing closed, until both are upgraded.
+- A scripted `trinetra plugin enable <id> --accept=...` for a plugin that has sections now also needs `--consent <digest>`, because the sections count as places. Run the command once without `--consent`: it prints the digest to pass.
 - New slots need host_api 1.5. `alert.section`, and nav pages under Monitor or Settings, are refused for a plugin that declares less. `alert.section` always needs `alerts.read`.
 - Text with a bidi or C1 control character is handled at every host_api, including plugins that declared 1.4 or older. A widget title, key, name or label (and a table cell's text in a widget) makes only that widget show a refusal card; the rest of the view renders. A plugin action's label or confirm text is replaced with Trinetra's own wording. A cell in a row column is left empty. Dashboard tile text makes the tile absent.
 - Every plugin action runs by POST with the CSRF token. Opening the confirmation by GET only shows it, so a link from another site cannot run an action.
@@ -29,11 +30,11 @@ branch; stable releases are tagged on `main`.
 - A plugin dashboard tile whose value does not start with a digit is drawn in the small word style (like "Online") and takes no tone. Saving the dashboard with more than 4 tiles shows "Pick at most 4 tiles."
 - The refusal shown for a container that was created but never started names the reason and says to start it once with Docker.
 - Empty plugin cells use the same dash as core cells in the same table.
-
-### Known limits
-
-- The `sdk/plugincheck` tests take about 6 minutes.
-- SDK v0.4.0 is published as its own tag, `sdk/v0.4.0`, after this release is merged. Until then the module builds against `./sdk`.
+- Confirmation is a dialog with no "Run it" checkbox, for every plugin action, Start included. `min_role` is now enforced on `action` and `form` widgets, so a viewer no longer sees buttons such as the digest's "Send now".
+- Empty plugin panels and sections disappear from the dashboard and the host page.
+- Stop, restart and other disruptive plugin actions use the danger style in the container drawer and in the dialog, and the result reads "Stopped ua-api-gateway on audit-host." in place of "Trinetra ran ...".
+- On Monitoring, State and Container stay in view on the left when a table with plugin columns scrolls sideways. Names wrap at word boundaries, and a wrapped plugin cell is cut at two lines with the full text on hover.
+- Updated first-party plugins move off their own pages: containers and issues act on Monitoring, Errors and Alerts, and correlate's reports are an alert-detail section. A plugin's row hooks for a child node in a fleet also need the plugin installed on the master.
 
 ## [0.8.0-beta.2] - 2026-12-11
 
@@ -1016,8 +1017,9 @@ and management tooling move out of process.
 - Initial release: the stdlib-only `serverwatch` daemon with core metric
   collection, threshold and anomaly detection, and Telegram alerting.
 
-[Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.7.0-beta.4...HEAD
+[Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.8.0-beta.3...HEAD
 [0.8.0-beta.3]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.8.0-beta.3
+[0.8.0-beta.2]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.8.0-beta.2
 [0.7.0-beta.4]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.4
 [0.7.0-beta.3]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.3
 [0.7.0-beta.2]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.2
