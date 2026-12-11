@@ -36,7 +36,7 @@
         <td class="mono note" data-label="Start">{{.StartText}}</td>
         <td class="mono note" data-label="End">{{.EndText}}</td>
         <td class="mono note" data-label="Author">{{if .Author}}{{.Author}}{{else}}<span class="note mono">-</span>{{end}}</td>
-        <td data-label="Comment">{{if .Comment}}{{.Comment}}{{else}}<span class="note">-</span>{{end}}</td>
+        <td data-label="Comment">{{if .Comment}}{{.Comment}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="card-actions" style="text-align:right">
           {{if and $editable .CanExpire}}
           <span class="confirm-toggle">

@@ -58,10 +58,10 @@
   <td data-label="State"><span class="badge{{if eq .State "firing"}} crit{{else if eq .State "acked"}} warn{{else if eq .State "resolved"}} ok{{end}}">{{.State}}</span></td>
   <td class="mono card-title" data-label="Title"><a href="{{.Href}}">{{.Title}}</a></td>
   <td data-label="Severity"><span class="badge{{if eq .Severity "critical"}} crit{{else if eq .Severity "warning"}} warn{{end}}">{{.Severity}}</span></td>
-  <td data-label="Nodes">{{if .Nodes}}{{.Nodes}}{{else}}<span class="note">-</span>{{end}}</td>
+  <td data-label="Nodes">{{if .Nodes}}{{.Nodes}}{{else}}<span class="note mono">-</span>{{end}}</td>
   <td class="mono note" data-label="Opened">{{.OpenedText}}</td>
   <td class="mono note" data-label="Duration">{{.DurationText}}</td>
-  <td class="nowrap" data-label="Notifications"><span class="badge ok" title="notifications delivered to channels">{{.DeliveredCount}} sent</span> <span class="badge" title="notifications held back by a silence, maintenance window or grouping">{{.SuppressedCount}} held</span></td>
+  <td class="nowrap" data-label="Notifications"><span class="cell-group"><span class="badge ok" title="notifications delivered to channels">{{.DeliveredCount}} sent</span> <span class="badge" title="notifications held back by a silence, maintenance window or grouping">{{.SuppressedCount}} held</span></span></td>
 </tr>
 {{else}}
 <tr><td colspan="7" class="note">no incidents match this filter</td></tr>

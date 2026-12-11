@@ -272,7 +272,7 @@
   <td class="mono card-title" data-label="Name">{{.Name}}</td>
   <td class="mono" data-label="Expression">{{.Expr}}</td>
   <td class="mono" data-label="Value">{{.ValueText}}</td>
-  <td data-label="State"><span class="badge{{if eq .StateText "firing"}} crit{{else if eq .StateText "error"}} warn{{end}}">{{.StateText}}</span>{{if .Error}} <span class="note">{{.Error}}</span>{{end}}</td>
+  <td data-label="State"><span class="cell-group"><span class="badge{{if eq .StateText "firing"}} crit{{else if eq .StateText "error"}} warn{{end}}">{{.StateText}}</span>{{if .Error}} <span class="note">{{.Error}}</span>{{end}}</span></td>
   <td class="mono note" data-label="Since">{{.SinceText}}</td>
 </tr>
 {{else}}

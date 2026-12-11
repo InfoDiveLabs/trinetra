@@ -1912,6 +1912,7 @@
     swBootPluginCharts(document);
   });
   swBootPluginCharts(document);
+  (function(){ var a=document.querySelector('[data-focus-alert]'); if(a) a.focus(); })();
 
   document.addEventListener('htmx:beforeSwap',function(e){ var t=e.detail&&e.detail.target; if(t&&!t.isConnected) e.detail.shouldSwap=false; });
   // A slot whose request fails shows a host-written error card instead of "Loading…".

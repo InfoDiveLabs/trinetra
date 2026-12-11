@@ -3,9 +3,9 @@
   <div class="head"><span class="eyebrow">Dashboard panels</span></div>
   {{if .Choices}}
   <form method="post" action="/dashboard/panels">
-    {{if .Err}}<div class="field-err" role="alert">{{.Err}}</div>{{end}}
+    {{if .Err}}<div class="field-err" id="panels-err" role="alert" tabindex="-1" data-focus-alert>{{.Err}}</div>{{end}}
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    {{range .Choices}}<label class="field chk"><input type="checkbox" name="panel" value="{{.Key}}"{{if .Checked}} checked{{end}}> <span class="lb">{{.Title}}</span> <span class="note">{{.Plugin}}</span></label>{{end}}
+    {{range .Choices}}<label class="field chk"><input type="checkbox" name="panel" value="{{.Key}}"{{if .Checked}} checked{{end}}{{if $.Err}} aria-describedby="panels-err"{{end}}> <span class="lb">{{.Title}}</span> <span class="note">{{.Plugin}}</span></label>{{end}}
     <button class="btn primary" type="submit">Save</button>
   </form>
   {{else}}<div class="note">No installed plugin offers a dashboard panel.</div>{{end}}

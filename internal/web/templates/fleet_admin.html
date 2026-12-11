@@ -49,8 +49,8 @@
         <td class="mono card-title" data-label="ID">{{.ID}}</td>
         <td class="mono" data-label="Uses left">{{.UsesLeft}}</td>
         <td class="mono note" data-label="Expires">{{.Expires}}</td>
-        <td data-label="Tags">{{if .Tags}}{{.Tags}}{{else}}<span class="note">-</span>{{end}}</td>
-        <td class="mono note" data-label="Created by">{{if .Creator}}{{.Creator}}{{else}}<span class="note">-</span>{{end}}</td>
+        <td data-label="Tags">{{if .Tags}}{{.Tags}}{{else}}<span class="note mono">-</span>{{end}}</td>
+        <td class="mono note" data-label="Created by">{{if .Creator}}{{.Creator}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="card-actions" style="text-align:right">
           <form method="post" action="/fleet/tokens/{{.ID}}/delete" hx-post="/fleet/tokens/{{.ID}}/delete" hx-target="#fleet-admin-page" hx-swap="outerHTML" style="display:inline">
             <input type="hidden" name="csrf_token" value="{{$.CSRF}}">

@@ -154,7 +154,7 @@
     </form>
     {{if .Push.States}}
     <div class="plugin-table-wrap"><table><thead><tr><th>Node</th><th>Phase</th><th>Version</th><th>State</th></tr></thead><tbody>
-      {{range .Push.States}}<tr><td>{{.NodeName}}</td><td>{{.Phase}}{{if .Error}} <span class="note">{{.Error}}</span>{{end}}</td><td class="mono">{{.Version}}</td><td>{{.State}}</td></tr>{{end}}
+      {{range .Push.States}}<tr><td>{{.NodeName}}</td><td><span class="cell-group">{{.Phase}}{{if .Error}} <span class="note">{{.Error}}</span>{{end}}</span></td><td class="mono">{{.Version}}</td><td>{{.State}}</td></tr>{{end}}
     </tbody></table></div>
     {{end}}
   </div>

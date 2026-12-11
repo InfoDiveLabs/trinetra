@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 )
 
 func styleCSS(t *testing.T) string {
@@ -80,5 +82,30 @@ func TestPickerWraps(t *testing.T) {
 		if !strings.Contains(css, want) {
 			t.Errorf("style.css missing %q", want)
 		}
+	}
+}
+
+const (
+	longContainerName = "registry-mirror-proxy-cache-eu-west-1-prod-blue-green-canary"
+	hexContainerName  = "4f1c2a9be7d36580aa1fe9c0b3d2e7f1c4a8b6d09e3f2a1b7c5d8e6f0a9b3c2d1"
+)
+
+func TestPickerRendersLongNamesInsideWrappingLabels(t *testing.T) {
+	tm := &targetsManager{fakeManager: newFakeManager(enabledDockerStatus())}
+	e := newPluginEnv(t, nil)
+	v := monitoringTestView()
+	v.Containers = []MonitoringContainerView{{Name: longContainerName, State: "running"}, {Name: hexContainerName, State: "exited"}}
+	e.d.API = fakeAPI{monitoring: v}
+	e.d.Plugins = func() plugin.Manager { return tm }
+	e.h = newHandler(e.d)
+	body := e.get(RoleAdmin, "/integrations/demo").Body.String()
+	for _, n := range []string{longContainerName, hexContainerName} {
+		if !strings.Contains(body, `<label class="chk"><input type="checkbox" name="targets.docker.control" value="`+n+`"`) {
+			t.Errorf("long name %s is not a picker label", n)
+		}
+	}
+	css := styleCSS(t)
+	if !strings.Contains(css, ".target-picker label{overflow-wrap:anywhere}") || !strings.Contains(css, ".target-picker label.chk{min-width:0}") {
+		t.Error("picker labels cannot shrink below a long unbroken name")
 	}
 }
