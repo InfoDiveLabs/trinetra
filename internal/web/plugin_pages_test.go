@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -398,5 +399,93 @@ func TestDashboardPanelKeepsItsTitleAfterLoading(t *testing.T) {
 	title, slot := strings.Index(body, "Uptime overview"), strings.Index(body, `class="plugin-slot"`)
 	if !strings.HasPrefix(body, `<div class="plugin-panel">`) || title < 0 || slot < 0 || title > slot {
 		t.Errorf("wrapped panel must carry its title above the slot:\n%.400s", body)
+	}
+}
+
+var hxGetRe = regexp.MustCompile(`hx-get="([^"]+)"`)
+
+func navParams(t *testing.T, m *fakeManager, e *pluginEnv, page, id string) map[string]string {
+	t.Helper()
+	m.mu.Lock()
+	m.renders = nil
+	m.mu.Unlock()
+	code, body := fragment(t, e, RoleViewer, page)
+	sm := hxGetRe.FindStringSubmatch(body)
+	if code != http.StatusOK || sm == nil {
+		t.Fatalf("%s: %d %s", page, code, body)
+	}
+	if code, body := fragment(t, e, RoleViewer, html.UnescapeString(sm[1])); code != http.StatusOK {
+		t.Fatalf("slot %s: %d %s", sm[1], code, body)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.renders {
+		if r.PluginID == id && r.Request.Slot == manifest.SlotNavPage {
+			return r.Request.Context.Params
+		}
+	}
+	t.Fatalf("%s: no nav page render", page)
+	return nil
+}
+
+func TestNavPageForwardsOneParam(t *testing.T) {
+	m := newFakeManager(statusNamed("hb"), statusNamed("other"))
+	m.offers = []plugin.SlotOffer{
+		offer("hb", manifest.SlotNavPage, "checks", manifest.RoleViewer),
+		offer("hb", manifest.SlotDashboardPanel, "p", manifest.RoleViewer),
+		offer("other", manifest.SlotNavPage, "checks", manifest.RoleViewer),
+	}
+	e := newPluginEnv(t, m)
+	if got := navParams(t, m, e, "/p/hb/checks?check=db1", "hb"); len(got) != 1 || got["check"] != "db1" {
+		t.Errorf("one param: %v", got)
+	}
+	if got := navParams(t, m, e, "/p/hb/checks?check=db2", "hb"); len(got) != 1 || got["check"] != "db2" {
+		t.Errorf("second value: %v", got)
+	}
+	if got := navParams(t, m, e, "/p/hb/checks?check=a%20b%26c", "hb"); got["check"] != "a b&c" {
+		t.Errorf("escaped value: %v", got)
+	}
+	for _, q := range []string{"", "?a=1&b=2", "?check=a&check=b", "?Check=db1", "?check=", "?check=%E2%80%AEx", "?check=%C2%85", "?check=a%0Ab",
+		"?check=" + strings.Repeat("v", 129)} {
+		if got := navParams(t, m, e, "/p/hb/checks"+q, "hb"); len(got) != 0 {
+			t.Errorf("%q: params %v", q, got)
+		}
+	}
+	if got := navParams(t, m, e, "/p/other/checks?check=db1", "other"); got["check"] != "db1" {
+		t.Errorf("other plugin's own page: %v", got)
+	}
+}
+
+func TestPageParamNeverReachesOtherSlots(t *testing.T) {
+	m := newFakeManager(statusNamed("hb"))
+	m.offers = []plugin.SlotOffer{
+		offer("hb", manifest.SlotNavPage, "checks", manifest.RoleViewer),
+		offer("hb", manifest.SlotDashboardPanel, "p", manifest.RoleViewer),
+	}
+	e := newPluginEnv(t, m)
+	fragment(t, e, RoleViewer, "/plugins/slot?slot=dashboard.panel&plugin=hb&slot_id=p&wrap=1&pk=check&pv=db1")
+	fragment(t, e, RoleViewer, "/plugins/slot?slot=dashboard.panel&plugin=hb&slot_id=p&wrap=1&check=db1")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.renders) != 2 {
+		t.Fatalf("%d renders", len(m.renders))
+	}
+	for _, r := range m.renders {
+		if len(r.Request.Context.Params) != 0 {
+			t.Errorf("panel saw params %v", r.Request.Context.Params)
+		}
+	}
+}
+
+func TestNavPageParamsHaveSeparateSlotURLs(t *testing.T) {
+	m := newFakeManager(statusNamed("hb"))
+	m.offers = []plugin.SlotOffer{offer("hb", manifest.SlotNavPage, "checks", manifest.RoleViewer)}
+	e := newPluginEnv(t, m)
+	_, a := fragment(t, e, RoleViewer, "/p/hb/checks?check=db1")
+	_, b := fragment(t, e, RoleViewer, "/p/hb/checks?check=db2")
+	_, c := fragment(t, e, RoleViewer, "/p/hb/checks")
+	ua, ub, uc := hxGetRe.FindString(a), hxGetRe.FindString(b), hxGetRe.FindString(c)
+	if ua == ub || ua == uc || ub == uc || strings.Contains(uc, "pv=") {
+		t.Errorf("slot urls share a render: %s %s %s", ua, ub, uc)
 	}
 }

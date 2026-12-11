@@ -3,6 +3,7 @@ package plugin
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -564,5 +565,33 @@ func TestFailedActionsStillReturnCachedColumns(t *testing.T) {
 	}
 	if _, err := Compose(nil, &fakeUI{}, nil, fl).RowHooks(remoteReq(10)); err == nil {
 		t.Fatal("no columns and no actions must still be an error")
+	}
+}
+
+func TestActionsFlightKeyCoversEveryRow(t *testing.T) {
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	fl := &fakeFleet{actFn: func(r RowHooksRequest) (RowHooksResult, error) {
+		calls.Add(1)
+		<-gate
+		return hooksFor(r), nil
+	}}
+	m := Compose(nil, &fakeUI{}, nil, fl)
+	a, b := remoteReq(30), remoteReq(30)
+	a.Rows, b.Rows = slices.Clone(a.Rows), slices.Clone(b.Rows)
+	b.Rows[15] = protocol.RowRef{Key: "other"}
+	var wg sync.WaitGroup
+	for _, r := range []RowHooksRequest{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.RowHooks(r)
+		}()
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+	if calls.Load() != 2 {
+		t.Fatalf("%d calls for two different row lists", calls.Load())
 	}
 }

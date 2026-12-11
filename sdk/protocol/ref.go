@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
@@ -43,11 +45,30 @@ func CoreRefNames() []string {
 	return names
 }
 
-// Ref is a parsed host reference: ID is the nav.page slot id or core page name, Value its query value.
+// Ref is a parsed host reference: ID is the nav.page slot id or core page name, Param the query key of a page reference and Value its query value.
 type Ref struct {
 	Kind  RefKind
 	ID    string
+	Param string
 	Value string
+}
+
+// MaxPageParamValue bounds the value of a page reference parameter, in bytes.
+const MaxPageParamValue = 128
+
+var pageParamKey = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+// ValidPageParam reports whether key and val may travel as the one parameter of a page reference.
+func ValidPageParam(key, val string) bool {
+	return pageParamKey.MatchString(key) && len(val) >= 1 && len(val) <= MaxPageParamValue && utf8.ValidString(val) &&
+		!HasBidiOrC1(val) && !strings.ContainsFunc(val, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
+
+// HasBidiOrC1 reports whether s holds a C1 control or a bidi control that can reorder displayed text.
+func HasBidiOrC1(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool {
+		return r >= 0x80 && r <= 0x9f || r == 0x061c || r == 0x200e || r == 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069
+	})
 }
 
 // ParseRef parses a trinetra: reference against the allow-list; a query value may hold a raw space.
@@ -67,11 +88,8 @@ func ParseRef(s string) (Ref, error) {
 	if rest == "settings" {
 		return Ref{Kind: RefSettings}, nil
 	}
-	if id, ok := strings.CutPrefix(rest, "page/"); ok {
-		if !manifest.SlotIDPattern.MatchString(id) {
-			return Ref{}, errors.New("a page reference must name a slot id")
-		}
-		return Ref{Kind: RefPage, ID: id}, nil
+	if page, ok := strings.CutPrefix(rest, "page/"); ok {
+		return parsePageRef(page)
 	}
 	core, ok := strings.CutPrefix(rest, "core/")
 	if !ok {
@@ -97,4 +115,28 @@ func ParseRef(s string) (Ref, error) {
 		return Ref{}, fmt.Errorf("core page %s: bad %s", name, key)
 	}
 	return Ref{Kind: RefCore, ID: name, Value: val}, nil
+}
+
+func parsePageRef(page string) (Ref, error) {
+	if strings.Contains(page, "#") {
+		return Ref{}, errors.New("a page reference takes no fragment")
+	}
+	id, query, hasQuery := strings.Cut(page, "?")
+	if !manifest.SlotIDPattern.MatchString(id) {
+		return Ref{}, errors.New("a page reference must name a slot id")
+	}
+	if !hasQuery {
+		return Ref{Kind: RefPage, ID: id}, nil
+	}
+	v, err := url.ParseQuery(query)
+	if err != nil || len(v) != 1 {
+		return Ref{}, errors.New("a page reference takes exactly one parameter")
+	}
+	for k, vals := range v {
+		if len(vals) != 1 || !ValidPageParam(k, vals[0]) {
+			return Ref{}, errors.New("a page reference parameter needs a key of a-z, 0-9 and _ and a printable value of 1 to 128 bytes")
+		}
+		return Ref{Kind: RefPage, ID: id, Param: k, Value: vals[0]}, nil
+	}
+	return Ref{}, errors.New("a page reference takes exactly one parameter")
 }

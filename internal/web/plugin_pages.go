@@ -56,8 +56,36 @@ func slotRefFor(r *http.Request, o plugin.SlotOffer, container string) pluginSlo
 	if container != "" {
 		q.Set("container", container)
 	}
+	if o.Slot == manifest.SlotNavPage {
+		if k, v, ok := pageParam(r.URL.Query()); ok {
+			q.Set("pk", k)
+			q.Set("pv", v)
+		}
+	}
 	src := nodeHref(nodeFrom(r).Prefix, "/plugins/slot?"+q.Encode())
 	return pluginSlotRef{Plugin: o.PluginName, SlotID: o.SlotID, Title: o.Title, Src: src, Wrap: src + "&wrap=1"}
+}
+
+// pageParam returns the one query parameter of a nav page request when it is a valid page parameter; any other query is ignored.
+func pageParam(q url.Values) (key, val string, ok bool) {
+	if len(q) != 1 {
+		return "", "", false
+	}
+	for k, v := range q {
+		if len(v) == 1 && protocol.ValidPageParam(k, v[0]) {
+			return k, v[0], true
+		}
+	}
+	return "", "", false
+}
+
+// slotPageParam reads the parameter the page handler put on its nav page slot URL.
+func slotPageParam(q url.Values) map[string]string {
+	k, v := q.Get("pk"), q.Get("pv")
+	if len(q["pk"]) != 1 || len(q["pv"]) != 1 || !protocol.ValidPageParam(k, v) {
+		return nil
+	}
+	return map[string]string{k: v}
 }
 
 func slotRefs(r *http.Request, d Deps, slot manifest.Slot) []pluginSlotRef {
@@ -129,6 +157,9 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 			req := plugin.UIRequest{PluginID: pid, Node: pluginNodeID(r), Request: protocol.SlotRequest{
 				Slot: slot, SlotID: sid, Context: protocol.SlotContext{Node: pluginNodeID(r), Container: container},
 			}}
+			if slot == manifest.SlotNavPage {
+				req.Request.Context.Params = slotPageParam(q)
+			}
 			body, empty, state := renderSlot(r.Context(), d, r, req)
 			switch {
 			case slot == manifest.SlotNavPage:

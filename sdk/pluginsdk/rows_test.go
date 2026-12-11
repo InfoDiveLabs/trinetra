@@ -96,6 +96,9 @@ func TestRefs(t *testing.T) {
 	if r := pluginsdk.RefSettings(); r != "trinetra:settings" {
 		t.Errorf("settings %q", r)
 	}
+	if r := pluginsdk.RefPageParam("checks", "check", "a b&c"); r != "trinetra:page/checks?check=a+b%26c" {
+		t.Errorf("RefPageParam = %q", r)
+	}
 	if r := pluginsdk.RefPage("checks"); r != "trinetra:page/checks" {
 		t.Errorf("page %q", r)
 	}

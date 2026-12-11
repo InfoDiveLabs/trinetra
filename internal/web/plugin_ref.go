@@ -50,7 +50,11 @@ func resolveRef(ref string, st plugin.Status, nodePrefix string) (resolvedRef, e
 	case protocol.RefSettings:
 		return resolvedRef{Href: "/integrations/" + url.PathEscape(st.ID)}, nil
 	case protocol.RefPage:
-		return resolvedRef{Href: nodePrefix + "/p/" + url.PathEscape(st.ID) + "/" + r.ID}, nil
+		href := nodePrefix + "/p/" + url.PathEscape(st.ID) + "/" + r.ID
+		if r.Param != "" {
+			href += "?" + url.Values{r.Param: {r.Value}}.Encode()
+		}
+		return resolvedRef{Href: href}, nil
 	}
 	c, ok := coreRefPaths[r.ID]
 	if !ok {

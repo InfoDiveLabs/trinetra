@@ -131,6 +131,11 @@ func RefSettings() string { return "trinetra:settings" }
 // RefPage links to the plugin's declared nav.page slotID.
 func RefPage(slotID string) string { return "trinetra:page/" + slotID }
 
+// RefPageParam links to the plugin's declared nav.page slotID with one parameter, which reaches that page as SlotContext.Params[key].
+func RefPageParam(slotID, key, val string) string {
+	return RefPage(slotID) + "?" + url.Values{key: {val}}.Encode()
+}
+
 // RefCore links to the core page name, with kv as key, value pairs such as RefCore("alert", "key", k).
 func RefCore(name string, kv ...string) string {
 	ref := "trinetra:core/" + name

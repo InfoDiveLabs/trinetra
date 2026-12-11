@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -168,7 +169,7 @@ type actionsKey struct {
 	node, object string
 	role         manifest.Role
 	n            int
-	first, last  string
+	rows         [sha256.Size]byte
 }
 
 type actionsFlight struct {
@@ -187,10 +188,12 @@ func (r RowHooksResult) clone() RowHooksResult {
 
 // actionsFlight returns the relay call in progress for the same node, table, role and rows, or starts run as that call.
 func (m *composed) actionsFlight(r RowHooksRequest, run func() (RowHooksResult, error)) *actionsFlight {
-	k := actionsKey{node: r.Node, object: r.Object, role: r.Role, n: len(r.Rows)}
-	if len(r.Rows) > 0 {
-		k.first, k.last = r.Rows[0].Key, r.Rows[len(r.Rows)-1].Key
+	h := sha256.New()
+	for _, row := range r.Rows {
+		fmt.Fprintf(h, "%d:%s,", len(row.Key), row.Key)
 	}
+	k := actionsKey{node: r.Node, object: r.Object, role: r.Role, n: len(r.Rows)}
+	h.Sum(k.rows[:0])
 	m.afMu.Lock()
 	defer m.afMu.Unlock()
 	if f := m.af[k]; f != nil {

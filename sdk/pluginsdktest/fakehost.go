@@ -517,6 +517,9 @@ func (h *FakeHost) Logs() []protocol.LogEntry {
 // Render calls the plugin's RenderSlot for slotID as an admin user and refuses a link widget the web would not show.
 func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.RenderResult, error) {
 	var out protocol.RenderResult
+	if err := h.checkParams(slotID, ctx.Params); err != nil {
+		return out, err
+	}
 	err := h.Call(protocol.CallRenderSlot, protocol.SlotRequest{SlotID: slotID, Context: ctx,
 		User: protocol.UserContext{Name: "tester", Role: manifest.RoleAdmin}}, &out)
 	if err != nil {
@@ -528,6 +531,27 @@ func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.Ren
 		}
 	}
 	return out, nil
+}
+
+// checkParams refuses Params the host would never send: only a declared nav.page gets one valid parameter.
+func (h *FakeHost) checkParams(slotID string, params map[string]string) error {
+	if len(params) == 0 {
+		return nil
+	}
+	h.mu.Lock()
+	m := h.manifest
+	h.mu.Unlock()
+	if m.ID != "" {
+		if _, ok := m.SlotDecl(manifest.SlotNavPage, slotID); !ok {
+			return fmt.Errorf("pluginsdktest: slot %s is not a nav.page, so the host sends it no params", slotID)
+		}
+	}
+	for k, v := range params {
+		if len(params) != 1 || !protocol.ValidPageParam(k, v) {
+			return errors.New("pluginsdktest: the host sends a nav.page one param with a key of a-z, 0-9 and _ and a printable value of 1 to 128 bytes")
+		}
+	}
+	return nil
 }
 
 func (h *FakeHost) checkWidgetLinks(w protocol.Widget) error {

@@ -67,3 +67,45 @@ func TestFakePageRefNeedsDeclaredPage(t *testing.T) {
 		t.Error("undeclared page accepted")
 	}
 }
+
+func TestFakePageRefParamParity(t *testing.T) {
+	h := New(t, "probe", nil, nil)
+	h.SetManifest(manifest.Manifest{ID: "probe", Contributes: manifest.Contributes{Slots: []manifest.SlotDecl{{Slot: manifest.SlotNavPage, ID: "checks"}}}})
+	p := pluginsdk.New(pluginsdk.Options{Manifest: ManifestJSON("probe")})
+	var cur atomic.Value
+	var seen atomic.Value
+	p.HandleSlot("checks", func(_ context.Context, r protocol.SlotRequest) ([]protocol.Widget, error) {
+		seen.Store(r.Context.Params)
+		return []protocol.Widget{pluginsdk.Link("", "", protocol.Link{Label: "a", URL: cur.Load().(string)})}, nil
+	})
+	h.Start(p)
+	for _, c := range []struct {
+		ref string
+		ok  bool
+	}{
+		{pluginsdk.RefPageParam("checks", "check", "db 1"), true},
+		{"trinetra:page/checks?check=db1", true},
+		{"trinetra:page/checks?check=a&b=c", false},
+		{"trinetra:page/checks?check=", false},
+		{"trinetra:page/checks?Check=a", false},
+		{"trinetra:page/checks?check=a#x", false},
+		{"trinetra:page/other?check=a", false},
+	} {
+		cur.Store(c.ref)
+		if _, err := h.Render("checks", protocol.SlotContext{}); (err == nil) != c.ok {
+			t.Errorf("%q: err %v, want ok %v", c.ref, err, c.ok)
+		}
+	}
+	cur.Store(pluginsdk.RefPage("checks"))
+	if _, err := h.Render("checks", protocol.SlotContext{Params: map[string]string{"check": "db1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := seen.Load().(map[string]string); got["check"] != "db1" || len(got) != 1 {
+		t.Errorf("params not forwarded: %v", got)
+	}
+	for _, bad := range []map[string]string{{"a": "1", "b": "2"}, {"check": ""}, {"Check": "x"}, {"check": "a\u202eb"}} {
+		if _, err := h.Render("checks", protocol.SlotContext{Params: bad}); err == nil {
+			t.Errorf("params %v accepted", bad)
+		}
+	}
+}
