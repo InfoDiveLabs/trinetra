@@ -209,3 +209,53 @@ func TestLegacyInstallKeepsItsSlotsWithoutReconsent(t *testing.T) {
 		t.Errorf("an added section: %q", places)
 	}
 }
+
+func TestLegacyInstallUpdatedTo15KeepsItsSections(t *testing.T) {
+	cases := []struct {
+		name    string
+		next    []manifest.SlotDecl
+		pending bool
+		want    []string
+	}{
+		{"same placements", []manifest.SlotDecl{recentSection}, false, []string{"section container recent"}},
+		{"more placements", []manifest.SlotDecl{recentSection, downStat}, true, []string{"stat dashboard down"}},
+		{"fewer placements", nil, false, []string{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.installScoped("demo", slots14)
+			rec, _ := e.store.Load("demo")
+			rec.GrantedPlacements = nil
+			if err := e.store.Save(rec); err != nil {
+				t.Fatal(err)
+			}
+			e.addScopedPackage("demo", "1.1.0", slots15(c.next...))
+			res, err := e.m.Update(plugin.UpdateRequest{ID: "demo", Actor: "root", Via: "cli"})
+			if err != nil || len(res) != 1 || res[0].Error != "" {
+				t.Fatalf("%+v %v", res, err)
+			}
+			if res[0].Pending != c.pending {
+				t.Fatalf("pending %v want %v: %+v", res[0].Pending, c.pending, res[0])
+			}
+			rec, _ = e.store.Load("demo")
+			if c.pending {
+				if !reflect.DeepEqual(res[0].NeedsPlacements, c.want) || rec.Version != "1.0.0" {
+					t.Fatalf("needs %q rec %s", res[0].NeedsPlacements, rec.Version)
+				}
+				return
+			}
+			if rec.Version != "1.1.0" {
+				t.Fatalf("version %s", rec.Version)
+			}
+			if got := rec.ConsentedPlacements(); len(got) != len(c.want) || (len(c.want) > 0 && !reflect.DeepEqual(got, c.want)) {
+				t.Fatalf("consented %q want %q", got, c.want)
+			}
+			for _, l := range c.want {
+				if !rec.PlacementGranted(l) {
+					t.Fatalf("%s lost", l)
+				}
+			}
+		})
+	}
+}

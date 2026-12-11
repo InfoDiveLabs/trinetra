@@ -617,12 +617,13 @@ func (m *Manager) swapLocked(req plugin.InstallRequest, cur plugin.Installed, v 
 	if wasEnabled {
 		m.stopLocked(cur.ID)
 	}
+	consented := cur.ConsentedPlacements()
 	cur.Version, cur.Manifest, cur.Trust, cur.Source = mf.Version, mf, v.trust, v.source
 	cur.PackageSHA256, cur.UpdatedAt, cur.Pending = v.pkg.SHA256, m.now(), nil
 	cur.Granted = slices.DeleteFunc(slices.Clone(cur.Granted), func(p manifest.Permission) bool { return !slices.Contains(mf.Permissions, p) })
 	cur.GrantedScope = keepTargets(grantedScope(cur.Granted, mf), cur.GrantedScope, cur.Granted)
 	next := manifest.EffectivePlacements(mf)
-	cur.GrantedPlacements = slices.DeleteFunc(slices.Clone(cur.GrantedPlacements), func(l string) bool { return !slices.Contains(next, l) })
+	cur.GrantedPlacements = slices.DeleteFunc(slices.Clone(consented), func(l string) bool { return !slices.Contains(next, l) })
 	if !wasEnabled {
 		cur.State, cur.Reason, cur.Granted, cur.GrantedScope, cur.GrantedPlacements = plugin.StateInstalled, "", nil, manifest.Scope{}, nil
 	}
