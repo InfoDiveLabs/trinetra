@@ -45,6 +45,12 @@ func TestSlot15Validation(t *testing.T) {
 	nineNodeActions := joinSlots(9, func(i int) string {
 		return fmt.Sprintf(`{"slot":"node.action","id":"a%d","title":"A","action":"draft"}`, i)
 	})
+	nineContainerActions := joinSlots(9, func(i int) string {
+		return fmt.Sprintf(`{"slot":"container.action","id":"a%d","title":"A"}`, i)
+	})
+	nineActions := joinSlots(9, func(i int) string {
+		return fmt.Sprintf(`{"id":"a%d","label":"A","min_role":"responder","mutating":true}`, i)
+	})
 	cases := []struct{ name, slots, actions, hostAPI, wantErr string }{
 		{"row action ok", `{"slot":"container.action","id":"stop","title":"Stop","states":["running"],"order":20}`, stopAction, "^1.5", ""},
 		{"action by field", `{"slot":"error.action","id":"e","title":"Draft","action":"draft"}`, draftAction, "^1.5", ""},
@@ -65,6 +71,10 @@ func TestSlot15Validation(t *testing.T) {
 		{"good align", `{"slot":"node.column","id":"c","title":"C","align":"end"}`, "", "^1.5", ""},
 		{"three columns one object", threeContainerColumns, "", "^1.5", `at most 2 column slots`},
 		{"nine row actions one object", nineNodeActions, draftAction, "^1.5", `at most 8 row-action slots`},
+		{"nine container actions at 1.4", nineContainerActions, nineActions, "^1.4", ""},
+		{"nine container actions at 1.5", nineContainerActions, nineActions, "^1.5", `at most 8 row-action slots`},
+		{"duplicate state", `{"slot":"container.action","id":"stop","title":"Stop","states":["running","running"]}`, stopAction, "^1.5", `listed twice`},
+		{"bad icon", `{"slot":"nav.page","id":"p","title":"P","icon":"Bell!"}`, "", "^1.5", `icon "Bell!" must be`},
 		{"three sections", joinSlots(3, func(i int) string { return fmt.Sprintf(`{"slot":"alert.section","id":"s%d","title":"S"}`, i) }), "", "^1.5", `at most 2 alert.section`},
 		{"three stats", joinSlots(3, func(i int) string { return fmt.Sprintf(`{"slot":"dashboard.stat","id":"s%d","title":"S"}`, i) }), "", "^1.5", `at most 2 dashboard.stat`},
 		{"field on wrong slot", `{"slot":"nav.page","id":"p","title":"P","states":["x"]}`, "", "^1.5", `states applies only to`},

@@ -196,3 +196,23 @@ func TestErrorsReadIsGrantableMediumRead(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestReadGatesTakeNoScope(t *testing.T) {
+	for _, c := range []struct {
+		p  Permission
+		sc PermScope
+	}{
+		{PermProcRead, PermScope{Flags: []string{"cmdline"}}},
+		{PermProcRead, PermScope{}},
+		{PermSystemdRead, PermScope{}},
+	} {
+		m := validManifest()
+		m.HostAPI = "^1.5"
+		m.Permissions = []Permission{c.p}
+		m.PermScopes = map[Permission]PermScope{c.p: c.sc}
+		err := m.Validate()
+		if err == nil || !strings.Contains(err.Error(), "manifest: scope: "+string(c.p)+" takes no scope") {
+			t.Fatalf("%s %+v: got %v", c.p, c.sc, err)
+		}
+	}
+}

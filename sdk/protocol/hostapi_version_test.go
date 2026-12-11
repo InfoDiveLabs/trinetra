@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -102,5 +103,11 @@ func TestReadGatesOpenNoHostMethod(t *testing.T) {
 				t.Errorf("probe %s is gated by %s", probe, g)
 			}
 		}
+	}
+}
+
+func TestSlots15AreTheNewV1Slots(t *testing.T) {
+	if !slices.Equal(slots15, manifest.V1Slots[7:]) {
+		t.Fatalf("slots15 %v, V1Slots tail %v", slots15, manifest.V1Slots[7:])
 	}
 }

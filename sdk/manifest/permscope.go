@@ -94,6 +94,9 @@ func (m Manifest) validatePermScopes() error {
 		if err := validPermScope(p, m.PermScopes[p]); err != nil {
 			return fmt.Errorf("manifest: scope: %w", err)
 		}
+		if p == PermProcRead || p == PermSystemdRead {
+			return fmt.Errorf("manifest: scope: %s takes no scope in this release", p)
+		}
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -431,8 +432,10 @@ func (m Manifest) validateContributes() error {
 			return err
 		}
 	}
-	if err := m.validateSlotLimits(); err != nil {
-		return err
+	if floorAtLeast(m.HostAPI, 1, 5) {
+		if err := m.validateSlotLimits(); err != nil {
+			return err
+		}
 	}
 	files := map[string]bool{}
 	for _, f := range m.Contributes.Files {
@@ -563,14 +566,17 @@ func (m Manifest) validateSlotFields(s SlotDecl, k string) error {
 		return fmt.Errorf("manifest: slot %s section %q must be monitor, settings or plugins", k, s.Section)
 	}
 	if s.Icon != "" && !SlotIDPattern.MatchString(s.Icon) {
-		return fmt.Errorf("manifest: slot %s icon %q is invalid", k, s.Icon)
+		return fmt.Errorf("manifest: slot %s icon %q must be a lowercase letter then up to 31 of a-z, 0-9 and -", k, s.Icon)
 	}
 	if len(s.States) > maxSlotStates {
 		return fmt.Errorf("manifest: slot %s may list at most %d states", k, maxSlotStates)
 	}
-	for _, st := range s.States {
+	for i, st := range s.States {
 		if !statePattern.MatchString(st) {
 			return fmt.Errorf("manifest: slot %s state %q must be 1-32 characters of a-z, 0-9 and -", k, st)
+		}
+		if slices.Contains(s.States[:i], st) {
+			return fmt.Errorf("manifest: slot %s state %q is listed twice", k, st)
 		}
 	}
 	switch s.Align {
