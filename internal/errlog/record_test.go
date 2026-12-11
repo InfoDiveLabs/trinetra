@@ -1,10 +1,13 @@
 package errlog
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -115,3 +118,48 @@ func TestFilesAndSanitize(t *testing.T) {
 		t.Fatalf("%q", s)
 	}
 }
+
+func TestTemplateFoldsPeerAddresses(t *testing.T) {
+	for _, group := range [][]string{
+		{"from [2a01:4f8:c17:b0f::2]:51234: EOF", "from [2a01:4f8:c17:beef::9]:51234: EOF", "from [::1]:80: EOF", "from [fe80::1%eth0]:443: EOF", "from [::ffff:10.1.2.3]:5: EOF"},
+		{"from 10.0.0.1:51234: EOF", "from 192.168.200.17:2: EOF"},
+		{"peer 2001:db8::ff00:42:8329 gone", "peer fe80::abcd gone"},
+	} {
+		want := Template(group[0])
+		for _, in := range group[1:] {
+			if got := Template(in); got != want {
+				t.Errorf("Template(%q) = %q, want %q", in, got, want)
+			}
+		}
+	}
+	for in, want := range map[string]string{
+		"at 12:34:56 ok":       "at 0:0:0 ok",
+		"key dead:beef:cafe":   "key dead:beef:cafe",
+		"plugin:abc:def fails": "plugin:abc:def fails",
+	} {
+		if got := Template(in); got != want {
+			t.Errorf("Template(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDemoteTLSNoise(t *testing.T) {
+	var got []slog.Level
+	h := DemoteTLSNoise(levelRecorder{&got})
+	for _, msg := range []string{"http: TLS handshake error from 1.2.3.4:5: EOF", "http: panic serving x"} {
+		_ = h.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelError, msg, 0))
+	}
+	if len(got) != 2 || got[0] != slog.LevelInfo || got[1] != slog.LevelError {
+		t.Fatalf("levels %v", got)
+	}
+}
+
+type levelRecorder struct{ got *[]slog.Level }
+
+func (l levelRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (l levelRecorder) Handle(_ context.Context, r slog.Record) error {
+	*l.got = append(*l.got, r.Level)
+	return nil
+}
+func (l levelRecorder) WithAttrs([]slog.Attr) slog.Handler { return l }
+func (l levelRecorder) WithGroup(string) slog.Handler      { return l }

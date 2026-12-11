@@ -29,7 +29,7 @@ Planned as 0.8.0-beta.2.
 
 - Behaviour change: failed plugin Docker actions are journal records under `broker:<permission>`, read with `trinetra errors --component broker`, and no longer go to `<state>/plugins/broker-errors.jsonl`. Existing `broker-errors.jsonl` files are imported into the journal once at the next start and removed.
 - The plugin crash-loop line is logged at error level.
-- TLS handshake errors from the web server are logged at info level, so internet scanners do not fill the journal.
+- TLS handshake errors from the web server and the fleet listener are logged at info level, so internet scanners do not fill the journal. IP addresses in a message no longer split its `err_id`, so repeats from different peers fold.
 - `trinetra alerts --since` accepts whole days (`7d`), as its help text says, and `trinetra alerts --since 24h` without `list` lists. It now refuses zero and negative values.
 
 ## [0.8.0-beta.1] - 2026-12-11

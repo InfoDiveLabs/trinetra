@@ -3,6 +3,7 @@ package errlog
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net/netip"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -58,16 +59,29 @@ func ErrID(component, template, frame string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-var templateRE = regexp.MustCompile(`[0-9a-fA-F]{8,}|[0-9]+`)
+var (
+	templateRE = regexp.MustCompile(`\[?[0-9a-fA-F.]*:[0-9a-fA-F.]*:[0-9a-fA-F:.]*(?:%[0-9A-Za-z_.-]+)?\]?|[0-9a-fA-F]{8,}|[0-9]+`)
+	numberRE   = regexp.MustCompile(`[0-9a-fA-F]{8,}|[0-9]+`)
+)
 
-// Template turns a formatted message into a stable template.
+// Template turns a formatted message into a stable template; IP addresses become "ip".
 func Template(msg string) string {
 	return templateRE.ReplaceAllStringFunc(msg, func(m string) string {
-		if len(m) >= 8 {
-			return "x"
+		if strings.Contains(m, ":") {
+			if _, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(m, "["), "]")); err == nil {
+				return "ip"
+			}
+			return numberRE.ReplaceAllStringFunc(m, number)
 		}
-		return "0"
+		return number(m)
 	})
+}
+
+func number(m string) string {
+	if len(m) >= 8 {
+		return "x"
+	}
+	return "0"
 }
 
 // Clean applies the record caps and strips control characters.

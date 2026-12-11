@@ -269,3 +269,15 @@ func (l Logger) log(level slog.Level, tmpl string, msg func() string, extra ...s
 	r.AddAttrs(extra...)
 	_ = h.Handle(ctx, r)
 }
+
+type tlsNoise struct{ slog.Handler }
+
+// DemoteTLSNoise returns h with net/http's "TLS handshake error" lines lowered to INFO, so they reach stderr only.
+func DemoteTLSNoise(h slog.Handler) slog.Handler { return tlsNoise{h} }
+
+func (h tlsNoise) Handle(ctx context.Context, r slog.Record) error {
+	if strings.HasPrefix(r.Message, "http: TLS handshake error") {
+		r.Level = slog.LevelInfo
+	}
+	return h.Handler.Handle(ctx, r)
+}

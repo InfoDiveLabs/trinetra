@@ -156,17 +156,8 @@ func listenAndServe(d Deps, handler http.Handler) (stop func(), err error) {
 	}
 }
 
-type quietTLSNoise struct{ slog.Handler }
-
-func (h quietTLSNoise) Handle(ctx context.Context, r slog.Record) error {
-	if strings.HasPrefix(r.Message, "http: TLS handshake error") {
-		r.Level = slog.LevelInfo
-	}
-	return h.Handler.Handle(ctx, r)
-}
-
 func newServer(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ErrorLog: slog.NewLogLogger(quietTLSNoise{webLog.Handler()}, slog.LevelWarn)}
+	return &http.Server{Handler: h, ErrorLog: slog.NewLogLogger(errlog.DemoteTLSNoise(webLog.Handler()), slog.LevelWarn)}
 }
 
 // shutdownServer returns a stop func that gracefully shuts down srv with a

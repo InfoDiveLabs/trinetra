@@ -8,7 +8,9 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
 	"log/slog"
 	"net"
 	"os"
@@ -699,7 +701,7 @@ func startMaster(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleet
 	loop.rollout = rolloutEng
 	m := fleet.NewMaster(fleet.MasterConfig{
 		CA: ca, Leaf: leaf, Registry: reg, Tokens: toks, Sink: sink, Hub: hub, Log: d.log,
-		ErrorLog: slog.NewLogLogger(errlog.NewHandler(stderr, daemonJournal).WithAttrs([]slog.Attr{slog.String("component", "fleet:listener"), slog.Bool("stamp", true)}), slog.LevelWarn), Releases: rolloutEng.ReleaseStore(),
+		ErrorLog: fleetListenerLog(stderr, daemonJournal), Releases: rolloutEng.ReleaseStore(),
 		OnSkew:         loop.observeSkew,
 		PluginPackages: &masterPlugins,
 		OnContact: func(id string, now time.Time, u *fleet.LiveUpdate) {
@@ -928,4 +930,9 @@ func startChild(ctx context.Context, cfg *config.Config, d fleetDeps, rt *fleetR
 	}
 	d.log.Infof("fleet: child %s shipping to %s", id.NodeID(), cfg.Fleet.MasterURL)
 	return nil
+}
+
+func fleetListenerLog(stderr io.Writer, j *errlog.Journal) *log.Logger {
+	h := errlog.NewHandler(stderr, j).WithAttrs([]slog.Attr{slog.String("component", "fleet:listener"), slog.Bool("stamp", true)})
+	return slog.NewLogLogger(errlog.DemoteTLSNoise(h), slog.LevelWarn)
 }
