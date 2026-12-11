@@ -1,5 +1,13 @@
 # SDK changelog
 
+## v0.4.0
+
+- host_api 1.5
+- Slots `node.action`, `alert.action`, `error.action`, `container.column`, `service.column`, `process.column`, `node.column`, `alert.column`, `error.column`, `alert.section` and `dashboard.stat`, with `Slot.RowAction`, `Slot.RowColumn`, `Slot.Object` and `manifest.ColumnReadPerm`.
+- `SlotDecl` fields `order`, `section`, `icon`, `action`, `states` and `align`, with `SlotDecl.ActionID` and `SlotDecl.SortOrder`. Each new slot and field needs host_api ^1.5.
+- `manifest.Placements` lists the core-screen placements of a host_api 1.5 manifest.
+- `systemd.read` (tier low) and `proc.read` (tier medium) are grantable as read-only gates for service and process columns. They need host_api ^1.5 and open no host method.
+
 ## v0.3.0
 
 - host_api 1.4

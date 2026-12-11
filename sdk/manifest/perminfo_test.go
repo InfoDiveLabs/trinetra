@@ -129,11 +129,38 @@ func TestRefusedPermissionMessage(t *testing.T) {
 }
 
 func TestNewNamesAreNotGrantableYet(t *testing.T) {
-	m := validManifest()
-	m.Permissions = []Permission{PermSystemdRead}
-	err := m.Validate()
-	if err == nil || !strings.Contains(err.Error(), `unknown permission "systemd.read"`) {
-		t.Fatalf("got %v", err)
+	for _, p := range []Permission{PermSystemdControl, PermProcSignal} {
+		m := validManifest()
+		m.Permissions = []Permission{p}
+		err := m.Validate()
+		if err == nil || !strings.Contains(err.Error(), `unknown permission "`+string(p)+`"`) {
+			t.Fatalf("%s: got %v", p, err)
+		}
+	}
+}
+
+func TestReadGatesAreGrantable(t *testing.T) {
+	rows := []struct {
+		p    Permission
+		tier Tier
+		desc string
+	}{
+		{PermSystemdRead, TierLow, "can see this host's systemd services and whether they are running"},
+		{PermProcRead, TierMedium, "can see the processes running on this host: their IDs, names, state and start times"},
+	}
+	for _, r := range rows {
+		m := validManifest()
+		m.Permissions = []Permission{r.p}
+		if err := m.Validate(); err != nil {
+			t.Fatalf("%s: %v", r.p, err)
+		}
+		i := InfoOf(r.p)
+		if !r.p.Known() || i.Tier != r.tier || i.Mode != ModeRead || i.Ticketed() {
+			t.Fatalf("%s: %+v", r.p, i)
+		}
+		if got := Describe(r.p); got != r.desc {
+			t.Fatalf("%s: %q", r.p, got)
+		}
 	}
 }
 

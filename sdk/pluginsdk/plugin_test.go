@@ -35,7 +35,7 @@ func TestSDKHelloAndConfigAgainstFakeHost(t *testing.T) {
 	p := pluginsdk.New(pluginsdk.Options{Manifest: pluginsdktest.ManifestJSON("probe")})
 	h.Start(p)
 	hello := p.Hello()
-	if hello.PluginID != "probe" || hello.NodeID != "fake-node" || hello.HostAPI != "1.4" || len(hello.Granted) != 1 {
+	if hello.PluginID != "probe" || hello.NodeID != "fake-node" || hello.HostAPI != "1.5" || len(hello.Granted) != 1 {
 		t.Fatalf("%+v", hello)
 	}
 	cfg := p.Config()

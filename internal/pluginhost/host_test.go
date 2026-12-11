@@ -84,7 +84,7 @@ func TestHelloReturnsGrantAndRejectsIncompatible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.PluginID != "probe" || resp.NodeID != "node-1" || resp.TrinetraVersion != "v9" || resp.HostAPI != "1.4" ||
+	if resp.PluginID != "probe" || resp.NodeID != "node-1" || resp.TrinetraVersion != "v9" || resp.HostAPI != "1.5" ||
 		len(resp.Granted) != 1 || resp.Granted[0] != manifest.PermMetricsRead {
 		t.Fatalf("%+v", resp)
 	}

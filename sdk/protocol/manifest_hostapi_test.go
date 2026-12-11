@@ -42,8 +42,8 @@ func TestMethodMinHostAPIForCaps(t *testing.T) {
 	}
 }
 
-func TestHostAPIIs14(t *testing.T) {
-	if HostAPIString() != "1.4" {
+func TestHostAPIIs15(t *testing.T) {
+	if HostAPIString() != "1.5" {
 		t.Fatal(HostAPIString())
 	}
 	if err := HostAPICompatible("^1.4"); err != nil {
@@ -52,8 +52,11 @@ func TestHostAPIIs14(t *testing.T) {
 	if err := HostAPICompatible("^1.3"); err != nil {
 		t.Fatal(err)
 	}
-	if err := HostAPICompatible("^1.5"); err == nil {
-		t.Fatal("1.5 accepted")
+	if err := HostAPICompatible("^1.5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := HostAPICompatible("^1.6"); err == nil {
+		t.Fatal("1.6 accepted")
 	}
 }
 

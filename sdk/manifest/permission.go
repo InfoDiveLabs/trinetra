@@ -61,7 +61,7 @@ const (
 // Permissions is the grantable vocabulary.
 var Permissions = []Permission{PermMetricsRead, PermMetricsPublish, PermAlertsRead, PermAlertsRaise,
 	PermDockerRead, PermLogsRead, PermFleetRead, PermNetOutbound, PermNetListen, PermHWGPU, PermAlertsDeliver, PermNotifySend,
-	PermLogsFiles, PermNetICMP, PermResourcesRaise, PermDockerControl, PermDockerPrune, PermDockerUpdate, PermErrorsRead}
+	PermLogsFiles, PermNetICMP, PermResourcesRaise, PermDockerControl, PermDockerPrune, PermDockerUpdate, PermErrorsRead, PermSystemdRead, PermProcRead}
 
 // RefusedPermissions are names no plugin may hold, with the reason shown to the author.
 var RefusedPermissions = map[Permission]string{
@@ -106,6 +106,8 @@ var permDescriptions = map[Permission]string{
 	PermDockerControl:  "can {verbs} these Docker containers when an admin asks",
 	PermDockerPrune:    "can delete unused Docker images and build cache to free disk space",
 	PermDockerUpdate:   "can download new images and recreate these Docker Compose projects",
+	PermSystemdRead:    "can see this host's systemd services and whether they are running",
+	PermProcRead:       "can see the processes running on this host: their IDs, names, state and start times",
 	PermErrorsRead:     "can read Trinetra's error reports from all components and fleet nodes, which may include host names and file paths; secrets are redacted on a best-effort basis",
 }
 

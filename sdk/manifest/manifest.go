@@ -127,10 +127,32 @@ const (
 
 // SlotDecl declares one slot the plugin fills.
 type SlotDecl struct {
-	Slot    Slot   `json:"slot"`
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	MinRole Role   `json:"min_role,omitempty"`
+	Slot    Slot     `json:"slot"`
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	MinRole Role     `json:"min_role,omitempty"`
+	Order   int      `json:"order,omitempty"`
+	Section string   `json:"section,omitempty"`
+	Icon    string   `json:"icon,omitempty"`
+	Action  string   `json:"action,omitempty"`
+	States  []string `json:"states,omitempty"`
+	Align   string   `json:"align,omitempty"`
+}
+
+// ActionID is the action a row-action slot runs: Action, else the slot id.
+func (d SlotDecl) ActionID() string {
+	if d.Action != "" {
+		return d.Action
+	}
+	return d.ID
+}
+
+// SortOrder is Order, with 0 meaning 500.
+func (d SlotDecl) SortOrder() int {
+	if d.Order == 0 {
+		return 500
+	}
+	return d.Order
 }
 
 // ActionDecl declares one invocable action; role and permission are enforced from here, never from a widget.
@@ -405,9 +427,12 @@ func (m Manifest) validateContributes() error {
 		if s.Slot.HostRendered() && !m.hasSection(s.Slot) {
 			return fmt.Errorf("manifest: slot %s needs config_schema properties in that section", k)
 		}
-		if s.Slot == SlotContainerAction && !actions[s.ID] {
-			return fmt.Errorf("manifest: slot %s needs an action with the same id", k)
+		if err := m.validateSlotFields(s, k); err != nil {
+			return err
 		}
+	}
+	if err := m.validateSlotLimits(); err != nil {
+		return err
 	}
 	files := map[string]bool{}
 	for _, f := range m.Contributes.Files {
@@ -499,6 +524,121 @@ func (m Manifest) validateActionVerb(a ActionDecl) error {
 		return fmt.Errorf("manifest: action %q: %s has no verbs", a.ID, a.Permission)
 	case len(in.Verbs) > 0 && !m.PermScopes[a.Permission].AllowsVerb(a.Verb):
 		return fmt.Errorf("manifest: action %q needs a verb in the %s scope", a.ID, a.Permission)
+	}
+	return nil
+}
+
+var statePattern = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+const (
+	maxSlotStates          = 8
+	maxRowActionsPerObject = 8
+	maxColumnsPerObject    = 2
+	maxAlertSections       = 2
+	maxDashboardStats      = 2
+)
+
+func (m Manifest) validateSlotFields(s SlotDecl, k string) error {
+	if s.Order < 0 || s.Order > 999 {
+		return fmt.Errorf("manifest: slot %s order must be 0-999", k)
+	}
+	nav, row, col := s.Slot == SlotNavPage, s.Slot.RowAction(), s.Slot.RowColumn()
+	for _, f := range []struct {
+		name, only string
+		set, ok    bool
+	}{
+		{"section", "nav.page", s.Section != "", nav},
+		{"icon", "nav.page", s.Icon != "", nav},
+		{"action", "*.action", s.Action != "", row},
+		{"states", "*.action", len(s.States) > 0, row},
+		{"align", "*.column", s.Align != "", col},
+	} {
+		if f.set && !f.ok {
+			return fmt.Errorf("manifest: slot %s: %s applies only to %s slots", k, f.name, f.only)
+		}
+	}
+	switch s.Section {
+	case "", "monitor", "settings", "plugins":
+	default:
+		return fmt.Errorf("manifest: slot %s section %q must be monitor, settings or plugins", k, s.Section)
+	}
+	if s.Icon != "" && !SlotIDPattern.MatchString(s.Icon) {
+		return fmt.Errorf("manifest: slot %s icon %q is invalid", k, s.Icon)
+	}
+	if len(s.States) > maxSlotStates {
+		return fmt.Errorf("manifest: slot %s may list at most %d states", k, maxSlotStates)
+	}
+	for _, st := range s.States {
+		if !statePattern.MatchString(st) {
+			return fmt.Errorf("manifest: slot %s state %q must be 1-32 characters of a-z, 0-9 and -", k, st)
+		}
+	}
+	switch s.Align {
+	case "", "start", "end", "center":
+	default:
+		return fmt.Errorf("manifest: slot %s align %q must be start, end or center", k, s.Align)
+	}
+	if row {
+		return m.validateRowAction(s, k)
+	}
+	return nil
+}
+
+func (m Manifest) validateRowAction(s SlotDecl, k string) error {
+	a, ok := m.ActionDecl(s.ActionID())
+	if !ok {
+		return fmt.Errorf("manifest: slot %s names no declared action", k)
+	}
+	in := InfoOf(a.Permission)
+	if a.Permission == "" || !in.Ticketed() {
+		return nil
+	}
+	if s.Slot != SlotContainerAction {
+		return fmt.Errorf("manifest: slot %s: ticketed action %q may be attached only to container.action", k, a.ID)
+	}
+	if floorAtLeast(m.HostAPI, 1, 5) && in.Targets != "containers" {
+		return fmt.Errorf("manifest: slot %s: ticketed action %q must act on containers, not %s", k, a.ID, targetsOrNone(in.Targets))
+	}
+	return nil
+}
+
+func targetsOrNone(t string) string {
+	if t == "" {
+		return "no target"
+	}
+	return t
+}
+
+func (m Manifest) validateSlotLimits() error {
+	actions, columns := map[string]int{}, map[string]int{}
+	sections, stats := 0, 0
+	for _, s := range m.Contributes.Slots {
+		switch {
+		case s.Slot.RowAction():
+			actions[s.Slot.Object()]++
+		case s.Slot.RowColumn():
+			columns[s.Slot.Object()]++
+		case s.Slot == SlotAlertSection:
+			sections++
+		case s.Slot == SlotDashboardStat:
+			stats++
+		}
+	}
+	for obj, n := range actions {
+		if n > maxRowActionsPerObject {
+			return fmt.Errorf("manifest: at most %d row-action slots per object; %s has %d", maxRowActionsPerObject, obj, n)
+		}
+	}
+	for obj, n := range columns {
+		if n > maxColumnsPerObject {
+			return fmt.Errorf("manifest: at most %d column slots per object; %s has %d", maxColumnsPerObject, obj, n)
+		}
+	}
+	if sections > maxAlertSections {
+		return fmt.Errorf("manifest: at most %d alert.section slots", maxAlertSections)
+	}
+	if stats > maxDashboardStats {
+		return fmt.Errorf("manifest: at most %d dashboard.stat slots", maxDashboardStats)
 	}
 	return nil
 }
