@@ -178,7 +178,7 @@
   // only for the fixed chart/action templates below, never for data-* values.
   function staticInto(parent,html){var t=document.createElement('div'); t.innerHTML=html; while(t.firstChild)parent.appendChild(t.firstChild);}
   document.addEventListener('click',function(e){
-    if(e.target.closest('.pick')) return;
+    if(e.target.closest('.pick, td.card-actions')) return;
     var row=e.target.closest('[data-detail]'); if(!row) return;
     var d=row.dataset, kind=d.kind||'item';
     var role=document.body.dataset.role||'admin';
@@ -281,7 +281,7 @@
     body.appendChild(pauseNote);
     if(logBtn) mountLogViewer(body,logBtn,d.name||'');
 
-    if(kind==='container'&&d.name) swPluginContainerSlots(actionRow,body,d.name);
+    if(kind==='container'&&d.name) swPluginContainerSlots(actionRow,body,d.name,d.state||'');
 
     drawer.innerHTML='';
     drawer.appendChild(head); drawer.appendChild(body);
@@ -1792,15 +1792,29 @@
   // client work is mounting uPlot charts from the data-* attributes of
   // .plugin-slot [data-plugin-chart] and attaching container-drawer slots.
   var PLUGIN_RANGE_SECONDS={'1h':3600,'6h':21600,'24h':86400,'7d':604800};
-  function swPluginContainerSlots(actions,body,name){
+  function swPluginContainerSlots(actions,body,name,state){
     [['container.section',body],['container.action',actions]].forEach(function(p){
       var host=mkEl('div','plugin-slot-host');
-      host.setAttribute('hx-get',nodeURL('/plugins/slot?slot='+encodeURIComponent(p[0])+'&container='+encodeURIComponent(name)));
+      var q='/plugins/slot?slot='+encodeURIComponent(p[0])+'&container='+encodeURIComponent(name);
+      if(p[0]==='container.action'&&state) q+='&state='+encodeURIComponent(state);
+      host.setAttribute('hx-get',nodeURL(q));
       host.setAttribute('hx-trigger','load');
-      if(p[1]===body) host.setAttribute('hx-swap','outerHTML');
+      host.setAttribute('hx-swap','outerHTML');
       p[1].appendChild(host);
     });
   }
+  function swRowCells(){
+    if(!window.htmx) return;
+    document.querySelectorAll('table[data-rowcells]').forEach(function(t){
+      htmx.ajax('GET',t.getAttribute('data-rowcells'),{source:t,swap:'none'});
+    });
+  }
+  if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
+  document.addEventListener('click',function(e){
+    document.querySelectorAll('details.rh-more[open]').forEach(function(d){
+      if(!d.contains(e.target)||e.target.closest('.rh-menu a')) d.removeAttribute('open');
+    });
+  },true);
   function swPluginMerge(responses){
     var tsSet={};
     responses.forEach(function(s){ (s[0]||[]).forEach(function(t){tsSet[t]=true;}); });
@@ -1851,6 +1865,7 @@
   });
   swBootPluginCharts(document);
 
+  document.addEventListener('htmx:beforeSwap',function(e){ var t=e.detail&&e.detail.target; if(t&&!t.isConnected) e.detail.shouldSwap=false; });
   // A slot whose request fails shows a host-written error card instead of "Loading…".
   function swSlotFailed(e){
     var el=e.detail&&e.detail.elt;
@@ -1927,6 +1942,7 @@
     document.addEventListener('plugin-refresh',function(e){
       var s=e.target.closest&&e.target.closest('.plugin-slot[data-src]');
       if(s) htmx.ajax('GET',s.getAttribute('data-src'),{source:s,target:s,swap:'outerHTML'});
+      setTimeout(swRowCells,1000);
     });
   })();
 
@@ -1934,8 +1950,11 @@
   (function(){
     var name=new URLSearchParams(location.search).get('container');
     if(!name) return;
-    var rows=document.querySelectorAll('[data-detail][data-kind="container"]');
-    for(var i=0;i<rows.length;i++){ if(rows[i].dataset.name===name){ rows[i].click(); break; } }
+    function open(){
+      var rows=document.querySelectorAll('[data-detail][data-kind="container"]');
+      for(var i=0;i<rows.length;i++){ if(rows[i].dataset.name===name){ rows[i].click(); break; } }
+    }
+    if(document.readyState==='complete') open(); else window.addEventListener('load',open);
   })();
   // ---- end plugins ----
 })();

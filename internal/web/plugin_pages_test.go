@@ -299,7 +299,7 @@ func TestContainerActionsMountInDrawerActionsRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	if !strings.Contains(s, "swPluginContainerSlots(actionRow,body,d.name)") || !strings.Contains(s, "['container.action',actions]") {
+	if !strings.Contains(s, "swPluginContainerSlots(actionRow,body,d.name,d.state||'')") || !strings.Contains(s, "['container.action',actions]") {
 		t.Error("container.action host must be appended to the drawer's Actions row")
 	}
 	if strings.Contains(s, "dh-actions") {

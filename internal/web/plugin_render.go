@@ -146,7 +146,7 @@ var (
 
 func widgetTemplates() (*template.Template, error) {
 	widgetTmplOnce.Do(func() {
-		widgetTmpl, widgetTmplErr = template.New("plugin_widgets.html").Funcs(funcMap).ParseFS(templatesFS, "templates/plugin_widgets.html", "templates/plugin_confirm.html")
+		widgetTmpl, widgetTmplErr = template.New("plugin_widgets.html").Funcs(funcMap).ParseFS(templatesFS, "templates/plugin_widgets.html", "templates/plugin_confirm.html", "templates/plugin_rowhooks.html")
 	})
 	return widgetTmpl, widgetTmplErr
 }

@@ -144,10 +144,13 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 		offers := slotOffers(r, d, slot)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		pid, sid := q.Get("plugin"), q.Get("slot_id")
+		if pid == "" && slot == manifest.SlotContainerAction {
+			_, _ = w.Write([]byte(drawerActions(r, d, offers, container, q.Get("state"))))
+			return
+		}
 		if pid == "" {
 			for _, o := range offers {
-				fmt.Fprintf(w, `<div class="plugin-slot-host" hx-get="%s" hx-trigger="load" hx-swap="outerHTML" data-plugin-name="%s"><div class="note">Loading %s&hellip;</div></div>`,
-					html.EscapeString(slotRefFor(r, o, container).Wrap), html.EscapeString(o.PluginName), html.EscapeString(o.PluginName))
+				_, _ = w.Write([]byte(slotPlaceholder(r, o, container)))
 			}
 			return
 		}
@@ -178,6 +181,11 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 		}
 		http.NotFound(w, r)
 	}
+}
+
+func slotPlaceholder(r *http.Request, o plugin.SlotOffer, container string) string {
+	return fmt.Sprintf(`<div class="plugin-slot-host" hx-get="%s" hx-trigger="load" hx-swap="outerHTML" data-plugin-name="%s"><div class="note">Loading %s&hellip;</div></div>`,
+		html.EscapeString(slotRefFor(r, o, container).Wrap), html.EscapeString(o.PluginName), html.EscapeString(o.PluginName))
 }
 
 type slotWrapView struct {

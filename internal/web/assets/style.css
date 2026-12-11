@@ -996,3 +996,22 @@ dl.pw-kv dt{color:var(--muted)} dl.pw-kv dd{margin:0; font-family:var(--font-mon
   .err-counts .count .n.err-n{font-size:15px}
   .err-groups td.err-lvl{width:auto}
 }
+
+/* Plugin row hooks on core tables */
+.plugin-actions{display:contents}
+td.rh-row-actions{text-align:right}
+td.rh-row-actions>.pw-open{margin-left:6px}
+th.rh-actions{width:1%}
+.rh-more{display:inline-block; position:relative; margin-left:6px; vertical-align:middle}
+.rh-more>summary{list-style:none; cursor:pointer; padding-top:4px; padding-bottom:4px; font-size:12.5px}
+.rh-more>summary::-webkit-details-marker{display:none}
+.rh-menu{position:absolute; right:0; top:calc(100% + 4px); z-index:20; min-width:160px; display:grid; gap:6px; padding:6px; background:var(--surface); border:1px solid var(--border); border-radius:var(--r); box-shadow:var(--shadow)}
+.rh-menu .pw-open{margin:0; justify-content:flex-start; text-align:left; white-space:nowrap}
+.rh-more[open]>summary{background:var(--surface)}
+@media (min-width:641px){.tablewrap:has(.rh-more[open]){overflow:visible}}
+@media (max-width:640px){
+  table.cards td.rh-row-actions>.pw-open{margin-left:0}
+  table.cards td.rh-row-actions .rh-more{flex:1 1 100%; margin-left:0}
+  table.cards td.rh-row-actions .rh-more>summary{width:100%; justify-content:center}
+  .rh-menu{position:static; margin-top:6px; box-shadow:none}
+}

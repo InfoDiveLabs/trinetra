@@ -1,0 +1,324 @@
+package web
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync/atomic"
+	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
+)
+
+const (
+	rowHooksWait    = 300 * time.Millisecond
+	rowInlineMax    = 2
+	rowActionsMax   = 8
+	rowColumnsMax   = 4
+	rowHooksWarnGap = time.Minute
+)
+
+type rowCellView struct {
+	ID, Label, Class string
+	Cell             cellView
+	OOB              bool
+}
+
+type rowColumnView struct {
+	Title, Plugin, Class string
+	Failing              bool
+}
+
+type rowHookRow struct {
+	Cells        []rowCellView
+	Inline, More []ActionView
+	HasActions   bool
+}
+
+// rowHooksView is what plugins add to one core table: extra columns, an actions cell, and the per-row content for both.
+type rowHooksView struct {
+	Columns    []rowColumnView
+	HasActions bool
+	Refresh    string
+	Reload     string
+	object     string
+	rows       map[string]rowHookRow
+}
+
+// Row returns the plugin cells and actions for one row key; a key with nothing gets em-dash cells.
+func (v rowHooksView) Row(key string) rowHookRow {
+	if row, ok := v.rows[key]; ok {
+		return row
+	}
+	row := rowHookRow{HasActions: v.HasActions}
+	for i, c := range v.Columns {
+		row.Cells = append(row.Cells, rowCellView{ID: rowCellID(v.object, key, i), Label: c.Title, Class: c.Class, Cell: cellView{Empty: true}})
+	}
+	return row
+}
+
+func rowCellID(object, key string, col int) string {
+	h := sha256.Sum256([]byte(key))
+	return "rc-" + object + "-" + hex.EncodeToString(h[:6]) + "-" + strconv.Itoa(col)
+}
+
+var rowHooksWarnedAt atomic.Int64
+
+func warnRowHooks(object string, err error) {
+	now := time.Now().UnixNano()
+	last := rowHooksWarnedAt.Load()
+	if now-last < int64(rowHooksWarnGap) || !rowHooksWarnedAt.CompareAndSwap(last, now) {
+		return
+	}
+	webLog.Warnf("web: plugin row hooks for %s: %v", object, err)
+}
+
+var errRowHooksPanicked = errors.New("row hooks panicked")
+
+// rowHooksFor asks the plugin manager what plugins add to rows of one core table; on any error it returns the zero value and the table renders as core alone.
+func rowHooksFor(r *http.Request, d Deps, object string, rows []protocol.RowRef) rowHooksView {
+	m := pluginManager(d)
+	role := manifest.Role(currentRole(r))
+	if m == nil || len(rows) == 0 || manifest.RoleRank(role) == 0 {
+		return rowHooksView{}
+	}
+	req := plugin.RowHooksRequest{Node: pluginNodeID(r), Object: object, Rows: rows, Role: role}
+	type result struct {
+		res plugin.RowHooksResult
+		err error
+	}
+	ch := make(chan result, 1)
+	safego.Once("web", func(context.Context) {
+		out := result{err: errRowHooksPanicked}
+		defer func() { ch <- out }()
+		out.res, out.err = m.RowHooks(req)
+	})
+	t := time.NewTimer(rowHooksWait)
+	defer t.Stop()
+	var out result
+	select {
+	case out = <-ch:
+	case <-t.C:
+		warnRowHooks(object, errors.New("no answer in time"))
+		return rowHooksView{}
+	}
+	if out.err != nil {
+		if !errors.Is(out.err, protocol.ErrUnavailable) {
+			warnRowHooks(object, out.err)
+		}
+		return rowHooksView{}
+	}
+	return buildRowHooks(r, d, m, object, rows, out.res, role)
+}
+
+func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, object string, rows []protocol.RowRef, res plugin.RowHooksResult, role manifest.Role) rowHooksView {
+	v := rowHooksView{object: object, rows: map[string]rowHookRow{}}
+	statuses := map[string]*plugin.Status{}
+	status := func(id string) *plugin.Status {
+		if st, ok := statuses[id]; ok {
+			return st
+		}
+		var out *plugin.Status
+		if st, err := m.Get(id); err == nil {
+			out = &st
+		}
+		statuses[id] = out
+		return out
+	}
+	prefix := nodeFrom(r).Prefix
+	type colData struct {
+		st    *plugin.Status
+		c     plugin.RowColumn
+		title string
+	}
+	var cols []colData
+	cold := false
+	for _, c := range res.Columns {
+		st := status(c.PluginID)
+		if st == nil || len(cols) == rowColumnsMax {
+			continue
+		}
+		title := pluginText(c.PluginID, c.SlotID, "column title", c.Title, c.SlotID)
+		cv := rowColumnView{Title: title, Failing: c.Failing, Plugin: pluginText(c.PluginID, c.SlotID, "name", st.Manifest.Name, c.PluginID)}
+		switch c.Align {
+		case "end":
+			cv.Class = "num"
+		case "center":
+			cv.Class = "pw-center"
+		}
+		v.Columns = append(v.Columns, cv)
+		cols = append(cols, colData{st: st, c: c, title: title})
+		cold = cold || len(c.Cells) == 0 && !c.Failing
+	}
+	if len(cols) > 0 {
+		v.Reload = nodeHref(prefix, "/plugins/rowcells?object="+url.QueryEscape(object))
+		if cold {
+			v.Refresh = v.Reload
+		}
+	}
+
+	var nodeName string
+	if object == "container" {
+		nodeName = hostNameFor(r, d)
+	}
+	node := pluginNodeID(r)
+	for _, row := range rows {
+		hr := rowHookRow{}
+		for i, c := range cols {
+			cell := cellView{Empty: true}
+			if raw, ok := c.c.Cells[row.Key]; ok {
+				raw.Meter = nil
+				raw.Text = pluginTextMax(c.c.PluginID, c.c.SlotID, "cell text", raw.Text, "", protocol.MaxRowCellText)
+				cell = newCellView(raw, *c.st, prefix)
+			}
+			hr.Cells = append(hr.Cells, rowCellView{ID: rowCellID(object, row.Key, i), Label: v.Columns[i].Title, Class: v.Columns[i].Class, Cell: cell})
+		}
+		if object == "container" {
+			seen := map[string]bool{}
+			var views []ActionView
+			for _, ra := range res.Actions[row.Key] {
+				st := status(ra.PluginID)
+				if st == nil || seen[ra.PluginID+"\x00"+ra.ActionID] || len(views) == rowActionsMax {
+					continue
+				}
+				decl, ok := st.Manifest.ActionDecl(ra.ActionID)
+				if !ok || !mayRun(decl, role) {
+					continue
+				}
+				seen[ra.PluginID+"\x00"+ra.ActionID] = true
+				views = append(views, newActionView(*st, ra.ActionID, map[string]string{"target": row.Key}, widgetCtx{Node: node, Container: row.Key, Role: role, NodeName: nodeName}))
+			}
+			hr.Inline, hr.More = views, nil
+			if len(views) > rowInlineMax {
+				hr.Inline, hr.More = views[:rowInlineMax], views[rowInlineMax:]
+			}
+			v.HasActions = v.HasActions || len(views) > 0
+		}
+		v.rows[row.Key] = hr
+	}
+	for k, hr := range v.rows {
+		hr.HasActions = v.HasActions
+		v.rows[k] = hr
+	}
+	return v
+}
+
+// monitoringRowRefs lists the rows of one Monitoring table as row hooks see them.
+func monitoringRowRefs(view MonitoringView, object string) []protocol.RowRef {
+	var out []protocol.RowRef
+	switch object {
+	case "container":
+		for _, c := range view.Containers {
+			out = append(out, protocol.RowRef{Key: c.Name, State: c.State, Name: c.Name})
+		}
+	case "service":
+		for _, u := range view.Units {
+			out = append(out, protocol.RowRef{Key: u.Name, State: u.Active, Name: u.Name})
+		}
+	case "process":
+		for _, p := range view.Processes {
+			out = append(out, protocol.RowRef{Key: p.RowKey(), State: p.State, Name: p.Name})
+		}
+	}
+	return out
+}
+
+// pluginRowCellsHandler answers with the plugin column cells of one Monitoring table as out-of-band swaps.
+func pluginRowCellsHandler(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		object := q.Get("object")
+		switch object {
+		case "container", "service", "process":
+		default:
+			http.Error(w, "unknown object", http.StatusBadRequest)
+			return
+		}
+		keys := q["keys"]
+		want := map[string]bool{}
+		for _, k := range keys {
+			if !protocol.ValidRowKey(k) || len(want) == protocol.MaxHookRows {
+				http.Error(w, "bad keys", http.StatusBadRequest)
+				return
+			}
+			want[k] = true
+		}
+		var view MonitoringView
+		if api := apiFor(r, d); api != nil {
+			if v, err := api.Monitoring(); err == nil {
+				view = v
+			}
+		}
+		rows := monitoringRowRefs(view, object)
+		if len(want) > 0 {
+			kept := rows[:0:0]
+			for _, row := range rows {
+				if want[row.Key] {
+					kept = append(kept, row)
+				}
+			}
+			rows = kept
+		}
+		if len(rows) > protocol.MaxHookRows {
+			rows = rows[:protocol.MaxHookRows]
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		hooks := rowHooksFor(r, d, object, rows)
+		var buf template.HTML
+		for _, row := range rows {
+			for _, c := range hooks.Row(row.Key).Cells {
+				c.OOB = true
+				buf += execWidgetTemplate("rh-cell", c)
+			}
+		}
+		_, _ = w.Write([]byte(buf))
+	}
+}
+
+type drawerActionsView struct {
+	Src     string
+	Buttons []ActionView
+	Slots   []template.HTML
+}
+
+// drawerActions is the plugin part of a container drawer's Actions row: buttons of host_api 1.5 plugins come from row hooks without calling any plugin, and an older plugin gets a placeholder that asks it for its slot alone.
+func drawerActions(r *http.Request, d Deps, offers []plugin.SlotOffer, container, state string) template.HTML {
+	m := pluginManager(d)
+	if m == nil || !protocol.ValidRowKey(container) {
+		return ""
+	}
+	if len(state) > 32 || !protocol.ValidRowKey(state) {
+		state = ""
+	}
+	v := drawerActionsView{Src: nodeHref(nodeFrom(r).Prefix, "/plugins/slot?"+url.Values{"slot": {string(manifest.SlotContainerAction)}, "container": {container}, "state": {state}}.Encode())}
+	hooks := rowHooksFor(r, d, "container", []protocol.RowRef{{Key: container, State: state, Name: container}})
+	row := hooks.Row(container)
+	v.Buttons = append(append(v.Buttons, row.Inline...), row.More...)
+
+	var legacy []plugin.SlotOffer
+	for _, o := range offers {
+		if st, err := m.Get(o.PluginID); err == nil && !hostFloor15Status(st) {
+			legacy = append(legacy, o)
+		}
+	}
+	for _, o := range legacy {
+		v.Slots = append(v.Slots, template.HTML(slotPlaceholder(r, o, container)))
+	}
+	if len(v.Buttons) == 0 && len(v.Slots) == 0 {
+		return ""
+	}
+	return execWidgetTemplate("pw-actions", v)
+}
+
+func hostFloor15Status(st plugin.Status) bool {
+	major, minor, err := manifest.HostAPIFloor(st.Manifest.HostAPI)
+	return err == nil && (major > 1 || major == 1 && minor >= 5)
+}

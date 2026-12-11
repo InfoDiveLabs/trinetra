@@ -19,6 +19,8 @@ type MonitoringPageData struct {
 	DisksWarnCrit int
 	// StatusPick is set when the viewer can add rows to the status page.
 	StatusPick *statusPick
+
+	ContainerHooks, ServiceHooks, ProcessHooks rowHooksView
 }
 
 // monitoringMemBarNormalMiB is the MemMiB value templates/monitoring.html's
@@ -66,6 +68,9 @@ func buildMonitoringPageData(r *http.Request, d Deps) MonitoringPageData {
 		ContainersTotal: total,
 		DisksWarnCrit:   warnCrit,
 		StatusPick:      buildStatusPick(r, d),
+		ContainerHooks:  rowHooksFor(r, d, "container", monitoringRowRefs(view, "container")),
+		ServiceHooks:    rowHooksFor(r, d, "service", monitoringRowRefs(view, "service")),
+		ProcessHooks:    rowHooksFor(r, d, "process", monitoringRowRefs(view, "process")),
 	}
 }
 
@@ -73,7 +78,7 @@ func buildMonitoringPageData(r *http.Request, d Deps) MonitoringPageData {
 // (base.html), the same parse/execute shape renderPageStatus.
 func renderMonitoringPage(w http.ResponseWriter, data MonitoringPageData) error {
 	tmpl, err := template.New("base.html").Funcs(funcMap).
-		ParseFS(templatesFS, "templates/base.html", "templates/monitoring.html")
+		ParseFS(templatesFS, "templates/base.html", "templates/monitoring.html", "templates/plugin_widgets.html", "templates/plugin_rowhooks.html")
 	if err != nil {
 		return err
 	}

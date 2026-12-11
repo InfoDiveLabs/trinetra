@@ -1,0 +1,7 @@
+{{define "rh-heads"}}{{range .Columns}}<th{{with .Class}} class="{{.}}"{{end}}>{{.Title}}{{if .Failing}}<span class="led warn" title="{{.Plugin}} did not answer"></span>{{end}}</th>{{end}}{{if .HasActions}}<th class="rh-actions" aria-label="Plugin actions"></th>{{end}}{{end}}
+
+{{define "rh-table"}}{{with .Reload}} data-rowcells="{{.}}"{{end}}{{with .Refresh}} data-rowcells-load{{end}}{{end}}
+
+{{define "rh-cell"}}<td id="{{.ID}}"{{with .Class}} class="{{.}}"{{end}} data-label="{{.Label}}"{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>{{template "pw-cell" .Cell}}</td>{{end}}
+
+{{define "rh-cells"}}{{range .Cells}}{{template "rh-cell" .}}{{end}}{{if .HasActions}}<td class="card-actions rh-row-actions">{{range .Inline}}{{template "pw-button" .}}{{end}}{{with .More}}<details class="rh-more"><summary class="btn ghost" aria-label="More plugin actions">More</summary><div class="rh-menu">{{range .}}{{template "pw-button" .}}{{end}}</div></details>{{end}}</td>{{end}}{{end}}
