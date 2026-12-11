@@ -8,7 +8,7 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
-Planned as 0.8.0-beta.2.
+## [0.8.0-beta.2] - 2026-12-11
 
 ### Added
 
