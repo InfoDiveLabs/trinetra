@@ -245,10 +245,17 @@ type ConsentPageData struct {
 	Placements   []string
 	// NewPlacements are the labels of the placements a pending update adds; NewPerms says whether it asks for more than those.
 	NewPlacements []string
+	// PlacementRows is Placements with the ones a pending update adds marked, so "Appears in" is listed once.
+	PlacementRows []placementRow
 	NewPerms      bool
 	Notes         []string
 	Changes       *pendingChanges
 	Paused        string
+}
+
+type placementRow struct {
+	Label string
+	New   bool
 }
 
 type pendingChanges struct {
@@ -320,6 +327,7 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 			Notes:      st.ConsentNotes,
 		}
 		if pending {
+			data.Title, data.Sub = fmt.Sprintf("Review the %s %s → %s update", orDash(mf.Name), st.Manifest.Version, mf.Version), "Approve or decline what changes"
 			data.Plugin.TrustLabel, data.Plugin.TrustClass = trustBadge(trust)
 			data.NewPlacements = plugin.PlacementLabelsFor(mf, st.Pending.NewPlacements)
 			data.NewPerms = len(perms) > 0 || len(data.NewPlacements) == 0
@@ -330,6 +338,9 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 		}
 		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides)+len(p.Rebind) > 0 {
 			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected, Rebind: p.Rebind}
+		}
+		for _, l := range data.Placements {
+			data.PlacementRows = append(data.PlacementRows, placementRow{Label: l, New: slices.Contains(data.NewPlacements, l)})
 		}
 		attachPickers(data.Perms, inventoryNames(r, d), keptTargets(st))
 		data.Groups = groupByTier(data.Perms)

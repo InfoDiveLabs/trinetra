@@ -1088,3 +1088,6 @@ tr[data-alert-key]{cursor:pointer}
   table.cards tr:has(td.pick) td.card-title{padding-right:48px}
   #alerts-firing td.rh-row-actions,#alerts-firing td[data-label="Since"],#alerts-firing td[data-label="Noise"]{display:none}
 }
+#plugin-about>summary{cursor:pointer; font-weight:600; padding:2px 0}
+#plugin-about[open]>summary{margin-bottom:10px}
+#plugin-about>.panel,#plugin-about>.grid{margin-top:12px}

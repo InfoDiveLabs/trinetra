@@ -1,10 +1,12 @@
 package web
 
 import (
+	"cmp"
 	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -42,6 +44,19 @@ func trustBadge(t plugin.Trust) (label, class string) {
 		return "Dev", "warn"
 	}
 	return "Verified", "ok"
+}
+
+// attention ranks a card: failing first, then degraded or stopped, then a pending update, then the rest.
+func (r integrationRow) attention() int {
+	switch {
+	case r.State == plugin.StateRevoked || r.State == plugin.StateFailed || r.HealthLabel == "error":
+		return 0
+	case r.HealthLabel == "degraded" || r.HealthLabel == "stopped":
+		return 1
+	case r.Pending != nil:
+		return 2
+	}
+	return 3
 }
 
 func newIntegrationRow(st plugin.Status) integrationRow {
@@ -115,6 +130,9 @@ func buildIntegrationsPageData(r *http.Request, d Deps) IntegrationsPageData {
 		installed[st.ID] = true
 		data.Installed = append(data.Installed, newIntegrationRow(st))
 	}
+	slices.SortStableFunc(data.Installed, func(a, b integrationRow) int {
+		return cmp.Or(cmp.Compare(a.attention(), b.attention()), cmp.Compare(strings.ToLower(a.Manifest.Name), strings.ToLower(b.Manifest.Name)))
+	})
 	cat, err := m.Catalog(false)
 	switch {
 	case errors.Is(err, protocol.ErrNoRegistryKeys):

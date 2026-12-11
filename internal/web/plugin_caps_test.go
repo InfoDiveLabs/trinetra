@@ -82,7 +82,8 @@ func TestCapsUnverifiedProviderNoticeOnBothPages(t *testing.T) {
 func TestCapsOfficialProviderHasNoDiffNote(t *testing.T) {
 	e := newPluginEnv(t, newFakeManager(capProvider("uptime", "Uptime", plugin.TrustVerified, "digest")))
 	body := e.get(RoleAdmin, "/integrations/uptime").Body.String()
-	mustContain(t, body, "Provides", "checks@1")
+	mustContain(t, body, "Provides", "Service checks", "Used by other plugins")
+	mustNotContain(t, body, "checks@1", "minor 2")
 	mustNotContain(t, body, "contract differs from the registry", "unverified plugin")
 }
 

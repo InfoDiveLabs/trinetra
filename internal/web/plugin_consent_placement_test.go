@@ -75,7 +75,8 @@ func TestPendingConsentShowsNewPlacements(t *testing.T) {
 		NewPlacements: []string{"section container recent"}}
 	e := newPluginEnv(t, newFakeManager(st))
 	body := e.get(RoleAdmin, "/integrations/demo/enable?pending=1").Body.String()
-	if !strings.Contains(body, "This update adds where the plugin appears") || !strings.Contains(body, "New: Container details: Recent actions section") ||
+	if !strings.Contains(body, "This update adds where the plugin appears") || !strings.Contains(body, "Container details: Recent actions section <span class=\"badge ok\">new</span>") || strings.Count(body, "Appears in") != 1 || strings.Count(body, "Container details: Recent actions section") != 1 ||
+		!strings.Contains(body, "Review the ") || !strings.Contains(body, " 0.2.0 → 0.3.0 update") || !strings.Contains(body, "Approve update") || !strings.Contains(body, "Not now") || strings.Contains(body, "Grant and enable") ||
 		strings.Contains(body, "This update asks for additional permissions") {
 		t.Errorf("pending page wrong:\n%s", body)
 	}
@@ -96,8 +97,8 @@ func TestPushFormListsPlacementsOnce(t *testing.T) {
 	st.State = plugin.StateEnabled
 	e := masterPluginEnv(t, newFakeManager(st))
 	body := e.get(RoleAdmin, "/integrations/demo").Body.String()
-	i := strings.Index(body, `id="plugin-push"`)
-	if i < 0 || strings.Count(body[i:], "Container details: Recent actions section") != 1 {
+	i, j := strings.Index(body, `id="plugin-push"`), strings.Index(body, `id="plugin-about"`)
+	if i < 0 || j < i || strings.Count(body[i:j], "Container details: Recent actions section") != 1 {
 		t.Fatalf("push form must list the placements once:\n%s", body)
 	}
 }

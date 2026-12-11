@@ -20,77 +20,22 @@
 
   <div class="panel plugin-card">
     <div class="head"><b>{{.Plugin.Manifest.Name}}</b><span class="badge {{.Plugin.TrustClass}}">{{.Plugin.TrustLabel}}</span></div>
-    <div class="note mono">{{.Plugin.ID}} {{.Plugin.Version}} &middot; {{.Plugin.Manifest.Publisher}}</div>
-    {{if .Plugin.Isolation}}<div class="note mono">Isolation: {{.Plugin.Isolation}}</div>{{end}}
+    <div class="note mono">{{.Plugin.Version}} &middot; {{.Plugin.Manifest.Publisher}}</div>
     {{if .Plugin.Unisolated}}<div class="collector-warn" role="alert">This plugin runs without isolation: this host cannot isolate plugins and plugins.allow_unisolated is set.</div>{{end}}
     <p class="note">{{.Plugin.Manifest.Description}}</p>
     <div class="plugin-badges">
-      <span class="badge">{{.Plugin.StateLabel}}</span>
-      <span class="badge {{.Plugin.HealthClass}}">{{.Plugin.HealthLabel}}</span>
-      {{if .Plugin.UpdateAvailable}}<span class="badge ok">Update available: {{.Plugin.UpdateAvailable}}</span>{{end}}
-      {{with .Plugin.Pending}}<span class="badge warn">Update {{.Version}} awaits review</span>{{end}}
+      {{if ne .Plugin.StateLabel "enabled"}}<span class="badge">{{.Plugin.StateLabel}}</span>{{end}}
+      {{if and (eq .Plugin.StateLabel "enabled") (ne .Plugin.HealthLabel "healthy")}}<span class="badge {{.Plugin.HealthClass}}">{{.Plugin.HealthLabel}}</span>{{end}}
+      {{with .Plugin.Pending}}<span class="badge warn">Update {{.Version}} needs review</span>{{else}}{{if .Plugin.UpdateAvailable}}<span class="badge ok">Update available: {{.Plugin.UpdateAvailable}}</span>{{end}}{{end}}
     </div>
     {{if and .Plugin.Running .Plugin.Health.Status.Message}}<div class="note mono plugin-status">{{.Plugin.Health.Status.Message}}</div>{{end}}
     {{if .Plugin.RevokedReason}}<div class="flash err">Revoked: {{.Plugin.RevokedReason}}</div>{{end}}
     {{if .Plugin.Reason}}<div class="{{if eq (printf "%s" .Plugin.State) "failed"}}flash err{{else}}note{{end}}">{{.Plugin.Reason}}</div>{{end}}
     <div class="plugin-actions">
-      {{if .HasPending}}<a class="btn primary" href="/integrations/{{.Plugin.ID}}/enable?pending=1">Review pending update</a>{{end}}
+      {{if .HasPending}}<a class="btn primary" href="/integrations/{{.Plugin.ID}}/enable?pending=1">Review update</a>{{else if .Plugin.UpdateAvailable}}<form method="post" action="/integrations/{{.Plugin.ID}}/update"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn primary" type="submit">Update to {{.Plugin.UpdateAvailable}}</button></form>{{end}}
       {{if .NeedsConsent}}<a class="btn primary" href="/integrations/{{.Plugin.ID}}/enable">Review permissions and enable</a>{{end}}
       {{if and .Caps.Affected (eq (printf "%s" .Plugin.State) "enabled")}}<div class="cap-warn" style="flex-basis:100%">Disabling {{.Plugin.Manifest.Name}} affects {{range $i, $c := .Caps.Affected}}{{if $i}}, {{end}}<a href="/integrations/{{$c}}">{{$c}}</a>{{end}}: they lose this provider until it is enabled again.</div>{{end}}
       {{if eq (printf "%s" .Plugin.State) "enabled"}}<form method="post" action="/integrations/{{.Plugin.ID}}/disable"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn ghost" type="submit">Disable</button></form>{{end}}
-      {{if .Plugin.UpdateAvailable}}<form method="post" action="/integrations/{{.Plugin.ID}}/update"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn" type="submit">Update to {{.Plugin.UpdateAvailable}}</button></form>{{end}}
-      {{if .ForceRemove}}<form method="post" action="/integrations/{{.Plugin.ID}}/remove"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="force" value="1"><button class="btn danger" type="submit">{{if .ForceWhom}}Remove and disable {{range $i, $c := .ForceWhom}}{{if $i}}, {{end}}{{$c}}{{end}}{{else}}Remove and disable the plugins that use it{{end}}</button></form>{{else}}
-      <form method="post" action="/integrations/{{.Plugin.ID}}/remove"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><label class="pw-confirm"><input type="checkbox" required> Remove this plugin</label> <button class="btn danger" type="submit">Remove</button></form>{{end}}
-    </div>
-  </div>
-
-  {{if .Caps.Uses}}
-  <div class="panel" id="plugin-uses"><div class="head"><span class="eyebrow">Uses</span></div>
-    {{range .Caps.Uses}}
-    <div class="cap-row">
-      <div class="cap-name"><b>{{.Title}}</b><span class="note mono">{{.Capability}}{{if .Optional}} &middot; optional{{end}}</span></div>
-      <div>{{if .Provider}}<a class="mono" href="/integrations/{{.Provider}}">{{.Provider}}</a>{{else}}<span class="note">no provider</span>{{end}}
-        {{if .Unverified}}<div class="cap-warn">uses an unverified plugin for {{.Title}}</div>{{end}}</div>
-      <span class="badge {{.StateClass}}">{{.State}}</span>
-      {{if .Options}}
-      <form class="cap-bind" method="post" action="/integrations/{{$.Plugin.ID}}/bind">
-        <input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="capability" value="{{.Capability}}">
-        <select name="provider" aria-label="Provider for {{.Title}}">{{range .Options}}<option value="{{.ID}}">{{.Name}} ({{.ID}}){{if .Unverified}} - unverified{{end}}</option>{{end}}</select>
-        <button class="btn" type="submit">{{if .Provider}}Use this provider{{else}}Choose provider{{end}}</button>
-      </form>
-      {{end}}
-    </div>
-    {{end}}
-  </div>
-  {{end}}
-
-  {{if .Caps.Provides}}
-  <div class="panel" id="plugin-provides"><div class="head"><span class="eyebrow">Provides</span></div>
-    {{range .Caps.Provides}}
-    <div class="cap-row">
-      <div class="cap-name"><b>{{.Title}}</b><span class="note mono">{{.Capability}} &middot; minor {{.Minor}}</span></div>
-      <div>{{if .Consumers}}{{range $i, $c := .Consumers}}{{if $i}}, {{end}}<a class="mono" href="/integrations/{{$c}}">{{$c}}</a>{{end}}{{else}}<span class="note">no consumers</span>{{end}}</div>
-      {{if .Official}}<span class="badge ok">official</span>{{else if .Compared}}<span class="badge warn">community</span>{{else}}<span class="badge warn">not compared</span>{{end}}
-      {{if .Official}}{{else if .Compared}}<div class="cap-warn" style="grid-column:1/-1">contract differs from the registry</div>{{else}}<div class="cap-warn" style="grid-column:1/-1">not compared with the registry: its capability catalog is not available, so this contract is treated as community until it is</div>{{end}}
-      {{if .Unverified}}{{$t := .Title}}{{range .Consumers}}<div class="cap-warn" style="grid-column:1/-1">{{.}} uses an unverified plugin for {{$t}}</div>{{end}}{{end}}
-    </div>
-    {{end}}
-  </div>
-  {{end}}
-
-  <div class="grid g-2">
-    <div class="panel"><div class="head"><span class="eyebrow">Permissions</span></div>
-      {{if .Perms}}{{range .Perms}}<div class="row"><span class="mono">{{.Name}}</span><div class="note">{{.Desc}}</div>{{range .Details}}<div class="note mono perm-detail">{{.}}</div>{{end}}</div>{{end}}{{else}}<div class="note">No special permissions.</div>{{end}}
-      {{if .Placements}}<div class="head" style="margin-top:14px"><span class="eyebrow">Appears in</span></div>
-      {{range .Placements}}<div class="note">{{.}}</div>{{end}}{{end}}
-      {{if .Consents}}<div class="head" style="margin-top:14px"><span class="eyebrow">Consents</span></div>
-      {{range .Consents}}<div class="note">{{timeText .Time}} &middot; {{.Actor}} via {{.Via}} &middot; v{{.Version}}</div>{{end}}{{end}}
-    </div>
-    <div class="panel"><div class="head"><span class="eyebrow">Recent logs</span></div>
-      {{if .Logs}}<pre class="plugin-log mono">{{range .Logs}}{{.Level}} {{.Message}}
-{{end}}</pre>{{else}}<div class="note">No log lines yet.</div>{{end}}
-      {{if .Files}}<div class="head" style="margin-top:14px"><span class="eyebrow">Files</span></div>
-      {{range .Files}}<div><a href="/plugins/{{$.Plugin.ID}}/files/{{.Name}}" download>{{.Title}}</a> <span class="note mono">{{.Name}}</span></div>{{end}}{{end}}
     </div>
   </div>
 
@@ -159,5 +104,62 @@
     {{end}}
   </div>
   {{end}}
+  <details class="panel" id="plugin-about"><summary>About this plugin</summary>
+    <div class="note mono">{{.Plugin.ID}}{{if .Plugin.Isolation}} &middot; Isolation: {{.Plugin.Isolation}}{{end}}</div>
+  {{if .Caps.Uses}}
+  <div class="panel" id="plugin-uses"><div class="head"><span class="eyebrow">Uses</span></div>
+    {{range .Caps.Uses}}
+    <div class="cap-row">
+      <div class="cap-name"><b>{{.Title}}</b><span class="note">{{if .Optional}}Optional{{else}}Needed{{end}}</span></div>
+      <div>{{if .Provider}}<a class="mono" href="/integrations/{{.Provider}}">{{.Provider}}</a>{{else}}<span class="note">no provider</span>{{end}}
+        {{if .Unverified}}<div class="cap-warn">uses an unverified plugin for {{.Title}}</div>{{end}}</div>
+      <span class="badge {{.StateClass}}">{{.State}}</span>
+      {{if .Options}}
+      <form class="cap-bind" method="post" action="/integrations/{{$.Plugin.ID}}/bind">
+        <input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="capability" value="{{.Capability}}">
+        <select name="provider" aria-label="Provider for {{.Title}}">{{range .Options}}<option value="{{.ID}}">{{.Name}} ({{.ID}}){{if .Unverified}} - unverified{{end}}</option>{{end}}</select>
+        <button class="btn" type="submit">{{if .Provider}}Use this provider{{else}}Choose provider{{end}}</button>
+      </form>
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+
+  {{if .Caps.Provides}}
+  <div class="panel" id="plugin-provides"><div class="head"><span class="eyebrow">Provides</span></div>
+    {{range .Caps.Provides}}
+    <div class="cap-row">
+      <div class="cap-name"><b>{{.Title}}</b><span class="note">Used by other plugins</span></div>
+      <div>{{if .Consumers}}{{range $i, $c := .Consumers}}{{if $i}}, {{end}}<a class="mono" href="/integrations/{{$c}}">{{$c}}</a>{{end}}{{else}}<span class="note">no consumers</span>{{end}}</div>
+      {{if .Official}}<span class="badge ok">official</span>{{else if .Compared}}<span class="badge warn">community</span>{{else}}<span class="badge warn">not compared</span>{{end}}
+      {{if .Official}}{{else if .Compared}}<div class="cap-warn" style="grid-column:1/-1">contract differs from the registry</div>{{else}}<div class="cap-warn" style="grid-column:1/-1">not compared with the registry: its capability catalog is not available, so this contract is treated as community until it is</div>{{end}}
+      {{if .Unverified}}{{$t := .Title}}{{range .Consumers}}<div class="cap-warn" style="grid-column:1/-1">{{.}} uses an unverified plugin for {{$t}}</div>{{end}}{{end}}
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+
+  <div class="grid g-2">
+    <div class="panel"><div class="head"><span class="eyebrow">Permissions</span></div>
+      {{if .Perms}}{{range .Perms}}<div class="row"><span class="mono">{{.Name}}</span><div class="note">{{.Desc}}</div>{{range .Details}}<div class="note mono perm-detail">{{.}}</div>{{end}}</div>{{end}}{{else}}<div class="note">No special permissions.</div>{{end}}
+      {{if .Placements}}<div class="head" style="margin-top:14px"><span class="eyebrow">Appears in</span></div>
+      {{range .Placements}}<div class="note">{{.}}</div>{{end}}{{end}}
+      {{if .Consents}}<div class="head" style="margin-top:14px"><span class="eyebrow">Consents</span></div>
+      {{range .Consents}}<div class="note">{{timeText .Time}} &middot; {{.Actor}} via {{.Via}} &middot; v{{.Version}}</div>{{end}}{{end}}
+    </div>
+    <div class="panel"><div class="head"><span class="eyebrow">Recent logs</span></div>
+      {{if .Logs}}<pre class="plugin-log mono">{{range .Logs}}{{.Level}} {{.Message}}
+{{end}}</pre>{{else}}<div class="note">No log lines yet.</div>{{end}}
+      {{if .Files}}<div class="head" style="margin-top:14px"><span class="eyebrow">Files</span></div>
+      {{range .Files}}<div><a href="/plugins/{{$.Plugin.ID}}/files/{{.Name}}" download>{{.Title}}</a> <span class="note mono">{{.Name}}</span></div>{{end}}{{end}}
+    </div>
+  </div>
+
+  <div class="plugin-actions" style="margin-top:14px">
+      {{if .ForceRemove}}<form method="post" action="/integrations/{{.Plugin.ID}}/remove"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="force" value="1"><button class="btn danger" type="submit">{{if .ForceWhom}}Remove and disable {{range $i, $c := .ForceWhom}}{{if $i}}, {{end}}{{$c}}{{end}}{{else}}Remove and disable the plugins that use it{{end}}</button></form>{{else}}
+      <form method="post" action="/integrations/{{.Plugin.ID}}/remove"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><label class="pw-confirm"><input type="checkbox" required> Remove this plugin</label> <button class="btn danger" type="submit">Remove</button></form>{{end}}
+  </div>
+  </details>
 </div>
 {{end}}
