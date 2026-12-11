@@ -1,6 +1,7 @@
 package web
 
 import (
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -114,5 +115,42 @@ func TestExpiredSessionDialogSaysSo(t *testing.T) {
 	i := strings.Index(js, "Cannot open this action")
 	if i < 0 || !strings.Contains(js[i-400:i+500], "Session expired") || !strings.Contains(js[i-400:i+500], "responseURL") {
 		t.Errorf("a login redirect inside the action dialog must say the session expired, not that Trinetra answered 200")
+	}
+}
+
+func TestTableRefreshSwapsInPlace(t *testing.T) {
+	js := readAsset(t, "app.js")
+	i := strings.Index(js, "function swTableRefresh")
+	j := strings.Index(js[i:], "\n  }\n")
+	body := js[i : i+j]
+	if strings.Contains(body, "location.reload") || !strings.Contains(body, "select:") || !strings.Contains(body, "swColdTries=0") {
+		t.Errorf("the refresh must swap the table in place and reset the cold counter:\n%s", body)
+	}
+	if !strings.Contains(body, "dispatchEvent(new Event('input'") {
+		t.Errorf("the filter must be re-applied after the swap")
+	}
+}
+
+func TestTableRefreshRebuildsTheOpenDrawer(t *testing.T) {
+	js := readAsset(t, "app.js")
+	if !strings.Contains(js, "function swRefreshDrawer") || !strings.Contains(js, "swRefreshDrawer()") || !strings.Contains(js, "drawer.setAttribute('data-src',url)") {
+		t.Errorf("an open drawer must be rebuilt from the refreshed row or re-fetched")
+	}
+}
+
+func TestErrorsTableHasAnID(t *testing.T) {
+	b, err := os.ReadFile("templates/errors.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `<table id="err-groups" class="cards err-groups"`) {
+		t.Errorf("the errors table needs an id to be swapped in place")
+	}
+}
+
+func TestDrawerPluginButtonsMatchCoreButtons(t *testing.T) {
+	css := readAsset(t, "style.css")
+	if !strings.Contains(css, ":is(.drawer-actions,.err-actions) .btn.pw-open{padding-top:9px; padding-bottom:9px; font-size:13px; line-height:15px}") {
+		t.Errorf("plugin buttons in the drawer must match the core buttons beside them")
 	}
 }

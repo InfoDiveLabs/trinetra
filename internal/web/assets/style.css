@@ -873,6 +873,7 @@ span.tone-ok{color:var(--ok)} span.tone-warn{color:var(--warn)} span.tone-crit{c
 .pw-scroll-hint{background:linear-gradient(90deg,var(--surface) 30%,transparent) left/28px 100% no-repeat local,linear-gradient(270deg,var(--surface) 30%,transparent) right/28px 100% no-repeat local,linear-gradient(90deg,color-mix(in oklab,var(--text) 14%,transparent),transparent) left/12px 100% no-repeat scroll,linear-gradient(270deg,color-mix(in oklab,var(--text) 14%,transparent),transparent) right/12px 100% no-repeat scroll}
 .pw-row-actions .pw-open{margin:0 6px 4px 0}
 .btn.pw-open{padding-top:4px; padding-bottom:4px; font-size:12.5px; font-family:inherit; line-height:inherit}
+:is(.drawer-actions,.err-actions) .btn.pw-open{padding-top:9px; padding-bottom:9px; font-size:13px; line-height:15px}
 dl.pw-kv{display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:8px 16px; margin:0; font-size:13px}
 dl.pw-kv dt{color:var(--muted)} dl.pw-kv dd{margin:0; font-family:var(--font-mono); text-align:right; overflow-wrap:anywhere}
 .plugin-log{margin:0; max-height:320px; overflow:auto; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere}

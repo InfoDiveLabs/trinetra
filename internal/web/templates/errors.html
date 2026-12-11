@@ -27,7 +27,7 @@
     </form>
   </div>
 
-  <div class="panel pad0 cardpanel"><div class="tablewrap"><table class="cards err-groups"{{template "rh-table" .Hooks}}>
+  <div class="panel pad0 cardpanel"><div class="tablewrap"><table id="err-groups" class="cards err-groups"{{template "rh-table" .Hooks}}>
     <thead><tr><th>Level</th><th>Last seen</th><th class="num">Count</th><th>Component</th><th>Host</th><th>Message</th>{{template "rh-heads" .Hooks}}</tr></thead>
     <tbody>
       {{range .Rows}}

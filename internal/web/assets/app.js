@@ -283,7 +283,7 @@
 
     if(kind==='container'&&d.name) swPluginContainerSlots(actionRow,body,d.name,d.state||'');
 
-    drawer.innerHTML='';
+    drawer.innerHTML=''; drawer.removeAttribute('data-src');
     drawer.appendChild(head); drawer.appendChild(body);
     document.getElementById('swClose').addEventListener('click',closeDrawer);
     drawer.classList.add('on'); dScrim.classList.add('on');
@@ -294,6 +294,7 @@
   var drawerSeq=0;
   function swLoadDrawer(url){
     var seq=++drawerSeq;
+    drawer.setAttribute('data-src',url);
     function show(inner){ drawer.innerHTML=inner; drawer.classList.add('on'); dScrim.classList.add('on'); if(window.htmx) htmx.process(drawer); }
     fetch(url,{credentials:'same-origin'})
       .then(function(r){
@@ -1848,10 +1849,27 @@
   document.addEventListener('rowcells-cold',function(){
     if(swColdTries<2){ swColdTries++; setTimeout(swRowCells,1000); }
   });
+  function swRefreshDrawer(){
+    if(!drawer.classList.contains('on')) return;
+    var src=drawer.getAttribute('data-src');
+    if(src){ swLoadDrawer(src); return; }
+    var h=drawer.querySelector('.dh h3'), k=drawer.querySelector('.dh .eyebrow');
+    if(!h||!k) return;
+    var rows=document.querySelectorAll('[data-detail][data-kind="'+k.textContent+'"]');
+    for(var j=0;j<rows.length;j++){ if(rows[j].dataset.name===h.textContent){ rows[j].click(); break; } }
+  }
   function swTableRefresh(){
     var fb=document.getElementById('fleet-tbody');
     if(fb&&window.htmx){ htmx.ajax('GET',fb.getAttribute('hx-get'),{source:fb,target:fb,swap:'outerHTML'}); return; }
-    if(document.querySelector('table[data-rowcells]')) location.reload();
+    document.querySelectorAll('table[data-rowcells][id]').forEach(function(t,i){
+      var sel='#'+t.id;
+      htmx.ajax('GET',location.pathname+location.search,{source:t,target:sel,select:sel,swap:'outerHTML'}).then(function(){
+        swColdTries=0;
+        if(i===0) swRefreshDrawer();
+        document.querySelectorAll('[data-filter]').forEach(function(inp){ if(inp.value) inp.dispatchEvent(new Event('input',{bubbles:true})); });
+        if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
+      });
+    });
   }
   document.addEventListener('fleet-columns',function(e){
     var k='swfc:'+(e.detail&&e.detail.value);
