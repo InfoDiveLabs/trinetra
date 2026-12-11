@@ -523,14 +523,32 @@ func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.Ren
 		return out, err
 	}
 	for i, w := range out.Widgets {
-		if w.Kind != protocol.WidgetLink {
-			continue
-		}
-		if err := checkLinkWidget(w.Link); err != nil {
+		if err := h.checkWidgetLinks(w); err != nil {
 			return out, fmt.Errorf("pluginsdktest: widget %d: %w", i, err)
 		}
 	}
 	return out, nil
+}
+
+func (h *FakeHost) checkWidgetLinks(w protocol.Widget) error {
+	switch {
+	case w.Kind == protocol.WidgetLink:
+		return h.checkLinkWidget(w.Link)
+	case w.Kind == protocol.WidgetStat && w.Stat != nil && w.Stat.Href != "":
+		return h.checkLinkURL(w.Stat.Href)
+	case w.Kind == protocol.WidgetTable && w.Table != nil:
+		for _, row := range w.Table.Cells {
+			for _, c := range row {
+				if c.Href == "" {
+					continue
+				}
+				if err := h.checkLinkURL(c.Href); err != nil {
+					return fmt.Errorf("cell link %.40q: %w", c.Href, err)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // RenderRows calls the plugin's RenderRows for column slot slotID as role, under the host's deadline and result checks.
@@ -557,6 +575,14 @@ func (h *FakeHost) RenderRows(slotID string, rows []protocol.RowRef, role manife
 	}
 	if err := protocol.CheckRowsResult(req, out); err != nil {
 		return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: %w", err)
+	}
+	for k, c := range out.Cells {
+		if c.Href == "" {
+			continue
+		}
+		if err := h.checkLinkURL(c.Href); err != nil {
+			return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: row %.40q: %w", k, err)
+		}
 	}
 	return out, nil
 }
@@ -1465,7 +1491,7 @@ func (h *FakeHost) journalErrors(q protocol.ErrorsQuery) protocol.ErrorsResponse
 	return out
 }
 
-func checkLinkWidget(l *protocol.LinkWidget) error {
+func (h *FakeHost) checkLinkWidget(l *protocol.LinkWidget) error {
 	if l == nil || len(l.Links) == 0 || len(l.Links) > protocol.MaxLinksPerWidget {
 		return fmt.Errorf("a link widget needs 1 to %d links", protocol.MaxLinksPerWidget)
 	}
@@ -1473,22 +1499,34 @@ func checkLinkWidget(l *protocol.LinkWidget) error {
 		if len(k.Label) == 0 || len(k.Label) > protocol.MaxLinkLabel {
 			return fmt.Errorf("a link label must be 1 to %d bytes", protocol.MaxLinkLabel)
 		}
-		if err := checkLinkURL(k.URL); err != nil {
+		if err := h.checkLinkURL(k.URL); err != nil {
 			return fmt.Errorf("link %.40q: %w", k.URL, err)
 		}
 	}
 	return nil
 }
 
-func checkLinkURL(raw string) error {
+func (h *FakeHost) checkLinkURL(raw string) error {
+	if strings.HasPrefix(raw, protocol.RefScheme) {
+		ref, err := protocol.ParseRef(raw)
+		if err != nil {
+			return err
+		}
+		h.mu.Lock()
+		m := h.manifest
+		h.mu.Unlock()
+		if ref.Kind == protocol.RefPage && m.ID != "" {
+			if _, ok := m.SlotDecl(manifest.SlotNavPage, ref.ID); !ok {
+				return fmt.Errorf("page %s is not a declared nav.page", ref.ID)
+			}
+		}
+		return nil
+	}
 	if len(raw) > protocol.MaxLinkURL {
 		return fmt.Errorf("a link URL must be at most %d bytes", protocol.MaxLinkURL)
 	}
 	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return errors.New("a link URL may not hold a space or control character")
-	}
-	if strings.HasPrefix(raw, "trinetra:") {
-		return checkHostRef(strings.TrimPrefix(raw, "trinetra:"))
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -1496,41 +1534,6 @@ func checkLinkURL(raw string) error {
 	}
 	if !strings.HasPrefix(raw, "https:") || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return errors.New("a link URL must be https with a host and no user info")
-	}
-	return nil
-}
-
-var coreRefKeys = map[string]string{"monitoring": "", "container": "name", "alerts": "", "alert": "key", "errors": "", "error": "id",
-	"host": "", "fleet": "", "history": "", "notifications": ""}
-
-func checkHostRef(ref string) error {
-	if ref == "settings" {
-		return nil
-	}
-	if id, ok := strings.CutPrefix(ref, "page/"); ok {
-		if !manifest.SlotIDPattern.MatchString(id) {
-			return errors.New("a page reference must name a slot id")
-		}
-		return nil
-	}
-	core, ok := strings.CutPrefix(ref, "core/")
-	if !ok {
-		return errors.New("a trinetra: reference must be settings, page/<id> or core/<page>")
-	}
-	name, query, hasQuery := strings.Cut(core, "?")
-	key, ok := coreRefKeys[name]
-	if !ok {
-		return fmt.Errorf("core page %.40q is not linkable", name)
-	}
-	if key == "" {
-		if hasQuery {
-			return fmt.Errorf("core page %s takes no parameter", name)
-		}
-		return nil
-	}
-	v, err := url.ParseQuery(query)
-	if err != nil || len(v) != 1 || len(v[key]) != 1 || v.Get(key) == "" {
-		return fmt.Errorf("core page %s needs exactly one %s", name, key)
 	}
 	return nil
 }

@@ -167,8 +167,3 @@ func carriesSecret(raw string) bool {
 	dec, err := url.QueryUnescape(raw)
 	return err == nil && errlog.RedactSecrets(dec) != dec
 }
-
-// unsafeRune reports C1 controls and the bidi controls that can reorder displayed text.
-func unsafeRune(r rune) bool {
-	return r >= 0x80 && r <= 0x9f || r == 0x200e || r == 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069
-}
