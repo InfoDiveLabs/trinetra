@@ -77,3 +77,23 @@ func TestOlderPluginsKeepTheirSlots(t *testing.T) {
 		t.Errorf("a host_api 1.1 plugin lost its section: %v", offers)
 	}
 }
+
+func TestPre15PluginsNeverGetNewSlots(t *testing.T) {
+	for _, d := range []manifest.SlotDecl{
+		{Slot: manifest.SlotAlertSection, ID: "s", Title: "S"},
+		{Slot: manifest.SlotNavPage, ID: "s", Title: "S", Section: "monitor"},
+	} {
+		u, fp := placementRig(t, d, nil, manifest.PermAlertsRead)
+		inv := u.inventory()
+		p, _ := inv.Get("probe")
+		p.Manifest.HostAPI = "^1.4"
+		inv.(*fakeInv).add(p)
+		if offers, _ := u.Slots(d.Slot); len(offers) != 0 {
+			t.Errorf("%s offered at 1.4: %v", d.Slot, offers)
+		}
+		_, err := u.RenderSlot(plugin.UIRequest{PluginID: "probe", Request: protocol.SlotRequest{Slot: d.Slot, SlotID: "s", User: protocol.UserContext{Role: manifest.RoleAdmin}}})
+		if !errors.Is(err, protocol.ErrPermissionDenied) || fp.calls.Load() != 0 {
+			t.Errorf("%s rendered at 1.4: %v, calls %d", d.Slot, err, fp.calls.Load())
+		}
+	}
+}

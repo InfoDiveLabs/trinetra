@@ -68,19 +68,16 @@ func (u *UI) enabled(id string) (plugin.Installed, error) {
 	return p, nil
 }
 
-// slotConsented reports whether a core-screen slot may be offered and rendered: from host_api 1.5 its placement must have been consented to, and an alert section also needs alerts.read.
+// slotConsented reports whether a core-screen slot may be offered and rendered. An alert section always needs alerts.read. Below host_api 1.5 the slots new in 1.5 are refused; from 1.5 every placement must have been consented to.
 func slotConsented(p plugin.Installed, d manifest.SlotDecl) bool {
-	if !hostFloor15(p) {
-		return true
-	}
-	lines := manifest.Placements(manifest.Manifest{HostAPI: p.Manifest.HostAPI, Contributes: manifest.Contributes{Slots: []manifest.SlotDecl{d}}})
-	if len(lines) == 0 {
-		return true
-	}
-	if !p.PlacementGranted(lines[0]) {
+	if d.Slot == manifest.SlotAlertSection && len(manifest.Missing(p.Granted, []manifest.Permission{manifest.PermAlertsRead})) > 0 {
 		return false
 	}
-	return d.Slot != manifest.SlotAlertSection || len(manifest.Missing(p.Granted, []manifest.Permission{manifest.PermAlertsRead})) == 0
+	if !hostFloor15(p) {
+		return !d.Slot.NeedsHostAPI15(d.Section)
+	}
+	lines := manifest.Placements(manifest.Manifest{HostAPI: p.Manifest.HostAPI, Contributes: manifest.Contributes{Slots: []manifest.SlotDecl{d}}})
+	return len(lines) == 0 || p.PlacementGranted(lines[0])
 }
 
 func roleOK(have, need manifest.Role) bool {

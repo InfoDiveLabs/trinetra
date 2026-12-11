@@ -85,7 +85,7 @@ func highestPerm(perms []manifest.Permission) manifest.Permission {
 	return best
 }
 
-// PlanUpdate returns the permissions next adds over the current grant, including those whose scope it widens, and the placements it adds.
+// PlanUpdate returns the permissions next adds over the current grant, including those whose scope it widens, and the placements it adds; lowering host_api below 1.5 counts as adding every placement the plugin would still declare.
 func PlanUpdate(cur plugin.Installed, next manifest.Manifest) (perms []manifest.Permission, placements []string) {
 	perms = manifest.Missing(cur.Granted, next.Permissions)
 	for _, p := range plugin.ScopeWidened(cur.GrantedScope, next.Scope()) {
@@ -94,5 +94,9 @@ func PlanUpdate(cur plugin.Installed, next manifest.Manifest) (perms []manifest.
 		}
 	}
 	sort.Slice(perms, func(i, j int) bool { return perms[i] < perms[j] })
-	return perms, plugin.PlacementsAdded(cur.GrantedPlacements, manifest.Placements(next))
+	nextPlaces := manifest.Placements(next)
+	if nextPlaces == nil && len(cur.GrantedPlacements) > 0 {
+		nextPlaces = manifest.PlacementsAs15(next)
+	}
+	return perms, plugin.PlacementsAdded(cur.GrantedPlacements, nextPlaces)
 }

@@ -431,6 +431,9 @@ func (m Manifest) validateContributes() error {
 		if err := m.validateSlotFields(s, k); err != nil {
 			return err
 		}
+		if s.Slot.NeedsHostAPI15(s.Section) && !floorAtLeast(m.HostAPI, 1, 5) {
+			return fmt.Errorf("manifest: slot %s needs host_api ^1.5; plugin declares %s", k, m.HostAPI)
+		}
 	}
 	if floorAtLeast(m.HostAPI, 1, 5) {
 		if err := m.validateSlotLimits(); err != nil {

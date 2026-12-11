@@ -26,3 +26,9 @@ func Placements(m Manifest) []string {
 	slices.Sort(out)
 	return slices.Compact(out)
 }
+
+// PlacementsAs15 lists the placements m would declare if its host_api floor were 1.5, which is what a plugin lowering its floor gives up.
+func PlacementsAs15(m Manifest) []string {
+	m.HostAPI = "^1.5"
+	return Placements(m)
+}

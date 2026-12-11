@@ -80,3 +80,8 @@ func ColumnReadPerm(s Slot) Permission {
 	}
 	return ""
 }
+
+// NeedsHostAPI15 reports whether a slot of kind s with the given nav section exists only from host_api 1.5: alert sections and nav pages placed under Monitor or Settings.
+func (s Slot) NeedsHostAPI15(section string) bool {
+	return s == SlotAlertSection || s == SlotNavPage && (section == "monitor" || section == "settings")
+}

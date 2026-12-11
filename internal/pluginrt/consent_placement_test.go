@@ -156,3 +156,25 @@ func TestEnableRefusesInvalidManifestWithPlacements(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestLoweringTheFloorIsAPlacementChange(t *testing.T) {
+	cur := recWith(plugin.TrustVerified, manifest.PermMetricsRead)
+	cur.Granted = cur.Manifest.Permissions
+	cur.State = plugin.StateEnabled
+	cur.GrantedPlacements = []string{"stat dashboard down"}
+	next := testManifest("demo", slots14)
+	if err := next.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	_, places := PlanUpdate(cur, next)
+	if !reflect.DeepEqual(places, []string{"section container recent"}) {
+		t.Fatalf("places = %q", places)
+	}
+	if !needsConsent(cur, next, cur.Trust) {
+		t.Error("lowering the floor must wait for consent")
+	}
+	cur.GrantedPlacements = []string{"section container recent"}
+	if _, places := PlanUpdate(cur, next); places != nil {
+		t.Errorf("already granted: %q", places)
+	}
+}
