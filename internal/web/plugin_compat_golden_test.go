@@ -2,6 +2,8 @@ package web
 
 import (
 	"encoding/json"
+	"html"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,7 +31,6 @@ var compatNorms = []compatNorm{
 	{"Task 13/17: card mode on phones, table class", regexp.MustCompile(`<table class="cards">`), "<table>"},
 	{"Task 13/17: card mode on phones, data-label on cells", regexp.MustCompile(` data-label="[^"]*"`), ""},
 	{"spec 8.2: one host dialog in base.html, a body child on full pages", regexp.MustCompile(`(?s)\n?<dialog id="plugin-confirm".*?</dialog>`), ""},
-	{"ruling 35 / spec 8.2: inline run form becomes a confirm link, normalised to one token", regexp.MustCompile(`(?s)<form method="post" action="/plugins/action" class="pw-action[^"]*">.*?</form>|<a class="btn ghost pw-open"[^>]*>[^<]*</a>`), "[ACTION]"},
 	{"spec 4 title suppression: a widget title equal to the slot title is dropped", regexp.MustCompile(`<div class="head"><span class="eyebrow">(?:Containers|Issue drafts)</span></div>`), ""},
 	{"Task 7: an empty slot renders no wrapper; an empty page shows the host empty state", regexp.MustCompile(`(?s)<div class="plugin-slot" data-plugin="[a-z]+">\s*</div>|<div class="plugin-slot plugin-empty">.*?Nothing to show yet\.</div></div></div>`), "[EMPTY]"},
 	{"asset cache-busting hash changes with the assets", regexp.MustCompile(`\?v=[0-9a-f]+`), ""},
@@ -39,7 +40,44 @@ var compatNorms = []compatNorm{
 	{"CSRF token is per session", regexp.MustCompile(`(name="csrf_token" value=")[^"]*`), "${1}X"},
 }
 
+var (
+	oldFormRE   = regexp.MustCompile(`(?s)<form method="post" action="/plugins/action" class="pw-action[^"]*">(.*?)</form>`)
+	oldInputRE  = regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`)
+	oldButtonRE = regexp.MustCompile(`<button[^>]*type="submit">([^<]*)</button>`)
+	newLinkRE   = regexp.MustCompile(`<a class="btn ghost pw-open" href="([^"]*)"[^>]*>([^<]*)</a>`)
+)
+
+func actionToken(plugin, action, target, label string) string {
+	return "[ACTION plugin=" + plugin + " action=" + action + " target=" + target + " label=" + label + "]"
+}
+
+// Ruling 35 / spec 8.2: an inline POST form becomes a link that opens the host dialog. The mechanism is normalised to one
+// token; plugin, action, target and label are compared as they are. The confirm checkbox and the plugin's confirm sentence
+// move into the dialog (spec 11), so they are not part of the token.
+func normaliseActions(s string) string {
+	s = oldFormRE.ReplaceAllStringFunc(s, func(m string) string {
+		f := map[string]string{}
+		for _, in := range oldInputRE.FindAllStringSubmatch(m, -1) {
+			f[in[1]] = in[2]
+		}
+		label := ""
+		if b := oldButtonRE.FindStringSubmatch(m); b != nil {
+			label = b[1]
+		}
+		return actionToken(f["plugin"], f["action"], f["param.target"]+f["container"], label)
+	})
+	return newLinkRE.ReplaceAllStringFunc(s, func(m string) string {
+		g := newLinkRE.FindStringSubmatch(m)
+		q, err := url.ParseQuery(strings.TrimPrefix(html.UnescapeString(g[1]), "/plugins/confirm?"))
+		if err != nil {
+			return m
+		}
+		return actionToken(q.Get("plugin"), q.Get("action"), q.Get("target")+q.Get("container"), g[2])
+	})
+}
+
 func compatNormalise(s string) string {
+	s = normaliseActions(s)
 	for _, n := range compatNorms {
 		s = n.re.ReplaceAllString(s, n.to)
 	}
@@ -102,10 +140,21 @@ func TestOldPluginGoldens(t *testing.T) {
 		st := demoStatus()
 		st.ID, st.Manifest.ID, st.Manifest.Name, st.Manifest.HostAPI = c.id, c.id, c.id, c.api
 		st.Manifest.Contributes.Slots = c.slots
-		st.Manifest.Contributes.Actions = []manifest.ActionDecl{
-			{ID: "stop", Label: "Stop", MinRole: manifest.RoleAdmin, Mutating: true},
-			{ID: "restart", Label: "Restart", MinRole: manifest.RoleAdmin, Mutating: true},
-			{ID: "start", Label: "Start", MinRole: manifest.RoleAdmin, Mutating: true},
+		st.Manifest.Contributes.Actions = nil
+		if c.id == "containers" {
+			perm := manifest.PermDockerControl
+			st.Manifest.Permissions = []manifest.Permission{manifest.PermDockerRead, perm}
+			st.Manifest.PermScopes = map[manifest.Permission]manifest.PermScope{perm: {Verbs: []string{"start", "stop", "restart"}}}
+			st.Granted = st.Manifest.Permissions
+			st.GrantedScope = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{perm: {Verbs: []string{"start", "stop", "restart"}, Targets: []string{"all"}}}}
+			st.Manifest.Contributes.Actions = []manifest.ActionDecl{
+				{ID: "start", Label: "Start", MinRole: manifest.RoleAdmin, Permission: perm, Verb: "start", Mutating: true},
+				{ID: "stop", Label: "Stop", MinRole: manifest.RoleAdmin, Permission: perm, Verb: "stop", Mutating: true, Confirm: "Whatever this container serves goes down until it is started again."},
+				{ID: "restart", Label: "Restart", MinRole: manifest.RoleAdmin, Permission: perm, Verb: "restart", Mutating: true, Confirm: "The container is unavailable while it restarts."},
+			}
+		} else {
+			st.Manifest.Permissions = []manifest.Permission{manifest.PermErrorsRead, manifest.PermAlertsRead}
+			st.Granted = st.Manifest.Permissions
 		}
 		m := newFakeManager(st)
 		for _, d := range c.slots {
