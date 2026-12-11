@@ -1,12 +1,14 @@
 package web
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"html"
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -97,13 +99,59 @@ func slotRefs(r *http.Request, d Deps, slot manifest.Slot) []pluginSlotRef {
 	return out
 }
 
-func pluginNavFor(r *http.Request, d Deps) []NavItem {
-	var out []NavItem
-	prefix := nodeFrom(r).Prefix
-	for _, o := range slotOffers(r, d, manifest.SlotNavPage) {
-		out = append(out, NavItem{Href: nodeHref(prefix, "/p/"+url.PathEscape(o.PluginID)+"/"+url.PathEscape(o.SlotID)), Icon: "plug", Label: o.Title})
+// navHeadings maps a nav.page section to the core sidebar heading it sits under.
+var navHeadings = map[string]string{"monitor": "Monitor", "settings": "Settings"}
+
+// maxNavPerHeading is how many plugin pages sit under one core heading; the rest stay under "Plugins".
+const maxNavPerHeading = 4
+
+func navItemFor(o plugin.SlotOffer, prefix string) NavItem {
+	ic := o.Icon
+	if _, ok := navIcons[ic]; !ok {
+		ic = "plug"
 	}
-	return out
+	return NavItem{Href: nodeHref(prefix, "/p/"+url.PathEscape(o.PluginID)+"/"+url.PathEscape(o.SlotID)), Icon: ic, Label: o.Title}
+}
+
+// pluginNavFor puts the plugin pages the role may see under the core headings of nav, after each heading's core entries, and returns the rest for the "Plugins" section. Placement consent is the daemon's: an offer is only here when its placement was granted.
+func pluginNavFor(r *http.Request, d Deps, nav []NavItem) (merged, rest []NavItem) {
+	offers := slotOffers(r, d, manifest.SlotNavPage)
+	slices.SortStableFunc(offers, func(a, b plugin.SlotOffer) int {
+		if c := cmp.Compare(manifest.SlotDecl{Order: a.Order}.SortOrder(), manifest.SlotDecl{Order: b.Order}.SortOrder()); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)); c != 0 {
+			return c
+		}
+		return cmp.Or(cmp.Compare(a.PluginID, b.PluginID), cmp.Compare(a.SlotID, b.SlotID))
+	})
+	shown := map[string]bool{}
+	for _, it := range nav {
+		if it.Heading != "" {
+			shown[it.Heading] = true
+		}
+	}
+	prefix := nodeFrom(r).Prefix
+	placed := map[string][]NavItem{}
+	for _, o := range offers {
+		it := navItemFor(o, prefix)
+		if h := navHeadings[o.Section]; shown[h] && len(placed[h]) < maxNavPerHeading {
+			placed[h] = append(placed[h], it)
+			continue
+		}
+		rest = append(rest, it)
+	}
+	merged = make([]NavItem, 0, len(nav)+len(offers))
+	cur := ""
+	for _, it := range nav {
+		if it.Heading != "" {
+			merged = append(merged, placed[cur]...)
+			cur = it.Heading
+		}
+		merged = append(merged, it)
+	}
+	merged = append(merged, placed[cur]...)
+	return merged, rest
 }
 
 type PluginPageData struct {

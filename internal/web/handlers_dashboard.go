@@ -114,6 +114,7 @@ type DashboardPageData struct {
 	// PluginPanels are the signed-in user's chosen plugin panels, each loaded by htmx.
 	PluginPanels  []pluginSlotRef
 	CanPickPanels bool
+	StatTiles     []statTileView
 }
 
 // buildDashboardPageData assembles DashboardPageData from Deps: the live snapshot.
@@ -136,7 +137,8 @@ func buildDashboardPageData(r *http.Request, d Deps) DashboardPageData {
 		View:          view,
 		Host:          buildHostSummary(r, d),
 		PluginPanels:  chosenPanels(r, d),
-		CanPickPanels: len(slotOffers(r, d, manifest.SlotDashboardPanel)) > 0,
+		CanPickPanels: len(slotOffers(r, d, manifest.SlotDashboardPanel)) > 0 || len(statOffers(r, d)) > 0,
+		StatTiles:     dashboardStatTiles(r, d),
 		Alerts:        alerts,
 		TopCPUBars: containerBars(view.TopCPUContainers,
 			func(c ContainerView) float64 { return c.CPUPct },

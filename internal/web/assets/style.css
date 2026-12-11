@@ -1031,3 +1031,6 @@ tr[data-alert-key]{cursor:pointer}
 .alert-detail .err-actions form{display:inline}
 .alert-events{list-style:none; margin:0; padding:0; display:grid; gap:8px}
 .alert-events li{display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px}
+/* plugin stat tiles in the summary row: long text wraps inside the tile */
+.count .lb,.count .n{overflow-wrap:anywhere;min-width:0}
+.count .host{overflow-wrap:anywhere; font-size:11px;margin-top:2px;color:var(--faint)}

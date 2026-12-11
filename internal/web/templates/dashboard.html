@@ -50,6 +50,12 @@
       <div class="n" style="font-size:30px">{{if $v.Online}}Online{{else}}Offline{{end}}</div>
       <div class="lb">Internet reachability</div>
     </div>
+    {{range .StatTiles}}{{if .Href}}<a class="count{{if .Class}} {{.Class}}{{end}}" href="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer nofollow"{{end}}{{if .Hint}} title="{{.Hint}}"{{end}}>{{else}}<div class="count{{if .Class}} {{.Class}}{{end}}"{{if .Hint}} title="{{.Hint}}"{{end}}>{{end}}
+      <div class="n">{{.Value}}{{if .Unit}}<span class="of"> {{.Unit}}</span>{{end}}</div>
+      <div class="lb">{{.Label}}</div>{{if .Host}}
+      <div class="lb host mono">{{.Host}}</div>{{end}}
+    {{if .Href}}</a>{{else}}</div>{{end}}
+    {{end}}
   </div>
 
   {{$av := $v.Availability}}

@@ -107,6 +107,10 @@ func panelsPageHandler(d Deps) http.HandlerFunc {
 		for _, o := range slotOffers(r, d, manifest.SlotDashboardPanel) {
 			data.Choices = append(data.Choices, panelChoice{Key: panelKey(o), Plugin: o.PluginName, Title: o.Title, Checked: chosen[panelKey(o)]})
 		}
+		for _, o := range statOffers(r, d) {
+			k := statKey(o.PluginID, o.SlotID)
+			data.Choices = append(data.Choices, panelChoice{Key: k, Plugin: o.PluginName, Title: o.Title + " (stat tile)", Checked: chosen[k]})
+		}
 		if err := renderIntegrationsPageStatus(w, "plugin_panels.html", data, http.StatusOK); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
@@ -122,6 +126,9 @@ func panelsSaveHandler(d Deps) http.HandlerFunc {
 		valid := map[string]bool{}
 		for _, o := range slotOffers(r, d, manifest.SlotDashboardPanel) {
 			valid[panelKey(o)] = true
+		}
+		for _, o := range statOffers(r, d) {
+			valid[statKey(o.PluginID, o.SlotID)] = true
 		}
 		var picked []string
 		seen := map[string]bool{}

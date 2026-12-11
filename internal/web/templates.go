@@ -478,6 +478,8 @@ func newPageData(r *http.Request, d Deps, title, sub string) PageData {
 			switcher = buildSwitcherNodes(nodes, node, switcherTargetPath(r.URL.Path, r.URL.RawQuery))
 		}
 	}
+	nav := navForRole(role, navCountsFor(r, d, fleetInfo.role), node, fleetInfo.role)
+	nav, pluginNav := pluginNavFor(r, d, nav)
 	return PageData{
 		Title:           title,
 		Sub:             sub,
@@ -489,7 +491,7 @@ func newPageData(r *http.Request, d Deps, title, sub string) PageData {
 		Name:            name,
 		Initial:         firstInitial(name),
 		Active:          nodeHref(node.Prefix, r.URL.Path),
-		Nav:             navForRole(role, navCountsFor(r, d, fleetInfo.role), node, fleetInfo.role),
+		Nav:             nav,
 		Nonce:           nonceFromContext(r),
 		CSRF:            csrf,
 		CoreVersion:     coreVer,
@@ -502,7 +504,7 @@ func newPageData(r *http.Request, d Deps, title, sub string) PageData {
 		MasterURL:       fleetInfo.masterURL,
 		Switcher:        switcher,
 		NodeLabel:       nodeLabelFor(node, r.URL.Path),
-		PluginNav:       pluginNavFor(r, d),
+		PluginNav:       pluginNav,
 	}
 }
 
