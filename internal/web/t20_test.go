@@ -123,7 +123,7 @@ func TestTableRefreshSwapsInPlace(t *testing.T) {
 	i := strings.Index(js, "function swTableRefresh")
 	j := strings.Index(js[i:], "\n  }\n")
 	body := js[i : i+j]
-	if strings.Contains(body, "location.reload") || !strings.Contains(body, "select:") || !strings.Contains(body, "swColdTries=0") {
+	if strings.Contains(body, "location.reload") || !strings.Contains(body, "replaceWith(") || strings.Count(body, "fetch(") != 1 || !strings.Contains(body, "swColdTries=0") {
 		t.Errorf("the refresh must swap the table in place and reset the cold counter:\n%s", body)
 	}
 	if !strings.Contains(body, "dispatchEvent(new Event('input'") {

@@ -5,6 +5,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -116,6 +117,29 @@ func TestMonitoringRowsCarryPluginActions(t *testing.T) {
 	body = e.get(RoleViewer, "/monitoring").Body.String()
 	if strings.Contains(tableOf(body, "tbl-containers"), "card-actions") || strings.Contains(tableOf(body, "tbl-containers"), "rh-actions") {
 		t.Errorf("viewer table carries an actions cell although the daemon returned admin actions")
+	}
+}
+
+func TestActionsOnlyTableIsMarkedForRefresh(t *testing.T) {
+	m, res := containersPlugin()
+	m.hooksFn = func(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+		if r.Object == "container" {
+			return res, nil
+		}
+		return plugin.RowHooksResult{}, nil
+	}
+	e := monitoringHookEnv(t, m, m)
+	body := e.get(RoleAdmin, "/monitoring").Body.String()
+	open := regexp.MustCompile(`<table id="tbl-containers"[^>]*>`).FindString(body)
+	if !strings.Contains(open, " data-rh") || strings.Contains(open, "data-rowcells") {
+		t.Fatalf("actions-only table: %s", open)
+	}
+	if o := regexp.MustCompile(`<table id="tbl-services"[^>]*>`).FindString(body); strings.Contains(o, "data-rh") {
+		t.Fatalf("table without hooks is marked: %s", o)
+	}
+	js, _ := os.ReadFile("assets/app.js")
+	if !strings.Contains(string(js), "table[data-rh][id]") {
+		t.Fatal("swTableRefresh does not key on data-rh")
 	}
 }
 

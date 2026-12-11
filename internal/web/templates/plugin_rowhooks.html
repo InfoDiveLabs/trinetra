@@ -4,7 +4,7 @@
 
 {{define "rh-heads"}}{{template "rh-colheads" .}}{{template "rh-acthead" .}}{{end}}
 
-{{define "rh-table"}}{{with .Reload}} data-rowcells="{{.}}"{{end}}{{with .Refresh}} data-rowcells-load{{end}}{{end}}
+{{define "rh-table"}}{{if or .Columns .HasActions}} data-rh{{end}}{{with .Reload}} data-rowcells="{{.}}"{{end}}{{with .Refresh}} data-rowcells-load{{end}}{{end}}
 
 {{define "rh-cell"}}<td id="{{.ID}}"{{with .Class}} class="{{.}}"{{end}} data-label="{{.Label}}"{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>{{if .Cell.Empty}}<span class="note mono">-</span>{{else}}{{template "pw-cell" .Cell}}{{end}}</td>{{end}}
 

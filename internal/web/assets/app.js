@@ -1859,20 +1859,31 @@
     var rows=document.querySelectorAll('[data-detail][data-kind="'+k.textContent+'"]');
     for(var j=0;j<rows.length;j++){ if(rows[j].dataset.name===h.textContent){ rows[j].click(); break; } }
   }
-  function swTableRefresh(){
+  function swTableRefresh(from){
     var fb=document.getElementById('fleet-tbody');
     if(fb&&window.htmx){ htmx.ajax('GET',fb.getAttribute('hx-get'),{source:fb,target:fb,swap:'outerHTML'}); return; }
-    var jobs=[];
-    document.querySelectorAll('table[data-rowcells][id]').forEach(function(t){
-      var sel='#'+t.id;
-      jobs.push(htmx.ajax('GET',location.pathname+location.search,{source:t,target:sel,select:sel,swap:'outerHTML'}));
-    });
-    Promise.all(jobs).then(function(){
+    var tables=document.querySelectorAll('table[data-rh][id]');
+    if(!tables.length||!window.htmx) return;
+    var ae=from&&document.contains(from)?from:document.activeElement, href=ae&&ae.closest&&ae.closest('table[data-rh] a[href]') ? ae.closest('a[href]').getAttribute('href') : '';
+    var row=ae&&ae.closest?ae.closest('table[data-rh] tr[data-name]'):null, rowName=row?row.dataset.name:'';
+    fetch(location.pathname+location.search,{credentials:'same-origin'}).then(function(r){ return r.ok?r.text():Promise.reject(); }).then(function(txt){
+      var doc=new DOMParser().parseFromString(txt,'text/html');
+      document.querySelectorAll('[data-rh-pad]').forEach(function(x){ x.style.paddingBottom=''; x.removeAttribute('data-rh-pad'); });
+      tables.forEach(function(t){
+        var n=doc.getElementById(t.id);
+        if(!n) return;
+        t.replaceWith(n); htmx.process(n);
+      });
+      if(href){
+        var again=document.querySelector('table[data-rh] a[href="'+href.replace(/(["\\])/g,'\\$1')+'"]');
+        if(again) again.focus();
+        else if(rowName){ var rr=[].find.call(document.querySelectorAll('table[data-rh] tr[data-name]'),function(x){ return x.dataset.name===rowName; }); if(rr){ rr.tabIndex=-1; rr.focus(); } }
+      }
       swColdTries=0;
       swRefreshDrawer(); pickSync();
       document.querySelectorAll('[data-filter]').forEach(function(inp){ if(inp.value) inp.dispatchEvent(new Event('input',{bubbles:true})); });
       if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
-    });
+    }).catch(function(){});
   }
   document.addEventListener('fleet-columns',function(e){
     var k='swfc:'+(e.detail&&e.detail.value);
@@ -2036,7 +2047,7 @@
     dlg.addEventListener('close',function(){
       var el=opener; opener=null; dlg.replaceChildren();
       if(done&&el&&document.contains(el)) el.dispatchEvent(new CustomEvent('plugin-refresh',{bubbles:true}));
-      if(done) swTableRefresh();
+      if(done) swTableRefresh(el);
       done=false;
     });
     // The default refresh re-reads the slot the button sat in.
