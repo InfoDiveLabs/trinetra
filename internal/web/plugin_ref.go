@@ -23,7 +23,7 @@ type coreRefPath struct {
 
 func fixedPath(p string) func(string) string { return func(string) string { return p } }
 
-// coreRefPaths builds each protocol.CoreRefs page; the accepted query key comes from protocol.CoreRefs.
+// coreRefPaths builds each page protocol.CoreRefKey accepts; the query key comes from protocol.CoreRefKey.
 var coreRefPaths = map[string]coreRefPath{
 	"monitoring":    {fixedPath("/monitoring"), true},
 	"container":     {func(v string) string { return "/monitoring?" + url.Values{"container": {v}}.Encode() }, true},

@@ -858,20 +858,50 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .plugin-error{display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:12px 14px; border:1px solid color-mix(in oklab,var(--warn) 45%,var(--border)); border-radius:var(--r); background:var(--surface); font-size:13px}
 .pw-stat-val .val{font-size:26px; font-weight:600; font-family:var(--font-mono)}
 .pw-stat-val.tone-ok .val{color:var(--ok)} .pw-stat-val.tone-warn .val{color:var(--warn)} .pw-stat-val.tone-crit .val{color:var(--crit)}
+.pw-stat-val a{color:inherit; text-decoration:none} .pw-stat-val a:hover .val{text-decoration:underline; text-decoration-color:var(--faint); text-underline-offset:4px}
 .plugin-table-wrap{overflow-x:auto; max-width:100%}
 .plugin-table-wrap table{width:100%; border-collapse:collapse; font-size:13px}
 .plugin-table-wrap th,.plugin-table-wrap td{text-align:left; padding:6px 10px; border-top:1px solid var(--border-soft); white-space:nowrap}
-.plugin-table-wrap td.pw-row-actions{white-space:normal; min-width:260px}
+.plugin-table-wrap td.pw-row-actions{white-space:normal}
+.plugin-table-wrap .num{text-align:right} .plugin-table-wrap .pw-center{text-align:center}
+.plugin-table-wrap .pw-w-narrow{width:1%} .plugin-table-wrap .pw-w-wide{min-width:16em} .plugin-table-wrap .pw-w-fill{width:100%}
+.plugin-table-wrap td.pw-wrap{white-space:normal; overflow-wrap:anywhere; min-width:12em}
+.plugin-table-wrap td.pw-more-cell{display:none}
+.plugin-table-wrap td a{color:inherit; text-decoration:underline; text-decoration-color:var(--faint); text-underline-offset:3px}
+.pw-ext{margin-left:3px; color:var(--faint); font-size:11px; text-decoration:none; display:inline-block}
+span.tone-ok{color:var(--ok)} span.tone-warn{color:var(--warn)} span.tone-crit{color:var(--crit)} span.tone-muted{color:var(--muted)}
+.meter .bar.muted i{background:var(--faint)}
+.pw-scroll-hint{background:linear-gradient(90deg,var(--surface) 30%,transparent) left/28px 100% no-repeat local,linear-gradient(270deg,var(--surface) 30%,transparent) right/28px 100% no-repeat local,linear-gradient(90deg,color-mix(in oklab,var(--text) 14%,transparent),transparent) left/12px 100% no-repeat scroll,linear-gradient(270deg,color-mix(in oklab,var(--text) 14%,transparent),transparent) right/12px 100% no-repeat scroll}
 .pw-row-actions .pw-action{display:inline-grid; vertical-align:top; margin:0 10px 6px 0}
-.pw-kv{display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:6px 14px; margin:0}
-.pw-kv dt{color:var(--muted); font-size:12px} .pw-kv dd{margin:0; overflow-wrap:anywhere}
+.pw-kv{display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:8px 16px; margin:0; font-size:13px}
+.pw-kv dt{color:var(--muted)} .pw-kv dd{margin:0; font-family:var(--font-mono); text-align:right; overflow-wrap:anywhere}
 .plugin-log{margin:0; max-height:320px; overflow:auto; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere}
-.pw-text p{margin:0 0 8px} .pw-plain{white-space:pre-wrap}
+.pw-text p{margin:0 0 8px} .pw-text{overflow-wrap:anywhere} .pw-plain{white-space:pre-wrap; overflow-wrap:anywhere}
+.pw-code-wrap{position:relative; min-width:0}
+.pw-code{margin:0; white-space:pre-wrap; overflow-wrap:anywhere; min-height:52px; max-height:420px; overflow:auto; padding:10px 76px 10px 12px; font-size:12.5px; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-sm)}
+.pw-copy{position:absolute; top:6px; right:6px}
+.plugin-widget.pw-compact{padding:10px 14px}
+.pw-compact>.head{margin-bottom:6px; min-width:0}
+.pw-compact>.head .eyebrow{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.pw-group .pw-member+.pw-member{margin-top:14px; padding-top:14px; border-top:1px solid var(--border-soft)}
+.pw-subhead{margin:0 0 8px; font-family:var(--font-mono); font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted)}
 .pw-link-text{margin:0 0 10px; overflow-wrap:anywhere}
 .pw-links{display:flex; flex-wrap:wrap; gap:8px}
 .pw-links .btn{max-width:100%; min-width:0; text-decoration:none; overflow-wrap:anywhere}
 .pw-link-host{font-family:var(--font-mono); font-size:11.5px; font-weight:400}
 @media (max-width:640px){.pw-links .btn{flex:1 1 100%; justify-content:space-between}}
+@media (max-width:640px){
+  .plugin-widget:has(>.plugin-table-wrap>table.cards){background:transparent; border:0; padding:0}
+  .plugin-table-wrap:has(>table.cards){overflow:visible}
+  .plugin-table-wrap table.cards td{white-space:normal}
+  .plugin-table-wrap table.cards .pw-w-narrow,.plugin-table-wrap table.cards .pw-w-wide,.plugin-table-wrap table.cards .pw-w-fill,.plugin-table-wrap table.cards td.pw-wrap{width:auto; min-width:0}
+  table.cards td.pw-low{display:none}
+  table.cards td.pw-more-cell{display:block; text-align:left}
+  .pw-more summary{cursor:pointer; color:var(--muted); font-size:12.5px; min-height:32px; display:flex; align-items:center}
+  .pw-more .kv{margin-top:6px}
+  table.cards td.pw-row-actions{display:flex; flex-wrap:wrap; justify-content:flex-start; gap:8px; text-align:left; padding-top:10px}
+  table.cards td.pw-row-actions:empty{display:none}
+}
 .pw-form,.pw-action{display:grid; gap:8px; justify-items:start}
 .pw-form label.field{width:100%; max-width:420px; margin-bottom:6px}
 .pw-form input[type=text],.pw-form input[type=number],.pw-form input[type=password],.pw-form select,#integration-page input[type=text],#integration-page input[type=number],#integration-page input[type=password],#integration-page select,#integration-page textarea{width:100%; max-width:420px}
@@ -907,7 +937,7 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .target-picker .field{margin-top:6px}
 .pw-run{margin:0 0 8px; padding:6px 10px; border:1px solid var(--border); border-left:3px solid var(--info); border-radius:var(--r-sm); background:var(--surface2)}
 .pw-host-mark{display:inline-flex; align-items:center; gap:4px; margin-right:6px; padding:1px 7px; border-radius:999px; font:600 10.5px var(--font-mono); letter-spacing:.04em; text-transform:uppercase; vertical-align:1px; color:var(--text); border:1px solid color-mix(in oklab,var(--info) 45%,var(--border))}
-.pw-text .pw-host-mark,.pw-text .pw-run{display:none}
+.plugin-slot .pw-host-mark,.plugin-slot .pw-run{display:none}
 .pw-run code{font-family:var(--mono, ui-monospace, monospace)}
 .pw-typed{display:block; margin:0 0 8px}
 

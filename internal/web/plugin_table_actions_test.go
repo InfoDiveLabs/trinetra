@@ -164,7 +164,7 @@ func TestTableRowActionsHiddenFromViewer(t *testing.T) {
 	e, _ := rowEnv(t, twoRowTable(), "restart", "stop")
 	for _, role := range []Role{RoleViewer, RoleResponder} {
 		body := e.get(role, rowSlotURL).Body.String()
-		mustContain(t, body, "<td>demo-db</td>")
+		mustContain(t, body, `<td data-label="name">demo-db</td>`)
 		mustNotContain(t, body, "<form", "<th></th>", "pw-row-actions", "An admin runs this action")
 	}
 	tb := twoRowTable()
@@ -179,7 +179,7 @@ func TestTableRowActionsHiddenFromViewer(t *testing.T) {
 func TestTableWithoutRowActionsUnchanged(t *testing.T) {
 	st := demoStatus()
 	got := string(renderWidgets(st, []protocol.Widget{{Kind: protocol.WidgetTable, Title: "T", Table: &protocol.TableWidget{Columns: []string{"a", "<b>"}, Rows: [][]string{{"1", "2"}, {"3"}}}}}, widgetCtx{Role: manifest.RoleAdmin}))
-	want := `<div class="plugin-slot" data-plugin="demo"><div class="panel plugin-widget pw-table"><div class="head"><span class="eyebrow">T</span></div><div class="plugin-table-wrap"><table><thead><tr><th>a</th><th>&lt;b&gt;</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></tbody></table></div></div></div>`
+	want := `<div class="plugin-slot" data-plugin="demo"><div class="panel plugin-widget pw-table"><div class="head"><span class="eyebrow">T</span></div><div class="plugin-table-wrap"><table class="cards"><thead><tr><th>a</th><th>&lt;b&gt;</th></tr></thead><tbody><tr><td data-label="a">1</td><td data-label="&lt;b&gt;">2</td></tr><tr><td data-label="a">3</td></tr></tbody></table></div></div></div>`
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}

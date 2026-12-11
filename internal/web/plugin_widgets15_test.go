@@ -122,7 +122,7 @@ func TestValidateView15(t *testing.T) {
 			continue
 		}
 		why, ok := refused[1]
-		if !ok || len(refused) != 1 || !strings.Contains(why, c.reason) {
+		if !ok || len(refused) != 1 || !strings.Contains(why.Why, c.reason) {
 			t.Errorf("%s: refused %v", c.name, refused)
 		}
 	}

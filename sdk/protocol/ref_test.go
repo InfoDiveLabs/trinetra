@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"sort"
 	"strings"
 	"testing"
 )
@@ -31,7 +32,7 @@ func TestParseRef(t *testing.T) {
 		"trinetra:page/a/b", "trinetra:core/users", "trinetra:core/", "trinetra:core/alert", "trinetra:core/alert?key=",
 		"trinetra:core/alert?key=a&x=1", "trinetra:core/alert?key=a&key=b", "trinetra:core/alerts?key=a", "trinetra:core/container?id=web",
 		"trinetra:core/alert?key=%zz", "trinetra:core/alert?key=a\nb", "trinetra:core/alert?key=a\x7fb", "trinetra:core/error?id=..",
-		"trinetra:core/error?id=.", "javascript:alert(1)", "https://example.com", "TRINETRA:settings",
+		"trinetra:core/error?id=.", "trinetra:core/error?id=crash/x", "trinetra:core/error?id=%2Fx", "javascript:alert(1)", "https://example.com", "TRINETRA:settings",
 		"trinetra:core/alert?key=" + strings.Repeat("a", MaxLinkURL),
 	}
 	for _, ref := range bad {
@@ -44,12 +45,20 @@ func TestParseRef(t *testing.T) {
 func TestCoreRefsTakeAtMostOneKey(t *testing.T) {
 	want := map[string]string{"monitoring": "", "container": "name", "alerts": "", "alert": "key", "errors": "", "error": "id",
 		"host": "", "fleet": "", "history": "", "notifications": ""}
-	if len(CoreRefs) != len(want) {
-		t.Fatalf("CoreRefs = %v", CoreRefs)
+	names := CoreRefNames()
+	if len(names) != len(want) || !sort.StringsAreSorted(names) {
+		t.Fatalf("CoreRefNames = %v", names)
 	}
 	for k, v := range want {
-		if got, ok := CoreRefs[k]; !ok || got != v {
-			t.Errorf("CoreRefs[%q] = %q, %v", k, got, ok)
+		if got, ok := CoreRefKey(k); !ok || got != v {
+			t.Errorf("CoreRefKey(%q) = %q, %v", k, got, ok)
 		}
+	}
+	if _, ok := CoreRefKey("users"); ok {
+		t.Error("users is linkable")
+	}
+	names[0] = "users"
+	if _, ok := CoreRefKey("users"); ok || CoreRefNames()[0] == "users" {
+		t.Error("CoreRefNames exposes the allow-list")
 	}
 }

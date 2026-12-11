@@ -37,7 +37,9 @@ func TestResolveRef(t *testing.T) {
 		{"trinetra:core/alerts", "", "/alerts", false, true},
 		{"trinetra:core/errors", "", "/errors", false, true},
 		{"trinetra:core/error?id=ab12", "", "/errors/ab12", false, true},
-		{"trinetra:core/error?id=a/b", "", "/errors/a%2Fb", false, true},
+		{"trinetra:core/error?id=a/b", "", "", false, false},
+		{"trinetra:core/error?id=crash/x", "/n/abc", "", false, false},
+		{"trinetra:core/error?id=a%2Fb", "/n/abc", "", false, false},
 		{"trinetra:core/host", "/n/abc", "/n/abc/host", false, true},
 		{"trinetra:core/history", "", "/history", false, true},
 		{"trinetra:core/fleet", "/n/abc", "/fleet", false, true},
@@ -73,14 +75,14 @@ func TestResolveRef(t *testing.T) {
 }
 
 func TestCoreRefTableMatchesProtocol(t *testing.T) {
-	for name := range protocol.CoreRefs {
+	for _, name := range protocol.CoreRefNames() {
 		if _, ok := coreRefPaths[name]; !ok {
 			t.Errorf("protocol core ref %q has no host path", name)
 		}
 	}
 	for name := range coreRefPaths {
-		if _, ok := protocol.CoreRefs[name]; !ok {
-			t.Errorf("host path %q is not in protocol.CoreRefs", name)
+		if _, ok := protocol.CoreRefKey(name); !ok {
+			t.Errorf("host path %q is not a protocol core ref", name)
 		}
 	}
 }

@@ -260,7 +260,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 			}
 			if errors.Is(err, protocol.ErrReauthRequired) || errors.Is(err, protocol.ErrTypedHost) || errors.Is(err, errReauth) {
 				data.Widgets = renderWidgets(st, []protocol.Widget{{Kind: protocol.WidgetAction, Action: &protocol.ActionWidget{Action: aid, Params: params}}},
-					widgetCtx{CSRF: sess.CSRF, Node: node, Container: container, Role: role, NodeName: nodeDisplayName(r, d, node), IDPrefix: "pa-" + pid + "-" + aid})
+					widgetCtx{CSRF: sess.CSRF, Node: node, Container: container, Role: role, NodeName: nodeDisplayName(r, d, node), IDPrefix: "pa-" + pid + "-" + aid, PluginName: st.Manifest.Name, NodePrefix: nodeFrom(r).Prefix})
 			}
 		} else {
 			data.OK, data.Message = res.OK, res.Message
@@ -269,7 +269,7 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 				if sess != nil {
 					csrf = sess.CSRF
 				}
-				data.Widgets = renderWidgets(st, res.Widgets, widgetCtx{CSRF: csrf, Node: node, Container: container, Role: role, NodeName: nodeDisplayName(r, d, node), IDPrefix: "pa-" + pid + "-" + aid})
+				data.Widgets = renderWidgets(st, res.Widgets, widgetCtx{CSRF: csrf, Node: node, Container: container, Role: role, NodeName: nodeDisplayName(r, d, node), IDPrefix: "pa-" + pid + "-" + aid, PluginName: st.Manifest.Name, NodePrefix: nodeFrom(r).Prefix})
 			}
 		}
 		if err := renderIntegrationsPageStatus(w, "plugin_action.html", data, http.StatusOK); err != nil {

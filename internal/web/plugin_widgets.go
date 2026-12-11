@@ -29,7 +29,7 @@ func validateRender(res protocol.RenderResult, st plugin.Status) error {
 	}
 	for i := range res.Widgets {
 		if why, ok := refused[i]; ok {
-			return fmt.Errorf("widget %d: %s", i, why)
+			return fmt.Errorf("widget %d: %s", i, why.Why)
 		}
 	}
 	return nil
@@ -37,25 +37,37 @@ func validateRender(res protocol.RenderResult, st plugin.Status) error {
 
 type linkRefusal struct{ error }
 
+type textRefusal struct{ error }
+
+// refusal is why one widget is shown as a refusal card instead of rendered.
+type refusal struct{ Lead, Why string }
+
+func (r refusal) String() string { return r.Lead + ": " + r.Why }
+
 // validateView is validateRender with refused widgets (bad links, bidi or C1 text) returned by index instead of failing the view.
-func validateView(res protocol.RenderResult, st plugin.Status) (map[int]string, error) {
+func validateView(res protocol.RenderResult, st plugin.Status) (map[int]refusal, error) {
 	if res.State != "" && res.State != "unconfigured" {
 		return nil, fmt.Errorf("bad state %q", res.State)
 	}
 	if len(res.Widgets) > protocol.MaxWidgetsPerSlot {
 		return nil, fmt.Errorf("too many widgets: %d", len(res.Widgets))
 	}
-	var refused map[int]string
+	var refused map[int]refusal
 	for i, w := range res.Widgets {
 		err := validateWidget(w, st)
 		var lr linkRefusal
+		var tr textRefusal
 		switch {
 		case err == nil:
-		case errors.As(err, &lr):
+		case errors.As(err, &tr), errors.As(err, &lr):
 			if refused == nil {
-				refused = map[int]string{}
+				refused = map[int]refusal{}
 			}
-			refused[i] = lr.Error()
+			if tr.error != nil {
+				refused[i] = refusal{"this widget was refused", tr.Error()}
+			} else {
+				refused[i] = refusal{"this link was refused", lr.Error()}
+			}
 		default:
 			return nil, fmt.Errorf("widget %d: %w", i, err)
 		}
@@ -178,6 +190,10 @@ func checkWidget(w protocol.Widget, st plugin.Status) error {
 		}
 	case protocol.WidgetLink:
 		if err := validateLinks(w.Link, st); err != nil {
+			var tr textRefusal
+			if errors.As(err, &tr) {
+				return err
+			}
 			return linkRefusal{err}
 		}
 	case protocol.WidgetStatus:
@@ -196,7 +212,7 @@ func checkWidget(w protocol.Widget, st plugin.Status) error {
 // refuseWidget refuses a structurally valid widget whose title, column label or cell holds bidi or C1 controls, or whose stat or cell link does not resolve.
 func refuseWidget(w protocol.Widget, st plugin.Status) error {
 	if plugin.HasBidiOrC1(w.Title) {
-		return linkRefusal{errors.New("title has a bidi or C1 control character")}
+		return textRefusal{errors.New("its title has a bidi or C1 control character")}
 	}
 	switch {
 	case w.Kind == protocol.WidgetStat && w.Stat.Href != "":
@@ -206,13 +222,13 @@ func refuseWidget(w protocol.Widget, st plugin.Status) error {
 	case w.Kind == protocol.WidgetTable:
 		for i, c := range w.Table.Cols {
 			if plugin.HasBidiOrC1(c.Label) {
-				return linkRefusal{fmt.Errorf("column %d: label has a bidi or C1 control character", i)}
+				return textRefusal{fmt.Errorf("column %d: label has a bidi or C1 control character", i)}
 			}
 		}
 		for i, row := range w.Table.Cells {
 			for j, c := range row {
 				if plugin.HasBidiOrC1(c.Text) {
-					return linkRefusal{fmt.Errorf("cell %d,%d: text has a bidi or C1 control character", i, j)}
+					return textRefusal{fmt.Errorf("cell %d,%d: text has a bidi or C1 control character", i, j)}
 				}
 				if c.Href == "" {
 					continue
@@ -300,7 +316,7 @@ func validateLinks(l *protocol.LinkWidget, st plugin.Status) error {
 		return err
 	}
 	if plugin.HasBidiOrC1(l.Text) {
-		return errors.New("link text has a bidi or C1 control character")
+		return textRefusal{errors.New("link text has a bidi or C1 control character")}
 	}
 	if len(l.Links) == 0 || len(l.Links) > protocol.MaxLinksPerWidget {
 		return fmt.Errorf("link widget needs 1-%d links", protocol.MaxLinksPerWidget)
@@ -315,7 +331,7 @@ func validateLinks(l *protocol.LinkWidget, st plugin.Status) error {
 			}
 		}
 		if plugin.HasBidiOrC1(k.Label) {
-			return fmt.Errorf("link %d: label has a bidi or C1 control character", i)
+			return textRefusal{fmt.Errorf("link %d: label has a bidi or C1 control character", i)}
 		}
 		if _, err := resolveRef(k.URL, st, ""); err != nil {
 			return fmt.Errorf("link %d: %w", i, err)

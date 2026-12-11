@@ -59,45 +59,72 @@ type statusItemView struct {
 }
 
 type widgetView struct {
-	Refused   string
-	Kind      string
-	Title     string
-	ChartID   string
-	Metrics   string
-	Labels    string
-	Range     string
-	Unit      string
-	Stat      *protocol.StatWidget
-	Table     *tableView
-	KV        []protocol.KV
-	LogText   string
-	Form      *formView
-	Action    *ActionView
-	TextHTML  template.HTML
-	TextPlain string
-	Items     []statusItemView
-	LinkText  string
-	Links     []linkView
+	Kind       string
+	Title      string
+	ChartID    string
+	Metrics    string
+	Labels     string
+	Range      string
+	Unit       string
+	Stat       *protocol.StatWidget
+	StatTone   string
+	StatLink   resolvedRef
+	Table      *tableView
+	KV         []protocol.KV
+	LogText    string
+	Form       *formView
+	Action     *ActionView
+	TextHTML   template.HTML
+	TextPlain  string
+	TextFormat string
+	Items      []statusItemView
+	LinkText   string
+	Links      []linkView
 }
 
 type linkView struct {
 	Label, Href, Host string
+	External          bool
 }
 
+// cellView is one typed cell; pw-cell renders it in plugin tables and core row columns.
+type cellView struct {
+	Text, Tone, Pct, Href, Host   string
+	Badge, Empty, Meter, External bool
+}
+
+type tdView struct {
+	Cell               cellView
+	Text, Label, Class string
+	Labeled            bool
+}
+
+type colView struct{ Label, Class string }
+
 type tableRowView struct {
-	Cells   []string
+	Cells   []tdView
+	More    []tdView
 	Actions []ActionView
 }
 
 type tableView struct {
-	Columns []string
-	Rows    []tableRowView
-	Actions bool
+	Typed, Cards, Actions bool
+	Columns               []colView
+	Rows                  []tableRowView
+}
+
+// slotItem is one card in a slot: a refusal, a single widget, or consecutive widgets sharing a group.
+type slotItem struct {
+	Refused *refusal
+	Class   string
+	Title   string
+	Group   bool
+	Members []widgetView
 }
 
 type slotView struct {
 	PluginID string
-	Widgets  []widgetView
+	Items    []slotItem
 }
 
 type errorCardView struct {
@@ -212,16 +239,27 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 	if sess, ok := sessionFromContext(r); ok {
 		csrf = sess.CSRF
 	}
+	decl, _ := st.Manifest.SlotDecl(req.Request.Slot, req.Request.SlotID)
 	return renderWidgets(st, out.res.Widgets, widgetCtx{
 		CSRF: csrf, Node: req.Node, Container: req.Request.Context.Container, Role: manifest.Role(currentRole(r)), NodeName: hostNameFor(r, d),
 		IDPrefix: "pc-" + req.PluginID + "-" + req.Request.SlotID, Refused: refused,
+		SlotTitle: decl.Title, PluginName: st.Manifest.Name, NodePrefix: nodeFrom(r).Prefix,
 	})
 }
 
 type widgetCtx struct {
 	CSRF, Node, Container, IDPrefix, NodeName string
+	SlotTitle, PluginName, NodePrefix         string
 	Role                                      manifest.Role
-	Refused                                   map[int]string
+	Refused                                   map[int]refusal
+}
+
+// shownTitle drops a widget title that repeats the slot title or the plugin name.
+func (c widgetCtx) shownTitle(t string) string {
+	if t != "" && (strings.EqualFold(t, c.SlotTitle) || strings.EqualFold(t, c.PluginName)) {
+		return ""
+	}
+	return t
 }
 
 // nodeDisplayName is the roster name of a relayed node id, or the host's own name when node is empty.
@@ -261,14 +299,43 @@ func actionTarget(info manifest.PermInfo, container string, params map[string]st
 
 func renderWidgets(st plugin.Status, ws []protocol.Widget, c widgetCtx) template.HTML {
 	sv := slotView{PluginID: st.ID}
+	group := ""
 	for i, w := range ws {
 		if why, ok := c.Refused[i]; ok {
-			sv.Widgets = append(sv.Widgets, widgetView{Refused: why})
+			sv.Items = append(sv.Items, slotItem{Refused: &why})
+			group = ""
 			continue
 		}
-		sv.Widgets = append(sv.Widgets, buildWidgetView(st, w, c, i))
+		v := buildWidgetView(st, w, c, i)
+		if w.Group != "" && w.Group == group {
+			last := &sv.Items[len(sv.Items)-1]
+			last.Members = append(last.Members, v)
+			continue
+		}
+		group = w.Group
+		sv.Items = append(sv.Items, slotItem{Class: widgetClass(w.Variant), Title: v.Title, Members: []widgetView{v}})
+	}
+	for i := range sv.Items {
+		it := &sv.Items[i]
+		switch {
+		case it.Refused != nil:
+		case len(it.Members) > 1:
+			it.Group, it.Class = true, it.Class+" pw-group"
+		default:
+			it.Class += " pw-" + it.Members[0].Kind
+		}
 	}
 	return execWidgetTemplate("pw-slot", sv)
+}
+
+func widgetClass(variant string) string {
+	switch variant {
+	case "bare":
+		return "plugin-widget pw-bare"
+	case "compact":
+		return "panel plugin-widget pw-compact"
+	}
+	return "panel plugin-widget"
 }
 
 func newActionView(st plugin.Status, id string, params map[string]string, c widgetCtx) ActionView {
@@ -308,26 +375,119 @@ func mayRun(decl manifest.ActionDecl, role manifest.Role) bool {
 
 // buildTableView gives each row the actions the viewer may run, each bound to the row's target and not to the slot's container.
 func buildTableView(st plugin.Status, t *protocol.TableWidget, c widgetCtx) *tableView {
-	tv := &tableView{Columns: t.Columns}
+	tv := &tableView{Typed: len(t.Cols) > 0, Cards: t.Layout != "scroll"}
+	if tv.Typed {
+		fillTypedTable(tv, st, t, c)
+	} else {
+		for _, l := range t.Columns {
+			tv.Columns = append(tv.Columns, colView{Label: l})
+		}
+		for _, cells := range t.Rows {
+			var row tableRowView
+			for j, cell := range cells {
+				td := tdView{Text: cell}
+				if j < len(t.Columns) {
+					td.Label, td.Labeled = t.Columns[j], tv.Cards
+				}
+				row.Cells = append(row.Cells, td)
+			}
+			tv.Rows = append(tv.Rows, row)
+		}
+	}
 	rc := c
 	rc.Container = ""
-	for i, cells := range t.Rows {
-		row := tableRowView{Cells: cells}
+	for i := range tv.Rows {
 		if i < len(t.RowActions) && i < len(t.RowTargets) {
 			for _, id := range t.RowActions[i] {
 				if decl, ok := st.Manifest.ActionDecl(id); ok && mayRun(decl, c.Role) {
-					row.Actions = append(row.Actions, newActionView(st, id, map[string]string{"target": t.RowTargets[i]}, rc))
+					tv.Rows[i].Actions = append(tv.Rows[i].Actions, newActionView(st, id, map[string]string{"target": t.RowTargets[i]}, rc))
 					tv.Actions = true
 				}
 			}
 		}
-		tv.Rows = append(tv.Rows, row)
 	}
 	return tv
 }
 
+func fillTypedTable(tv *tableView, st plugin.Status, t *protocol.TableWidget, c widgetCtx) {
+	title := 0
+	for i, col := range t.Cols {
+		if col.Priority == "title" {
+			title = i
+		}
+	}
+	for _, col := range t.Cols {
+		tv.Columns = append(tv.Columns, colView{Label: col.Label, Class: colClass(col, false, false)})
+	}
+	for _, cells := range t.Cells {
+		var row tableRowView
+		for j, cell := range cells {
+			col := t.Cols[j]
+			isTitle := tv.Cards && j == title
+			td := tdView{Cell: newCellView(cell, st, c.NodePrefix), Label: col.Label, Class: colClass(col, true, isTitle), Labeled: tv.Cards && !isTitle}
+			row.Cells = append(row.Cells, td)
+			if tv.Cards && col.Priority == "low" && !isTitle {
+				row.More = append(row.More, td)
+			}
+		}
+		tv.Rows = append(tv.Rows, row)
+	}
+}
+
+func colClass(col protocol.Column, cell, title bool) string {
+	var cls []string
+	if title {
+		cls = append(cls, "card-title")
+	}
+	switch col.Align {
+	case "end":
+		cls = append(cls, "num")
+	case "center":
+		cls = append(cls, "pw-center")
+	}
+	if col.Width != "" && col.Width != "auto" {
+		cls = append(cls, "pw-w-"+col.Width)
+	}
+	if cell {
+		if col.Mono {
+			cls = append(cls, "mono")
+		}
+		if col.Wrap {
+			cls = append(cls, "pw-wrap")
+		}
+		if col.Priority == "low" && !title {
+			cls = append(cls, "pw-low")
+		}
+	}
+	return strings.Join(cls, " ")
+}
+
+// newCellView maps a validated cell to its view; a cell with no text and no meter renders as empty.
+func newCellView(cell protocol.Cell, st plugin.Status, nodePrefix string) cellView {
+	if cell.Empty || cell.Text == "" && cell.Meter == nil {
+		return cellView{Empty: true}
+	}
+	v := cellView{Text: cell.Text, Tone: cell.Tone, Badge: cell.Badge}
+	if cell.Meter != nil {
+		v.Meter, v.Pct = true, fmt.Sprintf("%.0f", *cell.Meter*100)
+	}
+	if cell.Href != "" {
+		if ref, err := resolveRef(cell.Href, st, nodePrefix); err == nil {
+			v.Href, v.Host, v.External = ref.Href, ref.Host, ref.External
+		}
+	}
+	return v
+}
+
+func statTone(s *protocol.StatWidget) string {
+	if s.Value != "" && s.Value[0] >= '0' && s.Value[0] <= '9' {
+		return s.Tone
+	}
+	return ""
+}
+
 func buildWidgetView(st plugin.Status, w protocol.Widget, c widgetCtx, idx int) widgetView {
-	v := widgetView{Kind: string(w.Kind), Title: w.Title}
+	v := widgetView{Kind: string(w.Kind), Title: c.shownTitle(w.Title)}
 	switch w.Kind {
 	case protocol.WidgetTimeseries:
 		t := w.Timeseries
@@ -347,7 +507,12 @@ func buildWidgetView(st plugin.Status, w protocol.Widget, c widgetCtx, idx int) 
 			v.Range = "6h"
 		}
 	case protocol.WidgetStat:
-		v.Stat = w.Stat
+		v.Stat, v.StatTone = w.Stat, statTone(w.Stat)
+		if w.Stat.Href != "" {
+			if ref, err := resolveRef(w.Stat.Href, st, c.NodePrefix); err == nil {
+				v.StatLink = ref
+			}
+		}
 	case protocol.WidgetTable:
 		v.Table = buildTableView(st, w.Table, c)
 	case protocol.WidgetKV:
@@ -375,6 +540,7 @@ func buildWidgetView(st plugin.Status, w protocol.Widget, c widgetCtx, idx int) 
 		av := newActionView(st, w.Action.Action, w.Action.Params, c)
 		v.Action = &av
 	case protocol.WidgetText:
+		v.TextFormat = w.Text.Format
 		if w.Text.Format == "lite" {
 			v.TextHTML = sanitizeText(w.Text.Text)
 		} else {
@@ -383,8 +549,8 @@ func buildWidgetView(st plugin.Status, w protocol.Widget, c widgetCtx, idx int) 
 	case protocol.WidgetLink:
 		v.LinkText = w.Link.Text
 		for _, l := range w.Link.Links {
-			if host, err := linkURLHost(l.URL); err == nil {
-				v.Links = append(v.Links, linkView{Label: l.Label, Href: l.URL, Host: host})
+			if ref, err := resolveRef(l.URL, st, c.NodePrefix); err == nil {
+				v.Links = append(v.Links, linkView{Label: l.Label, Href: ref.Href, Host: ref.Host, External: ref.External})
 			}
 		}
 	case protocol.WidgetStatus:

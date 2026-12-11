@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -21,10 +22,25 @@ const (
 	RefCore     RefKind = "core"
 )
 
-// CoreRefs maps each core page a reference may name to the one query key it takes, or "" for none.
-var CoreRefs = map[string]string{
+var coreRefs = map[string]string{
 	"monitoring": "", "container": "name", "alerts": "", "alert": "key", "errors": "", "error": "id",
 	"host": "", "fleet": "", "history": "", "notifications": "",
+}
+
+// CoreRefKey reports whether a reference may name core page name, and the one query key it takes ("" for none).
+func CoreRefKey(name string) (key string, ok bool) {
+	key, ok = coreRefs[name]
+	return key, ok
+}
+
+// CoreRefNames lists the core pages a reference may name, sorted.
+func CoreRefNames() []string {
+	names := make([]string, 0, len(coreRefs))
+	for n := range coreRefs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Ref is a parsed host reference: ID is the nav.page slot id or core page name, Value its query value.
@@ -62,7 +78,7 @@ func ParseRef(s string) (Ref, error) {
 		return Ref{}, errors.New("a trinetra: reference must be settings, page/<id> or core/<page>")
 	}
 	name, query, hasQuery := strings.Cut(core, "?")
-	key, ok := CoreRefs[name]
+	key, ok := coreRefs[name]
 	if !ok {
 		return Ref{}, fmt.Errorf("core page %.40q is not linkable", name)
 	}
@@ -77,7 +93,7 @@ func ParseRef(s string) (Ref, error) {
 		return Ref{}, fmt.Errorf("core page %s needs exactly one %s", name, key)
 	}
 	val := v.Get(key)
-	if val == "." || val == ".." {
+	if val == "." || val == ".." || name == "error" && strings.Contains(val, "/") {
 		return Ref{}, fmt.Errorf("core page %s: bad %s", name, key)
 	}
 	return Ref{Kind: RefCore, ID: name, Value: val}, nil

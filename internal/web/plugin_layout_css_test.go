@@ -1,6 +1,7 @@
 package web
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -31,5 +32,32 @@ func TestDashboardPluginPanelPacksStatsAndSpansWhenBusy(t *testing.T) {
 		if !strings.Contains(css, want) {
 			t.Errorf("style.css missing %q", want)
 		}
+	}
+}
+
+func TestPluginCSSRules(t *testing.T) {
+	css := styleCSS(t)
+	for _, want := range []string{
+		".pw-plain{white-space:pre-wrap; overflow-wrap:anywhere}",
+		".pw-text{overflow-wrap:anywhere}",
+		".pw-code{margin:0; white-space:pre-wrap; overflow-wrap:anywhere",
+		".plugin-slot .pw-host-mark,.plugin-slot .pw-run{display:none}",
+		".pw-kv dd{margin:0; font-family:var(--font-mono); text-align:right; overflow-wrap:anywhere}",
+		"table.cards td.pw-low{display:none}",
+		".pw-scroll-hint{",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css missing %q", want)
+		}
+	}
+	if strings.Contains(css, ".pw-text .pw-host-mark") {
+		t.Error("host-mark hiding is still scoped to .pw-text")
+	}
+	if regexp.MustCompile(`pw-row-actions[^{}]*\{[^}]*min-width`).MatchString(css) {
+		t.Error("a rule gives td.pw-row-actions a min-width")
+	}
+	kv := regexp.MustCompile(`\.kv dd\{([^}]*)\}`).FindStringSubmatch(css)
+	if kv == nil || !strings.Contains(kv[1], "font-family:var(--font-mono)") || !strings.Contains(kv[1], "text-align:right") {
+		t.Errorf("core .kv dd changed: %v", kv)
 	}
 }

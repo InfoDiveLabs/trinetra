@@ -3,7 +3,7 @@ package plugin
 import "testing"
 
 func TestHasBidiOrC1(t *testing.T) {
-	for _, s := range []string{"a‮b", "\u0085", "\u009f", "x‎", "‏", "‪", "⁦", "⁩"} {
+	for _, s := range []string{"a‮b", "\u0085", "\u009f", "x‎", "‏", "‪", "⁦", "⁩", "a\u061cb"} {
 		if !HasBidiOrC1(s) {
 			t.Errorf("%q not flagged", s)
 		}

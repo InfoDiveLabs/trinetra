@@ -527,16 +527,18 @@
   document.addEventListener('click',function(e){var c=e.target.closest('.chip');if(c&&c.parentElement&&c.parentElement.classList.contains('chips')){c.parentElement.querySelectorAll('.chip').forEach(function(x){x.classList.remove('on')});c.classList.add('on');}});
   // fleet admin (task 7): a generic "copy this element's text" button --
   // data-copy names the id of the element to copy (fleet_admin.html's
-  // join-code <code> box). Delegated + always registered (like the chip/
+  // join-code <code> box); an empty data-copy copies the sibling <pre>
+  // (a plugin code text). Delegated + always registered (like the chip/
   // tabs handlers above) rather than gated on a page-specific root element,
   // since any future page can reuse the same [data-copy] hook. Falls back
   // to a hidden-textarea + execCommand('copy') when the async Clipboard API
   // isn't available (non-secure context, or an older browser).
   document.addEventListener('click',function(e){
     var b=e.target.closest('[data-copy]'); if(!b) return;
-    var target=document.getElementById(b.getAttribute('data-copy')); if(!target) return;
+    var id=b.getAttribute('data-copy');
+    var target=id?document.getElementById(id):b.parentElement&&b.parentElement.querySelector('pre'); if(!target) return;
     var text=target.textContent||'';
-    var flash=function(){ var prev=b.textContent; b.textContent='Copied'; setTimeout(function(){ b.textContent=prev; },1500); };
+    var flash=function(){ if(b.dataset.copied) return; var prev=b.textContent; b.dataset.copied='1'; b.textContent='Copied'; setTimeout(function(){ b.textContent=prev; delete b.dataset.copied; },2000); };
     if(navigator.clipboard && navigator.clipboard.writeText){
       navigator.clipboard.writeText(text).then(flash,function(){});
       return;
