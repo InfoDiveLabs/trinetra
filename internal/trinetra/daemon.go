@@ -3,9 +3,11 @@ package trinetra
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -292,9 +294,19 @@ type smartCache struct {
 // collectSlow gathers the expensive resources: shelling out to df/docker/
 // systemctl/smartctl, plus the network connectivity dial.
 func smartScanAttempt(x Exec, snap *Snapshot) ([]byte, error) {
+	out, err := x.Run("smartctl", "--scan")
+	if err != nil {
+		missing := errors.Is(err, exec.ErrNotFound)
+		out, err = x.Run("sudo", "smartctl", "--scan")
+		if err != nil && missing {
+			return nil, errSmartctlMissing
+		}
+	}
 	snap.collectorsAttempted["smart"] = true
-	return runMaybeSudo(x, "smartctl", "--scan")
+	return out, err
 }
+
+var errSmartctlMissing = errors.New("smartctl not installed")
 
 func collectSlow(x Exec, fs FileSource, da dockerAccess, c *config.Config, store SampleStore, nowUnix int64, sc *smartCache, smartIntervalSec int) Snapshot {
 	var snap Snapshot
@@ -386,7 +398,9 @@ func collectSlow(x Exec, fs FileSource, da dockerAccess, c *config.Config, store
 			snap.SmartAttrs = sc.attrs
 		}
 	} else if out, err := smartScanAttempt(x, &snap); err != nil {
-		recordCollectorErr(&snap, "smart", err)
+		if !errors.Is(err, errSmartctlMissing) {
+			recordCollectorErr(&snap, "smart", err)
+		}
 	} else {
 		snap.SmartHealth = map[string]string{}
 		// SMART attribute detail (temp/wear/realloc, opt-in via collect.smart_attrs) is the
