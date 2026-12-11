@@ -1946,13 +1946,15 @@
       })).then(function(responses){
         function hasPoint(r){ return (r[1]||[]).some(function(v){return v!=null;}); }
         var keep=responses.map(hasPoint);
-        if(!keep.some(Boolean)) keep=responses.map(function(){return true;});
+        if(!keep.some(Boolean)){ el.replaceChildren(mkEl('p','note','No data yet. The first points appear within a minute of the plugin running.')); return; }
         var shown=[];
         var series=[{}];
         metrics.forEach(function(m,i){ if(!keep[i]) return; shown.push(responses[i]); var c=palette[i%palette.length]; series.push({label:labels[i]||m,stroke:c,width:1.8,fill:c+'22',spanGaps:true}); });
         var pAxes=swAxesOpt();
         pAxes[1]=Object.assign({},pAxes[1],{size:64,values:function(u,vals){return vals.map(swCompact);}});
-        var scales={x:{range:[from,to]}};
+        var first=Infinity;
+        shown.forEach(function(r){ var ts=r[0]||[],vs=r[1]||[]; for(var k=0;k<ts.length;k++){ if(vs[k]!=null){ if(ts[k]<first) first=ts[k]; break; } } });
+        var scales={x:{range:[isFinite(first)?Math.max(from,first-300):from,to]}};
         if(el.dataset.unit==='%') scales.y={range:[0,100]};
         var u=new uPlot({width:el.clientWidth||600,height:el.clientHeight||180,scales:scales,series:series,cursor:{show:true},legend:{show:series.length>2},axes:pAxes},swPluginMerge(shown),el);
         swRegisterChart(u,el);

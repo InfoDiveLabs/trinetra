@@ -1092,3 +1092,9 @@ tr[data-alert-key]{cursor:pointer}
 #plugin-about[open]>summary{margin-bottom:10px}
 #plugin-about>.panel,#plugin-about>.grid{margin-top:12px}
 .err-members summary{cursor:pointer} .err-members ul{margin:6px 0 0; padding-left:18px; columns:2; column-gap:20px} .err-members li{margin:2px 0}
+.plugin-chart .u-legend th{text-transform:none; letter-spacing:0; font-family:inherit; position:static; background:none; border:0; padding:0 4px; cursor:default}
+@media (max-width:640px){
+  .pw-more summary{min-height:44px; box-sizing:border-box; padding:14px 0}
+  .wrap:has(#fleet-nodes){display:flex; flex-direction:column}
+  .wrap:has(#fleet-nodes)>.panel:has(#fleet-heatmap),.wrap:has(#fleet-nodes)>.g-topn{order:5}
+}
