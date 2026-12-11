@@ -67,7 +67,7 @@
   </div>
 
   <div class="section-label"><span class="eyebrow">Resources · live</span></div>
-  <div class="grid g-tiles">
+  <div class="grid g-tiles g-res">
     <div class="tile"><div class="k"><span class="eyebrow">CPU</span><span id="led-cpu" class="led {{ledClass $v.CPU 70 90}}"></span></div>
       <div class="val" id="val-cpu">{{printf "%.0f" $v.CPU}}<span class="u">%</span></div>
       <div class="sub" id="sub-cpu">{{$v.Cores}} cores</div>
@@ -154,7 +154,7 @@
   <section class="plugin-band">
   <div class="section-label"><span class="eyebrow">Plugins</span>{{if .CanPickPanels}}<a href="/dashboard/panels" class="note mono">choose panels →</a>{{end}}</div>
   {{if .PluginPanels}}<div class="grid g-2 plugin-panels">
-    {{range .PluginPanels}}<div class="plugin-panel" hx-get="{{.Wrap}}" hx-trigger="load" hx-swap="outerHTML" data-plugin-name="{{.Plugin}}"><div class="plugin-panel-head"><span class="eyebrow">{{.Title}}</span><span class="note">{{.Plugin}}</span></div><div class="panel"><div class="note">Loading {{.Plugin}}&hellip;</div></div></div>
+    {{range .PluginPanels}}<div class="plugin-panel" hx-get="{{.Wrap}}" hx-trigger="load" hx-swap="outerHTML" data-plugin-name="{{.Plugin}}"><div class="plugin-panel-head"><span class="eyebrow">{{.Title}}</span>{{if ne .Title .Plugin}}<span class="note">{{.Plugin}}</span>{{end}}</div><div class="panel"><div class="note">Loading {{.Plugin}}&hellip;</div></div></div>
     {{end}}
   </div>{{end}}
   </section>

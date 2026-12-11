@@ -78,7 +78,7 @@
         <td class="mono" data-label="Size">{{humanBytes .SizeBytes}}</td>
         <td class="mono" data-label="Free">{{humanBytes .FreeBytes}}</td>
         <td class="mono note" data-label="Inodes">{{printf "%.0f" .InodePct}}%</td>
-        <td class="trend {{diskTrendClass .DaysToFull .DaysToFullKnown}}" data-label="Trend">{{diskTrendText .DaysToFull .DaysToFullKnown}}</td>
+        <td class="trend {{diskTrendClass .DaysToFull .DaysToFullKnown}}" data-label="Trend"{{if not .DaysToFullKnown}} title="Needs 48 h of history"{{end}}>{{diskTrendText .DaysToFull .DaysToFullKnown}}</td>
       </tr>
       {{else}}
       <tr><td colspan="8" class="note">no filesystems discovered</td></tr>

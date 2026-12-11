@@ -2,6 +2,8 @@ package web
 
 import (
 	"fmt"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"regexp"
 	"strings"
 	"testing"
@@ -118,5 +120,32 @@ func TestDiskTrendWithoutHistoryIsADashWithAReason(t *testing.T) {
 	body := e.get(RoleAdmin, "/").Body.String()
 	if !strings.Contains(body, `title="Needs 48 h of history"`) {
 		t.Error("the trend cell does not say why it is empty")
+	}
+}
+
+func TestPanelPickerSplitsTilesFromPanelsAndMutesThePluginName(t *testing.T) {
+	m := newFakeManager()
+	m.offers = []plugin.SlotOffer{
+		offer("p", manifest.SlotDashboardPanel, "pan", manifest.RoleViewer),
+		offer("p", manifest.SlotDashboardStat, "s", manifest.RoleViewer),
+	}
+	m.offers[0].Title, m.offers[1].Title = "Capacity forecast", "Checks down"
+	m.offers[0].PluginName, m.offers[1].PluginName = "Forecast", "Uptime"
+	page := newPluginEnv(t, m).get(RoleViewer, "/dashboard/panels").Body.String()
+	tiles, panels := strings.Index(page, ">Tiles<"), strings.Index(page, ">Panels<")
+	if tiles < 0 || panels < tiles {
+		t.Fatalf("want a Tiles group before a Panels group: %d %d", tiles, panels)
+	}
+	if i := strings.Index(page, "Checks down"); i < tiles || i > panels {
+		t.Error("the stat tile is not under Tiles")
+	}
+	if i := strings.Index(page, "Capacity forecast"); i < panels {
+		t.Error("the panel is not under Panels")
+	}
+	if strings.Contains(page, "(stat tile)") {
+		t.Error("the picker still tags tiles in the title")
+	}
+	if !strings.Contains(page, `<span class="note">· Forecast</span>`) {
+		t.Error("the plugin name is not muted beside the title")
 	}
 }

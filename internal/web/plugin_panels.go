@@ -75,7 +75,9 @@ type panelChoice struct {
 type PanelsPageData struct {
 	PageData
 	Choices []panelChoice
-	Err     string
+	// Tiles and Panels split Choices in dashboard order: the stat row sits above the panels.
+	Tiles, Panels []panelChoice
+	Err           string
 }
 
 func panelKey(o plugin.SlotOffer) string { return o.PluginID + "/" + o.SlotID }
@@ -112,12 +114,13 @@ func panelsPageHandler(d Deps) http.HandlerFunc {
 func renderPanelsPage(w http.ResponseWriter, r *http.Request, d Deps, chosen map[string]bool, msg string, status int) {
 	data := PanelsPageData{PageData: newPageData(r, d, "Dashboard panels", "Choose which plugin panels appear on your dashboard"), Err: msg}
 	for _, o := range slotOffers(r, d, manifest.SlotDashboardPanel) {
-		data.Choices = append(data.Choices, panelChoice{Key: panelKey(o), Plugin: o.PluginName, Title: o.Title, Checked: chosen[panelKey(o)]})
+		data.Panels = append(data.Panels, panelChoice{Key: panelKey(o), Plugin: o.PluginName, Title: o.Title, Checked: chosen[panelKey(o)]})
 	}
 	for _, o := range statOffers(r, d) {
 		k := statKey(o.PluginID, o.SlotID)
-		data.Choices = append(data.Choices, panelChoice{Key: k, Plugin: o.PluginName, Title: o.Title + " (stat tile)", Checked: chosen[k]})
+		data.Tiles = append(data.Tiles, panelChoice{Key: k, Plugin: o.PluginName, Title: o.Title, Checked: chosen[k]})
 	}
+	data.Choices = append(append(data.Choices, data.Tiles...), data.Panels...)
 	if err := renderIntegrationsPageStatus(w, "plugin_panels.html", data, status); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}

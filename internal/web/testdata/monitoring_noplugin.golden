@@ -73,13 +73,13 @@
     <thead><tr><th>Mount</th><th>Device</th><th>FS</th><th style="width:220px">Usage</th><th>Size</th><th>Free</th><th title="Inode use: running out blocks new files even with free space">Inodes</th><th title="Projected time until full at the recent growth rate">Trend</th></tr></thead>
     <tbody>
       
-      <tr data-detail data-kind="disk" data-name="/sw-data" data-metric="disk:/sw-data" data-device="/dev/swx1" data-fs="ext4" data-size="100.0 GB" data-free="10.0 GB" data-inodes="12%" data-projection="▼ stable">
+      <tr data-detail data-kind="disk" data-name="/sw-data" data-metric="disk:/sw-data" data-device="/dev/swx1" data-fs="ext4" data-size="100.0 GB" data-free="10.0 GB" data-inodes="12%" data-projection="–">
         <td class="mono card-title">/sw-data</td><td class="mono note" data-label="Device">/dev/swx1</td><td class="mono note" data-label="FS">ext4</td>
         <td data-label="Usage"><div class="meter"><div class="bar ok"><i style="width:56%"></i></div><span class="pct">56%</span></div></td>
         <td class="mono" data-label="Size">100.0 GB</td>
         <td class="mono" data-label="Free">10.0 GB</td>
         <td class="mono note" data-label="Inodes">12%</td>
-        <td class="trend dn" data-label="Trend">▼ stable</td>
+        <td class="trend dn" data-label="Trend" title="Needs 48 h of history">–</td>
       </tr>
       
     </tbody></table></div></div></div>

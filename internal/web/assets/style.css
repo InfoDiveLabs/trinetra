@@ -140,6 +140,11 @@ a.pill{color:inherit} a.pill:hover{border-color:var(--faint)}
 @media (max-width:1100px){.g-host{grid-template-columns:1fr}}
 .g-tiles{grid-template-columns:repeat(auto-fit,minmax(158px,1fr))}
 .g-2{grid-template-columns:1fr 1fr}.g-3{grid-template-columns:1fr 1fr 1fr}.g-4{grid-template-columns:repeat(4,1fr)}
+/* seven resource tiles: four of three twelfths, then three of four, so no row is short */
+.g-res{grid-template-columns:repeat(12,minmax(0,1fr))}
+.g-res>*{grid-column:span 3}
+.g-res>:nth-child(n+5){grid-column:span 4}
+@media (max-width:640px){.g-res{grid-template-columns:1fr 1fr}.g-res>*,.g-res>:nth-child(n+5){grid-column:auto}.g-res>:last-child:nth-child(odd){grid-column:1/-1}}
 .g-stat{grid-template-columns:repeat(4,1fr)}
 .g-stat:has(>:nth-child(5):last-child){grid-template-columns:repeat(5,1fr)}
 .g-stat:has(>:nth-child(6):last-child){grid-template-columns:repeat(3,1fr)}
@@ -864,7 +869,7 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .plugin-actions .pw-confirm input{margin-top:0}
 .plugin-slot{display:grid; gap:12px; min-width:0}
 .plugin-panel{min-width:0}
-.plugin-panel-head{display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin:0 2px 8px}
+.plugin-panel-head{display:flex; justify-content:flex-start; align-items:baseline; gap:8px; margin:0 2px 8px}
 .plugin-band:has(>.plugin-panels):not(:has(.plugin-panel)){display:none}
 .plugin-chart{min-height:180px; min-width:0}
 .plugin-chart .uplot{width:100%}
@@ -926,6 +931,8 @@ dl.pw-kv dt{color:var(--muted)} dl.pw-kv dd{margin:0; font-family:var(--font-mon
 .pw-form{display:grid; gap:8px; justify-items:start}
 .pw-form label.field{width:100%; max-width:420px; margin-bottom:6px}
 .pw-form input[type=text],.pw-form input[type=number],.pw-form input[type=password],.pw-form select,#integration-page input[type=text],#integration-page input[type=number],#integration-page input[type=password],#integration-page select,#integration-page textarea{width:100%; max-width:420px}
+.plugin-panel-head .note::before{content:"· "}
+.plugin-panels{grid-auto-flow:row dense; align-items:start}
 .plugin-panels>.plugin-panel{min-width:0}
 .plugin-section{margin-top:14px}
 .cap-row{display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) auto; gap:6px 14px; align-items:center; padding:10px 0; border-top:1px solid var(--border-soft)}
@@ -950,6 +957,8 @@ dl.pw-kv dt{color:var(--muted)} dl.pw-kv dd{margin:0; font-family:var(--font-mon
 @media (min-width:861px){
   .plugin-panels>.plugin-panel:has(.plugin-slot>.plugin-widget:nth-child(3)) .plugin-slot{grid-template-columns:repeat(4,minmax(0,1fr))}
   .plugin-panels>.plugin-panel:has(.plugin-slot>.plugin-widget:nth-child(3)) .plugin-slot>.pw-timeseries{grid-column:span 2}
+  .plugin-panels>.plugin-panel .plugin-slot:has(>.pw-stat:nth-child(3)):not(:has(>.pw-stat:nth-child(4))){grid-template-columns:repeat(3,minmax(0,1fr))}
+  .plugin-panels>.plugin-panel .plugin-slot:has(>.pw-stat:nth-child(3)):not(:has(>.pw-stat:nth-child(4)))>.pw-timeseries{grid-column:1/-1}
 }
 @media (max-width:640px){.plugin-actions .btn{flex:1 1 auto; justify-content:center}}
 .tier-head{margin:14px 0 4px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted)}
