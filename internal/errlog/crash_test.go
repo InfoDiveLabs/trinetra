@@ -1,6 +1,7 @@
 package errlog
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -503,10 +505,15 @@ func TestCrashesNewestFirst(t *testing.T) {
 func runCrashHelperWith(t *testing.T, test, mode, want string, before func(dir string)) CrashReport {
 	t.Helper()
 	dir := t.TempDir()
-	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$", "-test.timeout=0")
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+test+"$", "-test.timeout=0")
 	cmd.Env = append(os.Environ(), "ERRLOG_CRASH_HELPER="+mode, "ERRLOG_CRASH_DIR="+dir)
 	out, err := cmd.CombinedOutput()
 	var ee *exec.ExitError
+	if ctx.Err() != nil {
+		t.Fatalf("helper hung: %v\n%s", ctx.Err(), out)
+	}
 	if !errors.As(err, &ee) || ee.ExitCode() != 2 {
 		t.Fatalf("helper: %v\n%s", err, out)
 	}
@@ -551,13 +558,17 @@ func crashHelper(mode string) {
 		go func() { panic("helper boom") }()
 		<-done
 	}
+	if mode == "fatal" {
+		var mu sync.Mutex
+		mu.Unlock()
+	}
 	select {}
 }
 
 func TestRuntimeFatalIsKept(t *testing.T) {
 	crashHelper("fatal")
 	var raw string
-	c := runCrashHelperWith(t, "TestRuntimeFatalIsKept", "fatal", "fatal error: all goroutines are asleep", func(dir string) {
+	c := runCrashHelperWith(t, "TestRuntimeFatalIsKept", "fatal", "fatal error: sync: unlock of unlocked mutex", func(dir string) {
 		b, err := os.ReadFile(filepath.Join(dir, "crash-output-trinetra.txt"))
 		if err != nil {
 			t.Fatal(err)
