@@ -92,6 +92,7 @@ func AllowedMethods(granted []manifest.Permission) map[string]bool {
 // core -> plugin calls, served by the plugin on $TRINETRA_PLUGIN_SOCKET.
 const (
 	CallRenderSlot     = "RenderSlot"
+	CallRenderRows     = "RenderRows"
 	CallInvokeAction   = "InvokeAction"
 	CallValidateConfig = "ValidateConfig"
 	CallOnEvent        = "OnEvent"
@@ -101,6 +102,7 @@ const (
 
 const (
 	RenderSlotTimeout        = 2 * time.Second
+	RenderRowsTimeout        = 1 * time.Second
 	InvokeActionTimeout      = 10 * time.Second
 	ValidateConfigTimeout    = 2 * time.Second
 	OnEventTimeout           = 1 * time.Second

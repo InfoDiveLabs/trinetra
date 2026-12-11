@@ -1,6 +1,12 @@
 package protocol
 
-import "github.com/InfoDiveLabs/trinetra/sdk/manifest"
+import (
+	"errors"
+	"fmt"
+	"math"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+)
 
 // WidgetKind names a widget type.
 type WidgetKind string
@@ -30,6 +36,8 @@ const (
 	MaxLinksPerWidget = 4
 	MaxLinkURL        = 8192
 	MaxLinkLabel      = 80
+	MaxStatTileValue  = 12
+	MaxGroupID        = 32
 )
 
 type UserContext struct {
@@ -52,6 +60,7 @@ type SlotRequest struct {
 
 type RenderResult struct {
 	Widgets []Widget `json:"widgets"`
+	State   string   `json:"state,omitempty"` // "" | unconfigured
 }
 
 type ActionRequest struct {
@@ -83,6 +92,8 @@ type Widget struct {
 	Text       *TextWidget       `json:"text,omitempty"`
 	Status     *StatusWidget     `json:"status,omitempty"`
 	Link       *LinkWidget       `json:"link,omitempty"`
+	Variant    string            `json:"variant,omitempty"` // "" | compact | bare
+	Group      string            `json:"group,omitempty"`
 }
 
 type SeriesRef struct {
@@ -101,14 +112,62 @@ type StatWidget struct {
 	Unit  string `json:"unit,omitempty"`
 	Hint  string `json:"hint,omitempty"`
 	Tone  string `json:"tone,omitempty"` // "" | ok | warn | crit
+	Href  string `json:"href,omitempty"`
 }
 
-// TableWidget is a table; RowActions and RowTargets, when set, give each row its action buttons and the target they act on.
+// TableWidget is a legacy (Columns, Rows) or typed (Cols, Cells) table; RowActions and RowTargets, when set, give each row its action buttons and the target they act on.
 type TableWidget struct {
-	Columns    []string   `json:"columns"`
-	Rows       [][]string `json:"rows"`
+	Columns    []string   `json:"columns,omitempty"`
+	Rows       [][]string `json:"rows,omitempty"`
 	RowActions [][]string `json:"row_actions,omitempty"`
 	RowTargets []string   `json:"row_targets,omitempty"`
+	Cols       []Column   `json:"cols,omitempty"`
+	Cells      [][]Cell   `json:"cells,omitempty"`
+	Layout     string     `json:"layout,omitempty"` // "" | scroll
+}
+
+// Column describes one column of a typed table.
+type Column struct {
+	Label    string `json:"label"`
+	Align    string `json:"align,omitempty"` // start | end | center
+	Width    string `json:"width,omitempty"` // auto | narrow | wide | fill
+	Wrap     bool   `json:"wrap,omitempty"`
+	Mono     bool   `json:"mono,omitempty"`
+	Priority string `json:"priority,omitempty"` // "" | title | low
+}
+
+// Cell is one typed table or row-column cell.
+type Cell struct {
+	Text  string   `json:"text,omitempty"`
+	Tone  string   `json:"tone,omitempty"` // "" | ok | warn | crit | muted
+	Badge bool     `json:"badge,omitempty"`
+	Empty bool     `json:"empty,omitempty"`
+	Meter *float64 `json:"meter,omitempty"` // 0..1
+	Href  string   `json:"href,omitempty"`
+}
+
+// Valid checks the cell's own fields; row applies the stricter rules for a core-row column cell.
+func (c Cell) Valid(row bool) error {
+	if c.Empty && (c.Text != "" || c.Tone != "" || c.Badge || c.Meter != nil || c.Href != "") {
+		return errors.New("cell: empty with other fields set")
+	}
+	switch c.Tone {
+	case "", "ok", "warn", "crit", "muted":
+	default:
+		return fmt.Errorf("cell: unknown tone %q", c.Tone)
+	}
+	if c.Meter != nil {
+		if row {
+			return errors.New("cell: meter is not allowed in a row cell")
+		}
+		if m := *c.Meter; math.IsNaN(m) || m < 0 || m > 1 {
+			return fmt.Errorf("cell: meter %v outside 0..1", m)
+		}
+	}
+	if row && len(c.Text) > MaxRowCellText {
+		return fmt.Errorf("cell: text over %d bytes", MaxRowCellText)
+	}
+	return nil
 }
 
 type KV struct {
@@ -146,7 +205,7 @@ type ActionWidget struct {
 
 type TextWidget struct {
 	Text   string `json:"text"`
-	Format string `json:"format,omitempty"` // plain | lite
+	Format string `json:"format,omitempty"` // plain | lite | code
 }
 
 type StatusItem struct {
