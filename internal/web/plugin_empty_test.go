@@ -25,7 +25,10 @@ var wrapSlots = []struct {
 
 func wrapEnv(t *testing.T, widgets func() []protocol.Widget) (*pluginEnv, *fakeManager) {
 	t.Helper()
-	m := newFakeManager(statusNamed("demo"))
+	st := statusNamed("demo")
+	st.Granted = append(st.Granted, manifest.PermAlertsRead)
+	st.GrantedPlacements = []string{"section alert s"}
+	m := newFakeManager(st)
 	for _, w := range wrapSlots {
 		m.offers = append(m.offers, offer("demo", w.slot, "s", manifest.RoleViewer))
 	}
@@ -37,7 +40,7 @@ func wrapEnv(t *testing.T, widgets func() []protocol.Widget) (*pluginEnv, *fakeM
 }
 
 func wrapURL(slot manifest.Slot) string {
-	return "/plugins/slot?slot=" + string(slot) + "&plugin=demo&slot_id=s&container=web&wrap=1"
+	return "/plugins/slot?slot=" + string(slot) + "&plugin=demo&slot_id=s&container=web&alert=k&wrap=1"
 }
 
 func TestEmptySlotRemovesWrapper(t *testing.T) {

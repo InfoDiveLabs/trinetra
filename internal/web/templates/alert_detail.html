@@ -1,0 +1,15 @@
+{{define "alert-detail"}}<div class="dh"><div class="dh-title"><div class="eyebrow">alert</div><h3>{{.Title}}</h3></div>{{if .Severity}}<span class="badge{{with .SevClass}} {{.}}{{end}}">{{.Severity}}</span>{{end}}<button class="icon-btn" type="button" data-drawer-close aria-label="Close">✕</button></div>
+<div class="db alert-detail">{{if .Message}}<p class="note">{{.Message}}</p>{{else}}
+<dl class="kv">
+  <dt>Key</dt><dd><span class="mono">{{.Key}}</span></dd>
+  {{if .Active}}<dt>Status</dt><dd>{{if .Acked}}acknowledged{{else}}firing{{end}}</dd>
+  {{with .Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
+  <dt>Since</dt><dd>{{.Since}} <span class="note">{{.SinceAt}}</span></dd>{{else}}<dt>Status</dt><dd>not firing now</dd>{{end}}
+</dl>
+{{if .Active}}{{if or .CanRespond .Buttons}}<div class="err-actions"><span class="eyebrow">Actions</span>
+{{if .CanRespond}}{{if .Offline}}<span class="pw-refused-action"><button class="btn ghost" type="button" disabled aria-describedby="alert-ack-reason">{{.AckLabel}}</button><span class="note pw-reason" id="alert-ack-reason">{{.RemoteReason}}</span></span>{{else}}<form method="post" action="{{.AckAction}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button class="btn ghost" type="submit">{{.AckLabel}}</button></form>{{end}}{{end}}
+{{range .Buttons}}{{template "pw-button" .}}{{end}}</div>{{end}}{{end}}
+{{if .Events}}<div class="section-label"><span class="eyebrow">Recent events</span><span class="note mono">newest {{len .Events}}</span></div>
+<ul class="alert-events">{{range .Events}}<li><span class="badge">{{.Word}}</span><span class="mono note">{{.When}}</span>{{with .Delivered}}<span class="note">notified {{.}}</span>{{end}}</li>{{end}}</ul>{{end}}
+{{range .Sections}}{{.}}{{end}}
+{{end}}</div>{{end}}

@@ -290,6 +290,34 @@
     if(window.htmx) htmx.process(drawer);
   });
 
+  // ---- alert detail drawer: a host fragment loaded into the drawer ----
+  function swLoadDrawer(url){
+    function show(inner){ drawer.innerHTML=inner; drawer.classList.add('on'); dScrim.classList.add('on'); if(window.htmx) htmx.process(drawer); }
+    fetch(url,{credentials:'same-origin'})
+      .then(function(r){ return r.text().then(function(t){ if(r.status!==200&&r.status!==404) throw new Error('HTTP '+r.status); show(t); }); })
+      .catch(function(err){
+        drawer.innerHTML='';
+        var head=mkEl('div','dh'); head.appendChild(mkEl('div','eyebrow','alert'));
+        var x=mkEl('button','icon-btn','\u2715'); x.setAttribute('data-drawer-close',''); head.appendChild(x);
+        var body=mkEl('div','db'); body.appendChild(mkEl('p','note','Could not load this alert: '+err.message));
+        drawer.appendChild(head); drawer.appendChild(body);
+        drawer.classList.add('on'); dScrim.classList.add('on');
+      });
+  }
+  function swOpenAlert(key){ swLoadDrawer(nodeURL('/alerts/detail?key='+encodeURIComponent(key))); }
+  drawer.addEventListener('click',function(e){ if(e.target.closest('[data-drawer-close]')) closeDrawer(); });
+  document.addEventListener('click',function(e){
+    if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey) return;
+    var link=e.target.closest('a.alert-open');
+    if(!link&&e.target.closest('a,button,form,summary,details,td.card-actions')) return;
+    var row=e.target.closest('tr[data-alert-key]'); if(!row) return;
+    e.preventDefault(); swOpenAlert(row.getAttribute('data-alert-key'));
+  });
+  (function(){
+    var key=new URLSearchParams(location.search).get('alert');
+    if(key) swOpenAlert(key);
+  })();
+
   // ---- container log viewer (drawer) ----
   // Container output is untrusted: every line goes in via textContent only.
   function mountLogViewer(body,logBtn,name){

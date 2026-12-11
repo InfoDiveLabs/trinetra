@@ -240,6 +240,15 @@ func (c *actionCall) rowTarget(r *http.Request, d Deps) string {
 		}
 		return ""
 	}
+	if hasSlotAction(c.st.Manifest, manifest.SlotAlertAction, c.decl.ID) {
+		name := t
+		for _, a := range activeAlertsViaAPI(r, d) {
+			if a.Key == t && a.Title != "" {
+				name = a.Title
+			}
+		}
+		return "alert " + hostLabel(name, 64)
+	}
 	if hasSlotAction(c.st.Manifest, manifest.SlotNodeAction, c.decl.ID) {
 		return cutRunes(strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) {

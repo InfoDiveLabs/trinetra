@@ -1022,3 +1022,12 @@ td[id^="rc-"] .badge{white-space:nowrap}
 
 .pw-refused-action{display:flex; flex-direction:column; align-items:flex-start; gap:4px; flex:1 1 100%; min-width:0}
 .pw-reason{font-size:12px; overflow-wrap:anywhere}
+.drawer .dh .dh-title{flex:1; min-width:0}
+.drawer .dh h3{margin:2px 0 0; font-size:16px; overflow-wrap:anywhere}
+a.alert-open{color:inherit; text-decoration:none}
+a.alert-open:hover b,a.alert-open:hover{text-decoration:underline}
+tr[data-alert-key]{cursor:pointer}
+.alert-detail .err-actions{margin:14px 0}
+.alert-detail .err-actions form{display:inline}
+.alert-events{list-style:none; margin:0; padding:0; display:grid; gap:8px}
+.alert-events li{display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px}

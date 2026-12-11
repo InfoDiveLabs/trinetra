@@ -193,6 +193,7 @@ func newHandler(d Deps) http.Handler {
 	// /alerts: alert history + active alerts, both read over the control socket
 	// (Deps.API.AlertHistory/ActiveAlerts), viewer+ per the design doc.
 	mux.HandleFunc("GET /alerts", requireRole(RoleViewer, d, alertsPageHandler(d)))
+	mux.HandleFunc("GET /alerts/detail", requireRole(RoleViewer, d, alertDetailHandler(d)))
 	mux.HandleFunc("POST /alerts/{key}/ack", requireRole(RoleResponder, d, func(w http.ResponseWriter, r *http.Request) {
 		requireCSRF(alertsAckHandler(d)).ServeHTTP(w, r)
 	}))

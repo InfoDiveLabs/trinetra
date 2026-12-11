@@ -264,7 +264,7 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, node, object strin
 			}
 			hr.Cells = append(hr.Cells, rowCellView{ID: rowCellID(object, row.Key, i), Label: v.Columns[i].Title, Class: v.Columns[i].Class, Cell: cell})
 		}
-		if object == "container" || object == "node" || object == "error" {
+		if object == "container" || object == "node" || object == "error" || object == "alert" {
 			seen := map[string]bool{}
 			var views []ActionView
 			for _, ra := range res.Actions[row.Key] {
@@ -310,7 +310,7 @@ func rowContainer(object, key string) string {
 }
 
 func rowCellsObject(object string) bool {
-	return object == "container" || object == "service" || object == "process" || object == "error"
+	return object == "container" || object == "service" || object == "process" || object == "error" || object == "alert"
 }
 
 // monitoringRowRefs lists the rows of one Monitoring table as row hooks see them.
@@ -344,6 +344,15 @@ func pluginRowCellsHandler(d Deps) http.HandlerFunc {
 		}
 		if object == "error" {
 			errorRowCells(w, r, d)
+			return
+		}
+		if object == "alert" {
+			rows := alertRowRefs(activeAlertsViaAPI(r, d))
+			var hooks rowHooksView
+			if nodeConnectedFor(r) {
+				hooks = rowHooksFor(r, d, "alert", rows)
+			}
+			writeRowCells(w, hooks, rows)
 			return
 		}
 		keys := q["keys"]

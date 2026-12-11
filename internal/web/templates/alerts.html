@@ -11,21 +11,22 @@
   </div>
 
   <div class="section-label"><span class="eyebrow">Firing</span></div>
-  <div class="panel pad0 cardpanel"><div class="tablewrap"><table class="cards">
-    <thead><tr><th>Severity</th><th>Alert</th><th>Since</th>{{if .CanRespond}}<th></th>{{end}}</tr></thead>
+  <div class="panel pad0 cardpanel"><div class="tablewrap"><table id="alerts-firing" class="cards"{{template "rh-table" .Hooks}}>
+    <thead><tr><th>Severity</th><th>Alert</th><th>Since</th>{{template "rh-colheads" .Hooks}}{{if or .CanRespond .Hooks.HasActions}}<th class="rh-actions" aria-label="Actions"></th>{{end}}</tr></thead>
     <tbody>
       {{range $a := .ActiveAlerts}}
-      <tr>
+      <tr data-alert-key="{{$a.Key}}">
         <td data-label="Severity">
           {{if $a.Acked}}<span class="badge">acknowledged</span>{{else}}<span class="badge crit"><span class="led crit"></span>active</span>{{end}}
         </td>
-        <td class="card-title"><b>{{if $a.Title}}{{$a.Title}}{{else}}{{$a.Key}}{{end}}</b><div class="note">{{if $a.Title}}<span class="mono">{{$a.Key}}</span> &middot; {{end}}{{$a.Reason}}</div></td>
+        <td class="card-title"><a class="alert-open" href="{{$a.Href}}"><b>{{if $a.Title}}{{$a.Title}}{{else}}{{$a.Key}}{{end}}</b></a><div class="note">{{if $a.Title}}<span class="mono">{{$a.Key}}</span> &middot; {{end}}{{$a.Reason}}</div></td>
         <td class="mono note" data-label="Since">{{$a.Since}}</td>
-        {{if $.CanRespond}}
-        <td class="card-actions" style="text-align:right">
+        {{template "rh-colcells" ($.Hooks.Row $a.Key)}}
+        {{if or $.CanRespond $.Hooks.HasActions}}
+        <td class="card-actions rh-row-actions">
           {{if and $.NodeRemote (not $.NodeConnected)}}
-          <button class="btn ghost" type="button" disabled title="{{$.RemoteReason}}">{{$.RemoteReason}}</button>
-          {{else if not $a.Acked}}
+          {{if $.CanRespond}}<button class="btn ghost" type="button" disabled title="{{$.RemoteReason}}">{{$.RemoteReason}}</button>{{end}}
+          {{else}}{{if not $.CanRespond}}{{else if not $a.Acked}}
           <form method="post" action="{{nodeHref $.Node.Prefix (printf "/alerts/%s/ack" $a.Param)}}" style="display:inline">
             <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
             <button class="btn ghost" type="submit">Ack</button>
@@ -35,12 +36,12 @@
             <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
             <button class="btn ghost" type="submit">Unack</button>
           </form>
-          {{end}}
+          {{end}}{{template "rh-actbtns" ($.Hooks.Row $a.Key)}}{{end}}
         </td>
         {{end}}
       </tr>
       {{else}}
-      <tr><td colspan="4" class="note">No active alerts.</td></tr>
+      <tr><td colspan="{{.FiringSpan}}" class="note">No active alerts.</td></tr>
       {{end}}
     </tbody></table></div></div>
 
@@ -49,9 +50,9 @@
     <thead><tr><th>Severity</th><th>Alert</th><th>Source</th><th>When</th><th>Notified</th></tr></thead>
     <tbody>
       {{range .History}}
-      <tr>
+      <tr data-alert-key="{{.Key}}">
         <td data-label="Severity"><span class="badge {{if eq .Severity "critical"}}crit{{else if eq .Severity "warning"}}warn{{end}}">{{.Severity}}</span></td>
-        <td class="card-title">{{.Title}}<div class="note">{{if eq .Kind "recover"}}recovered{{else if eq .Kind "report"}}report{{else}}fired{{end}}</div></td>
+        <td class="card-title"><a class="alert-open" href="{{.Href}}">{{.Title}}</a><div class="note">{{if eq .Kind "recover"}}recovered{{else if eq .Kind "report"}}report{{else}}fired{{end}}</div></td>
         <td class="mono" data-label="Source">{{.Source}}</td>
         <td class="mono note" data-label="When">{{.When}}</td>
         <td class="mono note" data-label="Notified">{{.Delivered}}</td>

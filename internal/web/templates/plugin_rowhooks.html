@@ -10,7 +10,9 @@
 
 {{define "rh-colcells"}}{{range .Cells}}{{template "rh-cell" .}}{{end}}{{end}}
 
-{{define "rh-actcell"}}{{if .HasActions}}<td class="card-actions rh-row-actions">{{range .Inline}}{{template "pw-button" .}}{{end}}{{with .More}}<details class="rh-more"><summary class="btn ghost" aria-label="More plugin actions">More</summary><div class="rh-menu">{{range .}}{{template "pw-button" .}}{{end}}</div></details>{{end}}</td>{{end}}{{end}}
+{{define "rh-actbtns"}}{{range .Inline}}{{template "pw-button" .}}{{end}}{{with .More}}<details class="rh-more"><summary class="btn ghost" aria-label="More plugin actions">More</summary><div class="rh-menu">{{range .}}{{template "pw-button" .}}{{end}}</div></details>{{end}}{{end}}
+
+{{define "rh-actcell"}}{{if .HasActions}}<td class="card-actions rh-row-actions">{{template "rh-actbtns" .}}</td>{{end}}{{end}}
 
 {{define "rh-cells"}}{{template "rh-colcells" .}}{{template "rh-actcell" .}}{{end}}
 

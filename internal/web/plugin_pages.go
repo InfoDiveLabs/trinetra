@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -42,13 +43,19 @@ func slotOffers(r *http.Request, d Deps, slot manifest.Slot) []plugin.SlotOffer 
 	rank := manifest.RoleRank(manifest.Role(currentRole(r)))
 	var out []plugin.SlotOffer
 	for _, o := range offers {
-		if rank >= manifest.RoleRank(o.MinRole) && rank > 0 {
+		if rank >= manifest.RoleRank(o.MinRole) && rank > 0 && (slot != manifest.SlotAlertSection || alertSectionAllowed(m, o)) {
 			o.Title = pluginText(o.PluginID, o.SlotID, "slot title", o.Title, o.SlotID)
 			o.PluginName = pluginText(o.PluginID, o.SlotID, "name", o.PluginName, o.PluginID)
 			out = append(out, o)
 		}
 	}
 	return out
+}
+
+// alertSectionAllowed reports whether the plugin was granted alerts.read and the placement of this alert section, the two things that let it see an alert key.
+func alertSectionAllowed(m plugin.Manager, o plugin.SlotOffer) bool {
+	st, err := m.Get(o.PluginID)
+	return err == nil && slices.Contains(st.Granted, manifest.PermAlertsRead) && slices.Contains(st.GrantedPlacements, "section alert "+o.SlotID)
 }
 
 func slotRefFor(r *http.Request, o plugin.SlotOffer, container string) pluginSlotRef {
@@ -141,6 +148,11 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		container := q.Get("container")
+		alert := q.Get("alert")
+		if slot == manifest.SlotAlertSection && !protocol.ValidPageParam("alert", alert) {
+			http.Error(w, "bad alert", http.StatusBadRequest)
+			return
+		}
 		offers := slotOffers(r, d, slot)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		pid, sid := q.Get("plugin"), q.Get("slot_id")
@@ -150,7 +162,11 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 		}
 		if pid == "" {
 			for _, o := range offers {
-				_, _ = w.Write([]byte(slotPlaceholder(r, o, container)))
+				if slot == manifest.SlotAlertSection {
+					_, _ = w.Write([]byte(placeholderFor(alertSlotRef(r, o, alert), o.PluginName)))
+				} else {
+					_, _ = w.Write([]byte(slotPlaceholder(r, o, container)))
+				}
 			}
 			return
 		}
@@ -161,8 +177,11 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 			req := plugin.UIRequest{PluginID: pid, Node: pluginNodeID(r), Request: protocol.SlotRequest{
 				Slot: slot, SlotID: sid, Context: protocol.SlotContext{Node: pluginNodeID(r), Container: container},
 			}}
-			if slot == manifest.SlotNavPage {
+			switch slot {
+			case manifest.SlotNavPage:
 				req.Request.Context.Params = slotPageParam(q)
+			case manifest.SlotAlertSection:
+				req.Request.Context.Params = map[string]string{"alert": alert}
 			}
 			body, empty, state := renderSlot(r.Context(), d, r, req)
 			switch {
@@ -184,8 +203,12 @@ func pluginSlotHandler(d Deps) http.HandlerFunc {
 }
 
 func slotPlaceholder(r *http.Request, o plugin.SlotOffer, container string) string {
+	return placeholderFor(slotRefFor(r, o, container), o.PluginName)
+}
+
+func placeholderFor(ref pluginSlotRef, name string) string {
 	return fmt.Sprintf(`<div class="plugin-slot-host" hx-get="%s" hx-trigger="load" hx-swap="outerHTML" data-plugin-name="%s"><div class="note">Loading %s&hellip;</div></div>`,
-		html.EscapeString(slotRefFor(r, o, container).Wrap), html.EscapeString(o.PluginName), html.EscapeString(o.PluginName))
+		html.EscapeString(ref.Wrap), html.EscapeString(name), html.EscapeString(name))
 }
 
 type slotWrapView struct {
