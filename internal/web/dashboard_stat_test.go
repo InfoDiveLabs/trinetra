@@ -23,9 +23,9 @@ func optInStat(e *pluginEnv, keys ...string) {
 
 var countStartRE = regexp.MustCompile(`<(?:a|div) class="count`)
 
-// statRow returns the summary tiles, one string per tile, from the g-4 grid.
+// statRow returns the summary tiles, one string per tile, from the g-stat grid.
 func statRow(body string) []string {
-	i := strings.Index(body, `<div class="grid g-4">`)
+	i := strings.Index(body, `<div class="grid g-stat">`)
 	j := strings.Index(body, `id="hbstrip"`)
 	if i < 0 || j < i {
 		return nil

@@ -154,3 +154,50 @@ func TestDrawerPluginButtonsMatchCoreButtons(t *testing.T) {
 		t.Errorf("plugin buttons in the drawer must match the core buttons beside them")
 	}
 }
+
+func TestDashboardStatRowFillsItsTiles(t *testing.T) {
+	css := readAsset(t, "style.css")
+	for _, want := range []string{
+		".g-stat{grid-template-columns:repeat(auto-fit,minmax(158px,1fr))}",
+		".g-stat:has(>:nth-child(7)){grid-template-columns:repeat(4,1fr)}",
+		".g-stat>:last-child:nth-child(odd){grid-column:1/-1}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css missing %q", want)
+		}
+	}
+	b, err := os.ReadFile("templates/dashboard.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `<div class="grid g-stat">`) {
+		t.Errorf("the stat row must use g-stat")
+	}
+}
+
+func TestPendingConsentBadgeShowsTheUpdatesTrust(t *testing.T) {
+	st := capConsumer()
+	st.Trust = plugin.TrustVerified
+	st.Pending = &plugin.PendingUpdate{Version: "3.0.0", Manifest: manifest.Manifest{ID: "digest", Name: "Digest", Version: "3.0.0"}, Trust: plugin.TrustUnverified}
+	e := newPluginEnv(t, newFakeManager(st))
+	body := e.get(RoleAdmin, "/integrations/digest/enable?pending=1").Body.String()
+	head := body[strings.Index(body, `<div class="head">`):]
+	head = head[:strings.Index(head, "</div>")]
+	if strings.Contains(head, "Verified") || !strings.Contains(head, "Unverified") {
+		t.Errorf("a pending update's badge must show the update's trust, got %s", head)
+	}
+	plain := e.get(RoleAdmin, "/integrations/digest/enable").Body.String()
+	if !strings.Contains(plain[strings.Index(plain, `<div class="head">`):][:200], "Verified") {
+		t.Errorf("the installed version's consent keeps its own badge")
+	}
+}
+
+func TestPluginCellsWrapBeforeActionsClip(t *testing.T) {
+	css := readAsset(t, "style.css")
+	if !strings.Contains(css, `table.cards td[id^="rc-"]{white-space:normal; overflow-wrap:anywhere}`) {
+		t.Errorf("plugin cells must wrap so the actions column stays in view")
+	}
+	if !strings.Contains(css, "table[data-rowcells] .meter{min-width:100px}") {
+		t.Errorf("meters in a table with plugin columns must be allowed to shrink")
+	}
+}

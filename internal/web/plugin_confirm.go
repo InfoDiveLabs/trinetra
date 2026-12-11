@@ -462,9 +462,9 @@ func runAction(w http.ResponseWriter, r *http.Request, d Deps, c *actionCall) {
 		writeResult(w, r, d, c, v, http.StatusOK)
 		return
 	}
-	v.Ran, v.OK, v.Outcome = true, res.OK, "sent"
+	v.Ran, v.OK, v.Outcome = true, res.OK, "done"
 	if !res.OK {
-		v.Outcome = "sent; the plugin reported a failure"
+		v.Outcome = "the plugin reported a failure"
 	}
 	v.Says = pluginTextMax(c.st.ID, c.decl.ID, "message", res.Message, "", maxResultText)
 	if len(res.Widgets) > 0 && validateRender(protocol.RenderResult{Widgets: res.Widgets}, c.st) == nil {

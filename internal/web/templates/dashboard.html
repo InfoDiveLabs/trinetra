@@ -33,7 +33,7 @@
   {{end}}
 
   <!-- summary counts -->
-  <div class="grid g-4">
+  <div class="grid g-stat">
     <div class="count {{if lt $v.ContainersRunning $v.ContainersTotal}}bad{{else}}good{{end}}">
       <div class="n">{{$v.ContainersRunning}}<span class="of">/{{$v.ContainersTotal}}</span></div>
       <div class="lb">Containers running · {{subInt $v.ContainersTotal $v.ContainersRunning}} down</div>

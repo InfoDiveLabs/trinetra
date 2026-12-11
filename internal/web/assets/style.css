@@ -138,6 +138,8 @@ a.pill{color:inherit} a.pill:hover{border-color:var(--faint)}
 @media (max-width:1100px){.g-host{grid-template-columns:1fr}}
 .g-tiles{grid-template-columns:repeat(auto-fit,minmax(158px,1fr))}
 .g-2{grid-template-columns:1fr 1fr}.g-3{grid-template-columns:1fr 1fr 1fr}.g-4{grid-template-columns:repeat(4,1fr)}
+.g-stat{grid-template-columns:repeat(auto-fit,minmax(158px,1fr))}
+.g-stat:has(>:nth-child(7)){grid-template-columns:repeat(4,1fr)}
 .g-hero{grid-template-columns:2.4fr 1fr}.g-32{grid-template-columns:2fr 1fr}
 .section-label{margin:24px 0 12px; display:flex; align-items:center; gap:12px}
 .section-label::after{content:""; flex:1; height:1px; background:var(--border-soft)}
@@ -458,7 +460,8 @@ tr[data-detail]{cursor:pointer}
 .card h2{margin:0 0 6px; font-size:22px; font-weight:500; letter-spacing:0} .card p.sub{margin:0 0 22px; color:var(--muted); font-size:13px}
 .key{width:52px;height:52px;border-radius:14px;border:1px solid var(--border);display:grid;place-items:center;font-size:23px;margin:0 auto 16px;background:var(--surface2)}
 
-@media (max-width:1000px){.g-hero,.g-32{grid-template-columns:1fr}.g-4{grid-template-columns:1fr 1fr}}
+@media (max-width:1000px){.g-hero,.g-32{grid-template-columns:1fr}.g-4,.g-stat,.g-stat:has(>:nth-child(7)){grid-template-columns:1fr 1fr}
+.g-stat>:last-child:nth-child(odd){grid-column:1/-1}}
 @media (max-width:860px){
   .g-2,.g-3{grid-template-columns:1fr} .wrap{padding:16px 14px 40px} .topbar{padding:12px 14px}
 }
@@ -724,6 +727,8 @@ input.switch:checked::after{left:19px;background:var(--bg)}
 @media (min-width:641px){
   td.card-actions{white-space:nowrap}
   table.cards td.card-title{overflow-wrap:anywhere}
+  table.cards td[id^="rc-"]{white-space:normal; overflow-wrap:anywhere}
+  table[data-rowcells] .meter{min-width:100px}
   td.card-actions select{width:auto; display:inline-block; vertical-align:middle}
 }
 

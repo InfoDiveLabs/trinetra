@@ -34,16 +34,19 @@ type integrationRow struct {
 	HealthClass string
 }
 
+func trustBadge(t plugin.Trust) (label, class string) {
+	switch t {
+	case plugin.TrustUnverified:
+		return "Unverified", "warn"
+	case plugin.TrustDev:
+		return "Dev", "warn"
+	}
+	return "Verified", "ok"
+}
+
 func newIntegrationRow(st plugin.Status) integrationRow {
 	row := integrationRow{Status: st, StateLabel: string(st.State)}
-	switch st.Trust {
-	case plugin.TrustUnverified:
-		row.TrustLabel, row.TrustClass = "Unverified", "warn"
-	case plugin.TrustDev:
-		row.TrustLabel, row.TrustClass = "Dev", "warn"
-	default:
-		row.TrustLabel, row.TrustClass = "Verified", "ok"
-	}
+	row.TrustLabel, row.TrustClass = trustBadge(st.Trust)
 	switch {
 	case st.State != plugin.StateEnabled:
 		row.HealthLabel = "not running"

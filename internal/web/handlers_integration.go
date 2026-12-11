@@ -320,6 +320,7 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 			Notes:      st.ConsentNotes,
 		}
 		if pending {
+			data.Plugin.TrustLabel, data.Plugin.TrustClass = trustBadge(trust)
 			data.NewPlacements = plugin.PlacementLabelsFor(mf, st.Pending.NewPlacements)
 			data.NewPerms = len(perms) > 0 || len(data.NewPlacements) == 0
 			markGranted(data.Perms, permLines(st.Manifest, st.Manifest.Permissions))

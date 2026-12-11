@@ -441,7 +441,7 @@ func TestNonMutatingRunsOnlyOnCSRFPost(t *testing.T) {
 	if rr.Code != http.StatusOK || len(m.actions) != 1 || m.actions[0].Request.Action != "ping" {
 		t.Fatalf("%d actions=%d\n%s", rr.Code, len(m.actions), body)
 	}
-	inOrder(t, body, `class="pw-host-mark"`, "Trinetra ran <b>Ping</b>: sent.", "The plugin says", "done")
+	inOrder(t, body, `class="pw-host-mark"`, "Trinetra ran <b>Ping</b>: done.", "The plugin says", "done")
 	rr = a.hx(http.MethodPost, "/plugins/confirm", map[string][]string{"plugin": {"demo"}, "action": {"ping"}})
 	if rr.Code != http.StatusOK || len(m.actions) != 2 {
 		t.Fatalf("form POST to confirm: %d actions=%d", rr.Code, len(m.actions))
@@ -643,7 +643,7 @@ func TestResultInPlace(t *testing.T) {
 		t.Fatalf("%d %d\n%s", rr.Code, len(m.actions), body)
 	}
 	inOrder(t, body, `class="pw-host-mark"`,
-		"Trinetra ran <code>docker.control stop</code> on <b>ua-api-gateway</b> (node <b>audit-host</b>): sent.",
+		"Trinetra ran <code>docker.control stop</code> on <b>ua-api-gateway</b> (node <b>audit-host</b>): done.",
 		"The plugin says", "Stopped &lt;b&gt;it&lt;/b&gt;.", `<div class="plugin-slot"`, "<dt>exit</dt>")
 	mustNotContain(t, body, "<html", "<body")
 	if got := rr.Header().Get("HX-Trigger"); got != "plugin-action-done" {
@@ -746,7 +746,7 @@ func TestNoJSPath(t *testing.T) {
 	if res.Code != http.StatusOK || len(m.actions) != 1 {
 		t.Fatalf("%d\n%s", res.Code, out)
 	}
-	mustContain(t, out, "<html", "Trinetra ran <code>docker.control stop</code> on <b>ua-api-gateway</b> (node <b>audit-host</b>): sent.",
+	mustContain(t, out, "<html", "Trinetra ran <code>docker.control stop</code> on <b>ua-api-gateway</b> (node <b>audit-host</b>): done.",
 		`href="/monitoring?container=ua-api-gateway"`, ">Back</a>")
 
 	e2, _ := confirmEnv(t, digestStatus())
@@ -757,7 +757,7 @@ func TestNoJSPath(t *testing.T) {
 	rr = httptest.NewRecorder()
 	e2.h.ServeHTTP(rr, req)
 	out = a2.post("/plugins/action", dialogForm(t, rr.Body.String()[strings.Index(rr.Body.String(), `id="plugin-action-result"`):])).Body.String()
-	mustContain(t, out, "Trinetra ran <b>Send now</b>: sent.", `href="/p/digest/main"`)
+	mustContain(t, out, "Trinetra ran <b>Send now</b>: done.", `href="/p/digest/main"`)
 }
 
 func TestDialogBidiStrings(t *testing.T) {
