@@ -643,7 +643,7 @@ func TestResultInPlace(t *testing.T) {
 		t.Fatalf("%d %d\n%s", rr.Code, len(m.actions), body)
 	}
 	inOrder(t, body, `class="pw-host-mark"`,
-		"Trinetra ran <code>docker.control stop</code> on <b>ua-api-gateway</b> (node <b>audit-host</b>): done.",
+		"Stopped <b>ua-api-gateway</b> on <b>audit-host</b>.",
 		"The plugin says", "Stopped &lt;b&gt;it&lt;/b&gt;.", `<div class="plugin-slot"`, "<dt>exit</dt>")
 	mustNotContain(t, body, "<html", "<body")
 	if got := rr.Header().Get("HX-Trigger"); got != "plugin-action-done" {
@@ -746,7 +746,7 @@ func TestNoJSPath(t *testing.T) {
 	if res.Code != http.StatusOK || len(m.actions) != 1 {
 		t.Fatalf("%d\n%s", res.Code, out)
 	}
-	mustContain(t, out, "<html", "Trinetra ran <code>docker.control stop</code> on <b>ua-api-gateway</b> (node <b>audit-host</b>): done.",
+	mustContain(t, out, "<html", "Stopped <b>ua-api-gateway</b> on <b>audit-host</b>.",
 		`href="/monitoring?container=ua-api-gateway"`, ">Back</a>")
 
 	e2, _ := confirmEnv(t, digestStatus())

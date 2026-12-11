@@ -29,6 +29,7 @@ type resultView struct {
 	ActionView
 	OK, Ran, Page       bool
 	Outcome, Note, Says string
+	Past                string
 	Back                string
 	Widgets             template.HTML
 	Retry               *confirmView
@@ -315,6 +316,7 @@ func (c *actionCall) confirmBody(r *http.Request, d Deps) confirmView {
 		return v
 	}
 	v.Button = v.button()
+	v.Danger = v.Disruptive
 	if sess, ok := sessionFromContext(r); ok && c.ticketed {
 		v.Nonce = actionNonces.mint(nonceBind{CSRF: sess.CSRF, Plugin: c.st.ID, Action: c.decl.ID, Perm: string(c.decl.Permission), Verb: c.decl.Verb, Node: c.node, Container: c.container, Target: c.params["target"]})
 	}
@@ -463,6 +465,9 @@ func runAction(w http.ResponseWriter, r *http.Request, d Deps, c *actionCall) {
 		return
 	}
 	v.Ran, v.OK, v.Outcome = true, res.OK, "done"
+	if res.OK && c.ticketed && v.Target != "" && v.Target != "host" {
+		v.Past = pastVerbs[c.decl.Verb]
+	}
 	if !res.OK {
 		v.Outcome = "the plugin reported a failure"
 	}

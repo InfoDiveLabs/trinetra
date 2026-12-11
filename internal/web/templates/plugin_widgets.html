@@ -40,7 +40,7 @@
 
 {{define "pw-denied"}}<div class="note pw-denied">{{if eq .Needs "responder"}}A responder or an admin runs this action.{{else}}An admin runs this action.{{end}}</div>{{end}}
 
-{{define "pw-button"}}{{if .Reason}}<span class="pw-refused-action"><button type="button" class="btn ghost pw-open" disabled title="{{.Reason}}" aria-label="{{.Label}} ({{.PluginName}})" aria-describedby="pwr-{{.PluginID}}-{{.ID}}">{{.Label}}</button><span class="note pw-reason" id="pwr-{{.PluginID}}-{{.ID}}">{{.Reason}}</span></span>{{else}}<a class="btn ghost pw-open" href="{{.ConfirmHref}}" data-plugin-confirm title="From {{.PluginName}}" aria-label="{{.Label}} ({{.PluginName}})">{{.Label}}</a>{{end}}{{end}}
+{{define "pw-button"}}{{if .Reason}}<span class="pw-refused-action"><button type="button" class="btn ghost pw-open" disabled title="{{.Reason}}" aria-label="{{.Label}} ({{.PluginName}})" aria-describedby="pwr-{{.PluginID}}-{{.ID}}">{{.Label}}</button><span class="note pw-reason" id="pwr-{{.PluginID}}-{{.ID}}">{{.Reason}}</span></span>{{else}}<a class="btn {{if .Danger}}danger{{else}}ghost{{end}} pw-open" href="{{.ConfirmHref}}" data-plugin-confirm title="From {{.PluginName}}" aria-label="{{.Label}} ({{.PluginName}})">{{.Label}}</a>{{end}}{{end}}
 
 {{define "pw-action"}}{{if .Denied}}{{template "pw-denied" .}}{{else}}{{template "pw-button" .}}{{end}}{{end}}
 

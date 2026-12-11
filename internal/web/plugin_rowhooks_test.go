@@ -553,7 +553,7 @@ func TestDrawerShowsDisabledAction(t *testing.T) {
 	if strings.Contains(strings.SplitN(b, "Start</button>", 2)[0], "action=start") {
 		t.Errorf("a disabled button still links to the dialog")
 	}
-	if !strings.Contains(b, "action=stop") || !strings.Contains(b, `class="btn ghost pw-open" href=`) {
+	if !strings.Contains(b, "action=stop") || !strings.Contains(b, `class="btn danger pw-open" href=`) {
 		t.Errorf("an allowed action lost its link:\n%s", b)
 	}
 	if len(m.refusalReqs) != 2 || m.refusalReqs[0].Container != "db" {

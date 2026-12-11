@@ -418,6 +418,9 @@ func drawerActions(r *http.Request, d Deps, offers []plugin.SlotOffer, container
 	hooks := rowHooksFor(r, d, "container", []protocol.RowRef{{Key: container, State: state, Name: container}})
 	row := hooks.Row(container)
 	v.Buttons = append(append(v.Buttons, row.Inline...), row.More...)
+	for i := range v.Buttons {
+		v.Buttons[i].Danger = v.Buttons[i].Disruptive
+	}
 	markRefused(m, container, v.Buttons)
 
 	var legacy []plugin.SlotOffer

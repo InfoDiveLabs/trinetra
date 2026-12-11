@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -38,6 +39,8 @@ type ActionView struct {
 	CSRF          string
 	Ticketed      bool
 	Critical      bool
+	Disruptive    bool
+	Danger        bool
 	Denied        bool
 	Needs         manifest.Role
 	Perm          string
@@ -374,6 +377,7 @@ func newActionView(st plugin.Status, id string, params map[string]string, c widg
 		av.Ticketed, av.Critical, av.Needs = true, info.Tier == manifest.TierCritical, manifest.RoleAdmin
 		av.Perm, av.Verb, av.NodeName = string(decl.Permission), decl.Verb, c.NodeName
 		av.Target = actionTarget(info, c.Container, params)
+		av.Disruptive = av.Critical || isDisruptive(decl.Permission, decl.Verb)
 	}
 	keys := make([]string, 0, len(params))
 	for k := range params {
@@ -385,6 +389,22 @@ func newActionView(st plugin.Status, id string, params map[string]string, c widg
 	}
 	av.ConfirmHref = confirmHref(av)
 	return av
+}
+
+// disruptiveVerbs are the host-owned verbs that stop or interrupt something, per permission; their buttons use the danger style.
+var disruptiveVerbs = map[manifest.Permission][]string{
+	manifest.PermDockerControl:  {"stop", "restart", "kill"},
+	manifest.PermSystemdControl: {"stop", "restart", "disable"},
+	manifest.PermProcSignal:     {"TERM", "KILL", "HUP"},
+}
+
+func isDisruptive(p manifest.Permission, verb string) bool {
+	return slices.Contains(disruptiveVerbs[p], verb)
+}
+
+var pastVerbs = map[string]string{
+	"start": "Started", "stop": "Stopped", "restart": "Restarted", "pause": "Paused", "unpause": "Resumed", "kill": "Killed",
+	"reload": "Reloaded", "enable": "Enabled", "disable": "Disabled",
 }
 
 // mayRun reports whether role may run the declared action.
