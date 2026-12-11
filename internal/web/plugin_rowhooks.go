@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -65,6 +66,48 @@ func (v rowHooksView) Row(key string) rowHookRow {
 	return row
 }
 
+// Span is the colspan of a full-width row in a table that has base core columns.
+func (v rowHooksView) Span(base int) int {
+	n := base + len(v.Columns)
+	if v.HasActions {
+		n++
+	}
+	return n
+}
+
+// Sig names the plugin columns and whether an actions column is present; a poll compares it with the page's to see that the header still fits the rows.
+func (v rowHooksView) Sig() string {
+	var sig string
+	if len(v.Columns) > 0 {
+		h := sha256.New()
+		for _, c := range v.Columns {
+			h.Write([]byte(c.Plugin + "\x00" + c.Title + "\x00" + c.Class + "\x00"))
+		}
+		sig = hex.EncodeToString(h.Sum(nil)[:6])
+	}
+	if v.HasActions {
+		sig += "a"
+	}
+	return sig
+}
+
+// matchSig reconciles a poll's hooks with the signature the page was drawn with: it reports whether the page must reload, and keeps an empty actions cell on every row when the page has the column but no row has actions now.
+func (v *rowHooksView) matchSig(page string) (reload bool) {
+	pageCols, pageActs := strings.CutSuffix(page, "a")
+	curCols, curActs := strings.CutSuffix(v.Sig(), "a")
+	switch {
+	case pageCols != curCols, curActs && !pageActs:
+		return true
+	case pageActs && !curActs:
+		v.HasActions = true
+		for k, hr := range v.rows {
+			hr.HasActions = true
+			v.rows[k] = hr
+		}
+	}
+	return false
+}
+
 func rowCellID(object, key string, col int) string {
 	h := sha256.Sum256([]byte(key))
 	return "rc-" + object + "-" + hex.EncodeToString(h[:6]) + "-" + strconv.Itoa(col)
@@ -85,12 +128,21 @@ var errRowHooksPanicked = errors.New("row hooks panicked")
 
 // rowHooksFor asks the plugin manager what plugins add to rows of one core table; on any error it returns the zero value and the table renders as core alone.
 func rowHooksFor(r *http.Request, d Deps, object string, rows []protocol.RowRef) rowHooksView {
+	return rowHooksAt(r, d, pluginNodeID(r), object, rows)
+}
+
+// rowHooksLocal is rowHooksFor for tables of data the master itself holds, whatever node the page is scoped to.
+func rowHooksLocal(r *http.Request, d Deps, object string, rows []protocol.RowRef) rowHooksView {
+	return rowHooksAt(r, d, "", object, rows)
+}
+
+func rowHooksAt(r *http.Request, d Deps, node, object string, rows []protocol.RowRef) rowHooksView {
 	m := pluginManager(d)
 	role := manifest.Role(currentRole(r))
 	if m == nil || len(rows) == 0 || manifest.RoleRank(role) == 0 {
 		return rowHooksView{}
 	}
-	req := plugin.RowHooksRequest{Node: pluginNodeID(r), Object: object, Rows: rows, Role: role}
+	req := plugin.RowHooksRequest{Node: node, Object: object, Rows: rows, Role: role}
 	type result struct {
 		res plugin.RowHooksResult
 		err error
@@ -116,10 +168,10 @@ func rowHooksFor(r *http.Request, d Deps, object string, rows []protocol.RowRef)
 		}
 		return rowHooksView{}
 	}
-	return buildRowHooks(r, d, m, object, rows, out.res, role)
+	return buildRowHooks(r, d, m, node, object, rows, out.res, role)
 }
 
-func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, object string, rows []protocol.RowRef, res plugin.RowHooksResult, role manifest.Role) rowHooksView {
+func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, node, object string, rows []protocol.RowRef, res plugin.RowHooksResult, role manifest.Role) rowHooksView {
 	v := rowHooksView{object: object, rows: map[string]rowHookRow{}}
 	statuses := map[string]*plugin.Status{}
 	status := func(id string) *plugin.Status {
@@ -162,7 +214,7 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, object string, row
 		cols = append(cols, colData{st: st, c: c, title: title})
 		cold = cold || len(c.Cells) == 0 && !c.Failing
 	}
-	if len(cols) > 0 {
+	if len(cols) > 0 && rowCellsObject(object) {
 		v.Reload = nodeHref(prefix, "/plugins/rowcells?object="+url.QueryEscape(object))
 		if cold {
 			v.Refresh = v.Reload
@@ -173,7 +225,6 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, object string, row
 	if object == "container" {
 		nodeName = hostNameFor(r, d)
 	}
-	node := pluginNodeID(r)
 	for _, row := range rows {
 		hr := rowHookRow{}
 		for i, c := range cols {
@@ -185,7 +236,7 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, object string, row
 			}
 			hr.Cells = append(hr.Cells, rowCellView{ID: rowCellID(object, row.Key, i), Label: v.Columns[i].Title, Class: v.Columns[i].Class, Cell: cell})
 		}
-		if object == "container" {
+		if object == "container" || object == "node" || object == "error" {
 			seen := map[string]bool{}
 			var views []ActionView
 			for _, ra := range res.Actions[row.Key] {
@@ -198,7 +249,7 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, object string, row
 					continue
 				}
 				seen[ra.PluginID+"\x00"+ra.ActionID] = true
-				views = append(views, newActionView(*st, ra.ActionID, map[string]string{"target": row.Key}, widgetCtx{Node: node, Container: row.Key, Role: role, NodeName: nodeName}))
+				views = append(views, newActionView(*st, ra.ActionID, rowActionParams(object, row), widgetCtx{Node: node, Container: rowContainer(object, row.Key), Role: role, NodeName: nodeName}))
 			}
 			hr.Inline, hr.More = views, nil
 			if len(views) > rowInlineMax {
@@ -213,6 +264,25 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, object string, row
 		v.rows[k] = hr
 	}
 	return v
+}
+
+func rowActionParams(object string, row protocol.RowRef) map[string]string {
+	params := map[string]string{"target": row.Key}
+	if object == "error" && row.Origin != "" {
+		params["origin"] = row.Origin
+	}
+	return params
+}
+
+func rowContainer(object, key string) string {
+	if object == "container" {
+		return key
+	}
+	return ""
+}
+
+func rowCellsObject(object string) bool {
+	return object == "container" || object == "service" || object == "process"
 }
 
 // monitoringRowRefs lists the rows of one Monitoring table as row hooks see them.

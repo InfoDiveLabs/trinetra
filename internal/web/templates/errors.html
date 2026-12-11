@@ -28,7 +28,7 @@
   </div>
 
   <div class="panel pad0 cardpanel"><div class="tablewrap"><table class="cards err-groups">
-    <thead><tr><th>Level</th><th>Last seen</th><th class="num">Count</th><th>Component</th><th>Host</th><th>Message</th></tr></thead>
+    <thead><tr><th>Level</th><th>Last seen</th><th class="num">Count</th><th>Component</th><th>Host</th>{{template "rh-colheads" .Hooks}}<th>Message</th>{{template "rh-acthead" .Hooks}}</tr></thead>
     <tbody>
       {{range .Rows}}
       <tr{{if .Panic}} class="is-panic"{{end}}>
@@ -37,10 +37,12 @@
         <td class="mono num" data-label="Count">{{.Count}}</td>
         <td class="mono nowrap" data-label="Component">{{.Component}}</td>
         <td class="mono note" data-label="Host">{{range $i, $h := .HostList}}{{if $i}}, {{end}}<span class="nowrap">{{$h}}</span>{{end}}</td>
+        {{template "rh-colcells" ($.Hooks.Row .ErrID)}}
         <td class="card-title err-msg"><a href="/errors/{{.ErrID}}"><span class="mono">{{.Msg}}</span></a></td>
+        {{template "rh-actcell" ($.Hooks.Row .ErrID)}}
       </tr>
       {{else}}
-      <tr><td colspan="6" class="note">No errors recorded{{if ne .Since "all"}} in the last {{.Since}}{{end}}{{if or .Component .Host}} for this filter{{end}}.</td></tr>
+      <tr><td colspan="{{.Hooks.Span 6}}" class="note">No errors recorded{{if ne .Since "all"}} in the last {{.Since}}{{end}}{{if or .Component .Host}} for this filter{{end}}.</td></tr>
       {{end}}
     </tbody>
   </table></div></div>

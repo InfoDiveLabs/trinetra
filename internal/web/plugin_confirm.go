@@ -173,6 +173,9 @@ func resolveAction(w http.ResponseWriter, r *http.Request, d Deps, vals url.Valu
 		return nil, false
 	}
 	c.st, c.decl, c.info = st, decl, manifest.InfoOf(decl.Permission)
+	if _, ok := c.params["origin"]; ok && !isErrorAction(st.Manifest, decl.ID) {
+		delete(c.params, "origin")
+	}
 	c.ticketed = decl.Permission != "" && c.info.Ticketed()
 	if !mayRun(decl, c.role) {
 		needs := decl.MinRole
@@ -192,6 +195,16 @@ func resolveAction(w http.ResponseWriter, r *http.Request, d Deps, vals url.Valu
 		return nil, false
 	}
 	return c, true
+}
+
+// isErrorAction reports whether the manifest offers the action on an error row, the only place the host adds an origin.
+func isErrorAction(m manifest.Manifest, id string) bool {
+	for _, d := range m.Contributes.Slots {
+		if d.Slot == manifest.SlotErrorAction && d.ActionID() == id {
+			return true
+		}
+	}
+	return false
 }
 
 func writeDialog(w http.ResponseWriter, status int, name string, data any) {

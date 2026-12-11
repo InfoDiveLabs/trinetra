@@ -77,6 +77,7 @@
       <th><a href="{{index .SortLinks "lastseen"}}" title="Time since the master last heard from the node">Last seen</a></th>
       <th>Tags</th>
       <th title="Replication link: clock skew, queued data and warnings">Link</th>
+      {{template "rh-heads" .Hooks}}
     </tr></thead>
     {{template "fleet_rows" .}}
   </table>
@@ -111,7 +112,7 @@
      whatever request this same element already has outstanding, so at
      most one is ever in flight and the table can only ever show the
      latest data. */}}
-{{define "fleet_rows"}}<tbody id="fleet-tbody" hx-get="/fleet/table?{{.QueryString}}" hx-trigger="every 5s" hx-swap="outerHTML" hx-sync="this:replace">
+{{define "fleet_rows"}}<tbody id="fleet-tbody" hx-get="/fleet/table?{{.QueryString}}{{with .Hooks.Sig}}&pc={{.}}{{end}}" hx-trigger="every 5s" hx-swap="outerHTML" hx-sync="this:replace">
 {{range .Rows}}
 <tr data-node-id="{{.ID}}">
   <td><input type="checkbox" class="fleet-compare-check" value="{{.ID}}"></td>
@@ -129,8 +130,9 @@
     {{if .DropsWarn}}<span class="badge warn nowrap" title="{{.DropsWarn}}">replica drops</span>{{end}}
     {{if and (not .SkewWarn) (not .DropsWarn)}}<span class="note mono">{{.SkewText}}{{if .OutboxText}} · {{.OutboxText}} queued{{end}}</span>{{end}}
   </td>
+  {{template "rh-cells" ($.Hooks.Row .ID)}}
 </tr>
 {{else}}
-<tr><td colspan="11" class="note">no fleet nodes match this filter</td></tr>
+<tr><td colspan="{{.Hooks.Span 11}}" class="note">no fleet nodes match this filter</td></tr>
 {{end}}
 </tbody>{{end}}

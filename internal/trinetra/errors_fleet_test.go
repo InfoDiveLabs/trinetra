@@ -843,3 +843,38 @@ func TestFleetBudgetProtectsMasterRecords(t *testing.T) {
 		t.Fatalf("after a minute: %v", err)
 	}
 }
+
+func TestPluginErrorLookupSeesAgentNodes(t *testing.T) {
+	old := daemonJournal
+	t.Cleanup(func() { daemonJournal = old })
+	daemonJournal = masterJournal(t)
+	daemonJournal.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", Msg: "local trouble"})
+	ingestChildErrors(daemonJournal, fakeNamer{nodeA: "web-1"}, newNodeLimiter("m"), nodeA, batch(1, 1, nil), masterNow)
+	daemonJournal.Flush(5 * time.Second)
+
+	m := manifest.Manifest{ID: "issues", Version: "1.0.0", HostAPI: "^1.4", Permissions: []manifest.Permission{manifest.PermErrorsRead}}
+	inv := newHostTestInventory(plugin.Installed{ID: "issues", Version: "1.0.0", State: plugin.StateEnabled, Granted: m.Permissions, Manifest: m})
+	reg := pluginhost.NewRegistrar(control.NewTokens())
+	if _, err := reg.Register("issues", m.Permissions, false); err != nil {
+		t.Fatal(err)
+	}
+	h := pluginhost.NewHost(pluginhost.HostDeps{Inventory: func() plugin.Inventory { return inv }, Registrar: reg, Errors: daemonErrorJournal{}})
+	if _, err := h.Hello("issues", protocol.HelloRequest{HostAPI: m.HostAPI, PluginVersion: m.Version, PluginID: m.ID}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := h.Errors("issues", protocol.ErrorsQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(resp)
+	if !strings.Contains(string(b), "web-1") || !strings.Contains(string(b), "local trouble") {
+		t.Fatalf("errors lookup lacks the agent node or the master's own group: %s", b)
+	}
+	d, err := h.Error("issues", protocol.ErrorRequest{ErrID: nodeErrID(nodeA, "collector", fmt.Sprintf("%012x", 1), "")})
+	if err != nil {
+		t.Fatalf("agent error not found by its master id: %v", err)
+	}
+	if b, _ := json.Marshal(d); !strings.Contains(string(b), "web-1") {
+		t.Fatalf("detail lacks the agent host: %s", b)
+	}
+}

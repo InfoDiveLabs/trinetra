@@ -14,6 +14,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const (
@@ -73,6 +74,7 @@ type ErrorsPageData struct {
 	PrevHref    string
 	NextHref    string
 	Crashes     []CrashRow
+	Hooks       rowHooksView
 }
 
 // ErrorField is one field of a record.
@@ -96,6 +98,7 @@ type ErrorDetailData struct {
 	Latest      ErrorRecordView
 	Recent      []ErrorRecordView
 	Crash       *CrashDetailView
+	Actions     rowHookRow
 }
 
 // CrashDetailView is one crash report formatted for display.
@@ -319,6 +322,8 @@ func buildErrorsPageData(r *http.Request, d Deps) ErrorsPageData {
 		data.NextHref = q.href(q.since, data.Page+1)
 	}
 
+	data.Hooks = rowHooksLocal(r, d, "error", errorRowRefs(data.Rows))
+
 	crashes, err := api.Crashes()
 	if err != nil {
 		data.CrashErr = sanitizeErr(err)
@@ -329,9 +334,33 @@ func buildErrorsPageData(r *http.Request, d Deps) ErrorsPageData {
 	return data
 }
 
+// errorOrigin joins the hosts a group was seen on, cut at a host boundary to fit a widget string.
+func errorOrigin(hosts []string) string {
+	out := ""
+	for _, h := range hosts {
+		next := h
+		if out != "" {
+			next = out + "," + h
+		}
+		if len(next) > protocol.MaxWidgetString {
+			break
+		}
+		out = next
+	}
+	return out
+}
+
+func errorRowRefs(rows []ErrorGroupRow) []protocol.RowRef {
+	out := make([]protocol.RowRef, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, protocol.RowRef{Key: row.ErrID, Name: row.Component, Origin: errorOrigin(row.HostList)})
+	}
+	return out
+}
+
 func renderErrorsTemplate(w http.ResponseWriter, page string, data any) {
 	tmpl, err := template.New("base.html").Funcs(funcMap).
-		ParseFS(templatesFS, "templates/base.html", "templates/"+page)
+		ParseFS(templatesFS, "templates/base.html", "templates/"+page, "templates/plugin_widgets.html", "templates/plugin_rowhooks.html")
 	if err == nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		err = tmpl.ExecuteTemplate(w, "base.html", data)
@@ -395,6 +424,7 @@ func errorDetailHandler(d Deps) http.HandlerFunc {
 		for _, rec := range det.Recent {
 			data.Recent = append(data.Recent, newErrorRecordView(rec))
 		}
+		data.Actions = rowHooksLocal(r, d, "error", errorRowRefs([]ErrorGroupRow{data.Group})).Row(id)
 		renderErrorsTemplate(w, "error_detail.html", data)
 	}
 }

@@ -1,7 +1,17 @@
-{{define "rh-heads"}}{{range .Columns}}<th{{with .Class}} class="{{.}}"{{end}}>{{.Title}}{{if .Failing}}<span class="led warn" title="{{.Plugin}} did not answer"></span>{{end}}</th>{{end}}{{if .HasActions}}<th class="rh-actions" aria-label="Plugin actions"></th>{{end}}{{end}}
+{{define "rh-colheads"}}{{range .Columns}}<th{{with .Class}} class="{{.}}"{{end}}>{{.Title}}{{if .Failing}}<span class="led warn" title="{{.Plugin}} did not answer"></span>{{end}}</th>{{end}}{{end}}
+
+{{define "rh-acthead"}}{{if .HasActions}}<th class="rh-actions" aria-label="Plugin actions"></th>{{end}}{{end}}
+
+{{define "rh-heads"}}{{template "rh-colheads" .}}{{template "rh-acthead" .}}{{end}}
 
 {{define "rh-table"}}{{with .Reload}} data-rowcells="{{.}}"{{end}}{{with .Refresh}} data-rowcells-load{{end}}{{end}}
 
 {{define "rh-cell"}}<td id="{{.ID}}"{{with .Class}} class="{{.}}"{{end}} data-label="{{.Label}}"{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>{{if .Cell.Empty}}<span class="note mono">-</span>{{else}}{{template "pw-cell" .Cell}}{{end}}</td>{{end}}
 
-{{define "rh-cells"}}{{range .Cells}}{{template "rh-cell" .}}{{end}}{{if .HasActions}}<td class="card-actions rh-row-actions">{{range .Inline}}{{template "pw-button" .}}{{end}}{{with .More}}<details class="rh-more"><summary class="btn ghost" aria-label="More plugin actions">More</summary><div class="rh-menu">{{range .}}{{template "pw-button" .}}{{end}}</div></details>{{end}}</td>{{end}}{{end}}
+{{define "rh-colcells"}}{{range .Cells}}{{template "rh-cell" .}}{{end}}{{end}}
+
+{{define "rh-actcell"}}{{if .HasActions}}<td class="card-actions rh-row-actions">{{range .Inline}}{{template "pw-button" .}}{{end}}{{with .More}}<details class="rh-more"><summary class="btn ghost" aria-label="More plugin actions">More</summary><div class="rh-menu">{{range .}}{{template "pw-button" .}}{{end}}</div></details>{{end}}</td>{{end}}{{end}}
+
+{{define "rh-cells"}}{{template "rh-colcells" .}}{{template "rh-actcell" .}}{{end}}
+
+{{define "rh-detail-actions"}}{{if or .Inline .More}}<div class="err-actions"><span class="eyebrow">Actions</span>{{range .Inline}}{{template "pw-button" .}}{{end}}{{range .More}}{{template "pw-button" .}}{{end}}</div>{{end}}{{end}}

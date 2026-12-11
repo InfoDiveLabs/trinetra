@@ -59,6 +59,7 @@
     <div class="count"><div class="n err-n">{{.ErrID}}</div><div class="lb">First seen {{.FirstText}}{{if .HostList}}, on {{range $i, $h := .HostList}}{{if $i}}, {{end}}<span class="nowrap">{{$h}}</span>{{end}}{{end}}{{if $.OriginID}}, origin id <span class="mono">{{$.OriginID}}</span>{{end}}</div></div>
   </div>
   {{end}}
+  {{template "rh-detail-actions" .Actions}}
   {{if .Latest.Stack}}
   <div class="section-label"><span class="eyebrow">Stack</span><span class="note mono">latest record with a stack</span></div>
   <pre class="logbox err-stack">{{.Latest.Stack}}</pre>
