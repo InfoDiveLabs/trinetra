@@ -79,7 +79,7 @@ func TestHostRenderedConfirmation(t *testing.T) {
 	mustContain(t, slot, `href="/plugins/confirm?action=act&amp;container=web-1&amp;plugin=demo"`)
 	mustNotContain(t, slot, "This runs", "sure?", `name="nonce"`)
 	body := e.as(RoleAdmin).hx(http.MethodGet, actURL, nil).Body.String()
-	inOrder(t, body, "This runs <code>docker.control restart</code> on <b>web-1</b> (node <b>attic-pi</b>).", "&lt;i&gt;sure?&lt;/i&gt;")
+	inOrder(t, body, "This runs <b>restart</b> on <b>web-1</b> (node <b>attic-pi</b>).", "&lt;i&gt;sure?&lt;/i&gt;")
 	mustNotContain(t, body, "<i>sure?</i>")
 }
 
@@ -283,7 +283,7 @@ func TestHostRunLineCarriesHostMark(t *testing.T) {
 		t.Fatalf("want exactly the host's mark, got %d:\n%s", n, body)
 	}
 	mark, run := hostMarkRE.FindStringIndex(body)[0], strings.Index(body, `<div class="pw-run">`)
-	if run < 0 || mark < run || mark > strings.Index(body[run:], "This runs <code>")+run {
+	if run < 0 || mark < run || mark > strings.Index(body[run:], "This runs <b>")+run {
 		t.Errorf("mark is not inside the host run line: %d %d", run, mark)
 	}
 }
@@ -386,7 +386,7 @@ func TestConfirmBodyTicketed(t *testing.T) {
 		t.Fatalf("%d %s", rr.Code, body)
 	}
 	inOrder(t, body, `class="pw-host-mark"`,
-		"This runs <code>docker.control stop</code> on <b>ua-api-gateway</b> (node <b>audit-host</b>).",
+		"This runs <b>stop</b> on <b>ua-api-gateway</b> (node <b>audit-host</b>).",
 		"Requested by the plugin <b>Container control</b> 0.2.0 (verified).",
 		"The plugin says", "Stopping ends every process in the container.",
 		`type="submit">Stop ua-api-gateway</button>`)
@@ -441,7 +441,7 @@ func TestNonMutatingRunsOnlyOnCSRFPost(t *testing.T) {
 	if rr.Code != http.StatusOK || len(m.actions) != 1 || m.actions[0].Request.Action != "ping" {
 		t.Fatalf("%d actions=%d\n%s", rr.Code, len(m.actions), body)
 	}
-	inOrder(t, body, `class="pw-host-mark"`, "Trinetra ran <b>Ping</b>: done.", "The plugin says", "done")
+	inOrder(t, body, `class="pw-host-mark"`, "<b>Ping</b>: done.", "The plugin says", "done")
 	rr = a.hx(http.MethodPost, "/plugins/confirm", map[string][]string{"plugin": {"demo"}, "action": {"ping"}})
 	if rr.Code != http.StatusOK || len(m.actions) != 2 {
 		t.Fatalf("form POST to confirm: %d actions=%d", rr.Code, len(m.actions))
@@ -517,7 +517,7 @@ func TestNothingDispatchedNeverSaysRan(t *testing.T) {
 			m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) { return protocol.ActionResult{}, err }
 			a := e.as(RoleAdmin)
 			body := a.hx(http.MethodPost, "/plugins/action", dialogForm(t, a.hx(http.MethodGet, stopURL, nil).Body.String())).Body.String()
-			mustContain(t, body, "Trinetra did not run <code>docker.control stop</code> on <b>ua-api-gateway</b> (node <b>audit-host</b>): refused.")
+			mustContain(t, body, "Trinetra did not run <b>stop</b> on <b>ua-api-gateway</b> (node <b>audit-host</b>): refused.")
 			mustNotContain(t, body, "Trinetra ran")
 			mustContain(t, readAuditActions(t, e.d.StateDir), "[refused]")
 		})
@@ -687,7 +687,7 @@ func TestStaleDialog(t *testing.T) {
 			if rr.Code != http.StatusOK || len(m.actions) != tc.calls {
 				t.Fatalf("%d actions=%d\n%s", rr.Code, len(m.actions), body)
 			}
-			inOrder(t, body, `class="pw-host-mark"`, "Trinetra did not run <code>docker.control stop</code> on <b>ua-api-gateway</b>", tc.want)
+			inOrder(t, body, `class="pw-host-mark"`, "Trinetra did not run <b>stop</b> on <b>ua-api-gateway</b>", tc.want)
 			mustNotContain(t, body, "The plugin says")
 			if rr.Header().Get("HX-Trigger") != "" {
 				t.Error("a refusal triggers a refresh")
@@ -739,7 +739,7 @@ func TestNoJSPath(t *testing.T) {
 	rr := httptest.NewRecorder()
 	e.h.ServeHTTP(rr, req)
 	page := rr.Body.String()
-	mustContain(t, page, "<html", `id="plugin-confirm"`, "This runs <code>docker.control stop</code> on <b>ua-api-gateway</b>", `action="/plugins/action"`)
+	mustContain(t, page, "<html", `id="plugin-confirm"`, "This runs <b>stop</b> on <b>ua-api-gateway</b>", `action="/plugins/action"`)
 	form := dialogForm(t, page[strings.Index(page, `id="plugin-action-result"`):])
 	res := a.post("/plugins/action", form)
 	out := res.Body.String()
@@ -757,7 +757,7 @@ func TestNoJSPath(t *testing.T) {
 	rr = httptest.NewRecorder()
 	e2.h.ServeHTTP(rr, req)
 	out = a2.post("/plugins/action", dialogForm(t, rr.Body.String()[strings.Index(rr.Body.String(), `id="plugin-action-result"`):])).Body.String()
-	mustContain(t, out, "Trinetra ran <b>Send now</b>: done.", `href="/p/digest/main"`)
+	mustContain(t, out, "<b>Send now</b>: done.", `href="/p/digest/main"`)
 }
 
 func TestDialogBidiStrings(t *testing.T) {

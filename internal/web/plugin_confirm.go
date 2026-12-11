@@ -467,6 +467,9 @@ func runAction(w http.ResponseWriter, r *http.Request, d Deps, c *actionCall) {
 	v.Ran, v.OK, v.Outcome = true, res.OK, "done"
 	if res.OK && c.ticketed && v.Target != "" && v.Target != "host" {
 		v.Past = pastVerbs[c.decl.Verb]
+		if c.container != "" && v.Past != "" {
+			v.Note = "The container list updates within a minute."
+		}
 	}
 	if !res.OK {
 		v.Outcome = "the plugin reported a failure"

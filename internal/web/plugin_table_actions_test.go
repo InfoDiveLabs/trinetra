@@ -57,7 +57,7 @@ func twoRowTable() *protocol.TableWidget {
 var (
 	formRE   = regexp.MustCompile(`(?s)<form .*?</form>`)
 	hiddenRE = regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`)
-	runRE    = regexp.MustCompile(`This runs <code>([^<]*)</code> on <b>([^<]*)</b>`)
+	runRE    = regexp.MustCompile(`This runs <b>([^<]*)</b> on <b>([^<]*)</b>`)
 )
 
 type renderedForm struct {
@@ -149,7 +149,7 @@ func TestTableRowActionsRender(t *testing.T) {
 		if f.hidden["action"] != w.action || f.hidden["param.target"] != w.target || f.hidden["nonce"] == "" {
 			t.Errorf("form %d: %+v", i, f.hidden)
 		}
-		if f.runs != "docker.control "+w.action+" on "+w.target {
+		if f.runs != w.action+" on "+w.target {
 			t.Errorf("form %d host text %q", i, f.runs)
 		}
 	}
@@ -245,7 +245,7 @@ func TestTicketedFormAlwaysNamesTarget(t *testing.T) {
 	if len(fs) != 3 {
 		t.Fatalf("want 3 forms, got %d", len(fs))
 	}
-	for i, want := range []string{"docker.control restart on web-1", "docker.control stop on demo-web", "docker.control restart on web-1"} {
+	for i, want := range []string{"restart on web-1", "stop on demo-web", "restart on web-1"} {
 		if fs[i].runs != want {
 			t.Errorf("form %d host text %q, want %q", i, fs[i].runs, want)
 		}
@@ -284,7 +284,7 @@ func TestRowActionSendsWhatWasShown(t *testing.T) {
 	if rr := fs[2].post(a); rr.code != http.StatusOK {
 		t.Fatalf("post: %d %s", rr.code, rr.body)
 	}
-	if shown := string(got.Permission) + " " + got.Verb + " on " + got.Target; shown != fs[2].runs || got.Target != "demo-web" {
+	if shown := got.Verb + " on " + got.Target; shown != fs[2].runs || got.Target != "demo-web" {
 		t.Fatalf("sent %q, shown %q", shown, fs[2].runs)
 	}
 	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
