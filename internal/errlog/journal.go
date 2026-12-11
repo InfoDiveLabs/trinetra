@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -344,11 +345,34 @@ func (j *Journal) prep(r Record) Record {
 		r.Version = j.o.Version
 	}
 	r.Count = max(1, min(r.Count, maxCount))
-	r = Clean(r)
+	r = Clean(redact(Clean(r)))
 	if r.ErrID == "" {
 		r.ErrID = ErrID(r.Component, Template(r.Msg), "")
 	}
 	return r
+}
+
+func redact(r Record) Record {
+	r.Msg, r.Stack = RedactSecrets(r.Msg), RedactSecrets(r.Stack)
+	if len(r.Fields) > 0 {
+		out := make(map[string]string, len(r.Fields))
+		for k, v := range r.Fields {
+			switch {
+			case idKey(k, v):
+			case SecretKey(k) && v != "":
+				v = redacted
+			default:
+				v = RedactSecrets(v)
+			}
+			out[k] = v
+		}
+		r.Fields = out
+	}
+	return r
+}
+
+func idKey(k, v string) bool {
+	return (k == "node_id" || k == "origin_err_id") && v != "" && len(v) <= 64 && strings.Trim(v, "0123456789abcdef") == ""
 }
 
 func (j *Journal) emitLogged(r Record, notify bool) {

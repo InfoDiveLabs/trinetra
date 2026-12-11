@@ -19,6 +19,7 @@ Planned as 0.8.0-beta.2.
 - `trinetra doctor` prints `errors: N in the last 24 h, M crash reports (latest ...)`, with the journal's size and fixes for a missing, mis-permissioned or unreadable directory.
 - The Errors page (`/errors`, admins only): error groups with time, component and host filters, one page per error with its stack, fields and recent occurrences, and the crash reports.
 - `trinetra-web` sends its warnings, errors and panics to the daemon's journal, and a handler panic answers `500` instead of dropping the connection.
+- Every journal record is redacted as it is written, the daemon's own log lines included, so a Telegram bot token in a failed send's URL does not reach the Errors page or `trinetra errors show`. Stderr is unchanged.
 - Plugins: a handler panic (SDK v0.3.0), `ReportError`, `warn` and `error` log lines, and an unrequested exit with the last 4 KiB of output are journaled under `plugin:<id>`, capped at 60 records and 256 KiB a minute per plugin.
 - `errors.read` (tier medium, host_api 1.4): a plugin may read the journal, redacted, without command lines or command output, at most 100 groups a call and 120 calls a minute.
 - The `link` widget (host_api 1.4): up to 4 https links per widget, opened in a new tab, with the destination host shown in punycode. IP hosts, credentials in the URL, bidi and C1 controls in labels, and URLs that carry something the redactor would remove are refused.

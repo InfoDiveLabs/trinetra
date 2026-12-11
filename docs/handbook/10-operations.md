@@ -576,7 +576,7 @@ When the daemon or `trinetra-web` dies, it leaves a crash report in `/var/lib/tr
 
 Each crash also adds an `ERROR` record to the journal (`previous run crashed` for a runtime crash), so `trinetra errors` and doctor show it. A report holds the time, the process, the Trinetra version, how long the process had been up, the SHA-256 of `/etc/trinetra/config.json`, the crashing record with its stack, and every goroutine's stack (at most 1 MiB). It never holds the config itself or the environment, and its stacks and message go through the secret redactor. Read the list and each report on the Errors page, or with `sudo ls /var/lib/trinetra/errors` and `sudo cat` the file. When the first line of a runtime crash (`fatal error: ...`) went only to stderr, the report says so; `journalctl -u trinetra` has it.
 
-**What to attach to a bug report.** `trinetra version`, the output of `sudo trinetra doctor`, `sudo trinetra errors show <err_id> --json` for the error, and for a crash the `crash-*.json` file. Read them first: redaction is best effort, and they name your host, paths, containers and plugins. Compare the config hash with `sha256sum /etc/trinetra/config.json` rather than sending the config.
+**What to attach to a bug report.** `trinetra version`, the output of `sudo trinetra doctor`, `sudo trinetra errors show <err_id> --json` for the error, and for a crash the `crash-*.json` file. Read them first: the journal and crash reports are redacted as they are written, but redaction is best effort (a secret with no known shape or name can survive), and they name your host, paths, containers and plugins. Compare the config hash with `sha256sum /etc/trinetra/config.json` rather than sending the config.
 
 A few specific things worth knowing:
 

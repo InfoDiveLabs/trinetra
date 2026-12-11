@@ -360,11 +360,15 @@ component that fails in a loop therefore writes at most two lines a minute.
 Readers add up `count`. A broken or hand-edited line (a crash mid-write, a
 binary blob, a line over 256 KiB) is skipped by every reader.
 
-**Redaction.** Records that come from outside the daemon's own code (plugins,
-`trinetra-web`, fleet children, broker command lines and output, crash reports)
-are put through a secret redactor before they are written. The daemon's own log
-lines are journaled as they appear on stderr. The redactor knows common token
-and credential shapes (GitHub, GitLab, Slack, AWS, Google and Telegram tokens,
+**Redaction.** Every record, the daemon's own log lines included, is put through
+a secret redactor as it is written: its message, stack and field values, and
+any field whose name says it holds a secret (`password`, `token`, `api_key` and
+the like). Stderr and journald still get the unredacted line. Records from
+plugins, `trinetra-web`, fleet children, brokers and crash reports are redacted
+once more where they come in. Long hex strings look like secrets to the
+redactor, so ids such as container and node ids in a message show as
+`[redacted]`; the `node_id` and `origin_err_id` fields are kept. The redactor
+knows common token and credential shapes (GitHub, GitLab, Slack, AWS, Google and Telegram tokens,
 JWTs, PEM blocks, `Authorization` and cookie headers, `user:password@` in URLs,
 `password=` and similar keys, and long random-looking strings) and replaces
 them with `[redacted]`. It is best effort: a secret with no recognisable shape

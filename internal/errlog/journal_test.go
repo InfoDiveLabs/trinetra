@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -628,5 +629,53 @@ func TestBusyAtHalfQueue(t *testing.T) {
 	j.queue <- Record{}
 	if !j.Busy() {
 		t.Fatal("not busy at half")
+	}
+}
+
+func TestJournalRedactsEveryWritePath(t *testing.T) {
+	const tok = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw1"
+	j := openTest(t, Options{Host: "h"})
+	h := NewHandler(&syncBuf{}, j)
+	NewLogger(h, "daemon").Errorf("telegram send: %v", fmt.Errorf(`Post "https://api.telegram.org/bot%s/sendMessage": dial tcp: i/o timeout`, tok))
+	slog.New(h).Warn("plain", "password", "hunter2", "url", "https://api.telegram.org/bot"+tok+"/getMe")
+	j.Write(Record{Level: LevelError, Component: "daemon", Msg: "m", Stack: "goroutine 1\nbot" + tok})
+	if err := j.WriteSync(Record{Level: LevelError, Component: "daemon", Msg: "sync bot" + tok}); err != nil {
+		t.Fatal(err)
+	}
+	j.Close()
+	got := readLines(t, filepath.Join(j.Dir(), FileName))
+	if len(got) != 4 {
+		t.Fatalf("records %+v", got)
+	}
+	for _, r := range got {
+		b, _ := json.Marshal(r)
+		if strings.Contains(string(b), "AAHdqTcv") || strings.Contains(string(b), "hunter2") {
+			t.Errorf("secret stored: %s", b)
+		}
+	}
+	found := false
+	for _, r := range got {
+		found = found || strings.HasPrefix(r.Msg, "telegram send: ") && strings.Contains(r.Msg, "/bot[redacted]/sendMessage")
+	}
+	if !found {
+		t.Errorf("telegram record not kept redacted: %+v", got)
+	}
+}
+
+func TestJournalRedactionIdempotent(t *testing.T) {
+	in := Record{Level: LevelError, Component: "plugin:x", ErrID: "0123456789ab", Host: "h", Version: "v",
+		Msg:    RedactSecrets(`Post "https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw1/x" token=abc password=hunter2`),
+		Stack:  RedactSecrets("ghp_16C7e42F292c6912E7710c838347Ae178B4a\nAuthorization: Bearer abc.def"),
+		Fields: map[string]string{"token": "[redacted]", "argv": RedactSecrets("curl -u bob:pw --password x https://u:p@h/")}, Count: 1}
+	j := openTest(t, Options{Host: "h", Version: "v"})
+	j.Write(in)
+	j.Close()
+	got := readLines(t, filepath.Join(j.Dir(), FileName))
+	if len(got) != 1 {
+		t.Fatalf("records %+v", got)
+	}
+	got[0].Time = ""
+	if fmt.Sprint(got[0]) != fmt.Sprint(in) {
+		t.Fatalf("pre-redacted record changed:\n got %+v\nwant %+v", got[0], in)
 	}
 }
