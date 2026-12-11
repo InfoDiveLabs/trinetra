@@ -588,7 +588,9 @@ func TestActionsFlightKeyCoversEveryRow(t *testing.T) {
 			m.RowHooks(r)
 		}()
 	}
-	time.Sleep(100 * time.Millisecond)
+	for end := time.Now().Add(5 * time.Second); calls.Load() < 2 && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	close(gate)
 	wg.Wait()
 	if calls.Load() != 2 {

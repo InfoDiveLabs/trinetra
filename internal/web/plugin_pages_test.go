@@ -445,7 +445,7 @@ func TestNavPageForwardsOneParam(t *testing.T) {
 	if got := navParams(t, m, e, "/p/hb/checks?check=a%20b%26c", "hb"); got["check"] != "a b&c" {
 		t.Errorf("escaped value: %v", got)
 	}
-	for _, q := range []string{"", "?a=1&b=2", "?check=a&check=b", "?Check=db1", "?check=", "?check=%E2%80%AEx", "?check=%C2%85", "?check=a%0Ab",
+	for _, q := range []string{"", "?a=1&b=2", "?check=a&check=b", "?Check=db1", "?check=", "?check=a&", "?&check=a", "?check=db1&a;b=1", "?check=db1&%zz=1", "?check=%E2%80%AEx", "?check=%C2%85", "?check=a%0Ab",
 		"?check=" + strings.Repeat("v", 129)} {
 		if got := navParams(t, m, e, "/p/hb/checks"+q, "hb"); len(got) != 0 {
 			t.Errorf("%q: params %v", q, got)
@@ -487,5 +487,42 @@ func TestNavPageParamsHaveSeparateSlotURLs(t *testing.T) {
 	ua, ub, uc := hxGetRe.FindString(a), hxGetRe.FindString(b), hxGetRe.FindString(c)
 	if ua == ub || ua == uc || ub == uc || strings.Contains(uc, "pv=") {
 		t.Errorf("slot urls share a render: %s %s %s", ua, ub, uc)
+	}
+}
+
+func TestNavPageRefreshKeepsParam(t *testing.T) {
+	m := newFakeManager(statusNamed("hb"))
+	m.offers = []plugin.SlotOffer{offer("hb", manifest.SlotNavPage, "checks", manifest.RoleViewer)}
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{statW("V")}}, nil
+	}
+	e := newPluginEnv(t, m)
+	dataSrc := regexp.MustCompile(`data-src="([^"]+)"`)
+	_, body := fragment(t, e, RoleViewer, "/plugins/slot?slot=nav.page&plugin=hb&slot_id=checks&pk=check&pv=a%20b%26c")
+	sm := dataSrc.FindStringSubmatch(body)
+	if sm == nil {
+		t.Fatalf("no data-src: %s", body)
+	}
+	src := html.UnescapeString(sm[1])
+	u, err := url.Parse(src)
+	if err != nil || u.Query().Get("pk") != "check" || u.Query().Get("pv") != "a b&c" {
+		t.Fatalf("data-src %q drops the param", src)
+	}
+	m.mu.Lock()
+	m.renders = nil
+	m.mu.Unlock()
+	fragment(t, e, RoleViewer, src)
+	m.mu.Lock()
+	n, got := len(m.renders), ""
+	if n == 1 {
+		got = m.renders[0].Request.Context.Params["check"]
+	}
+	m.mu.Unlock()
+	if n != 1 || got != "a b&c" {
+		t.Fatalf("refresh renders: %d, check %q", n, got)
+	}
+	_, body = fragment(t, e, RoleViewer, "/plugins/slot?slot=nav.page&plugin=hb&slot_id=checks")
+	if sm := dataSrc.FindStringSubmatch(body); sm == nil || strings.Contains(sm[1], "pk=") {
+		t.Errorf("no-param data-src: %v", sm)
 	}
 }

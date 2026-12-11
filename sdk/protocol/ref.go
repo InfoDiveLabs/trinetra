@@ -129,7 +129,7 @@ func parsePageRef(page string) (Ref, error) {
 		return Ref{Kind: RefPage, ID: id}, nil
 	}
 	v, err := url.ParseQuery(query)
-	if err != nil || len(v) != 1 {
+	if err != nil || len(v) != 1 || strings.Contains(query, "&") {
 		return Ref{}, errors.New("a page reference takes exactly one parameter")
 	}
 	for k, vals := range v {

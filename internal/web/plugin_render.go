@@ -254,6 +254,14 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 	if c := req.Request.Context.Container; c != "" {
 		q.Set("container", c)
 	}
+	if req.Request.Slot == manifest.SlotNavPage {
+		for k, v := range req.Request.Context.Params {
+			if len(req.Request.Context.Params) == 1 && protocol.ValidPageParam(k, v) {
+				q.Set("pk", k)
+				q.Set("pv", v)
+			}
+		}
+	}
 	return renderWidgets(st, out.res.Widgets, widgetCtx{
 		CSRF: csrf, Node: req.Node, Container: req.Request.Context.Container, Role: manifest.Role(currentRole(r)), NodeName: hostNameFor(r, d),
 		IDPrefix: "pc-" + req.PluginID + "-" + req.Request.SlotID, Refused: refused,

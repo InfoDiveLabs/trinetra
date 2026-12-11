@@ -57,7 +57,7 @@ func slotRefFor(r *http.Request, o plugin.SlotOffer, container string) pluginSlo
 		q.Set("container", container)
 	}
 	if o.Slot == manifest.SlotNavPage {
-		if k, v, ok := pageParam(r.URL.Query()); ok {
+		if k, v, ok := pageParam(r.URL.RawQuery); ok {
 			q.Set("pk", k)
 			q.Set("pv", v)
 		}
@@ -67,8 +67,9 @@ func slotRefFor(r *http.Request, o plugin.SlotOffer, container string) pluginSlo
 }
 
 // pageParam returns the one query parameter of a nav page request when it is a valid page parameter; any other query is ignored.
-func pageParam(q url.Values) (key, val string, ok bool) {
-	if len(q) != 1 {
+func pageParam(raw string) (key, val string, ok bool) {
+	q, err := url.ParseQuery(raw)
+	if err != nil || len(q) != 1 || strings.Contains(raw, "&") {
 		return "", "", false
 	}
 	for k, v := range q {

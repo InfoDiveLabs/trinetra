@@ -514,7 +514,7 @@ func (h *FakeHost) Logs() []protocol.LogEntry {
 	return append([]protocol.LogEntry(nil), h.logs...)
 }
 
-// Render calls the plugin's RenderSlot for slotID as an admin user and refuses a link widget the web would not show.
+// Render calls the plugin's RenderSlot for slotID as an admin user; it returns an error for a link widget the web would not show and for Params the web would drop.
 func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.RenderResult, error) {
 	var out protocol.RenderResult
 	if err := h.checkParams(slotID, ctx.Params); err != nil {

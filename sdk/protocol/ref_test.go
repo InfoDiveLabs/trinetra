@@ -44,7 +44,7 @@ func TestParseRef(t *testing.T) {
 		"trinetra:page/checks?check=a%0ab", "trinetra:page/checks?check=a%7fb", "trinetra:page/checks?check=a\x01b",
 		"trinetra:page/checks?check=a%e2%80%aeb", "trinetra:page/checks?check=a\u202eb", "trinetra:page/checks?check=a%c2%85b",
 		"trinetra:page/checks?check=a#frag", "trinetra:page/checks#frag", "trinetra:page/checks?check=a%23b#x", "trinetra:page/checks?check=%zz",
-		"trinetra:page/checks?check=a;b=c", "trinetra:page/checks?check=%ff", "trinetra:settings?check=1",
+		"trinetra:page/checks?check=a;b=c", "trinetra:page/checks?check=a&", "trinetra:page/checks?&check=a", "trinetra:page/checks?check=a&&", "trinetra:page/checks?check=%ff", "trinetra:settings?check=1",
 	}
 	for _, ref := range bad {
 		if got, err := ParseRef(ref); err == nil {
