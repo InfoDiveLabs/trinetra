@@ -143,7 +143,11 @@ func buildRowHooks(r *http.Request, d Deps, m plugin.Manager, object string, row
 	cold := false
 	for _, c := range res.Columns {
 		st := status(c.PluginID)
-		if st == nil || len(cols) == rowColumnsMax {
+		if st == nil {
+			continue
+		}
+		if len(cols) == rowColumnsMax {
+			warnRowHooks(object, errors.New("more than 4 plugin columns; the rest are dropped"))
 			continue
 		}
 		title := pluginText(c.PluginID, c.SlotID, "column title", c.Title, c.SlotID)
@@ -267,9 +271,6 @@ func pluginRowCellsHandler(d Deps) http.HandlerFunc {
 			}
 			rows = kept
 		}
-		if len(rows) > protocol.MaxHookRows {
-			rows = rows[:protocol.MaxHookRows]
-		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		hooks := rowHooksFor(r, d, object, rows)
 		var buf template.HTML
@@ -302,6 +303,7 @@ func drawerActions(r *http.Request, d Deps, offers []plugin.SlotOffer, container
 	hooks := rowHooksFor(r, d, "container", []protocol.RowRef{{Key: container, State: state, Name: container}})
 	row := hooks.Row(container)
 	v.Buttons = append(append(v.Buttons, row.Inline...), row.More...)
+	markRefused(m, container, v.Buttons)
 
 	var legacy []plugin.SlotOffer
 	for _, o := range offers {
@@ -321,4 +323,48 @@ func drawerActions(r *http.Request, d Deps, offers []plugin.SlotOffer, container
 func hostFloor15Status(st plugin.Status) bool {
 	major, minor, err := manifest.HostAPIFloor(st.Manifest.HostAPI)
 	return err == nil && (major > 1 || major == 1 && minor >= 5)
+}
+
+// markRefused asks, once per ticketed button, whether the node would refuse the action for this container, and disables the buttons it would; a check that fails or runs late leaves the button enabled and the dialog decides on click.
+func markRefused(m plugin.Manager, container string, buttons []ActionView) {
+	type answer struct {
+		res plugin.ActionRefusalResult
+		err error
+	}
+	answers := make([]chan answer, len(buttons))
+	for i, b := range buttons {
+		if !b.Ticketed {
+			continue
+		}
+		ch := make(chan answer, 1)
+		answers[i] = ch
+		safego.Once("web", func(context.Context) {
+			a := answer{err: errRowHooksPanicked}
+			defer func() { ch <- a }()
+			a.res, a.err = m.ActionRefusal(plugin.ActionRefusalRequest{PluginID: b.PluginID, Node: b.Node, Action: b.ID, Container: container, Params: map[string]string{"target": container}})
+		})
+	}
+	t := time.NewTimer(rowHooksWait)
+	defer t.Stop()
+	for i, ch := range answers {
+		if ch == nil {
+			continue
+		}
+		select {
+		case a := <-ch:
+			if a.err == nil && a.res.Reason != "" {
+				buttons[i].Reason = refusalSentence(buttons[i], a.res)
+			}
+		case <-t.C:
+			return
+		}
+	}
+}
+
+func refusalSentence(b ActionView, res plugin.ActionRefusalResult) string {
+	lead := "Trinetra cannot " + b.Verb + " " + b.Target + " from here: "
+	if res.NeverStarted {
+		return lead + "Docker reports no network files for a container that has never run, so Trinetra cannot rule out that it shares its own network. Start it once with Docker."
+	}
+	return lead + pluginText(b.PluginID, b.ID, "protected", res.Reason, "the host refused this target as protected") + "."
 }

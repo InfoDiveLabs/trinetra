@@ -1815,6 +1815,9 @@
       if(!d.contains(e.target)||e.target.closest('.rh-menu a')) d.removeAttribute('open');
     });
   },true);
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape') document.querySelectorAll('details.rh-more[open]').forEach(function(d){ d.removeAttribute('open'); });
+  });
   function swPluginMerge(responses){
     var tsSet={};
     responses.forEach(function(s){ (s[0]||[]).forEach(function(t){tsSet[t]=true;}); });
@@ -1954,7 +1957,7 @@
       var rows=document.querySelectorAll('[data-detail][data-kind="container"]');
       for(var i=0;i<rows.length;i++){ if(rows[i].dataset.name===name){ rows[i].click(); break; } }
     }
-    if(document.readyState==='complete') open(); else window.addEventListener('load',open);
+    if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',open); else open();
   })();
   // ---- end plugins ----
 })();

@@ -998,7 +998,7 @@ dl.pw-kv dt{color:var(--muted)} dl.pw-kv dd{margin:0; font-family:var(--font-mon
 }
 
 /* Plugin row hooks on core tables */
-.plugin-actions{display:contents}
+.plugin-drawer-actions{display:contents}
 td.rh-row-actions{text-align:right}
 td.rh-row-actions>.pw-open{margin-left:6px}
 th.rh-actions{width:1%}

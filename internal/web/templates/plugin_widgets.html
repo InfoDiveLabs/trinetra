@@ -40,10 +40,10 @@
 
 {{define "pw-denied"}}<div class="note pw-denied">{{if eq .Needs "responder"}}A responder or an admin runs this action.{{else}}An admin runs this action.{{end}}</div>{{end}}
 
-{{define "pw-button"}}<a class="btn ghost pw-open" href="{{.ConfirmHref}}" data-plugin-confirm title="From {{.PluginName}}" aria-label="{{.Label}} ({{.PluginName}})">{{.Label}}</a>{{end}}
+{{define "pw-button"}}{{if .Reason}}<button type="button" class="btn ghost pw-open" disabled title="{{.Reason}}" aria-label="{{.Label}} ({{.PluginName}}): {{.Reason}}">{{.Label}}</button>{{else}}<a class="btn ghost pw-open" href="{{.ConfirmHref}}" data-plugin-confirm title="From {{.PluginName}}" aria-label="{{.Label}} ({{.PluginName}})">{{.Label}}</a>{{end}}{{end}}
 
 {{define "pw-action"}}{{if .Denied}}{{template "pw-denied" .}}{{else}}{{template "pw-button" .}}{{end}}{{end}}
 
 {{define "pw-form"}}{{if .Denied}}{{template "pw-denied" .ActionView}}{{else}}<form method="post" action="/plugins/confirm" class="pw-form" data-plugin-confirm>{{template "pw-hidden" .ActionView}}{{range .Fields}}{{if eq .Type "boolean"}}<label class="field chk"><input type="checkbox" name="param.{{.Name}}" value="true"{{if .Checked}} checked{{end}}> <span class="lb">{{.Label}}</span></label>{{else}}<label class="field"><span class="lb">{{.Label}}</span>{{if eq .Type "enum"}}<select name="param.{{.Name}}"{{if .Required}} required{{end}}>{{$v := .Value}}{{range .Options}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>{{else if eq .Type "secret"}}<input type="password" name="param.{{.Name}}" autocomplete="off"{{if .Required}} required{{end}}>{{else if or (eq .Type "integer") (eq .Type "number")}}<input type="number" name="param.{{.Name}}" value="{{.Value}}"{{if eq .Type "number"}} step="any"{{end}}{{if .Required}} required{{end}}>{{else}}<input type="text" name="param.{{.Name}}" value="{{.Value}}"{{if .Required}} required{{end}}>{{end}}</label>{{end}}{{end}}<button class="btn primary" type="submit" title="From {{.PluginName}}">{{.Submit}}</button></form>{{end}}{{end}}
 
-{{define "pw-actions"}}<div class="plugin-slot plugin-actions" data-src="{{.Src}}">{{range .Buttons}}{{template "pw-button" .}}{{end}}{{range .Slots}}{{.}}{{end}}</div>{{end}}
+{{define "pw-actions"}}<div class="plugin-slot plugin-drawer-actions" data-src="{{.Src}}">{{range .Buttons}}{{template "pw-button" .}}{{end}}{{range .Slots}}{{.}}{{end}}</div>{{end}}

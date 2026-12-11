@@ -1,8 +1,12 @@
 package web
 
 import (
+	"context"
 	"html/template"
 	"net/http"
+	"sync"
+
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // MonitoringPageData is what templates/monitoring.html renders against: the shared PageData
@@ -61,6 +65,17 @@ func buildMonitoringPageData(r *http.Request, d Deps) MonitoringPageData {
 	}
 	warnCrit := view.DisksWarnCritCount()
 
+	hooks := [3]rowHooksView{}
+	var wg sync.WaitGroup
+	for i, object := range []string{"container", "service", "process"} {
+		wg.Add(1)
+		safego.Once("web", func(context.Context) {
+			defer wg.Done()
+			hooks[i] = rowHooksFor(r, d, object, monitoringRowRefs(view, object))
+		})
+	}
+	wg.Wait()
+
 	return MonitoringPageData{
 		PageData:        newPageData(r, d, "Monitoring", "Containers · services · filesystems · processes"),
 		View:            view,
@@ -68,9 +83,9 @@ func buildMonitoringPageData(r *http.Request, d Deps) MonitoringPageData {
 		ContainersTotal: total,
 		DisksWarnCrit:   warnCrit,
 		StatusPick:      buildStatusPick(r, d),
-		ContainerHooks:  rowHooksFor(r, d, "container", monitoringRowRefs(view, "container")),
-		ServiceHooks:    rowHooksFor(r, d, "service", monitoringRowRefs(view, "service")),
-		ProcessHooks:    rowHooksFor(r, d, "process", monitoringRowRefs(view, "process")),
+		ContainerHooks:  hooks[0],
+		ServiceHooks:    hooks[1],
+		ProcessHooks:    hooks[2],
 	}
 }
 

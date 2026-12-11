@@ -46,6 +46,7 @@ type ActionView struct {
 	NodeName      string
 	Nonce         string
 	ConfirmHref   string
+	Reason        string
 }
 
 type fieldView struct {

@@ -113,10 +113,9 @@ func TestMonitoringRowsCarryPluginActions(t *testing.T) {
 		}
 	}
 
-	m.hooksFn = func(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) { return plugin.RowHooksResult{}, nil }
 	body = e.get(RoleViewer, "/monitoring").Body.String()
 	if strings.Contains(tableOf(body, "tbl-containers"), "card-actions") || strings.Contains(tableOf(body, "tbl-containers"), "rh-actions") {
-		t.Errorf("viewer table carries an actions cell when the daemon returns none")
+		t.Errorf("viewer table carries an actions cell although the daemon returned admin actions")
 	}
 }
 
@@ -174,7 +173,7 @@ func TestMonitoringColumns(t *testing.T) {
 	if !regexp.MustCompile(`<td[^>]*class="num" data-label="Log matches"[^>]*>.*tone-warn.*12`).MatchString(web) {
 		t.Errorf("web cell missing:\n%s", web)
 	}
-	if !regexp.MustCompile(`<td[^>]*class="num" data-label="Log matches"[^>]*><span class="note">—</span></td>`).MatchString(db) {
+	if !regexp.MustCompile(`<td[^>]*class="num" data-label="Log matches"[^>]*><span class="note mono">-</span></td>`).MatchString(db) {
 		t.Errorf("db cell is not the em-dash:\n%s", db)
 	}
 	if !strings.Contains(tableOf(body, "tbl-services"), `data-label="Log matches"`) || !strings.Contains(tableOf(body, "tbl-services"), ">svc<") {
@@ -276,7 +275,7 @@ func TestCorePageSurvivesHookFailure(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status %d", rr.Code)
 	}
-	if el := time.Since(start); el > 1500*time.Millisecond {
+	if el := time.Since(start); el > 600*time.Millisecond {
 		t.Errorf("page waited %v for a plugin", el)
 	}
 	if got := monitoringCore(t, rr.Body.String()); got != golden {
@@ -385,17 +384,24 @@ func TestRowHookStringsEscaped(t *testing.T) {
 }
 
 func TestRowHookBidiRefused(t *testing.T) {
-	m := newFakeManager(hookStatus("containers", "Container control", "stop"))
+	st := hookStatus("containers", "Container\u202e control", "stop")
+	st.Manifest.Contributes.Actions[0].Label = "St\u0085op"
+	m := newFakeManager(st)
 	m.hooksFn = func(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
 		if r.Object != "container" {
 			return plugin.RowHooksResult{}, nil
 		}
-		return plugin.RowHooksResult{Columns: []plugin.RowColumn{{PluginID: "containers", PluginName: "Container control", SlotID: "c", Title: "Lo\u202egs", Cells: map[string]protocol.Cell{"web": {Text: "a\u202eb"}}}}}, nil
+		return plugin.RowHooksResult{
+			Actions: map[string][]plugin.RowAction{"web": {hookAction("containers", "Container\u202e control", "stop", "St\u0085op")}},
+			Columns: []plugin.RowColumn{{PluginID: "containers", PluginName: "Container\u202e control", SlotID: "c", Title: "Lo\u202egs", Cells: map[string]protocol.Cell{"web": {Text: "a\u202eb"}, "db": {Text: "x\u0085y"}}}},
+		}, nil
 	}
 	e := monitoringHookEnv(t, m, m)
 	body := e.get(RoleAdmin, "/monitoring").Body.String()
-	if strings.ContainsRune(body, '\u202e') {
-		t.Errorf("bidi control reached the page")
+	for _, r := range []rune{'\u202e', '\u0085'} {
+		if strings.ContainsRune(body, r) {
+			t.Errorf("control %U reached the page", r)
+		}
 	}
 }
 
@@ -441,7 +447,7 @@ func TestDrawerActionsFragment(t *testing.T) {
 	if strings.Contains(b, "pw-run") || strings.Contains(b, "data-confirm") {
 		t.Errorf("inline confirm in the fragment")
 	}
-	if !strings.Contains(b, `data-src="`) || !strings.Contains(b, "plugin-actions") {
+	if !strings.Contains(b, `data-src="`) || !strings.Contains(b, "plugin-drawer-actions") {
 		t.Errorf("fragment cannot refresh itself:\n%s", b)
 	}
 
@@ -469,4 +475,74 @@ func readAsset(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestPluginActionsRuleIsScoped(t *testing.T) {
+	css := readAsset(t, "style.css")
+	if strings.Contains(css, ".plugin-actions{display:contents}") {
+		t.Errorf("the global .plugin-actions rule breaks the integration pages")
+	}
+	if !strings.Contains(css, ".plugin-drawer-actions{display:contents}") {
+		t.Errorf("drawer fragment rule missing")
+	}
+}
+
+func TestDrawerShowsDisabledAction(t *testing.T) {
+	st := hookStatus("containers", "Container control", "start", "stop")
+	st.Manifest.Contributes.Actions[0].Permission = manifest.PermDockerControl
+	st.Manifest.Contributes.Actions[0].Verb = "start"
+	st.Manifest.Contributes.Actions[1].Permission = manifest.PermDockerControl
+	st.Manifest.Contributes.Actions[1].Verb = "stop"
+	st.Granted = []manifest.Permission{manifest.PermDockerControl}
+	m := newFakeManager(st)
+	m.hooksFn = func(plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+		ra := func(id, label string) plugin.RowAction {
+			a := hookAction("containers", "Container control", id, label)
+			a.Ticketed = true
+			return a
+		}
+		return plugin.RowHooksResult{Actions: map[string][]plugin.RowAction{"db": {ra("start", "Start"), ra("stop", "Stop")}}}, nil
+	}
+	m.refusalFn = func(r plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+		if r.Action == "start" {
+			return plugin.ActionRefusalResult{Reason: neverStartedReason, NeverStarted: true}, nil
+		}
+		return plugin.ActionRefusalResult{}, nil
+	}
+	e := newPluginEnv(t, m)
+	b := e.get(RoleAdmin, "/plugins/slot?slot=container.action&container=db&state=exited").Body.String()
+	dis := regexp.MustCompile(`<button[^>]*disabled[^>]*>Start</button>`).FindString(b)
+	if dis == "" {
+		t.Fatalf("Start is not a disabled button:\n%s", b)
+	}
+	if !strings.Contains(dis, "Trinetra cannot start db from here: Docker reports no network files for a container that has never run, so Trinetra cannot rule out that it shares its own network. Start it once with Docker.") {
+		t.Errorf("disabled button lacks the reason: %s", dis)
+	}
+	if strings.Contains(strings.SplitN(b, "Start</button>", 2)[0], "action=start") {
+		t.Errorf("a disabled button still links to the dialog")
+	}
+	if !strings.Contains(b, "action=stop") || !strings.Contains(b, `class="btn ghost pw-open" href=`) {
+		t.Errorf("an allowed action lost its link:\n%s", b)
+	}
+	if len(m.refusalReqs) != 2 || m.refusalReqs[0].Container != "db" {
+		t.Errorf("refusal requests = %+v", m.refusalReqs)
+	}
+
+	m.refusalFn = func(plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+		return plugin.ActionRefusalResult{}, protocol.ErrUnavailable
+	}
+	b = e.get(RoleAdmin, "/plugins/slot?slot=container.action&container=db&state=exited").Body.String()
+	if strings.Contains(b, "disabled") || !strings.Contains(b, "action=start") {
+		t.Errorf("an unavailable refusal check must leave the buttons enabled:\n%s", b)
+	}
+}
+
+func TestDeepLinkWaitsForDOMContentLoaded(t *testing.T) {
+	js := readAsset(t, "app.js")
+	if strings.Contains(js, "addEventListener('load',open)") || !strings.Contains(js, "addEventListener('DOMContentLoaded',open)") {
+		t.Errorf("the ?container= deep link must open on DOMContentLoaded")
+	}
+	if !strings.Contains(js, "e.key==='Escape'") || !strings.Contains(js, "details.rh-more[open]") {
+		t.Errorf("Escape does not close the More menu")
+	}
 }
