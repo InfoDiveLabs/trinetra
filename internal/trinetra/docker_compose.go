@@ -207,7 +207,7 @@ func (e *ComposeCheckError) Error() string {
 	return strings.Join(append(b, e.Rule), " ")
 }
 
-// composeCheck refuses the project unless every file Compose will read for it, every .env beside those files and every ancestor of those are owned by root or euid and not writable by group or others.
+// composeCheck refuses the project unless every file Compose will read for it, every .env beside those files and every ancestor of those are owned by root or euid and not writable by group or others; the daemon passes euid 0.
 func composeCheck(p pluginhost.ComposeProject, euid int) error {
 	if len(p.Files) == 0 || len(p.Files) > maxComposeFiles {
 		return &ComposeCheckError{Rule: fmt.Sprintf("Compose project %s names %d compose files; at most %d are allowed", p.Name, len(p.Files), maxComposeFiles)}
@@ -690,6 +690,8 @@ func ownRule(fi os.FileInfo, dir, sticky bool, euid int) string {
 		return "is not a regular file"
 	case !ok:
 		return "has no owner"
+	case st.Uid != 0 && euid == 0:
+		return fmt.Sprintf("is owned by uid %d, not root", st.Uid)
 	case st.Uid != 0 && int(st.Uid) != euid:
 		return fmt.Sprintf("is owned by uid %d, not root or Trinetra (uid %d)", st.Uid, euid)
 	case fi.Mode().Perm()&0o022 != 0 && !(sticky && fi.Mode()&os.ModeSticky != 0):

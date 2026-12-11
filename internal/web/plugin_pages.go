@@ -245,6 +245,8 @@ func pluginActionHandler(d Deps) http.HandlerFunc {
 					outcome = "reauth-failed"
 				case err != nil:
 					outcome = "refused"
+				case !res.OK:
+					outcome = "sent; plugin reported failure"
 				}
 				target = strings.TrimSpace(fmt.Sprintf("%s %s %s %s [%s]", decl.Permission, decl.Verb, actionTarget(info, container, params), target, outcome))
 			}

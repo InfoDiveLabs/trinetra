@@ -22,6 +22,7 @@ type UI struct {
 	reg       *Registrar
 	actions   *Actions
 	node      func() string
+	refuses   func(perm manifest.Permission, target string) bool
 }
 
 var _ plugin.UI = (*UI)(nil)
@@ -98,7 +99,9 @@ func (u *UI) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {
 			if !roleOK(r.Request.User.Role, d.MinRole) {
 				return protocol.RenderResult{}, fmt.Errorf("%w: slot %s needs role %s", protocol.ErrPermissionDenied, d.ID, d.MinRole)
 			}
-			return u.caller.RenderSlot(context.Background(), r.PluginID, r.Request)
+			res, err := u.caller.RenderSlot(context.Background(), r.PluginID, r.Request)
+			res.Widgets = u.hideProtected(p, r.Request.Context.Container, res.Widgets)
+			return res, err
 		}
 	}
 	return protocol.RenderResult{}, fmt.Errorf("%w: %s does not declare slot %s/%s", protocol.ErrPermissionDenied, r.PluginID, r.Request.Slot, r.Request.SlotID)
@@ -143,7 +146,61 @@ func (u *UI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, er
 			return protocol.ActionResult{}, err
 		}
 	}
-	return u.caller.InvokeAction(context.Background(), r.PluginID, r.Request)
+	res, err := u.caller.InvokeAction(context.Background(), r.PluginID, r.Request)
+	res.Widgets = u.hideProtected(p, r.Request.Context.Container, res.Widgets)
+	return res, err
+}
+
+// uiTarget is what a ticketed action acts on: the slot's container, else the target param, else the host.
+func uiTarget(info manifest.PermInfo, container string, params map[string]string) string {
+	target := container
+	if target == "" {
+		target = params["target"]
+	}
+	if target == "" || info.Targets == "" && params["target"] == "" {
+		target = "host"
+	}
+	return target
+}
+
+func (u *UI) refused(p plugin.Installed, action, container string, params map[string]string) bool {
+	decl, ok := p.Manifest.ActionDecl(action)
+	if !ok || u.refuses == nil {
+		return false
+	}
+	info := manifest.InfoOf(decl.Permission)
+	if decl.Permission == "" || !info.Ticketed() || info.Targets == "" {
+		return false
+	}
+	return u.refuses(decl.Permission, uiTarget(info, container, params))
+}
+
+// hideProtected drops ticketed actions whose target the host would refuse as protected, so no confirm line names such a target; Begin still decides.
+func (u *UI) hideProtected(p plugin.Installed, container string, ws []protocol.Widget) []protocol.Widget {
+	if u.refuses == nil || len(ws) == 0 {
+		return ws
+	}
+	out := ws[:0]
+	for _, w := range ws {
+		switch {
+		case w.Kind == protocol.WidgetAction && w.Action != nil && u.refused(p, w.Action.Action, container, w.Action.Params):
+			continue
+		case w.Kind == protocol.WidgetForm && w.Form != nil && u.refused(p, w.Form.Action, container, nil):
+			continue
+		case w.Kind == protocol.WidgetTable && w.Table != nil:
+			t := w.Table
+			for i := range t.RowActions {
+				if i >= len(t.RowTargets) {
+					break
+				}
+				t.RowActions[i] = slices.DeleteFunc(t.RowActions[i], func(id string) bool {
+					return u.refused(p, id, "", map[string]string{"target": t.RowTargets[i]})
+				})
+			}
+		}
+		out = append(out, w)
+	}
+	return out
 }
 
 // maxUserName caps the admin name written into a ticket and its audit line.
@@ -194,13 +251,7 @@ func (u *UI) mint(r *protocol.UIActionRequest, decl *manifest.ActionDecl, info m
 	if !req.Confirmed {
 		return errors.New("confirmation required")
 	}
-	target := req.Context.Container
-	if target == "" {
-		target = req.Params["target"]
-	}
-	if target == "" || info.Targets == "" && req.Params["target"] == "" {
-		target = "host"
-	}
+	target := uiTarget(info, req.Context.Container, req.Params)
 	if !printable(target) {
 		return denied("action %s has a target that is empty, too long or not printable ASCII", decl.ID)
 	}

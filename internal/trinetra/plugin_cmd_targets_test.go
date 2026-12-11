@@ -149,3 +149,22 @@ func TestScopeCommandShowsOnlyKnownVerbs(t *testing.T) {
 		t.Fatalf("code %d out %q", code, out)
 	}
 }
+
+func TestInfoShowsGrantedScope(t *testing.T) {
+	st := dockerStatus(plugin.TrustVerified)
+	st.State = plugin.StateEnabled
+	st.GrantedScope = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{manifest.PermDockerControl: {Verbs: []string{"restart", "stop"}, Targets: []string{"web-*", "db"}}}}
+	f := &fakePluginMgr{status: st}
+	code, out, errOut := runPluginCmd(t, f, "", "info", "demo")
+	if code != 0 {
+		t.Fatalf("code %d %s", code, errOut)
+	}
+	if !strings.Contains(out, "granted docker.control: verbs restart, stop; targets web-*, db") {
+		t.Errorf("no granted scope in %q", out)
+	}
+	st.GrantedScope.Perms[manifest.PermDockerControl] = manifest.PermScope{Verbs: []string{"restart"}}
+	_, out, _ = runPluginCmd(t, f, "", "info", "demo")
+	if !strings.Contains(out, "granted docker.control: verbs restart; targets none") {
+		t.Errorf("empty targets not shown as none in %q", out)
+	}
+}

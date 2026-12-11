@@ -48,6 +48,7 @@ type ctlRig struct {
 	state    string
 	logs     func() []errlogtest.Line
 	journal  *memJournal
+	details  []ContainerDetail
 }
 
 var ctlNames = []string{"web-1", "web-2", "db", "lab", "unl"}
@@ -84,6 +85,11 @@ func newCtlRig(t *testing.T, scope manifest.Scope) *ctlRig {
 			defer r.mu.Unlock()
 			r.audit = append(r.audit, e.Actor+" "+e.Detail)
 			return nil
+		},
+		ContainerDetails: func(ctx context.Context) ([]ContainerDetail, error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return r.details, nil
 		},
 		ContainerResolve: func(ctx context.Context, name string) (ContainerFacts, string, bool, error) {
 			r.mu.Lock()

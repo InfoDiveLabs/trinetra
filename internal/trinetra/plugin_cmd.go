@@ -12,7 +12,7 @@ import (
 const pluginUsage = `usage:
   trinetra plugin catalog [--refresh]
   trinetra plugin install <id[@version] | file | url>
-  trinetra plugin enable <id> [--containers a,b] [--projects ...] [--units ...] [--processes ...] [--guests ...] [--folders ...] [--confirm-id <id>]
+  trinetra plugin enable <id> [--accept=perm1,perm2 [--consent <digest>]] [--containers a,b] [--projects ...] [--units ...] [--processes ...] [--guests ...] [--folders ...] [--confirm-id <id>]
   trinetra plugin disable <id>
   trinetra plugin remove <id>
   trinetra plugin update [<id> | --all]

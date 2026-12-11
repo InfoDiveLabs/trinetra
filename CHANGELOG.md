@@ -32,12 +32,24 @@ Planned as 0.8.0-beta.2.
 - The plugin crash-loop line is logged at error level.
 - TLS handshake errors from the web server and the fleet listener are logged at info level, so internet scanners do not fill the journal. IP addresses in a message no longer split its `err_id`, so repeats from different peers fold.
 - `trinetra alerts --since` accepts whole days (`7d`), as its help text says, and `trinetra alerts --since 24h` without `list` lists. It now refuses zero and negative values.
+- Plugin pages and container drawers no longer show an action button whose target Trinetra would refuse as protected: its own container, a container sharing its network or process namespace, a name in `plugins.control_deny`, or a Compose project holding one of these. The check at the click still decides.
+- The web audit line of a plugin action the plugin reported as failed now ends `[sent; plugin reported failure]` instead of `[sent]`.
+- The targets picker clears the ticked names when you choose **All** or **Only labelled**, and picks **Only the names below** when you tick a name.
 
 ### Fixed
 
 - A plugin setting that fails its schema (for example a `pattern`) is shown on the web settings form next to the field, with status 400, instead of an HTTP 500 and a generic message. The field errors were lost crossing the control socket. A pattern failure reads `does not match the expected format: <the field's description>`.
 - Re-enabling a plugin that had `failed` no longer drops its container targets. The consent page shows the kept targets and can clear them.
 - Accepting a plugin update on the web no longer touches the targets of permissions the update does not show.
+- A non-root daemon fell back to isolation tier `none` when a file or filesystem was mounted below `/usr`, `/lib*`, `/bin` or `/sbin`, as `docker run --init` does with `/sbin/docker-init`. In the user-namespace tier the jail now binds those directories with every mount below them, makes each of those mounts read-only, nosuid and nodev, and refuses to start a plugin if any is not. Files and sockets inside such mounts are reachable read-only from the jail, so do not mount sockets or secrets below these directories. The root tiers are unchanged and do not show those mounts. `doctor` no longer blames user namespaces when the jail's mounts are what failed.
+- `trinetra plugin info` prints the verbs and targets granted to each permission, as the handbook said it did.
+- `trinetra plugin enable <id> --consent <digest>` takes the digest as a separate argument, before or after the id. The usage lines list `--consent`.
+- The handbook said Compose files for `docker.update` may be owned by root or the daemon's user, and that build contexts and Dockerfiles are checked. Files must be owned by root, and build contexts are not read, since `up` runs with `--no-build`. The refusal now reads `is owned by uid N, not root`.
+
+### Documentation
+
+- Installation lists the directories a non-root daemon started without systemd must own, and what follows from that for `config set` and `plugin install <file>`.
+- The security chapter states the remaining container-control limits: Docker error lines and Compose output can name host paths, containers Trinetra depends on without sharing a namespace are not protected (list them in `plugins.control_deny`), one bind-mounted, joined-network layout hides the network owner, and docker-in-docker or unrecognised cgroup v1 layouts turn container control off.
 
 ## [0.8.0-beta.1] - 2026-12-11
 

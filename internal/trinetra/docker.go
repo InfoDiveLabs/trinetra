@@ -273,9 +273,9 @@ func parseBinarySize(s string) (float64, bool) {
 	return 0, false
 }
 
-const dockerDetailFormat = "{{.Id}}\t{{.Name}}\t{{.Config.Image}}\t{{.Image}}\t{{with index .State \"Health\"}}{{.Status}}{{end}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{json .Config.Labels}}"
+const dockerDetailFormat = "{{.Id}}\t{{.Name}}\t{{.Config.Image}}\t{{.Image}}\t{{with index .State \"Health\"}}{{.Status}}{{end}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{json .Config.Labels}}\t{{.HostnamePath}}\t{{.HostsPath}}\t{{.ResolvConfPath}}\t{{.HostConfig.NetworkMode}}\t{{.HostConfig.PidMode}}"
 
-// details reports each container's image, health, restarts, start time and labels through one fixed inspect template.
+// details reports each container's image, health, restarts, start time, labels and protected-set facts through one fixed inspect template.
 func (a dockerAccess) details(x Exec) ([]pluginhost.ContainerDetail, error) {
 	pre := dockerPrefix(a)
 	if pre == nil {
@@ -311,7 +311,7 @@ func parseDockerDetails(s string) []pluginhost.ContainerDetail {
 	var out []pluginhost.ContainerDetail
 	for _, line := range strings.Split(s, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 8 || !isContainerID(f[0]) {
+		if len(f) != 13 || !isContainerID(f[0]) {
 			continue
 		}
 		restarts, err := strconv.Atoi(f[5])
@@ -322,7 +322,8 @@ func parseDockerDetails(s string) []pluginhost.ContainerDetail {
 		if json.Unmarshal([]byte(f[7]), &labels) != nil {
 			continue
 		}
-		d := pluginhost.ContainerDetail{ID: f[0], Name: strings.TrimPrefix(f[1], "/"), Image: f[2], ImageID: f[3], Health: f[4], Restarts: restarts, Labels: labels}
+		d := pluginhost.ContainerDetail{ID: f[0], Name: strings.TrimPrefix(f[1], "/"), Image: f[2], ImageID: f[3], Health: f[4], Restarts: restarts, Labels: labels,
+			Facts: pluginhost.ContainerFacts{ID: f[0], HostnamePath: f[8], HostsPath: f[9], ResolvConfPath: f[10], NetworkMode: f[11], PidMode: f[12]}}
 		if t, err := time.Parse(time.RFC3339Nano, f[6]); err == nil && t.Year() > 1 {
 			d.StartedAt = t.Unix()
 		}

@@ -82,6 +82,10 @@ func TestSelectTierOrder(t *testing.T) {
 	if tier != pluginrt.TierNone || !strings.Contains(why, "clone: EPERM") || !strings.Contains(why, "AppArmor") {
 		t.Fatalf("tier %s reason %q", tier, why)
 	}
+	tier, why = selectTier(false, false, func(bool) error { return errors.New("trinetra plugin-exec: bind /sbin: invalid argument") })
+	if tier != pluginrt.TierNone || strings.Contains(why, hintEnableUserNS) || strings.Contains(why, "AppArmor") || !strings.Contains(why, hintJailMount) {
+		t.Fatalf("jail mount failure blamed on user namespaces: %q", why)
+	}
 	tier, why = selectTier(true, false, func(bool) error { return errors.New("no userns") })
 	if tier != pluginrt.TierNone || !strings.Contains(why, "systemd") || !strings.Contains(why, "namespaces-root: no userns") {
 		t.Fatalf("tier %s reason %q", tier, why)

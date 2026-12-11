@@ -80,6 +80,7 @@ type ContainerDetail struct {
 	Restarts                         int
 	StartedAt                        int64
 	Labels                           map[string]string
+	Facts                            ContainerFacts
 }
 
 type watcher struct{ ch chan protocol.ConfigResponse }
@@ -525,6 +526,46 @@ func (h *Host) Containers(id string) ([]protocol.ContainerView, error) {
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// wouldRefuse reports, from the cached details, whether Begin would refuse perm on target as protected; it only hides buttons, and is false only when the cache rules the target out.
+func (h *Host) wouldRefuse(perm manifest.Permission, target string) bool {
+	if h.d.Actions == nil {
+		return false
+	}
+	a := h.d.Actions
+	switch manifest.InfoOf(perm).Targets {
+	case "containers":
+		for _, d := range h.containerDetails() {
+			if d.Name == target {
+				_, ok := a.protect(KindContainer, target, d.Facts)
+				return !ok
+			}
+		}
+		return true
+	case "projects":
+		if _, ok := a.protect(KindProject, target, ContainerFacts{}); !ok {
+			return true
+		}
+		for _, d := range h.containerDetails() {
+			if d.Labels[composeProjectLabel] != target {
+				continue
+			}
+			if _, ok := a.protect(KindContainer, d.Name, d.Facts); !ok {
+				return true
+			}
+		}
+	case "units":
+		_, ok := a.protect(KindUnit, target, ContainerFacts{})
+		return !ok
+	case "processes":
+		_, ok := a.protect(KindProcess, target, ContainerFacts{})
+		return !ok
+	case "guests":
+		_, ok := a.protect(KindGuest, target, ContainerFacts{})
+		return !ok
+	}
+	return false
 }
 
 const (

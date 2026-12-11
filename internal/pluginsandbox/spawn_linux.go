@@ -239,7 +239,7 @@ func cpuMax(quota string) (string, error) {
 	return fmt.Sprintf("%d %d", pct*period/100, period), nil
 }
 
-// applyCgroup creates the plugin's cgroup under trinetra-plugins with its limits; when the controllers are not delegated there it creates the directory alone for the bind filter (limited false), or returns nil (rlimit fallback) where the child cannot be born into it or the cgroup tree is not writable, and an error when a delegated cgroup could not be configured.
+// applyCgroup creates the plugin's cgroup under trinetra-plugins with its limits; when the controllers are not delegated there it creates the directory alone for the bind filter (limited false), or returns nil (rlimit fallback) where the child cannot be born into it or this user cannot write trinetra-plugins or the root above it, and an error when a delegated cgroup could not be configured.
 func applyCgroup(s Spec) (*cgroupHandle, error) {
 	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
 		return nil, nil
@@ -277,6 +277,9 @@ func applyCgroup(s Spec) (*cgroupHandle, error) {
 	}
 	dir := filepath.Join(parent, s.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	if limited {

@@ -447,6 +447,17 @@
   // attribute (the CSP's script-src has no 'unsafe-inline' -- security.go
   // -- so an inline event-handler attribute would simply never run).
   document.addEventListener('change',function(e){ if(e.target.matches('[data-autosubmit]')&&e.target.form){ e.target.form.submit(); } });
+  function swTargetPick(e){
+    var t=e.target, p=t.closest&&t.closest('[data-target-picker]'); if(!p) return;
+    if(t.type==='radio'&&t.checked&&t.value!==''){
+      p.querySelectorAll('input[type=checkbox]').forEach(function(b){b.checked=false;});
+      p.querySelectorAll('input[type=text]').forEach(function(b){b.value='';});
+    } else if((t.type==='checkbox'&&t.checked)||(t.type==='text'&&t.value!=='')){
+      var r=p.querySelector('input[type=radio][value=""]'); if(r) r.checked=true;
+    }
+  }
+  document.addEventListener('change',swTargetPick);
+  document.addEventListener('input',swTargetPick);
 
   // ---- tabs / filter / chips / switches ----
   function swShowTab(w,name){
