@@ -693,16 +693,11 @@ func fleetTableHandler(d Deps) http.HandlerFunc {
 		fq := parseFleetQuery(r)
 		rows := buildFleetRows(fetchFleetNodes(r, d), fq, currentRole(r) == "admin")
 		data := FleetTableData{Rows: rows, QueryString: fq.encode(), Hooks: rowHooksLocal(r, d, "node", fleetRowRefs(rows))}
-		page := r.URL.Query().Get("pc")
-		if page != "" && data.Hooks.Failed {
-			w.Header().Set("HX-Reswap", "none")
-			return
-		}
-		if data.Hooks.matchSig(page) {
-			w.Header().Set("HX-Reswap", "none")
+		hooks, changed := data.Hooks.forPoll(r.URL.Query().Get("pc"))
+		if changed {
 			w.Header().Set("HX-Trigger", `{"fleet-columns":"`+data.Hooks.Sig()+`"}`)
-			return
 		}
+		data.Hooks = hooks
 		if err := renderFleetTableFragment(w, data); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}

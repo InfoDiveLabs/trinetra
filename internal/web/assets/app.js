@@ -1812,7 +1812,7 @@
   if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
   document.addEventListener('fleet-columns',function(e){
     var k='swfc:'+(e.detail&&e.detail.value);
-    try{ if(sessionStorage.getItem(k)) return; sessionStorage.setItem(k,'1'); }catch(_){ return; }
+    try{ var t=+sessionStorage.getItem(k)||0; if(Date.now()-t<60000) return; sessionStorage.setItem(k,String(Date.now())); }catch(_){ return; }
     location.reload();
   });
   document.addEventListener('click',function(e){

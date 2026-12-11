@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
@@ -125,7 +127,7 @@ func TestFleetPollReloadsWhenColumnsChange(t *testing.T) {
 	}
 	m.hooksFn = fn
 	rr := e.get(RoleAdmin, "/fleet/table?sort=name")
-	if !strings.Contains(rr.Header().Get("HX-Trigger"), "fleet-columns") || rr.Header().Get("HX-Reswap") != "none" {
+	if !strings.Contains(rr.Header().Get("HX-Trigger"), "fleet-columns") {
 		t.Errorf("a column that appeared after the page loaded did not ask for a reload: %v", rr.Header())
 	}
 	m.hooksFn = func(plugin.RowHooksRequest) (plugin.RowHooksResult, error) { return plugin.RowHooksResult{}, nil }
@@ -134,17 +136,21 @@ func TestFleetPollReloadsWhenColumnsChange(t *testing.T) {
 	}
 }
 
-func TestFleetPollNeverReloadsOnFailedHooks(t *testing.T) {
+func TestFleetPollKeepsCoreFreshWhileHooksFail(t *testing.T) {
 	m, fn := costHooks()
 	m.hooksFn = fn
-	e := fleetHookEnv(t, m)
+	roster := fleetFiveNodeRoster()
+	fl := &fakeFleet{status: core.FleetStatus{Role: config.RoleMaster}, nodes: roster}
+	d := fleetTestDeps(t, masterFakeAPI(fl, nil))
+	d.Plugins = func() plugin.Manager { return m }
+	e := &pluginEnv{t: t, d: d, h: newHandler(d), m: m, users: newUserStore(d.StateDir), sessions: newSessionStore(d.StateDir)}
 	body := e.get(RoleAdmin, "/fleet").Body.String()
 	pc := regexp.MustCompile(`hx-get="(/fleet/table\?[^"]*)"`).FindStringSubmatch(body)
 	u := html.UnescapeString(pc[1])
 	var mode atomic.Int32
 	m.hooksFn = func(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
-		switch mode.Load() {
-		case 0, 3:
+		switch mode.Load() % 3 {
+		case 0:
 			return plugin.RowHooksResult{}, fmt.Errorf("boom")
 		case 1:
 			return plugin.RowHooksResult{}, protocol.ErrUnavailable
@@ -152,15 +158,35 @@ func TestFleetPollNeverReloadsOnFailedHooks(t *testing.T) {
 		time.Sleep(600 * time.Millisecond)
 		return fn(r)
 	}
-	for i := int32(0); i < 4; i++ {
+	for i := int32(0); i < 10; i++ {
 		mode.Store(i)
+		fl.nodes[1].CPU = float64(40 + i)
 		rr := e.get(RoleAdmin, u)
-		if rr.Header().Get("HX-Trigger") != "" || rr.Header().Get("HX-Refresh") != "" {
-			t.Errorf("cycle %d: failed hooks asked for a reload: %v", i, rr.Header())
+		b := rr.Body.String()
+		if rr.Header().Get("HX-Trigger") != "" || rr.Header().Get("HX-Refresh") != "" || rr.Header().Get("HX-Reswap") != "" {
+			t.Errorf("poll %d: failed hooks changed how the table is swapped: %v", i, rr.Header())
 		}
-		if rr.Header().Get("HX-Reswap") != "none" {
-			t.Errorf("cycle %d: failed hooks replaced the rows (reswap %q)", i, rr.Header().Get("HX-Reswap"))
+		if !strings.Contains(fleetRowOf(b, "web1"), fmt.Sprintf(">%d%%<", 40+i)) {
+			t.Errorf("poll %d: core rows are stale:\n%s", i, fleetRowOf(b, "web1"))
 		}
+		web1 := fleetRowOf(b, "web1")
+		if !regexp.MustCompile(`data-label="[^"]*"[^>]*><span class="note mono">-</span></td>`).MatchString(web1) || !strings.Contains(web1, `<td class="card-actions rh-row-actions"></td>`) {
+			t.Errorf("poll %d: padded plugin cells missing, header would misalign:\n%s", i, web1)
+		}
+		if !strings.Contains(b, "pc="+strings.TrimPrefix(regexp.MustCompile(`pc=([^&"]+)`).FindStringSubmatch(u)[0], "pc=")) {
+			t.Errorf("poll %d: the poll url lost the page signature", i)
+		}
+	}
+}
+
+func TestFleetColumnChangeStillRendersCoreRows(t *testing.T) {
+	m, fn := costHooks()
+	m.hooksFn = func(plugin.RowHooksRequest) (plugin.RowHooksResult, error) { return plugin.RowHooksResult{}, nil }
+	e := fleetHookEnv(t, m)
+	m.hooksFn = fn
+	rr := e.get(RoleAdmin, "/fleet/table?sort=name")
+	if !strings.Contains(rr.Header().Get("HX-Trigger"), "fleet-columns") || rr.Header().Get("HX-Reswap") != "" || !strings.Contains(rr.Body.String(), `data-node-id="web1"`) {
+		t.Errorf("column change: %v\n%s", rr.Header(), rr.Body.String())
 	}
 }
 

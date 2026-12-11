@@ -52,6 +52,7 @@ type rowHooksView struct {
 	Reload     string
 	// Failed is set when the plugin manager errored or was too slow; the zero view then means "unknown", not "no hooks".
 	Failed bool
+	sig    string
 	object string
 	rows   map[string]rowHookRow
 }
@@ -77,15 +78,18 @@ func (v rowHooksView) Span(base int) int {
 	return n
 }
 
-// Sig names the plugin columns and whether an actions column is present; a poll compares it with the page's to see that the header still fits the rows.
+// Sig names the plugin columns (their count and a hash of their titles) and whether an actions column is present; a poll compares it with the page's to see that the header still fits the rows.
 func (v rowHooksView) Sig() string {
+	if v.sig != "" {
+		return v.sig
+	}
 	var sig string
 	if len(v.Columns) > 0 {
 		h := sha256.New()
 		for _, c := range v.Columns {
 			h.Write([]byte(c.Plugin + "\x00" + c.Title + "\x00" + c.Class + "\x00"))
 		}
-		sig = hex.EncodeToString(h.Sum(nil)[:6])
+		sig = strconv.Itoa(len(v.Columns)) + "." + hex.EncodeToString(h.Sum(nil)[:6])
 	}
 	if v.HasActions {
 		sig += "a"
@@ -93,21 +97,43 @@ func (v rowHooksView) Sig() string {
 	return sig
 }
 
-// matchSig reconciles a poll's hooks with the signature the page was drawn with: it reports whether the page must reload, and keeps an empty actions cell on every row when the page has the column but no row has actions now.
-func (v *rowHooksView) matchSig(page string) (reload bool) {
+// padded is a view of empty plugin cells with the layout the page was drawn with, so a poll that cannot reach the plugins still swaps in fresh core rows under the same header.
+func padded(page string) rowHooksView {
+	cols, acts := strings.CutSuffix(page, "a")
+	v := rowHooksView{HasActions: acts, sig: page}
+	if n, _, ok := strings.Cut(cols, "."); ok {
+		for range min(atoiOr(n, 0), rowColumnsMax) {
+			v.Columns = append(v.Columns, rowColumnView{Title: "Plugin"})
+		}
+	}
+	return v
+}
+
+func atoiOr(s string, def int) int {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	return def
+}
+
+// forPoll reconciles a poll's hooks with the signature the page was drawn with. It never withholds core rows: when the plugins failed or the column set changed it returns the page's layout padded with empty cells, and changed reports a real change of the set.
+func (v rowHooksView) forPoll(page string) (out rowHooksView, changed bool) {
+	if v.Failed {
+		return padded(page), false
+	}
 	pageCols, pageActs := strings.CutSuffix(page, "a")
 	curCols, curActs := strings.CutSuffix(v.Sig(), "a")
-	switch {
-	case pageCols != curCols, curActs && !pageActs:
-		return true
-	case pageActs && !curActs:
+	if pageCols != curCols || curActs && !pageActs {
+		return padded(page), true
+	}
+	if pageActs && !curActs {
 		v.HasActions = true
 		for k, hr := range v.rows {
 			hr.HasActions = true
 			v.rows[k] = hr
 		}
 	}
-	return false
+	return v, false
 }
 
 func rowCellID(object, key string, col int) string {
