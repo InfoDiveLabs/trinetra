@@ -437,12 +437,8 @@ label.field .hint{color:var(--faint); font-size:11px; margin-top:5px; display:bl
 .drawer{position:fixed;top:0;right:0;bottom:0;width:460px;max-width:94vw;background:var(--surface);border-left:1px solid var(--border);box-shadow:var(--shadow);transform:translateX(100%);transition:transform .18s ease;z-index:90;overflow:auto}
 .drawer.on{transform:none}
 .drawer .dh{position:sticky;top:0;background:var(--surface);padding:18px 20px;border-bottom:1px solid var(--border-soft);display:flex;flex-wrap:wrap;align-items:center;gap:10px;z-index:2}
-.drawer .dh-actions{flex:1 0 100%; order:10; min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:8px}
-.drawer .dh-actions:not(:has(.pw-action,.plugin-error)){display:none}
-.drawer .dh-actions .plugin-slot-host,.drawer .dh-actions .plugin-slot,.drawer .dh-actions .plugin-widget{display:contents}
-.drawer .dh-actions form.pw-action{display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0}
-.drawer .dh-actions .pw-confirm{margin:0; align-items:center}
-.drawer .dh-actions .pw-confirm input{margin-top:0}
+.drawer-actions{align-items:center}
+.drawer-actions .plugin-slot-host,.drawer-actions .plugin-slot,.drawer-actions .plugin-widget{display:contents}
 .drawer .db{padding:18px 20px 40px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:13px}
 .kv dt{color:var(--muted)} .kv dd{margin:0;font-family:var(--font-mono);text-align:right}
@@ -868,12 +864,13 @@ label.chk input,.pw-confirm input{width:auto; margin-top:3px; flex:none}
 .plugin-table-wrap .pw-w-narrow{width:1%} .plugin-table-wrap .pw-w-wide{min-width:16em} .plugin-table-wrap .pw-w-fill{width:100%}
 .plugin-table-wrap td.pw-wrap{white-space:normal; overflow-wrap:anywhere; min-width:12em}
 .plugin-table-wrap td.pw-more-cell{display:none}
-.plugin-table-wrap td a{color:inherit; text-decoration:underline; text-decoration-color:var(--faint); text-underline-offset:3px}
+.plugin-table-wrap td a:not(.btn){color:inherit; text-decoration:underline; text-decoration-color:var(--faint); text-underline-offset:3px}
 .pw-ext{margin-left:3px; color:var(--faint); font-size:11px; text-decoration:none; display:inline-block}
 span.tone-ok{color:var(--ok)} span.tone-warn{color:var(--warn)} span.tone-crit{color:var(--crit)} span.tone-muted{color:var(--muted)}
 .meter .bar.muted i{background:var(--faint)}
 .pw-scroll-hint{background:linear-gradient(90deg,var(--surface) 30%,transparent) left/28px 100% no-repeat local,linear-gradient(270deg,var(--surface) 30%,transparent) right/28px 100% no-repeat local,linear-gradient(90deg,color-mix(in oklab,var(--text) 14%,transparent),transparent) left/12px 100% no-repeat scroll,linear-gradient(270deg,color-mix(in oklab,var(--text) 14%,transparent),transparent) right/12px 100% no-repeat scroll}
-.pw-row-actions .pw-action{display:inline-grid; vertical-align:top; margin:0 10px 6px 0}
+.pw-row-actions .pw-open{margin:0 6px 4px 0}
+.btn.pw-open{padding-top:4px; padding-bottom:4px; font-size:12.5px}
 dl.pw-kv{display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:8px 16px; margin:0; font-size:13px}
 dl.pw-kv dt{color:var(--muted)} dl.pw-kv dd{margin:0; font-family:var(--font-mono); text-align:right; overflow-wrap:anywhere}
 .plugin-log{margin:0; max-height:320px; overflow:auto; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere}
@@ -903,7 +900,7 @@ dl.pw-kv dt{color:var(--muted)} dl.pw-kv dd{margin:0; font-family:var(--font-mon
   table.cards td.pw-row-actions{display:flex; flex-wrap:wrap; justify-content:flex-start; gap:8px; text-align:left; padding-top:10px}
   table.cards td.pw-row-actions:empty{display:none}
 }
-.pw-form,.pw-action{display:grid; gap:8px; justify-items:start}
+.pw-form{display:grid; gap:8px; justify-items:start}
 .pw-form label.field{width:100%; max-width:420px; margin-bottom:6px}
 .pw-form input[type=text],.pw-form input[type=number],.pw-form input[type=password],.pw-form select,#integration-page input[type=text],#integration-page input[type=number],#integration-page input[type=password],#integration-page select,#integration-page textarea{width:100%; max-width:420px}
 .plugin-panels>.plugin-panel{min-width:0}
@@ -940,7 +937,26 @@ dl.pw-kv dt{color:var(--muted)} dl.pw-kv dd{margin:0; font-family:var(--font-mon
 .pw-host-mark{display:inline-flex; align-items:center; gap:4px; margin-right:6px; padding:1px 7px; border-radius:999px; font:600 10.5px var(--font-mono); letter-spacing:.04em; text-transform:uppercase; vertical-align:1px; color:var(--text); border:1px solid color-mix(in oklab,var(--info) 45%,var(--border))}
 .plugin-slot .pw-host-mark,.plugin-slot .pw-run{display:none}
 .pw-run code{font-family:var(--mono, ui-monospace, monospace)}
-.pw-typed{display:block; margin:0 0 8px}
+.pw-typed{display:block; margin:12px 0 8px}
+.pw-run{overflow-wrap:anywhere}
+.pw-run.pc-fail{border-left-color:var(--warn)}
+.pc-dialog{width:min(520px,calc(100vw - 32px))}
+.pc h2{overflow-wrap:anywhere}
+.pc .pw-run{margin:12px 0 10px}
+.pc-prov{margin:0 0 12px; font-size:13px; color:var(--muted); overflow-wrap:anywhere}
+.pc-prov b{color:var(--text)}
+.pc-says{margin:0 0 12px; padding:8px 12px; border-left:3px solid var(--border); border-radius:var(--r-sm); background:var(--surface2)}
+.pc-says .eyebrow{display:block; margin-bottom:4px}
+.pc-says blockquote{margin:0; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere}
+.pc-note{margin:0 0 12px; font-size:13px; overflow-wrap:anywhere}
+.pc-result>.plugin-slot{margin-top:12px}
+.pc-form .pw-reauth-status{margin-bottom:4px}
+.pc-page{max-width:560px}
+@media (max-width:640px){
+  .pc-dialog{width:100%; max-width:100%; margin:auto 0 0; border-radius:var(--r-lg) var(--r-lg) 0 0; border-bottom:0; max-height:88dvh; padding-bottom:calc(20px + env(safe-area-inset-bottom))}
+  .pc .dialog-actions{flex-direction:column-reverse}
+  .pc .dialog-actions .btn{width:100%; justify-content:center}
+}
 
 /* errors page */
 .err-filter{display:flex; gap:8px; align-items:center; flex-wrap:wrap}

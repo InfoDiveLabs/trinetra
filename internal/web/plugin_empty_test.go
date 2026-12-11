@@ -237,3 +237,35 @@ func TestPluginsBandHiddenWhenAllEmpty(t *testing.T) {
 		t.Errorf("dashboard band markup:\n%s", dash[strings.Index(dash, "Plugins")-200:])
 	}
 }
+
+func TestSlotTitlesRefuseBidi(t *testing.T) {
+	m := newFakeManager(statusNamed("demo"))
+	o := offer("demo", manifest.SlotDashboardPanel, "s", manifest.RoleViewer)
+	o.Title, o.PluginName = "Pay‮meNOW", "Demo\u0085"
+	n := offer("demo", manifest.SlotNavPage, "page", manifest.RoleViewer)
+	n.Title = "Pa⁦ge"
+	m.offers = []plugin.SlotOffer{o, n}
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{statW("1")}}, nil
+	}
+	e := newPluginEnv(t, m)
+	_, body := fragment(t, e, RoleViewer, wrapURL(manifest.SlotDashboardPanel))
+	if !strings.HasPrefix(body, `<div class="plugin-panel"><div class="plugin-panel-head"><span class="eyebrow">s</span><span class="note">demo</span>`) {
+		t.Errorf("panel head: %s", body)
+	}
+	_, list := fragment(t, e, RoleViewer, "/plugins/slot?slot=dashboard.panel")
+	mustContain(t, list, "Loading demo")
+	page := e.get(RoleViewer, "/p/demo/page").Body.String()
+	for _, doc := range []string{body, list, page} {
+		mustNotContain(t, doc, "‮", "\u0085", "⁦")
+	}
+	mustContain(t, page, `aria-label="page"`)
+}
+
+func TestSlotPlaceholdersNameThePlugin(t *testing.T) {
+	m := newFakeManager(statusNamed("demo"))
+	m.offers = []plugin.SlotOffer{offer("demo", manifest.SlotContainerSection, "s", manifest.RoleViewer)}
+	e := newPluginEnv(t, m)
+	_, list := fragment(t, e, RoleViewer, "/plugins/slot?slot=container.section&container=web")
+	mustContain(t, list, `data-plugin-name="`)
+}

@@ -139,7 +139,7 @@
   var drawer=document.getElementById('swDrawer'), dScrim=document.getElementById('swScrim');
   function closeDrawer(){drawer.classList.remove('on');dScrim.classList.remove('on');}
   dScrim.addEventListener('click',closeDrawer);
-  document.addEventListener('keydown',function(e){if(e.key==='Escape')closeDrawer();});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!document.querySelector('dialog[open]'))closeDrawer();});
   // el builds a node with a class and, when txt is given, sets it via
   // textContent so untrusted data-* values are never parsed as HTML.
   function mkEl(tag,cls,txt){var n=document.createElement(tag); if(cls)n.className=cls; if(txt!=null)n.textContent=txt; return n;}
@@ -239,7 +239,7 @@
     // logs" is now wired to /api/container/logs (#115); "Pause monitoring" is
     // still parked and renders disabled rather than as a dead button.
     staticInto(body,'<div class="section-label"><span class="eyebrow">Actions</span></div>');
-    var actionRow=mkEl('div'); actionRow.style.display='flex'; actionRow.style.gap='8px'; actionRow.style.flexWrap='wrap';
+    var actionRow=mkEl('div','drawer-actions'); actionRow.style.display='flex'; actionRow.style.gap='8px'; actionRow.style.flexWrap='wrap';
     var logBtn=null;
     if(role==='admin'){
       if(kind==='container'){
@@ -281,7 +281,7 @@
     body.appendChild(pauseNote);
     if(logBtn) mountLogViewer(body,logBtn,d.name||'');
 
-    if(kind==='container'&&d.name) swPluginContainerSlots(head,body,d.name);
+    if(kind==='container'&&d.name) swPluginContainerSlots(actionRow,body,d.name);
 
     drawer.innerHTML='';
     drawer.appendChild(head); drawer.appendChild(body);
@@ -1416,7 +1416,7 @@
           var i=document.createElement('input'); i.type='hidden'; i.name=p[0]; i.value=p[1]; f.appendChild(i);
         });
         f.setAttribute('data-reauth-done','1');
-        f.submit();
+        if(f.requestSubmit) f.requestSubmit(); else f.submit();
       })
       .catch(function(err){ say(pkErrorText(err,false)); });
   });
@@ -1792,9 +1792,9 @@
   // client work is mounting uPlot charts from the data-* attributes of
   // .plugin-slot [data-plugin-chart] and attaching container-drawer slots.
   var PLUGIN_RANGE_SECONDS={'1h':3600,'6h':21600,'24h':86400,'7d':604800};
-  function swPluginContainerSlots(head,body,name){
-    [['container.section',body],['container.action',head]].forEach(function(p){
-      var host=mkEl('div',p[1]===head?'plugin-slot-host dh-actions':'plugin-slot-host');
+  function swPluginContainerSlots(actions,body,name){
+    [['container.section',body],['container.action',actions]].forEach(function(p){
+      var host=mkEl('div','plugin-slot-host');
       host.setAttribute('hx-get',nodeURL('/plugins/slot?slot='+encodeURIComponent(p[0])+'&container='+encodeURIComponent(name)));
       host.setAttribute('hx-trigger','load');
       if(p[1]===body) host.setAttribute('hx-swap','outerHTML');
@@ -1850,5 +1850,81 @@
     swBootPluginCharts(document);
   });
   swBootPluginCharts(document);
+
+  // A slot whose request fails shows a host-written error card instead of "Loading…".
+  function swSlotFailed(e){
+    var el=e.detail&&e.detail.elt;
+    if(!el||!el.getAttribute||(el.getAttribute('hx-get')||'').indexOf('/plugins/slot')<0) return;
+    var card=mkEl('div','plugin-slot plugin-error');
+    card.appendChild(mkEl('span','led warn'));
+    card.appendChild(document.createTextNode(' '));
+    card.appendChild(mkEl('b',null,el.getAttribute('data-plugin-name')||'A plugin'));
+    card.appendChild(document.createTextNode(' could not be loaded. '));
+    card.appendChild(mkEl('span','note','Reload the page to try again.'));
+    el.removeAttribute('hx-get');
+    el.replaceChildren(card);
+  }
+  document.addEventListener('htmx:responseError',swSlotFailed);
+  document.addEventListener('htmx:sendError',swSlotFailed);
+
+  // ---- plugin actions: one host-owned confirmation dialog (templates/plugin_confirm.html) ----
+  (function(){
+    var dlg=document.getElementById('plugin-confirm');
+    if(!dlg||!dlg.showModal||!window.htmx) return;
+    var opener=null, done=false;
+    function load(verb,url,source){
+      var o={target:dlg};
+      if(source) o.source=source;
+      htmx.ajax(verb,url,o);
+    }
+    function begin(el){ if(!dlg.contains(el)){ opener=el; done=false; } }
+    document.addEventListener('click',function(e){
+      var a=e.target.closest&&e.target.closest('a[data-plugin-confirm]');
+      if(a){
+        if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey) return;
+        e.preventDefault(); e.stopPropagation();
+        begin(a); load('GET',a.getAttribute('href'));
+        return;
+      }
+      var c=e.target.closest&&e.target.closest('[data-pc-close]');
+      if(c&&dlg.contains(c)){ e.preventDefault(); dlg.close(); }
+    },true);
+    document.addEventListener('submit',function(e){
+      var f=e.target;
+      if(f.matches('form[data-plugin-confirm]')){ e.preventDefault(); begin(f); load('POST',f.getAttribute('action'),f); return; }
+      if(!dlg.contains(f)||(f.hasAttribute('data-reauth')&&!f.getAttribute('data-reauth-done'))) return;
+      e.preventDefault();
+      f.querySelectorAll('button[type=submit]').forEach(function(b){ b.disabled=true; });
+      load('POST',f.getAttribute('action'),f);
+    });
+    document.addEventListener('htmx:beforeSwap',function(e){
+      if(e.detail.target===dlg){ e.detail.shouldSwap=true; e.detail.isError=false; }
+    });
+    document.addEventListener('htmx:afterSwap',function(e){
+      if(e.detail.target!==dlg) return;
+      if(!dlg.open) dlg.showModal();
+      var f=dlg.querySelector('input[name=typed_host]')||dlg.querySelector('.dialog-actions .btn.primary')||dlg.querySelector('.dialog-actions .btn');
+      if(f) f.focus();
+    });
+    document.addEventListener('plugin-action-done',function(){ done=true; });
+    dlg.addEventListener('close',function(){
+      var el=opener; opener=null; dlg.replaceChildren();
+      if(done&&el&&document.contains(el)) el.dispatchEvent(new CustomEvent('plugin-refresh',{bubbles:true}));
+      done=false;
+    });
+    // The default refresh re-reads the slot the button sat in.
+    document.addEventListener('plugin-refresh',function(e){
+      var s=e.target.closest&&e.target.closest('.plugin-slot[data-src]');
+      if(s) htmx.ajax('GET',s.getAttribute('data-src'),{target:s,swap:'outerHTML'});
+    });
+  })();
+
+  // A no-JavaScript action result links back with ?container=<name>; reopen that drawer.
+  (function(){
+    var name=new URLSearchParams(location.search).get('container');
+    if(!name) return;
+    var rows=document.querySelectorAll('[data-detail][data-kind="container"]');
+    for(var i=0;i<rows.length;i++){ if(rows[i].dataset.name===name){ rows[i].click(); break; } }
+  })();
   // ---- end plugins ----
 })();

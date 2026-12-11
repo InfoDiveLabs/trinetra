@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -22,6 +24,7 @@ func rowStatus(verbs ...string) plugin.Status {
 	st.Manifest.Permissions = append(st.Manifest.Permissions, perm)
 	st.Manifest.PermScopes = map[manifest.Permission]manifest.PermScope{perm: {Verbs: verbs}}
 	st.Granted = st.Manifest.Permissions
+	st.GrantedScope = manifest.Scope{Perms: map[manifest.Permission]manifest.PermScope{perm: {Verbs: verbs, Targets: []string{"all"}}}}
 	st.Manifest.Contributes.Actions = nil
 	for _, v := range verbs {
 		st.Manifest.Contributes.Actions = append(st.Manifest.Contributes.Actions,
@@ -86,6 +89,46 @@ func (f renderedForm) post(a sessionRig) *testResponse {
 	return &testResponse{code: rr.Code, body: rr.Body.String()}
 }
 
+var openerRE = regexp.MustCompile(`(?s)<a [^>]*data-plugin-confirm[^>]*>|<form [^>]*data-plugin-confirm.*?</form>`)
+
+// buttonsIn returns the query of every dialog button in body, in order.
+func buttonsIn(body string) []url.Values {
+	var out []url.Values
+	for _, m := range regexp.MustCompile(`<a class="btn ghost pw-open" href="([^"]+)"`).FindAllStringSubmatch(body, -1) {
+		u, _ := url.Parse(html.UnescapeString(m[1]))
+		out = append(out, u.Query())
+	}
+	return out
+}
+
+// dialogsIn opens the dialog of every button and form widget in body, in order, and returns each dialog's form.
+func dialogsIn(t *testing.T, a sessionRig, body string) []renderedForm {
+	t.Helper()
+	var out []renderedForm
+	for _, m := range openerRE.FindAllString(body, -1) {
+		var rr *httptest.ResponseRecorder
+		if strings.HasPrefix(m, "<a ") {
+			href := html.UnescapeString(regexp.MustCompile(`href="([^"]+)"`).FindStringSubmatch(m)[1])
+			rr = a.hx(http.MethodGet, href, nil)
+		} else {
+			vals := map[string][]string{}
+			for _, h := range hiddenRE.FindAllStringSubmatch(m, -1) {
+				vals[h[1]] = []string{html.UnescapeString(h[2])}
+			}
+			rr = a.hx(http.MethodPost, "/plugins/confirm", vals)
+		}
+		fs := formsIn(rr.Body.String())
+		if len(fs) != 1 {
+			t.Fatalf("dialog for %s: %d %s", m, rr.Code, rr.Body.String())
+		}
+		if run := runRE.FindStringSubmatch(rr.Body.String()); run != nil {
+			fs[0].runs = html.UnescapeString(run[1] + " on " + run[2])
+		}
+		out = append(out, fs[0])
+	}
+	return out
+}
+
 type testResponse struct {
 	code int
 	body string
@@ -93,7 +136,10 @@ type testResponse struct {
 
 func TestTableRowActionsRender(t *testing.T) {
 	e, _ := rowEnv(t, twoRowTable(), "restart", "stop")
-	fs := formsIn(e.get(RoleAdmin, rowSlotURL).Body.String())
+	a := e.as(RoleAdmin)
+	body := a.get(rowSlotURL)
+	mustNotContain(t, body, "<form", `name="nonce"`, "This runs")
+	fs := dialogsIn(t, a, body)
 	if len(fs) != 4 {
 		t.Fatalf("want 4 forms, got %d", len(fs))
 	}
@@ -151,7 +197,7 @@ func TestTableRowActionsValidation(t *testing.T) {
 			e, _ := rowEnv(t, tb, "restart", "stop")
 			body := e.get(RoleAdmin, rowSlotURL).Body.String()
 			mustContain(t, body, "plugin-error", "returned an invalid view")
-			mustNotContain(t, body, "<form")
+			mustNotContain(t, body, "<form", "data-plugin-confirm")
 		})
 	}
 	ok := &protocol.TableWidget{Rows: rows(200), RowActions: acts(200, "restart", "stop", "restart", "stop"), RowTargets: tgts(200)}
@@ -165,14 +211,14 @@ func TestTableRowActionsHiddenFromViewer(t *testing.T) {
 	for _, role := range []Role{RoleViewer, RoleResponder} {
 		body := e.get(role, rowSlotURL).Body.String()
 		mustContain(t, body, `<td data-label="name">demo-db</td>`)
-		mustNotContain(t, body, "<form", "<th></th>", "pw-row-actions", "An admin runs this action")
+		mustNotContain(t, body, "<form", "<th></th>", "pw-row-actions", "An admin runs this action", "data-plugin-confirm")
 	}
 	tb := twoRowTable()
 	tb.RowActions[0] = []string{"look", "restart"}
 	e2, _ := rowEnv(t, tb, "restart", "stop")
-	fs := formsIn(e2.get(RoleViewer, rowSlotURL).Body.String())
-	if len(fs) != 1 || fs[0].hidden["action"] != "look" || fs[0].hidden["param.target"] != "demo-db" {
-		t.Fatalf("viewer forms: %+v", fs)
+	bs := buttonsIn(e2.get(RoleViewer, rowSlotURL).Body.String())
+	if len(bs) != 1 || bs[0].Get("action") != "look" || bs[0].Get("target") != "demo-db" {
+		t.Fatalf("viewer buttons: %+v", bs)
 	}
 }
 
@@ -194,7 +240,8 @@ func TestTicketedFormAlwaysNamesTarget(t *testing.T) {
 			{Kind: protocol.WidgetForm, Form: &protocol.FormWidget{Action: "restart", Fields: []protocol.FormField{{Name: "reason", Type: "string"}}}},
 		}}, nil
 	}
-	fs := formsIn(e.get(RoleAdmin, rowSlotURL+"&container=web-1").Body.String())
+	a := e.as(RoleAdmin)
+	fs := dialogsIn(t, a, a.get(rowSlotURL+"&container=web-1"))
 	if len(fs) != 3 {
 		t.Fatalf("want 3 forms, got %d", len(fs))
 	}
@@ -233,7 +280,7 @@ func TestRowActionSendsWhatWasShown(t *testing.T) {
 		return protocol.ActionResult{OK: true}, nil
 	}
 	a := e.as(RoleAdmin)
-	fs := formsIn(a.get(rowSlotURL + "&container=web-1"))
+	fs := dialogsIn(t, a, a.get(rowSlotURL+"&container=web-1"))
 	if rr := fs[2].post(a); rr.code != http.StatusOK {
 		t.Fatalf("post: %d %s", rr.code, rr.body)
 	}
@@ -247,7 +294,7 @@ func TestRowActionSendsWhatWasShown(t *testing.T) {
 	mustContain(t, rr.body, html.EscapeString(protocol.ErrActionMismatch.Error()))
 }
 
-func TestRowActionsDoNotEvictNonces(t *testing.T) {
+func TestRenderMintsNoNonce(t *testing.T) {
 	verbs := []string{"start", "stop", "restart", "pause"}
 	tb := &protocol.TableWidget{Columns: []string{"name"}}
 	for i := 0; i < protocol.MaxActionRows; i++ {
@@ -257,22 +304,24 @@ func TestRowActionsDoNotEvictNonces(t *testing.T) {
 	}
 	e, m := rowEnv(t, tb, verbs...)
 	a := e.as(RoleAdmin)
-	first := formsIn(a.get(rowSlotURL))
-	if len(first) != 800 {
-		t.Fatalf("forms: %d", len(first))
+	body := a.get(rowSlotURL)
+	if n := len(buttonsIn(body)); n != 800 {
+		t.Fatalf("buttons: %d", n)
 	}
+	mustNotContain(t, body, `name="nonce"`)
+	first := dialogsIn(t, a, body[:strings.Index(body, "</a>")+4])
 	for i := 0; i < 9; i++ {
 		a.get(rowSlotURL)
 	}
 	if rr := first[0].post(a); rr.code != http.StatusOK || len(m.actions) != 1 {
-		t.Fatalf("first form of first render: %d %s", rr.code, rr.body)
+		t.Fatalf("first dialog: %d %s", rr.code, rr.body)
 	}
 }
 
 func TestNonceBoundToTargetAndSingleUse(t *testing.T) {
 	e, m := rowEnv(t, twoRowTable(), "restart", "stop")
 	a := e.as(RoleAdmin)
-	fs := formsIn(a.get(rowSlotURL))
+	fs := dialogsIn(t, a, a.get(rowSlotURL))
 	if rr := fs[0].post(a); rr.code != http.StatusOK || len(m.actions) != 1 {
 		t.Fatalf("first: %d", rr.code)
 	}
@@ -331,7 +380,7 @@ func TestTicketedActionParamTargetChecked(t *testing.T) {
 func TestNonceBoundToManifestVerb(t *testing.T) {
 	e, m := rowEnv(t, twoRowTable(), "restart", "stop")
 	a := e.as(RoleAdmin)
-	fs := formsIn(a.get(rowSlotURL))
+	fs := dialogsIn(t, a, a.get(rowSlotURL))
 	st := rowStatus("restart", "stop", "kill")
 	for i := range st.Manifest.Contributes.Actions {
 		if st.Manifest.Contributes.Actions[i].ID == "restart" {

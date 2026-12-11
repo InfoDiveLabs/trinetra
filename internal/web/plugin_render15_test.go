@@ -91,7 +91,7 @@ func TestTypedTableRowActionsRender(t *testing.T) {
 	w.Table.RowActions = [][]string{{"restart"}, {}}
 	w.Table.RowTargets = []string{"web", "db"}
 	out := render15(t, widgetCtx{CSRF: "tok"}, w)
-	wantIn(t, out, `<td class="pw-row-actions"><form method="post" action="/plugins/action" class="pw-action">`, `name="param.target" value="web"`)
+	wantIn(t, out, `<td class="pw-row-actions"><a class="btn ghost pw-open" href="/plugins/confirm?action=restart&amp;plugin=demo&amp;target=web" data-plugin-confirm`)
 }
 
 func TestLegacyTableGetsCardsOnly(t *testing.T) {

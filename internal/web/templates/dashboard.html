@@ -147,7 +147,7 @@
   <section class="plugin-band">
   <div class="section-label"><span class="eyebrow">Plugins</span>{{if .CanPickPanels}}<a href="/dashboard/panels" class="note mono">choose panels →</a>{{end}}</div>
   {{if .PluginPanels}}<div class="grid g-2 plugin-panels">
-    {{range .PluginPanels}}<div class="plugin-panel" hx-get="{{.Wrap}}" hx-trigger="load" hx-swap="outerHTML"><div class="panel"><div class="note">Loading {{.Plugin}}&hellip;</div></div></div>
+    {{range .PluginPanels}}<div class="plugin-panel" hx-get="{{.Wrap}}" hx-trigger="load" hx-swap="outerHTML" data-plugin-name="{{.Plugin}}"><div class="panel"><div class="note">Loading {{.Plugin}}&hellip;</div></div></div>
     {{end}}
   </div>{{end}}
   </section>

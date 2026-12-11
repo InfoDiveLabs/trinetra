@@ -156,6 +156,10 @@ func newHandler(d Deps) http.Handler {
 	mux.HandleFunc("POST /integrations/{id}/push", integrationsMutation(d, integrationPushHandler(d)))
 	mux.HandleFunc("GET /p/{plugin}/{page}", requireRole(RoleViewer, d, pluginPageHandler(d)))
 	mux.HandleFunc("GET /plugins/slot", requireRole(RoleViewer, d, pluginSlotHandler(d)))
+	mux.HandleFunc("GET /plugins/confirm", requireRole(RoleViewer, d, pluginConfirmHandler(d)))
+	mux.HandleFunc("POST /plugins/confirm", requireRole(RoleViewer, d, func(w http.ResponseWriter, r *http.Request) {
+		requireCSRF(pluginConfirmHandler(d)).ServeHTTP(w, r)
+	}))
 	mux.HandleFunc("POST /plugins/action", requireRole(RoleViewer, d, func(w http.ResponseWriter, r *http.Request) {
 		requireCSRF(pluginActionHandler(d)).ServeHTTP(w, r)
 	}))

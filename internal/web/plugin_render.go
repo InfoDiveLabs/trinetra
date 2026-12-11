@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -23,23 +24,28 @@ const slotWebDeadline = protocol.RenderSlotTimeout + 500*time.Millisecond
 type kvPair struct{ K, V string }
 
 type ActionView struct {
-	PluginID  string
-	ID        string
-	Label     string
-	Confirm   string
-	Mutating  bool
-	Params    []kvPair
-	Node      string
-	Container string
-	CSRF      string
-	Ticketed  bool
-	Critical  bool
-	Denied    bool
-	Perm      string
-	Verb      string
-	Target    string
-	NodeName  string
-	Nonce     string
+	PluginID      string
+	PluginName    string
+	PluginVersion string
+	Trust         string
+	ID            string
+	Label         string
+	Confirm       string
+	Mutating      bool
+	Params        []kvPair
+	Node          string
+	Container     string
+	CSRF          string
+	Ticketed      bool
+	Critical      bool
+	Denied        bool
+	Needs         manifest.Role
+	Perm          string
+	Verb          string
+	Target        string
+	NodeName      string
+	Nonce         string
+	ConfirmHref   string
 }
 
 type fieldView struct {
@@ -123,8 +129,8 @@ type slotItem struct {
 }
 
 type slotView struct {
-	PluginID string
-	Items    []slotItem
+	PluginID, Src string
+	Items         []slotItem
 }
 
 type errorCardView struct {
@@ -140,7 +146,7 @@ var (
 
 func widgetTemplates() (*template.Template, error) {
 	widgetTmplOnce.Do(func() {
-		widgetTmpl, widgetTmplErr = template.New("plugin_widgets.html").Funcs(funcMap).ParseFS(templatesFS, "templates/plugin_widgets.html")
+		widgetTmpl, widgetTmplErr = template.New("plugin_widgets.html").Funcs(funcMap).ParseFS(templatesFS, "templates/plugin_widgets.html", "templates/plugin_confirm.html")
 	})
 	return widgetTmpl, widgetTmplErr
 }
@@ -244,16 +250,21 @@ func renderSlot(ctx context.Context, d Deps, r *http.Request, req plugin.UIReque
 		csrf = sess.CSRF
 	}
 	decl, _ := st.Manifest.SlotDecl(req.Request.Slot, req.Request.SlotID)
+	q := url.Values{"slot": {string(req.Request.Slot)}, "plugin": {req.PluginID}, "slot_id": {req.Request.SlotID}}
+	if c := req.Request.Context.Container; c != "" {
+		q.Set("container", c)
+	}
 	return renderWidgets(st, out.res.Widgets, widgetCtx{
 		CSRF: csrf, Node: req.Node, Container: req.Request.Context.Container, Role: manifest.Role(currentRole(r)), NodeName: hostNameFor(r, d),
 		IDPrefix: "pc-" + req.PluginID + "-" + req.Request.SlotID, Refused: refused,
 		SlotTitle: decl.Title, PluginName: st.Manifest.Name, NodePrefix: nodeFrom(r).Prefix,
+		Src: nodeHref(nodeFrom(r).Prefix, "/plugins/slot?"+q.Encode()),
 	}), false, out.res.State
 }
 
 type widgetCtx struct {
 	CSRF, Node, Container, IDPrefix, NodeName string
-	SlotTitle, PluginName, NodePrefix         string
+	SlotTitle, PluginName, NodePrefix, Src    string
 	Role                                      manifest.Role
 	Refused                                   map[int]refusal
 }
@@ -302,7 +313,7 @@ func actionTarget(info manifest.PermInfo, container string, params map[string]st
 }
 
 func renderWidgets(st plugin.Status, ws []protocol.Widget, c widgetCtx) template.HTML {
-	sv := slotView{PluginID: st.ID}
+	sv := slotView{PluginID: st.ID, Src: c.Src}
 	group := ""
 	for i, w := range ws {
 		if why, ok := c.Refused[i]; ok {
@@ -344,19 +355,15 @@ func widgetClass(variant string) string {
 
 func newActionView(st plugin.Status, id string, params map[string]string, c widgetCtx) ActionView {
 	decl, _ := st.Manifest.ActionDecl(id)
-	av := ActionView{PluginID: st.ID, ID: id, Label: decl.Label, Confirm: decl.Confirm, Mutating: decl.Mutating, Node: c.Node, Container: c.Container, CSRF: c.CSRF}
-	if av.Label == "" {
-		av.Label = id
+	av := ActionView{
+		PluginID: st.ID, PluginName: pluginText(st.ID, id, "name", st.Manifest.Name, st.ID), PluginVersion: st.Version, Trust: string(st.Trust),
+		ID: id, Label: pluginText(st.ID, id, "label", decl.Label, id), Confirm: pluginText(st.ID, id, "confirm", decl.Confirm, id),
+		Mutating: decl.Mutating, Node: c.Node, Container: c.Container, CSRF: c.CSRF, Denied: !mayRun(decl, c.Role), Needs: decl.MinRole,
 	}
 	if info := manifest.InfoOf(decl.Permission); decl.Permission != "" && info.Ticketed() {
-		av.Ticketed, av.Critical = true, info.Tier == manifest.TierCritical
+		av.Ticketed, av.Critical, av.Needs = true, info.Tier == manifest.TierCritical, manifest.RoleAdmin
 		av.Perm, av.Verb, av.NodeName = string(decl.Permission), decl.Verb, c.NodeName
 		av.Target = actionTarget(info, c.Container, params)
-		if c.Role != manifest.RoleAdmin {
-			av.Denied = true
-		} else {
-			av.Nonce = actionNonces.mint(nonceBind{CSRF: c.CSRF, Plugin: st.ID, Action: id, Perm: av.Perm, Verb: av.Verb, Node: c.Node, Container: c.Container, Target: params["target"]})
-		}
 	}
 	keys := make([]string, 0, len(params))
 	for k := range params {
@@ -366,6 +373,7 @@ func newActionView(st plugin.Status, id string, params map[string]string, c widg
 	for _, k := range keys {
 		av.Params = append(av.Params, kvPair{k, params[k]})
 	}
+	av.ConfirmHref = confirmHref(av)
 	return av
 }
 

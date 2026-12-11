@@ -292,24 +292,17 @@ func TestContainerDrawerUsesQueryEncoding(t *testing.T) {
 	}
 }
 
-func TestContainerActionsMountInDrawerHeader(t *testing.T) {
+func TestContainerActionsMountInDrawerActionsRow(t *testing.T) {
 	b, err := os.ReadFile("assets/app.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
-	if !strings.Contains(s, "swPluginContainerSlots(head,body,d.name)") {
-		t.Error("drawer must pass the header to swPluginContainerSlots")
+	if !strings.Contains(s, "swPluginContainerSlots(actionRow,body,d.name)") || !strings.Contains(s, "['container.action',actions]") {
+		t.Error("container.action host must be appended to the drawer's Actions row")
 	}
-	if !strings.Contains(s, "function swPluginContainerSlots(head,body,name)") || !strings.Contains(s, "['container.action',head]") {
-		t.Error("container.action host must be appended to the drawer header")
-	}
-	css, err := os.ReadFile("assets/style.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(css), ".drawer .dh-actions") {
-		t.Error("header actions row has no styles")
+	if strings.Contains(s, "dh-actions") {
+		t.Error("plugin actions are still placed in the sticky drawer header")
 	}
 }
 
