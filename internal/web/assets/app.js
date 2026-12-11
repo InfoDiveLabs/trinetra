@@ -1900,7 +1900,7 @@
     document.addEventListener('htmx:beforeSwap',function(e){
       if(e.detail.target!==dlg) return;
       e.detail.shouldSwap=true; e.detail.isError=false;
-      if((e.detail.serverResponse||'').indexOf('class="pc')<0){
+      if(!/class="pc[ "]/.test(e.detail.serverResponse||'')){
         e.detail.shouldSwap=false;
         var box=mkEl('div','pc pc-error');
         var h=mkEl('h2',null,'Cannot open this action'); h.id='pc-title'; box.appendChild(h);

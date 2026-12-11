@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -768,4 +769,65 @@ func TestDialogBidiStrings(t *testing.T) {
 	body := e.as(RoleAdmin).hx(http.MethodGet, stopURL, nil).Body.String()
 	mustNotContain(t, body, "\u202e", "\u0085", "\u2066")
 	mustContain(t, body, "Requested by the plugin <b>containers</b>", `type="submit">stop ua-api-gateway</button>`)
+}
+
+func TestUnknownNodeIs404(t *testing.T) {
+	m := newFakeManager(ctlStatus())
+	d := fleetAdminDeps(t, &fakeFleet{nodes: []protocol.NodeSummary{{ID: "self", Name: "self", Self: true}, {ID: "n-7f", Name: "web seven", State: "online"}}})
+	d.Plugins = func() plugin.Manager { return m }
+	e := &pluginEnv{t: t, d: d, h: newHandler(d), m: m, users: newUserStore(d.StateDir), sessions: newSessionStore(d.StateDir)}
+	a := e.as(RoleAdmin)
+	for _, node := range []string{"prod-db\u202e" + strings.Repeat("Z", 400), strings.Repeat("Z", 400), "ghost"} {
+		for _, rr := range []*httptest.ResponseRecorder{
+			a.hx(http.MethodGet, stopURL+"&node="+url.QueryEscape(node), nil),
+			a.hx(http.MethodPost, "/plugins/action", map[string][]string{"plugin": {"containers"}, "action": {"stop"}, "target": {"ua-api-gateway"}, "node": {node}, "confirmed": {"1"}}),
+		} {
+			body := rr.Body.String()
+			if rr.Code != http.StatusNotFound || len(m.actions) != 0 {
+				t.Errorf("%.12q: %d actions=%d", node, rr.Code, len(m.actions))
+			}
+			mustNotContain(t, body, "pw-host-mark", "\u202e", "ZZZZ", `name="nonce"`)
+		}
+	}
+	for _, node := range []string{"", "self", "n-7f"} {
+		q := stopURL
+		if node != "" {
+			q += "&node=" + node
+		}
+		if rr := a.hx(http.MethodGet, q, nil); rr.Code != http.StatusOK {
+			t.Errorf("node %q: %d", node, rr.Code)
+		}
+	}
+}
+
+func TestResultMessageNotCappedAtActionLimit(t *testing.T) {
+	e, m := confirmEnv(t, ctlStatus())
+	long := strings.Repeat("M", 400)
+	m.actionFn = func(protocol.UIActionRequest) (protocol.ActionResult, error) {
+		return protocol.ActionResult{OK: true, Message: long}, nil
+	}
+	a := e.as(RoleAdmin)
+	res := a.hx(http.MethodPost, "/plugins/action", dialogForm(t, a.hx(http.MethodGet, stopURL, nil).Body.String())).Body.String()
+	mustContain(t, res, long)
+	st := ctlStatus()
+	st.Manifest.Contributes.Actions[0].Label = strings.Repeat("L", 400)
+	e2, _ := confirmEnv(t, st)
+	body := e2.as(RoleAdmin).hx(http.MethodGet, stopURL, nil).Body.String()
+	mustNotContain(t, body, strings.Repeat("L", maxActionText+1))
+}
+
+func TestFlashReasonStripsBidiAndC1(t *testing.T) {
+	got := flashReason(errors.New("node a\u202eb\u0085c\u2066d\u061ce failed"))
+	if plugin.HasBidiOrC1(got) || got != "node abcde failed" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestDialogSwapGuardIsExact(t *testing.T) {
+	js, err := os.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, string(js), `/class="pc[ "]/.test(e.detail.serverResponse`)
+	mustNotContain(t, string(js), `indexOf('class="pc')`)
 }

@@ -46,13 +46,20 @@ type actionCall struct {
 
 var refusedText sync.Map
 
-const maxActionText = 160
+const (
+	maxActionText = 160
+	maxResultText = 2000
+)
 
 // pluginText returns s cut to maxActionText runes, or fallback when s carries a bidi or C1 control character; each refusal is logged once.
 func pluginText(pluginID, key, field, s, fallback string) string {
+	return pluginTextMax(pluginID, key, field, s, fallback, maxActionText)
+}
+
+func pluginTextMax(pluginID, key, field, s, fallback string, limit int) string {
 	if !plugin.HasBidiOrC1(s) {
-		if r := []rune(s); len(r) > maxActionText {
-			return string(r[:maxActionText-1]) + "…"
+		if r := []rune(s); len(r) > limit {
+			return string(r[:limit-1]) + "…"
 		}
 		return s
 	}
@@ -125,6 +132,11 @@ func actionError(w http.ResponseWriter, r *http.Request, d Deps, status int, msg
 	}
 }
 
+func hasNode(nodes []protocol.NodeSummary, id string) bool {
+	_, ok := findNode(nodes, id)
+	return ok
+}
+
 func resolveAction(w http.ResponseWriter, r *http.Request, d Deps, vals url.Values, withTarget bool) (*actionCall, bool) {
 	m := pluginManager(d)
 	if m == nil {
@@ -136,6 +148,12 @@ func resolveAction(w http.ResponseWriter, r *http.Request, d Deps, vals url.Valu
 	c.back = localPath(vals.Get("back"))
 	if c.back == "" {
 		c.back = actionBackPath(r)
+	}
+	if c.node != "" && c.node != protocol.SelfNodeID {
+		if _, nodes := resolveMasterAndNodes(r, d); !hasNode(nodes, c.node) {
+			actionError(w, r, d, http.StatusNotFound, "No such node.")
+			return nil, false
+		}
 	}
 	st, err := m.Get(pid)
 	switch {
@@ -382,7 +400,7 @@ func runAction(w http.ResponseWriter, r *http.Request, d Deps, c *actionCall) {
 	if !res.OK {
 		v.Outcome = "sent; the plugin reported a failure"
 	}
-	v.Says = pluginText(c.st.ID, c.decl.ID, "message", res.Message, "")
+	v.Says = pluginTextMax(c.st.ID, c.decl.ID, "message", res.Message, "", maxResultText)
 	if len(res.Widgets) > 0 && validateRender(protocol.RenderResult{Widgets: res.Widgets}, c.st) == nil {
 		csrf := ""
 		if sess != nil {

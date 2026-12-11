@@ -111,7 +111,7 @@ func renderPluginErr(w http.ResponseWriter, r *http.Request, d Deps, err error) 
 func flashReason(err error) string {
 	msg := strings.TrimPrefix(err.Error(), protocol.ErrUnavailable.Error()+": ")
 	msg = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || plugin.HasBidiOrC1(string(r)) {
 			return -1
 		}
 		return r
