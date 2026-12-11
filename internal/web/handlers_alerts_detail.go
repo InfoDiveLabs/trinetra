@@ -28,6 +28,7 @@ type alertDetailView struct {
 	Title, Key                string
 	Severity, SevClass        string
 	Reason, Since, SinceAt    string
+	From, FromHref            string
 	Active, Acked, CanRespond bool
 	Offline                   bool
 	RemoteReason              string
@@ -99,7 +100,15 @@ func alertDetailFor(r *http.Request, d Deps, key string) (alertDetailView, bool)
 	v.Title = latest
 	if active != nil {
 		v.Active, v.Acked = true, active.Acked
-		v.Reason, v.Since, v.SinceAt = hostLabel(active.Reason, 300), agoText(active.Since), silenceTimeText(active.Since)
+		v.Since, v.SinceAt = agoText(active.Since), silenceTimeText(active.Since)
+		if active.From != "" {
+			v.From = active.From
+			if id, ok := strings.CutPrefix(active.Reason, "plugin:"); ok {
+				v.FromHref = pluginPageHref(r, d, id)
+			}
+		} else {
+			v.Reason = hostLabel(active.Reason, 300)
+		}
 		if active.Title != "" {
 			v.Title = active.Title
 		}
@@ -116,6 +125,16 @@ func alertDetailFor(r *http.Request, d Deps, key string) (alertDetailView, bool)
 	}
 	v.Severity, v.SevClass = alertSeverity(sev)
 	return v, true
+}
+
+// pluginPageHref is the first page the plugin shows in the sidebar, or "" when it has none this role may see.
+func pluginPageHref(r *http.Request, d Deps, id string) string {
+	for _, o := range slotOffers(r, d, manifest.SlotNavPage) {
+		if o.PluginID == id {
+			return navItemFor(o, nodeFrom(r).Prefix).Href
+		}
+	}
+	return ""
 }
 
 func renderAlertDetail(w http.ResponseWriter, status int, v alertDetailView) {

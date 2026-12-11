@@ -87,3 +87,41 @@ func TestIntegrationPageLeadsWithSettingsAndFoldsTheInternals(t *testing.T) {
 		t.Error("the update is offered more than once")
 	}
 }
+
+func TestDisabledPluginPageSaysItIsTurnedOff(t *testing.T) {
+	st := connected("uptime", "Uptime")
+	st.State = plugin.StateInstalled
+	st.Manifest.Contributes.Slots = demoStatus().Manifest.Contributes.Slots
+	e := newPluginEnv(t, newFakeManager(st))
+	rr := e.get(RoleAdmin, "/p/uptime/main")
+	body := rr.Body.String()
+	if !strings.Contains(body, "Uptime is turned off") || !strings.Contains(body, `href="/integrations/uptime"`) {
+		t.Errorf("no way back to switch it on:\n%s", body)
+	}
+	if strings.Contains(body, "no such page") {
+		t.Error("a disabled plugin page reads as missing")
+	}
+	if v := e.get(RoleViewer, "/p/uptime/main").Body.String(); !strings.Contains(v, "Uptime is turned off") || strings.Contains(v, `href="/integrations/uptime"`) {
+		t.Errorf("a viewer should be told to ask an admin, not linked to settings:\n%s", v)
+	}
+	if rr := e.get(RoleAdmin, "/p/nope/main"); !strings.Contains(rr.Body.String(), "Not found") || strings.Contains(rr.Body.String(), "turned off") {
+		t.Error("an unknown plugin id must stay a plain 404")
+	}
+}
+
+func TestNotFoundAndDeniedUseLineIconsNotEmoji(t *testing.T) {
+	e := newPluginEnv(t, newFakeManager())
+	for _, path := range []string{"/p/nope/main", "/users"} {
+		role := RoleAdmin
+		if path == "/users" {
+			role = RoleViewer
+		}
+		body := e.get(role, path).Body.String()
+		if strings.ContainsAny(body, "🔍⛔") {
+			t.Errorf("%s still uses an emoji", path)
+		}
+		if !strings.Contains(body, `class="denied"`) && !strings.Contains(body, `panel denied`) {
+			t.Errorf("%s is not the denied/not-found panel", path)
+		}
+	}
+}

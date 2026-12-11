@@ -35,6 +35,7 @@ var navIcons = map[string]string{
 	"target":      `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>`,
 	"file-text":   `<path d="M15 3H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6z"/><path d="M15 3v3h3M9 10h6M9 14h6M9 18h3"/>`,
 	"wallet":      `<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><path d="M16 14h.01"/>`,
+	"search":      `<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>`,
 	"more":        `<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>`,
 	// service states on the status page
 	"operational": `<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>`,

@@ -189,7 +189,46 @@ func pluginPageHandler(d Deps) http.HandlerFunc {
 			}
 			return
 		}
+		if m := pluginManager(d); m != nil {
+			if st, err := m.Get(pid); err == nil && st.State == plugin.StateInstalled && hasNavSlot(st, sid) {
+				renderPluginOff(w, r, d, st)
+				return
+			}
+		}
 		renderNotFound(w, r, d, "no such page")
+	}
+}
+
+func hasNavSlot(st plugin.Status, slotID string) bool {
+	for _, s := range st.Manifest.Contributes.Slots {
+		if s.Slot == manifest.SlotNavPage && s.ID == slotID {
+			return true
+		}
+	}
+	return false
+}
+
+// PluginOffData is the page a bookmark to a disabled plugin's page lands on.
+type PluginOffData struct {
+	PageData
+	Name, Href string
+	CanToggle  bool
+}
+
+func renderPluginOff(w http.ResponseWriter, r *http.Request, d Deps, st plugin.Status) {
+	name := hostLabel(st.Manifest.Name, 60)
+	if name == "" {
+		name = hostLabel(st.ID, 60)
+	}
+	data := PluginOffData{PageData: newPageData(r, d, name, name+" is turned off"), Name: name, Href: "/integrations/" + url.PathEscape(st.ID), CanToggle: currentRole(r) == string(RoleAdmin)}
+	tmpl, err := template.New("base.html").Funcs(funcMap).ParseFS(templatesFS, "templates/base.html", "templates/plugin_off.html")
+	if err == nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		err = tmpl.ExecuteTemplate(w, "base.html", data)
+	}
+	if err != nil {
+		webLog.Errorf("web: render plugin off: %v", err)
 	}
 }
 

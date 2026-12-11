@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -18,7 +19,7 @@ func TestAlertDetailFragment(t *testing.T) {
 	if rr.Code != http.StatusOK || strings.Contains(body, "<html") {
 		t.Fatalf("status %d:\n%s", rr.Code, body)
 	}
-	for _, want := range []string{"Disk full", `<span class="mono">disk:/ data</span>`, "critical", "disk:/ data = 95 &gt;= 90", "5m ago", "Telegram", "fired", ">Ack<", "data-drawer-close"} {
+	for _, want := range []string{"Disk full", `<span class="mono note">disk:/ data</span>`, "critical", "disk:/ data = 95 &gt;= 90", "5m ago", "Telegram", "fired", ">Ack<", "data-drawer-close"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("fragment lacks %q:\n%s", want, body)
 		}
@@ -62,5 +63,23 @@ func TestAlertRowsOpenDetail(t *testing.T) {
 	hist := body[strings.Index(body, "Recent history"):]
 	if strings.Contains(hist, "card-actions") {
 		t.Errorf("history rows have an actions cell")
+	}
+}
+
+func TestAlertDetailNamesThePluginSourceAndKeepsTheKeyLast(t *testing.T) {
+	up := demoStatus()
+	up.ID, up.Manifest.ID, up.Manifest.Name = "uptime", "uptime", "Uptime"
+	m := newFakeManager(up)
+	m.offers = []plugin.SlotOffer{navOffer("uptime", "checks", "Checks", "monitor", "", 0)}
+	e := alertHookEnv(t, m, protocol.AlertRecord{Key: "plugin.uptime.check.db.down", Title: "db is down", Severity: "critical", Time: time.Now().Unix(), Source: "plugin:uptime"})
+	b := e.get(RoleAdmin, "/alerts/detail?key=plugin.uptime.check.db.down").Body.String()
+	if !strings.Contains(b, `<dt>Source</dt><dd><a href="/p/uptime/checks">Uptime</a></dd>`) {
+		t.Errorf("the source is not a link to the plugin page:\n%s", b)
+	}
+	if strings.Contains(b, "<dt>Reason</dt>") || strings.Contains(b, "plugin:uptime") {
+		t.Error("the plugin id is shown as a reason")
+	}
+	if strings.Index(b, `>Key</dt>`) < strings.Index(b, "<dt>Since</dt>") {
+		t.Error("the internal key should sit below the facts an operator reads")
 	}
 }
