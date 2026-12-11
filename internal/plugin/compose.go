@@ -3,6 +3,8 @@ package plugin
 import (
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
+	"maps"
+	"slices"
 )
 
 type composed struct {
@@ -83,7 +85,48 @@ func (m *composed) ActionRefusal(r ActionRefusalRequest) (ActionRefusalResult, e
 	return m.fleet.RelayRefusal(r)
 }
 
+// RowHooks answers for any number of rows by asking for at most protocol.MaxHookRows at a time; services and processes get no actions, and errors always use this node's plugins.
 func (m *composed) RowHooks(r RowHooksRequest) (RowHooksResult, error) {
+	switch r.Object {
+	case "service", "process":
+		return RowHooksResult{}, nil
+	case "error":
+		r.Node = ""
+	}
+	var out RowHooksResult
+	rows := r.Rows
+	for first := true; first || len(rows) > 0; first = false {
+		n := min(len(rows), protocol.MaxHookRows)
+		part := r
+		part.Rows, rows = rows[:n], rows[n:]
+		res, err := m.rowHooksBatch(part)
+		if err != nil {
+			return RowHooksResult{}, err
+		}
+		for _, col := range res.Columns {
+			i := slices.IndexFunc(out.Columns, func(o RowColumn) bool { return o.PluginID == col.PluginID && o.SlotID == col.SlotID })
+			if i < 0 {
+				out.Columns = append(out.Columns, col)
+				continue
+			}
+			o := &out.Columns[i]
+			o.Failing = o.Failing || col.Failing
+			if o.Cells == nil {
+				o.Cells = map[string]protocol.Cell{}
+			}
+			maps.Copy(o.Cells, col.Cells)
+		}
+		for k, a := range res.Actions {
+			if out.Actions == nil {
+				out.Actions = map[string][]RowAction{}
+			}
+			out.Actions[k] = a
+		}
+	}
+	return out, nil
+}
+
+func (m *composed) rowHooksBatch(r RowHooksRequest) (RowHooksResult, error) {
 	if IsLocalNode(r.Node) {
 		if m.ui == nil {
 			return RowHooksResult{}, protocol.ErrUnavailable

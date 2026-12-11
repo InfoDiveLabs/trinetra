@@ -37,13 +37,11 @@ func (u *UI) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
 		return plugin.RowHooksResult{}, protocol.ErrUnavailable
 	}
 	slot := manifest.Slot(r.Object + ".action")
-	var labelled map[string]bool
-	if r.Object == "container" && u.labelled != nil {
-		labelled = u.labelled()
-	}
+	r.Rows = dedupeRows(r.Rows)
+	rc := &rowCtx{ui: u}
 	byRow := map[string][]rowAction{}
 	for _, p := range inv.Enabled() {
-		for _, a := range u.rowActionsOf(p, slot, r, labelled) {
+		for _, a := range u.rowActionsOf(p, slot, r, rc) {
 			for _, row := range a.rows {
 				byRow[row] = append(byRow[row], rowAction{a.RowAction, a.order})
 			}
@@ -79,7 +77,48 @@ type slotRows struct {
 	rows []string
 }
 
-func (u *UI) rowActionsOf(p plugin.Installed, slot manifest.Slot, r plugin.RowHooksRequest, labelled map[string]bool) []slotRows {
+// rowCtx holds what one RowHooks call reads at most once: the deny list and, only when a grant uses label scope, the labelled containers.
+type rowCtx struct {
+	ui       *UI
+	deny     []string
+	denyRead bool
+	labelled map[string]bool
+	labRead  bool
+}
+
+func (c *rowCtx) denied(name string) bool {
+	if !c.denyRead {
+		c.denyRead = true
+		if c.ui.actions != nil && c.ui.actions.d.Deny != nil {
+			c.deny = c.ui.actions.d.Deny()
+		}
+	}
+	return globAny(c.deny, name) != ""
+}
+
+func (c *rowCtx) isLabelled(name string) bool {
+	if !c.labRead {
+		c.labRead = true
+		if c.ui.labelled != nil {
+			c.labelled = c.ui.labelled()
+		}
+	}
+	return c.labelled[name]
+}
+
+func dedupeRows(rows []protocol.RowRef) []protocol.RowRef {
+	seen := make(map[string]bool, len(rows))
+	out := make([]protocol.RowRef, 0, len(rows))
+	for _, row := range rows {
+		if !seen[row.Key] {
+			seen[row.Key] = true
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func (u *UI) rowActionsOf(p plugin.Installed, slot manifest.Slot, r plugin.RowHooksRequest, rc *rowCtx) []slotRows {
 	if major, minor, err := manifest.HostAPIFloor(p.Manifest.HostAPI); err != nil || major < 1 || major == 1 && minor < 5 {
 		return nil
 	}
@@ -96,7 +135,7 @@ func (u *UI) rowActionsOf(p plugin.Installed, slot manifest.Slot, r plugin.RowHo
 		ticketed := decl.Permission != "" && info.Ticketed()
 		var granted manifest.PermScope
 		if ticketed {
-			if r.Role != manifest.RoleAdmin {
+			if r.Role != manifest.RoleAdmin || u.actions == nil {
 				continue
 			}
 			sc, ok, _ := u.actions.Grant(p.ID)
@@ -112,7 +151,7 @@ func (u *UI) rowActionsOf(p plugin.Installed, slot manifest.Slot, r plugin.RowHo
 			if !protocol.ValidRowKey(row.Key) || len(d.States) > 0 && !slices.Contains(d.States, row.State) {
 				continue
 			}
-			if ticketed && !u.rowTargetOK(r.Object, info, granted, row.Key, labelled) {
+			if ticketed && !rowTargetOK(r.Object, info, granted, row.Key, rc) {
 				continue
 			}
 			sr.rows = append(sr.rows, row.Key)
@@ -128,15 +167,18 @@ func rowVerbGranted(info manifest.PermInfo, verb string, g manifest.PermScope) b
 	return len(info.Verbs) == 0 || slices.Contains(info.Verbs, verb) && g.AllowsVerb(verb)
 }
 
-func (u *UI) rowTargetOK(object string, info manifest.PermInfo, g manifest.PermScope, key string, labelled map[string]bool) bool {
+func rowTargetOK(object string, info manifest.PermInfo, g manifest.PermScope, key string, rc *rowCtx) bool {
 	if info.Targets == "" {
 		return true
 	}
 	if object != "container" || info.Targets != "containers" {
 		return false
 	}
-	if u.actions != nil && u.actions.denied(key) {
+	if rc.denied(key) {
 		return false
 	}
-	return manifest.TargetMatch(g.Targets, key, labelled[key])
+	if manifest.TargetMatch(g.Targets, key, false) {
+		return true
+	}
+	return slices.Contains(g.Targets, "label") && manifest.TargetMatch(g.Targets, key, rc.isLabelled(key))
 }

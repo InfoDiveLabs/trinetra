@@ -129,9 +129,7 @@ func TestRowActionsUnticketed(t *testing.T) {
 
 func TestRowActionOrder(t *testing.T) {
 	r := rowRig(t)
-	p, _ := r.inv.Get("ctl")
 	r.inv.add(plugin.Installed{ID: "ctl", State: plugin.StateInstalled})
-	_ = p
 	mk := func(id string, orders ...int) plugin.Installed {
 		in := issuesPlugin(id, 0, "^1.5")
 		in.Manifest.Contributes.Slots = nil
@@ -148,18 +146,68 @@ func TestRowActionOrder(t *testing.T) {
 	r.inv.add(mk("zeta", 100, 100, 100, 100, 100))
 	r.inv.add(mk("alpha", 100, 5, 100, 100, 100))
 	res := r.hooks("error", manifest.RoleViewer, protocol.RowRef{Key: "e1"})
-	got := res.Actions["e1"]
-	if len(got) != 8 {
-		t.Fatalf("kept %d, want 8", len(got))
+	var got []string
+	for _, a := range res.Actions["e1"] {
+		got = append(got, a.SlotID)
 	}
-	if got[0].PluginID != "alpha" || got[0].SlotID != "alpha-b" {
-		t.Fatalf("lowest order first: %+v", got[0])
+	want := []string{"alpha-b", "alpha-a", "alpha-c", "alpha-d", "alpha-e", "zeta-a", "zeta-b", "zeta-c"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%v, want %v", got, want)
 	}
-	for i := 2; i < len(got); i++ {
-		a, b := got[i-1], got[i]
-		if a.PluginID > b.PluginID || a.PluginID == b.PluginID && a.SlotID > b.SlotID {
-			t.Fatalf("not sorted at %d: %+v then %+v", i, a, b)
-		}
+}
+
+func TestRowHooksDuplicateKeys(t *testing.T) {
+	r := rowRig(t)
+	web := protocol.RowRef{Key: "web", State: "running"}
+	res := r.hooks("container", manifest.RoleAdmin, web, web, web)
+	if got := actionKeys(res, "web"); !slices.Equal(got, []string{"stop"}) {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestRowHooksNilActionsNoPanic(t *testing.T) {
+	r := rowRig(t)
+	u := NewUI(func() plugin.Inventory { return r.inv }, nil, nil, nil, nil)
+	res, err := u.RowHooks(plugin.RowHooksRequest{Object: "container", Rows: []protocol.RowRef{{Key: "web", State: "running"}}, Role: manifest.RoleAdmin})
+	if err != nil || len(res.Actions) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestRowHooksTicketedOnNodeRowsNone(t *testing.T) {
+	r := rowRig(t)
+	p, _ := r.inv.Get("ctl")
+	p.Manifest.Contributes.Slots = []manifest.SlotDecl{{Slot: manifest.SlotNodeAction, ID: "stop", Title: "Stop", MinRole: manifest.RoleAdmin}}
+	p.GrantedPlacements = []string{"action node stop"}
+	r.inv.add(p)
+	if res := r.hooks("node", manifest.RoleAdmin, protocol.RowRef{Key: "web"}); len(res.Actions) != 0 {
+		t.Fatalf("%+v", res.Actions)
+	}
+}
+
+func TestRowHooksCaseMismatchNone(t *testing.T) {
+	r := rowRig(t)
+	res := r.hooks("container", manifest.RoleAdmin, protocol.RowRef{Key: "WEB", State: "running"}, protocol.RowRef{Key: "web", State: "Running"})
+	if len(res.Actions) != 0 {
+		t.Fatalf("%+v", res.Actions)
+	}
+}
+
+func TestRowHooksDockerOnlyForLabelGrants(t *testing.T) {
+	r := rowRig(t)
+	calls := 0
+	r.s.UI.labelled = func() map[string]bool { calls++; return map[string]bool{"cache": true} }
+	rows := []protocol.RowRef{{Key: "web", State: "running"}, {Key: "cache", State: "running"}}
+	r.hooks("container", manifest.RoleAdmin, rows...)
+	if calls != 0 {
+		t.Fatalf("no label grant, %d lookups", calls)
+	}
+	p, _ := r.inv.Get("ctl")
+	p.GrantedScope = ctlScope(false, []string{"start", "stop"}, "label")
+	r.inv.add(p)
+	res := r.hooks("container", manifest.RoleAdmin, rows...)
+	if calls != 1 || !slices.Equal(actionKeys(res, "cache"), []string{"stop"}) || len(res.Actions["web"]) != 0 {
+		t.Fatalf("calls=%d %+v", calls, res.Actions)
 	}
 }
 

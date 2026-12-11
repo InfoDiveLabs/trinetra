@@ -2,13 +2,17 @@ package plugin
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-type fakeUI struct{ rendered, acted, slots, refused, hooked []string }
+type fakeUI struct {
+	rendered, acted, slots, refused, hooked []string
+	hookRows                                []int
+}
 
 func (f *fakeUI) Slots(manifest.Slot) ([]SlotOffer, error) {
 	f.slots = append(f.slots, "local")
@@ -24,14 +28,18 @@ func (f *fakeUI) ActionRefusal(r ActionRefusalRequest) (ActionRefusalResult, err
 }
 func (f *fakeUI) RowHooks(r RowHooksRequest) (RowHooksResult, error) {
 	f.hooked = append(f.hooked, "local")
-	return RowHooksResult{}, nil
+	f.hookRows = append(f.hookRows, len(r.Rows))
+	return hooksFor(r), nil
 }
 func (f *fakeUI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.acted = append(f.acted, r.Node)
 	return protocol.ActionResult{}, nil
 }
 
-type fakeFleet struct{ rendered, acted, slots, refused, hooked []string }
+type fakeFleet struct {
+	rendered, acted, slots, refused, hooked []string
+	hookRows                                []int
+}
 
 func (f *fakeFleet) Push(PushRequest) (PushResult, error)   { return PushResult{}, nil }
 func (f *fakeFleet) NodeStates(string) ([]NodeState, error) { return nil, nil }
@@ -49,7 +57,8 @@ func (f *fakeFleet) RelayRefusal(r ActionRefusalRequest) (ActionRefusalResult, e
 }
 func (f *fakeFleet) RelayRowHooks(r RowHooksRequest) (RowHooksResult, error) {
 	f.hooked = append(f.hooked, r.Node)
-	return RowHooksResult{}, nil
+	f.hookRows = append(f.hookRows, len(r.Rows))
+	return hooksFor(r), nil
 }
 func (f *fakeFleet) RelayAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.acted = append(f.acted, r.Node)
@@ -133,5 +142,62 @@ func TestComposeRoutesRemoteNodeToFleet(t *testing.T) {
 func TestIsLocalNode(t *testing.T) {
 	if !IsLocalNode("") || !IsLocalNode("self") || IsLocalNode("x") {
 		t.Fatal("IsLocalNode")
+	}
+}
+
+func hooksFor(r RowHooksRequest) RowHooksResult {
+	res := RowHooksResult{Actions: map[string][]RowAction{}}
+	for _, row := range r.Rows {
+		res.Actions[row.Key] = []RowAction{{PluginID: "p", ActionID: "a"}}
+	}
+	return res
+}
+
+func manyRows(n int) []protocol.RowRef {
+	rows := make([]protocol.RowRef, n)
+	for i := range rows {
+		rows[i] = protocol.RowRef{Key: fmt.Sprintf("r%d", i)}
+	}
+	return rows
+}
+
+func TestRowHooksBatchesLargeTables(t *testing.T) {
+	ui, fl := &fakeUI{}, &fakeFleet{}
+	m := Compose(nil, ui, nil, fl)
+	for _, node := range []string{"", "abc"} {
+		res, err := m.RowHooks(RowHooksRequest{Node: node, Object: "container", Rows: manyRows(800), Role: manifest.RoleAdmin})
+		if err != nil || len(res.Actions) != 800 {
+			t.Fatalf("node %q: %d rows answered, %v", node, len(res.Actions), err)
+		}
+	}
+	for _, got := range [][]int{ui.hookRows, fl.hookRows} {
+		if len(got) != 2 || got[0] != 500 || got[1] != 300 {
+			t.Fatalf("batches %v", got)
+		}
+	}
+}
+
+func TestRowHooksNeverForServicesAndProcesses(t *testing.T) {
+	ui, fl := &fakeUI{}, &fakeFleet{}
+	m := Compose(nil, ui, nil, fl)
+	for _, obj := range []string{"service", "process"} {
+		res, err := m.RowHooks(RowHooksRequest{Object: obj, Rows: manyRows(3), Role: manifest.RoleAdmin})
+		if err != nil || len(res.Actions) != 0 {
+			t.Fatalf("%s: %+v %v", obj, res, err)
+		}
+	}
+	if len(ui.hooked) != 0 || len(fl.hooked) != 0 {
+		t.Fatalf("plugins were asked: %v %v", ui.hooked, fl.hooked)
+	}
+}
+
+func TestRowHooksErrorsUseLocalPlugins(t *testing.T) {
+	ui, fl := &fakeUI{}, &fakeFleet{}
+	m := Compose(nil, ui, nil, fl)
+	if _, err := m.RowHooks(RowHooksRequest{Node: "abc", Object: "error", Rows: manyRows(2), Role: manifest.RoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ui.hooked) != 1 || len(fl.hooked) != 0 {
+		t.Fatalf("ui=%v fleet=%v", ui.hooked, fl.hooked)
 	}
 }
