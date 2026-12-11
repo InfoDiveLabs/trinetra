@@ -291,15 +291,21 @@
   });
 
   // ---- alert detail drawer: a host fragment loaded into the drawer ----
+  var drawerSeq=0;
   function swLoadDrawer(url){
+    var seq=++drawerSeq;
     function show(inner){ drawer.innerHTML=inner; drawer.classList.add('on'); dScrim.classList.add('on'); if(window.htmx) htmx.process(drawer); }
     fetch(url,{credentials:'same-origin'})
-      .then(function(r){ return r.text().then(function(t){ if(r.status!==200&&r.status!==404) throw new Error('HTTP '+r.status); show(t); }); })
+      .then(function(r){
+        if(r.status===401||r.redirected&&/\/login/.test(r.url)) throw new Error('Session expired \u2014 reload to sign in');
+        return r.text().then(function(t){ if(r.status!==200&&r.status!==404) throw new Error('HTTP '+r.status); if(seq===drawerSeq) show(t); });
+      })
       .catch(function(err){
+        if(seq!==drawerSeq) return;
         drawer.innerHTML='';
         var head=mkEl('div','dh'); head.appendChild(mkEl('div','eyebrow','alert'));
         var x=mkEl('button','icon-btn','\u2715'); x.setAttribute('data-drawer-close',''); head.appendChild(x);
-        var body=mkEl('div','db'); body.appendChild(mkEl('p','note','Could not load this alert: '+err.message));
+        var body=mkEl('div','db'); body.appendChild(mkEl('p','note',/^Session/.test(err.message)?err.message:'Could not load this alert: '+err.message));
         drawer.appendChild(head); drawer.appendChild(body);
         drawer.classList.add('on'); dScrim.classList.add('on');
       });

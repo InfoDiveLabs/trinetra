@@ -7,7 +7,6 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -43,19 +42,13 @@ func slotOffers(r *http.Request, d Deps, slot manifest.Slot) []plugin.SlotOffer 
 	rank := manifest.RoleRank(manifest.Role(currentRole(r)))
 	var out []plugin.SlotOffer
 	for _, o := range offers {
-		if rank >= manifest.RoleRank(o.MinRole) && rank > 0 && (slot != manifest.SlotAlertSection || alertSectionAllowed(m, o)) {
+		if rank >= manifest.RoleRank(o.MinRole) && rank > 0 {
 			o.Title = pluginText(o.PluginID, o.SlotID, "slot title", o.Title, o.SlotID)
 			o.PluginName = pluginText(o.PluginID, o.SlotID, "name", o.PluginName, o.PluginID)
 			out = append(out, o)
 		}
 	}
 	return out
-}
-
-// alertSectionAllowed reports whether the plugin was granted alerts.read and the placement of this alert section, the two things that let it see an alert key.
-func alertSectionAllowed(m plugin.Manager, o plugin.SlotOffer) bool {
-	st, err := m.Get(o.PluginID)
-	return err == nil && slices.Contains(st.Granted, manifest.PermAlertsRead) && slices.Contains(st.GrantedPlacements, "section alert "+o.SlotID)
 }
 
 func slotRefFor(r *http.Request, o plugin.SlotOffer, container string) pluginSlotRef {

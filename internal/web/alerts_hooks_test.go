@@ -196,22 +196,12 @@ func TestAlertDialogNamesTheAlert(t *testing.T) {
 func TestAlertSections(t *testing.T) {
 	a, b := noiseStatus(), hookStatus("correlate", "What changed")
 	a.Manifest.Contributes.Slots = append(a.Manifest.Contributes.Slots, manifest.SlotDecl{Slot: manifest.SlotAlertSection, ID: "noise", Title: "Noise"})
-	a.GrantedPlacements = []string{"section alert noise"}
-	b.Manifest.Permissions = append(b.Manifest.Permissions, manifest.PermAlertsRead)
-	b.Granted = append(b.Granted, manifest.PermAlertsRead)
 	b.Manifest.Contributes.Slots = []manifest.SlotDecl{{Slot: manifest.SlotAlertSection, ID: "changes", Title: "What changed"}}
-	b.GrantedPlacements = []string{"section alert changes"}
-	c := hookStatus("nogrant", "No grant")
-	c.Manifest.Contributes.Slots = []manifest.SlotDecl{{Slot: manifest.SlotAlertSection, ID: "x", Title: "X"}}
-	c.GrantedPlacements = []string{"section alert x"}
-	d := noiseStatus()
-	d.ID, d.Manifest.ID = "unplaced", "unplaced"
-	d.Manifest.Contributes.Slots = []manifest.SlotDecl{{Slot: manifest.SlotAlertSection, ID: "y", Title: "Y"}}
-	m := newFakeManager(a, b, c, d)
+	m := newFakeManager(a, b)
 	offer := func(pid, name, id, title string) plugin.SlotOffer {
 		return plugin.SlotOffer{PluginID: pid, PluginName: name, Slot: manifest.SlotAlertSection, SlotID: id, Title: title, MinRole: manifest.RoleViewer}
 	}
-	m.offers = []plugin.SlotOffer{offer("noise", "Noise", "noise", "Noise"), offer("correlate", "What changed", "changes", "What changed"), offer("nogrant", "No grant", "x", "X"), offer("unplaced", "Unplaced", "y", "Y")}
+	m.offers = []plugin.SlotOffer{offer("noise", "Noise", "noise", "Noise"), offer("correlate", "What changed", "changes", "What changed")}
 	m.renderFn = func(r plugin.UIRequest) (protocol.RenderResult, error) {
 		return protocol.RenderResult{Widgets: []protocol.Widget{{Kind: protocol.WidgetText, Text: &protocol.TextWidget{Text: "fires " + r.Request.Context.Params["alert"]}}}}, nil
 	}
@@ -242,8 +232,5 @@ func TestAlertSections(t *testing.T) {
 	}
 	if rr := e.get(RoleViewer, "/plugins/slot?slot=alert.section&plugin=noise&slot_id=noise&wrap=1"); rr.Code != http.StatusBadRequest {
 		t.Errorf("a section without an alert = %d", rr.Code)
-	}
-	if rr := e.get(RoleViewer, "/plugins/slot?slot=alert.section&plugin=unplaced&slot_id=y&wrap=1&alert=k"); rr.Code != http.StatusNotFound {
-		t.Errorf("an ungranted section rendered: %d", rr.Code)
 	}
 }

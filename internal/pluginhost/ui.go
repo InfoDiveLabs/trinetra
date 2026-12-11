@@ -68,6 +68,21 @@ func (u *UI) enabled(id string) (plugin.Installed, error) {
 	return p, nil
 }
 
+// slotConsented reports whether a core-screen slot may be offered and rendered: from host_api 1.5 its placement must have been consented to, and an alert section also needs alerts.read.
+func slotConsented(p plugin.Installed, d manifest.SlotDecl) bool {
+	if !hostFloor15(p) {
+		return true
+	}
+	lines := manifest.Placements(manifest.Manifest{HostAPI: p.Manifest.HostAPI, Contributes: manifest.Contributes{Slots: []manifest.SlotDecl{d}}})
+	if len(lines) == 0 {
+		return true
+	}
+	if !p.PlacementGranted(lines[0]) {
+		return false
+	}
+	return d.Slot != manifest.SlotAlertSection || len(manifest.Missing(p.Granted, []manifest.Permission{manifest.PermAlertsRead})) == 0
+}
+
 func roleOK(have, need manifest.Role) bool {
 	if need == "" {
 		need = manifest.RoleViewer
@@ -88,6 +103,9 @@ func (u *UI) Slots(slot manifest.Slot) ([]plugin.SlotOffer, error) {
 	for _, p := range inv.Enabled() {
 		for _, d := range p.Manifest.Contributes.Slots {
 			if d.Slot != slot {
+				continue
+			}
+			if !slotConsented(p, d) {
 				continue
 			}
 			min := d.MinRole
@@ -117,6 +135,9 @@ func (u *UI) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {
 	}
 	for _, d := range p.Manifest.Contributes.Slots {
 		if d.Slot == r.Request.Slot && d.ID == r.Request.SlotID {
+			if !slotConsented(p, d) {
+				return protocol.RenderResult{}, fmt.Errorf("%w: %s was not granted the placement of slot %s/%s", protocol.ErrPermissionDenied, r.PluginID, d.Slot, d.ID)
+			}
 			if !roleOK(r.Request.User.Role, d.MinRole) {
 				return protocol.RenderResult{}, fmt.Errorf("%w: slot %s needs role %s", protocol.ErrPermissionDenied, d.ID, d.MinRole)
 			}

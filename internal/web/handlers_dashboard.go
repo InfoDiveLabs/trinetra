@@ -22,6 +22,7 @@ type activeAlertView struct {
 	// Critical mirrors trinetra.ActiveAlert.Critical -- the severity of whatever condition
 	// raised this alert, recorded at fire time -- so callers.
 	Critical bool
+	Severity string
 }
 
 // activeAlertsViaAPI returns this request's active alerts, memoized via the request-scoped
@@ -55,6 +56,7 @@ func fetchActiveAlertsViaAPI(r *http.Request, d Deps) []activeAlertView {
 			Since:    rec.Time,
 			Acked:    rec.Acked,
 			Critical: rec.Severity == "critical",
+			Severity: rec.Severity,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

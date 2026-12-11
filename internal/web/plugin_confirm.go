@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -250,12 +249,7 @@ func (c *actionCall) rowTarget(r *http.Request, d Deps) string {
 		return "alert " + hostLabel(name, 64)
 	}
 	if hasSlotAction(c.st.Manifest, manifest.SlotNodeAction, c.decl.ID) {
-		return cutRunes(strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return -1
-			}
-			return r
-		}, nodeDisplayName(r, d, t)), 64)
+		return hostLabel(nodeDisplayName(r, d, t), 64)
 	}
 	return ""
 }

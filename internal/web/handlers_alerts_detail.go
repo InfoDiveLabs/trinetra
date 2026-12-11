@@ -99,15 +99,18 @@ func alertDetailFor(r *http.Request, d Deps, key string) (alertDetailView, bool)
 	v.Title = latest
 	if active != nil {
 		v.Active, v.Acked = true, active.Acked
-		v.Reason, v.Since, v.SinceAt = active.Reason, agoText(active.Since), silenceTimeText(active.Since)
+		v.Reason, v.Since, v.SinceAt = hostLabel(active.Reason, 300), agoText(active.Since), silenceTimeText(active.Since)
 		if active.Title != "" {
 			v.Title = active.Title
 		}
-		sev = "warning"
-		if active.Critical {
-			sev = "critical"
+		if sev = active.Severity; sev == "" {
+			sev = "warning"
+			if active.Critical {
+				sev = "critical"
+			}
 		}
 	}
+	v.Title = hostLabel(v.Title, 200)
 	if v.Title == "" {
 		v.Title = key
 	}
@@ -153,7 +156,9 @@ func alertDetailHandler(d Deps) http.HandlerFunc {
 				v.AckAction = nodeHref(prefix, "/alerts/"+credentialParam([]byte(key))+"/unack")
 				v.AckLabel = "Unack"
 			}
-			v.Buttons = alertDetailButtons(r, d, key, v)
+			if !v.Offline {
+				v.Buttons = alertDetailButtons(r, d, key, v)
+			}
 		}
 		if m := pluginManager(d); m != nil && protocol.ValidPageParam("alert", key) {
 			for _, o := range slotOffers(r, d, manifest.SlotAlertSection) {
@@ -164,7 +169,7 @@ func alertDetailHandler(d Deps) http.HandlerFunc {
 	}
 }
 
-// alertDetailButtons are the plugin alert actions for one active alert; on a node that is not connected they are shown disabled with the reason.
+// alertDetailButtons are the plugin alert actions for one active alert.
 func alertDetailButtons(r *http.Request, d Deps, key string, v alertDetailView) []ActionView {
 	if !protocol.ValidRowKey(key) {
 		return nil
@@ -172,13 +177,7 @@ func alertDetailButtons(r *http.Request, d Deps, key string, v alertDetailView) 
 	state := alertState(v.Acked)
 	hooks := rowHooksFor(r, d, "alert", []protocol.RowRef{{Key: key, State: state, Name: cutRunes(v.Title, 120)}})
 	row := hooks.Row(key)
-	buttons := append(slices.Clone(row.Inline), row.More...)
-	if v.Offline {
-		for i := range buttons {
-			buttons[i].Reason = v.RemoteReason
-		}
-	}
-	return buttons
+	return append(slices.Clone(row.Inline), row.More...)
 }
 
 // alertSlotRef is the slot URL of one alert.section offer for one alert key.
