@@ -1,6 +1,7 @@
 package pluginhost
 
 import (
+	"errors"
 	"sync"
 	"time"
 
@@ -157,6 +158,18 @@ func (c *rowCache) stat(k rowKey) (tile *protocol.StatWidget, failing bool, star
 // current reports whether e still is k's entry and no invalidation has happened since gen; c.mu is held.
 func (c *rowCache) current(k rowKey, e *rowEntry, gen uint64) bool {
 	return c.m[k] == e && c.gen[k.plugin] == gen
+}
+
+// refreshed ends a refresh that returned err: a busy plugin is not a failing one.
+func (c *rowCache) refreshed(k rowKey, e *rowEntry, gen uint64, err error) {
+	if errors.Is(err, protocol.ErrBusy) {
+		c.mu.Lock()
+		e.inflight = false
+		c.mu.Unlock()
+		c.wg.Done()
+		return
+	}
+	c.failed(k, e, gen, err)
 }
 
 func (c *rowCache) failed(k rowKey, e *rowEntry, gen uint64, why error) {

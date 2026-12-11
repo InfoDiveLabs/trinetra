@@ -150,6 +150,7 @@ type fleetFakeUI struct {
 	hooks      plugin.RowHooksResult
 	gotHooks   []plugin.RowHooksRequest
 	tiles      []plugin.StatTile
+	hooksFn    func(plugin.RowHooksRequest) (plugin.RowHooksResult, error)
 	gotStats   []manifest.Role
 	gotSlot    []manifest.Slot
 }
@@ -179,6 +180,9 @@ func (u *fleetFakeUI) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult,
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.gotHooks = append(u.gotHooks, r)
+	if u.hooksFn != nil {
+		return u.hooksFn(r)
+	}
 	return u.hooks, u.err
 }
 

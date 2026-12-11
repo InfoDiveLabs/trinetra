@@ -45,13 +45,16 @@ type fakeFleet struct {
 	rendered, acted, slots, refused, hooked []string
 	hookRows                                []int
 	stats                                   []string
+	offers                                  []SlotOffer
+	colReqs                                 []RowHooksRequest
+	colFn                                   func(RowHooksRequest) (RowHooksResult, error)
 }
 
 func (f *fakeFleet) Push(PushRequest) (PushResult, error)   { return PushResult{}, nil }
 func (f *fakeFleet) NodeStates(string) ([]NodeState, error) { return nil, nil }
 func (f *fakeFleet) RelaySlots(n string, _ manifest.Slot) ([]SlotOffer, error) {
 	f.slots = append(f.slots, n)
-	return nil, nil
+	return f.offers, nil
 }
 func (f *fakeFleet) RelayRender(r UIRequest) (protocol.RenderResult, error) {
 	f.rendered = append(f.rendered, r.Node)
@@ -62,6 +65,13 @@ func (f *fakeFleet) RelayRefusal(r ActionRefusalRequest) (ActionRefusalResult, e
 	return ActionRefusalResult{}, nil
 }
 func (f *fakeFleet) RelayRowHooks(r RowHooksRequest) (RowHooksResult, error) {
+	if r.Part == PartColumns {
+		f.colReqs = append(f.colReqs, r)
+		if f.colFn != nil {
+			return f.colFn(r)
+		}
+		return RowHooksResult{}, nil
+	}
 	f.hooked = append(f.hooked, r.Node)
 	f.hookRows = append(f.hookRows, len(r.Rows))
 	return hooksFor(r), nil
@@ -206,7 +216,7 @@ func TestRowHooksServicesAndProcessesAreBatchedToo(t *testing.T) {
 				t.Fatalf("%s: %v", obj, err)
 			}
 		}
-		if len(ui.hookRows) != 2 || ui.hookRows[1] != 300 || len(fl.hookRows) != 2 || fl.hookRows[0] != 500 {
+		if len(ui.hookRows) != 2 || ui.hookRows[1] != 300 || len(fl.hookRows) != 0 {
 			t.Fatalf("%s: batches ui=%v fleet=%v", obj, ui.hookRows, fl.hookRows)
 		}
 	}
@@ -220,5 +230,58 @@ func TestRowHooksErrorsUseLocalPlugins(t *testing.T) {
 	}
 	if len(ui.hooked) != 1 || len(fl.hooked) != 0 {
 		t.Fatalf("ui=%v fleet=%v", ui.hooked, fl.hooked)
+	}
+}
+
+func colOffer(plugin, slot string, order int) SlotOffer {
+	return SlotOffer{PluginID: plugin, PluginName: plugin, SlotID: slot, Title: "T " + slot, Order: order}
+}
+
+func TestRemoteColumnsOnePluginPerCallAndIsolated(t *testing.T) {
+	fl := &fakeFleet{offers: []SlotOffer{colOffer("big", "b", 10), colOffer("ok", "o", 20), colOffer("old", "x", 30)}}
+	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
+		if r.Part != PartColumns || r.PluginID == "" || len(r.Rows) > relayColumnRows {
+			t.Errorf("bad column request %+v (%d rows)", r.Part, len(r.Rows))
+		}
+		switch r.PluginID {
+		case "big":
+			return RowHooksResult{}, errors.New("node n: too large")
+		case "old":
+			return RowHooksResult{}, protocol.ErrUnavailable
+		}
+		res := RowHooksResult{Columns: []RowColumn{{PluginID: "ok", SlotID: "o", Cells: map[string]protocol.Cell{}}}}
+		for _, row := range r.Rows {
+			res.Columns[0].Cells[row.Key] = protocol.Cell{Text: "v"}
+		}
+		return res, nil
+	}
+	m := Compose(nil, &fakeUI{}, nil, fl)
+	res, err := m.RowHooks(RowHooksRequest{Node: "abc", Object: "container", Rows: manyRows(250), Role: manifest.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Actions) != 250 {
+		t.Fatalf("%d actions", len(res.Actions))
+	}
+	if len(res.Columns) != 2 || res.Columns[0].PluginID != "big" || !res.Columns[0].Failing || len(res.Columns[0].Cells) != 0 || res.Columns[0].Title != "T b" {
+		t.Fatalf("%+v", res.Columns)
+	}
+	if c := res.Columns[1]; c.PluginID != "ok" || c.Failing || len(c.Cells) != 250 {
+		t.Fatalf("ok column: failing=%v cells=%d", c.Failing, len(c.Cells))
+	}
+}
+
+func TestRemoteColumnsCappedAtFour(t *testing.T) {
+	fl := &fakeFleet{}
+	for i, id := range []string{"a", "b", "c", "d", "e"} {
+		fl.offers = append(fl.offers, colOffer(id, "s", 10+i))
+	}
+	fl.colFn = func(r RowHooksRequest) (RowHooksResult, error) {
+		return RowHooksResult{Columns: []RowColumn{{PluginID: r.PluginID, SlotID: "s"}}}, nil
+	}
+	m := Compose(nil, &fakeUI{}, nil, fl)
+	res, _ := m.RowHooks(RowHooksRequest{Node: "abc", Object: "node", Rows: manyRows(3), Role: manifest.RoleViewer})
+	if len(res.Columns) != 4 || res.Columns[3].PluginID != "d" || len(fl.colReqs) != 4 {
+		t.Fatalf("%+v, %d requests", res.Columns, len(fl.colReqs))
 	}
 }

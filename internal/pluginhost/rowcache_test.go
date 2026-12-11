@@ -326,12 +326,12 @@ func TestColumnInvalidResults(t *testing.T) {
 	r := newColRig(t)
 	r.dockerCol()
 	r.f.setRows(func(protocol.RowsRequest) (protocol.RowsResult, error) {
-		return protocol.RowsResult{Cells: map[string]protocol.Cell{"web": {Text: "ev‮il"}, "db": {Text: "fine"}, "c1": {Text: "a\u0085b"}}}, nil
+		return protocol.RowsResult{Cells: map[string]protocol.Cell{"web": {Text: "ev‮il"}, "db": {Text: "fine"}, "c1": {Text: "a\u0085b"}, "c0": {Text: "a\x01b"}}}, nil
 	})
-	r.hooks("container", manifest.RoleViewer, "web", "db", "c1")
+	r.hooks("container", manifest.RoleViewer, "web", "db", "c1", "c0")
 	r.ui.rows.wait()
-	got := cellsOf(r.hooks("container", manifest.RoleViewer, "web", "db", "c1"), 0)
-	if !got["web"].Empty || !got["c1"].Empty || got["web"].Text != "" || got["db"].Text != "fine" {
+	got := cellsOf(r.hooks("container", manifest.RoleViewer, "web", "db", "c1", "c0"), 0)
+	if !got["web"].Empty || !got["c1"].Empty || !got["c0"].Empty || got["web"].Text != "" || got["db"].Text != "fine" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -342,7 +342,7 @@ func TestColumnHrefChecked(t *testing.T) {
 	p.Manifest.Contributes.Slots = append(p.Manifest.Contributes.Slots, manifest.SlotDecl{Slot: manifest.SlotNavPage, ID: "main", Title: "Main"})
 	r.inv.add(p)
 	hrefs := map[string]string{"ok": "trinetra:core/alerts", "page": "trinetra:page/main", "nopage": "trinetra:page/other", "js": "javascript:alert(1)",
-		"https": "https://example.com/x", "unlisted": "trinetra:core/nope", "big": "trinetra:core/container?name=" + strings.Repeat("a", protocol.MaxLinkURL), "settings": "trinetra:settings"}
+		"https": "https://example.com/x", "plain": "http://example.com/x", "bigs": "https://example.com/" + strings.Repeat("a", maxCellHref), "unlisted": "trinetra:core/nope", "big": "trinetra:core/container?name=" + strings.Repeat("a", protocol.MaxLinkURL), "settings": "trinetra:settings"}
 	r.f.setRows(func(req protocol.RowsRequest) (protocol.RowsResult, error) {
 		res := protocol.RowsResult{Cells: map[string]protocol.Cell{}}
 		for k, h := range hrefs {
@@ -350,16 +350,16 @@ func TestColumnHrefChecked(t *testing.T) {
 		}
 		return res, nil
 	})
-	keys := []string{"ok", "page", "nopage", "js", "https", "unlisted", "big", "settings"}
+	keys := []string{"ok", "page", "nopage", "js", "https", "plain", "bigs", "unlisted", "big", "settings"}
 	r.hooks("container", manifest.RoleViewer, keys...)
 	r.ui.rows.wait()
 	got := cellsOf(r.hooks("container", manifest.RoleViewer, keys...), 0)
-	for _, k := range []string{"ok", "page", "settings"} {
+	for _, k := range []string{"ok", "page", "settings", "https"} {
 		if got[k].Href != hrefs[k] {
 			t.Errorf("%s: %+v", k, got[k])
 		}
 	}
-	for _, k := range []string{"nopage", "js", "https", "unlisted", "big"} {
+	for _, k := range []string{"nopage", "js", "plain", "bigs", "unlisted", "big"} {
 		if !got[k].Empty || got[k].Href != "" {
 			t.Errorf("%s: %+v", k, got[k])
 		}
@@ -655,7 +655,7 @@ func TestStatTiles(t *testing.T) {
 		"tone":     stat(protocol.Widget{Kind: protocol.WidgetStat, Stat: &protocol.StatWidget{Value: "1", Tone: "pink"}}),
 		"bidi":     stat(protocol.Widget{Kind: protocol.WidgetStat, Stat: &protocol.StatWidget{Value: "1‮"}}),
 		"js":       stat(protocol.Widget{Kind: protocol.WidgetStat, Stat: &protocol.StatWidget{Value: "1", Href: "javascript:x"}}),
-		"https":    stat(protocol.Widget{Kind: protocol.WidgetStat, Stat: &protocol.StatWidget{Value: "1", Href: "https://example.com"}}),
+		"http":     stat(protocol.Widget{Kind: protocol.WidgetStat, Stat: &protocol.StatWidget{Value: "1", Href: "http://example.com"}}),
 		"unlisted": stat(protocol.Widget{Kind: protocol.WidgetStat, Stat: &protocol.StatWidget{Value: "1", Href: "trinetra:core/x"}}),
 	}
 	for name, fn := range bad {
@@ -671,6 +671,15 @@ func TestStatTiles(t *testing.T) {
 		if e := r.ui.rows.m[rowKey{plugin: "u", slotID: "down", slot: manifest.SlotDashboardStat, role: manifest.RoleViewer}]; e == nil || e.fails < 1 {
 			t.Errorf("%s: not a failure", name)
 		}
+	}
+
+	r = newColRig(t)
+	r.inv.add(statPlugin("u", "down"))
+	r.f.slotFn = stat(protocol.Widget{Kind: protocol.WidgetStat, Stat: &protocol.StatWidget{Value: "1", Href: "https://example.com/down"}})
+	tiles(r, manifest.RoleViewer)
+	r.ui.rows.wait()
+	if got := tiles(r, manifest.RoleViewer); len(got) != 1 || got[0].Stat.Href != "https://example.com/down" {
+		t.Fatalf("https stat link: %+v", got)
 	}
 
 	r = newColRig(t)
@@ -737,5 +746,114 @@ func TestStatTilesGates(t *testing.T) {
 	r.ui.rows.wait()
 	if got, _ := r.ui.StatTiles(manifest.RoleAdmin); len(got) != 1 || got[0].PluginID != "v" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestColumnNodeSpellingsShareOneEntry(t *testing.T) {
+	r := newColRig(t)
+	r.dockerCol()
+	r.f.setRows(echoCells("v-"))
+	for _, node := range []string{"", "self", ""} {
+		_, err := r.ui.RowHooks(plugin.RowHooksRequest{Node: node, Object: "container", Rows: []protocol.RowRef{{Key: "web"}}, Role: manifest.RoleViewer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.ui.rows.wait()
+	}
+	if r.f.nRows() != 1 || len(r.ui.rows.m) != 1 {
+		t.Fatalf("%d refreshes, %d entries", r.f.nRows(), len(r.ui.rows.m))
+	}
+}
+
+func TestBusyPluginIsNotFailing(t *testing.T) {
+	r := newColRig(t)
+	r.dockerCol()
+	r.f.setRows(func(protocol.RowsRequest) (protocol.RowsResult, error) {
+		return protocol.RowsResult{}, protocol.ErrBusy
+	})
+	for i := 0; i < rowFailLimit+2; i++ {
+		r.hooks("container", manifest.RoleViewer, "web")
+		r.ui.rows.wait()
+	}
+	if got := r.hooks("container", manifest.RoleViewer, "web"); got.Columns[0].Failing || r.logCount() != 0 {
+		t.Fatalf("busy counted as failure: %+v %v", got.Columns, r.logs)
+	}
+	r.ui.rows.wait()
+	if n := r.f.nRows(); n != rowFailLimit+3 {
+		t.Fatalf("%d calls: a busy plugin must keep being tried", n)
+	}
+	r.f.setRows(echoCells("v-"))
+	r.hooks("container", manifest.RoleViewer, "web")
+	r.ui.rows.wait()
+	if c := cellsOf(r.hooks("container", manifest.RoleViewer, "web"), 0)["web"]; c.Text != "v-web" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestRowHooksParts(t *testing.T) {
+	r := rowRig(t)
+	p, _ := r.inv.Get("ctl")
+	p.Granted = []manifest.Permission{manifest.PermDockerRead}
+	p.GrantedPlacements = append(p.GrantedPlacements, "column container c")
+	p.Manifest.Contributes.Slots = append(p.Manifest.Contributes.Slots, manifest.SlotDecl{Slot: manifest.SlotContainerColumn, ID: "c", Title: "C"})
+	r.inv.add(p)
+	f := &fakeRows{}
+	f.setRows(echoCells("v-"))
+	r.s.UI.caller = f
+	rows := []protocol.RowRef{{Key: "web", State: "running"}}
+	q := plugin.RowHooksRequest{Object: "container", Rows: rows, Role: manifest.RoleAdmin}
+
+	q.Part = plugin.PartActions
+	res, err := r.s.UI.RowHooks(q)
+	if err != nil || len(res.Columns) != 0 || len(res.Actions["web"]) == 0 || f.nRows() != 0 {
+		t.Fatalf("actions part: %+v %v", res, err)
+	}
+	q.Part = plugin.PartColumns
+	q.PluginID = "other"
+	if res, _ = r.s.UI.RowHooks(q); len(res.Columns) != 0 {
+		t.Fatalf("another plugin's columns: %+v", res)
+	}
+	q.PluginID = "ctl"
+	res, _ = r.s.UI.RowHooks(q)
+	r.s.UI.rows.wait()
+	if len(res.Columns) != 1 || len(res.Actions) != 0 {
+		t.Fatalf("columns part: %+v", res)
+	}
+}
+
+func TestColumnChunksShareOneEntry(t *testing.T) {
+	r := newColRig(t)
+	r.dockerCol()
+	gate := make(chan struct{})
+	r.f.setRows(func(req protocol.RowsRequest) (protocol.RowsResult, error) {
+		<-gate
+		return echoCells("v-")(req)
+	})
+	keys := func(from, to int) []string {
+		var k []string
+		for i := from; i < to; i++ {
+			k = append(k, fmt.Sprintf("r%03d", i))
+		}
+		return k
+	}
+	r.hooks("container", manifest.RoleViewer, keys(0, 500)...)
+	r.hooks("container", manifest.RoleViewer, keys(500, 800)...)
+	close(gate)
+	r.ui.rows.wait()
+	if n := r.f.nRows(); n != 1 {
+		t.Fatalf("%d refreshes while one was in flight", n)
+	}
+	r.hooks("container", manifest.RoleViewer, keys(500, 800)...)
+	r.ui.rows.wait()
+	if got := r.hooks("container", manifest.RoleViewer, keys(500, 800)...); len(cellsOf(got, 0)) != 300 {
+		t.Fatalf("%d cells", len(cellsOf(got, 0)))
+	}
+	if got := r.hooks("container", manifest.RoleViewer, keys(0, 500)...); len(cellsOf(got, 0)) != 500 {
+		t.Fatalf("%d cells", len(cellsOf(got, 0)))
+	}
+	for _, c := range r.f.rowCalls {
+		if len(c.Rows) > protocol.MaxHookRows {
+			t.Fatalf("%d rows sent", len(c.Rows))
+		}
 	}
 }

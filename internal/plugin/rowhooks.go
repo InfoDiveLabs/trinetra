@@ -11,7 +11,17 @@ type RowHooksRequest struct {
 	Object string            `json:"object"` // container | service | process | node | alert | error
 	Rows   []protocol.RowRef `json:"rows"`
 	Role   manifest.Role     `json:"role"`
+	// Part limits the answer to PartActions or PartColumns; "" asks for both.
+	Part string `json:"part,omitempty"`
+	// PluginID, with PartColumns, limits the answer to that plugin's columns.
+	PluginID string `json:"plugin_id,omitempty"`
 }
+
+// Parts of a RowHooksResult a request can ask for alone.
+const (
+	PartActions = "actions"
+	PartColumns = "columns"
+)
 
 // RowAction is one button a plugin adds to a row.
 type RowAction struct {

@@ -38,8 +38,11 @@ func (u *UI) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
 		return plugin.RowHooksResult{}, protocol.ErrUnavailable
 	}
 	r.Rows = dedupeRows(r.Rows)
-	res := plugin.RowHooksResult{Columns: u.columnsFor(inv, r)}
-	if !actions {
+	res := plugin.RowHooksResult{}
+	if r.Part != plugin.PartActions {
+		res.Columns = u.columnsFor(inv, r)
+	}
+	if !actions || r.Part == plugin.PartColumns {
 		return res, nil
 	}
 	slot := manifest.Slot(r.Object + ".action")
@@ -123,7 +126,7 @@ func dedupeRows(rows []protocol.RowRef) []protocol.RowRef {
 }
 
 func (u *UI) rowActionsOf(p plugin.Installed, slot manifest.Slot, r plugin.RowHooksRequest, rc *rowCtx) []slotRows {
-	if major, minor, err := manifest.HostAPIFloor(p.Manifest.HostAPI); err != nil || major < 1 || major == 1 && minor < 5 {
+	if !hostFloor15(p) {
 		return nil
 	}
 	var out []slotRows

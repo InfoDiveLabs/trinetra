@@ -20,6 +20,7 @@ const (
 	maxStatTiles     = 4
 	maxStatValue     = 12
 	maxStatText      = 120
+	maxCellHref      = 512
 )
 
 type slotChoice struct {
@@ -56,6 +57,9 @@ func (u *UI) pick(cs []slotChoice, limit int, what string) []slotChoice {
 
 // columnsFor returns the plugin columns for r.Rows from the cache, and starts the refreshes that are due.
 func (u *UI) columnsFor(inv plugin.Inventory, r plugin.RowHooksRequest) []plugin.RowColumn {
+	if plugin.IsLocalNode(r.Node) {
+		r.Node = ""
+	}
 	slot := manifest.Slot(r.Object + ".column")
 	perm := manifest.ColumnReadPerm(slot)
 	if perm == "" {
@@ -72,6 +76,9 @@ func (u *UI) columnsFor(inv plugin.Inventory, r plugin.RowHooksRequest) []plugin
 	var cs []slotChoice
 	for _, p := range inv.Enabled() {
 		if !hostFloor15(p) || len(manifest.Missing(p.Granted, []manifest.Permission{perm})) > 0 {
+			continue
+		}
+		if r.PluginID != "" && p.ID != r.PluginID {
 			continue
 		}
 		for _, d := range p.Manifest.Contributes.Slots {
@@ -110,7 +117,7 @@ func (u *UI) refreshColumn(ctx context.Context, k rowKey, lk rowLookup, m manife
 	}
 	done = true
 	if err != nil {
-		u.rows.failed(k, lk.e, lk.gen, err)
+		u.rows.refreshed(k, lk.e, lk.gen, err)
 		return
 	}
 	asked := make([]string, len(req.Rows))
@@ -119,7 +126,7 @@ func (u *UI) refreshColumn(ctx context.Context, k rowKey, lk rowLookup, m manife
 	}
 	cells := make(map[string]protocol.Cell, len(res.Cells))
 	for key, c := range res.Cells {
-		if plugin.HasBidiOrC1(c.Text) || checkRef(c.Href, m) != nil {
+		if badCell(c, m) {
 			c = protocol.Cell{Empty: true}
 		}
 		cells[key] = c
@@ -127,21 +134,12 @@ func (u *UI) refreshColumn(ctx context.Context, k rowKey, lk rowLookup, m manife
 	u.rows.storeCells(k, lk.e, lk.gen, asked, cells)
 }
 
-// checkRef accepts "" or a trinetra: reference the manifest may use; every other scheme is refused.
-func checkRef(ref string, m manifest.Manifest) error {
-	if ref == "" {
-		return nil
+// badCell reports whether a row cell must be blanked: unsafe text, or a link that is oversize or not allowed.
+func badCell(c protocol.Cell, m manifest.Manifest) bool {
+	if plugin.HasBidiOrC1(c.Text) || strings.ContainsFunc(c.Text, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return true
 	}
-	r, err := protocol.ParseRef(ref)
-	if err != nil {
-		return err
-	}
-	if r.Kind == protocol.RefPage {
-		if _, ok := m.SlotDecl(manifest.SlotNavPage, r.ID); !ok {
-			return fmt.Errorf("page %s is not a declared nav.page", r.ID)
-		}
-	}
-	return nil
+	return c.Href != "" && (len(c.Href) > maxCellHref || plugin.CheckRef(c.Href, m) != nil)
 }
 
 // StatTiles returns the dashboard stat tiles from the cache, and starts the refreshes that are due; a tile with no cached value is absent.
@@ -193,7 +191,7 @@ func (u *UI) refreshStat(ctx context.Context, k rowKey, e *rowEntry, gen uint64,
 	}
 	done = true
 	if err != nil {
-		u.rows.failed(k, e, gen, err)
+		u.rows.refreshed(k, e, gen, err)
 		return
 	}
 	u.rows.storeStat(k, e, gen, tile)
@@ -227,8 +225,10 @@ func checkStat(res protocol.RenderResult, m manifest.Manifest) (*protocol.StatWi
 	if plugin.HasBidiOrC1(s.Value) || plugin.HasBidiOrC1(s.Unit) || plugin.HasBidiOrC1(s.Hint) || strings.ContainsFunc(s.Value+s.Unit+s.Hint, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return nil, errors.New("stat: text has control characters")
 	}
-	if err := checkRef(s.Href, m); err != nil {
-		return nil, fmt.Errorf("stat: href: %w", err)
+	if s.Href != "" {
+		if err := plugin.CheckRef(s.Href, m); err != nil {
+			return nil, fmt.Errorf("stat: href: %w", err)
+		}
 	}
 	return &s, nil
 }

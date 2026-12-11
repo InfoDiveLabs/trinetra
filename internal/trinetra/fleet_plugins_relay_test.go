@@ -2,6 +2,7 @@ package trinetra
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -197,4 +198,67 @@ func TestRelayStatTilesRoundTrip(t *testing.T) {
 	if len(ui.gotStats) != 1 || ui.gotStats[0] != manifest.RoleViewer {
 		t.Fatalf("child saw %+v", ui.gotStats)
 	}
+}
+
+func TestRelayOversizedColumnLeavesOtherPluginsAlone(t *testing.T) {
+	m := newRPCTestMaster(t)
+	huge := strings.Repeat("x", 1<<20)
+	ui := &fleetFakeUI{slots: []plugin.SlotOffer{
+		{PluginID: "big", PluginName: "Big", SlotID: "b", Title: "Big col", Order: 10},
+		{PluginID: "ok", PluginName: "Ok", SlotID: "o", Title: "Ok col", Order: 20},
+	}}
+	ui.hooksFn = func(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+		switch r.Part {
+		case plugin.PartActions:
+			res := plugin.RowHooksResult{Actions: map[string][]plugin.RowAction{}}
+			for _, row := range r.Rows {
+				res.Actions[row.Key] = []plugin.RowAction{{PluginID: "act", ActionID: "stop"}}
+			}
+			return res, nil
+		case plugin.PartColumns:
+			col := plugin.RowColumn{PluginID: r.PluginID, SlotID: map[string]string{"big": "b", "ok": "o"}[r.PluginID], Cells: map[string]protocol.Cell{}}
+			for _, row := range r.Rows {
+				col.Cells[row.Key] = protocol.Cell{Text: "v"}
+			}
+			if r.PluginID == "big" {
+				col.Cells[r.Rows[0].Key] = protocol.Cell{Text: huge}
+			}
+			return plugin.RowHooksResult{Columns: []plugin.RowColumn{col}}, nil
+		}
+		return plugin.RowHooksResult{}, errors.New("a relayed request must name a part")
+	}
+	installLocalPluginUI(t, ui)
+	nodeID := connectRelayChild(t, m, "web-1")
+	mgr := plugin.Compose(nil, nil, nil, relayOnly{r: &pluginRelay{hub: m.hub, rpc: m.reg}})
+
+	rows := make([]protocol.RowRef, 500)
+	for i := range rows {
+		rows[i] = protocol.RowRef{Key: fmt.Sprintf("c%03d", i)}
+	}
+	got, err := mgr.RowHooks(plugin.RowHooksRequest{Node: nodeID, Object: "container", Rows: rows, Role: manifest.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Actions) != 500 {
+		t.Fatalf("%d rows kept their actions", len(got.Actions))
+	}
+	if len(got.Columns) != 2 || got.Columns[0].PluginID != "big" || !got.Columns[0].Failing || got.Columns[0].Title != "Big col" {
+		t.Fatalf("%+v", got.Columns)
+	}
+	if ok := got.Columns[1]; ok.PluginID != "ok" || ok.Failing || len(ok.Cells) != 500 {
+		t.Fatalf("ok column: failing=%v cells=%d", ok.Failing, len(ok.Cells))
+	}
+}
+
+type relayOnly struct {
+	plugin.FleetOps
+	r *pluginRelay
+}
+
+func (o relayOnly) RelaySlots(node string, s manifest.Slot) ([]plugin.SlotOffer, error) {
+	return o.r.RelaySlots(node, s)
+}
+
+func (o relayOnly) RelayRowHooks(q plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+	return o.r.RelayRowHooks(q)
 }

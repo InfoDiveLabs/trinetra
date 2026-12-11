@@ -104,17 +104,7 @@ func (u *UI) Slots(slot manifest.Slot) ([]plugin.SlotOffer, error) {
 	return out, nil
 }
 
-func offerOrder(o plugin.SlotOffer) int { return manifest.SlotDecl{Order: o.Order}.SortOrder() }
-
-func offerLess(a, b plugin.SlotOffer) bool {
-	if oa, ob := offerOrder(a), offerOrder(b); oa != ob {
-		return oa < ob
-	}
-	if a.PluginID != b.PluginID {
-		return a.PluginID < b.PluginID
-	}
-	return a.SlotID < b.SlotID
-}
+func offerLess(a, b plugin.SlotOffer) bool { return plugin.OfferLess(a, b) }
 
 // RenderSlot asks the plugin to render a slot it declared, for a user whose role suffices.
 func (u *UI) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {

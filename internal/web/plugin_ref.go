@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
-	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -39,24 +38,18 @@ var coreRefPaths = map[string]coreRefPath{
 
 // resolveRef checks a link target and returns the href to render: an https URL as is, or a trinetra: reference built into a same-origin path.
 func resolveRef(ref string, st plugin.Status, nodePrefix string) (resolvedRef, error) {
-	if !strings.HasPrefix(ref, protocol.RefScheme) {
-		host, err := linkURLHost(ref)
-		if err != nil {
-			return resolvedRef{}, linkRefusal{err}
-		}
-		return resolvedRef{Href: ref, External: true, Host: host}, nil
-	}
-	r, err := protocol.ParseRef(ref)
-	if err != nil {
+	if err := plugin.CheckRef(ref, st.Manifest); err != nil {
 		return resolvedRef{}, linkRefusal{err}
 	}
+	if !strings.HasPrefix(ref, protocol.RefScheme) {
+		host, _ := plugin.LinkURLHost(ref)
+		return resolvedRef{Href: ref, External: true, Host: host}, nil
+	}
+	r, _ := protocol.ParseRef(ref)
 	switch r.Kind {
 	case protocol.RefSettings:
 		return resolvedRef{Href: "/integrations/" + url.PathEscape(st.ID)}, nil
 	case protocol.RefPage:
-		if _, ok := st.Manifest.SlotDecl(manifest.SlotNavPage, r.ID); !ok {
-			return resolvedRef{}, linkRefusal{fmt.Errorf("page %s is not a declared nav.page", r.ID)}
-		}
 		return resolvedRef{Href: nodePrefix + "/p/" + url.PathEscape(st.ID) + "/" + r.ID}, nil
 	}
 	c, ok := coreRefPaths[r.ID]
