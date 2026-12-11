@@ -169,6 +169,12 @@ func (p pluginsClient) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult
 	return out, err
 }
 
+func (p pluginsClient) StatTiles(node string, role manifest.Role) ([]plugin.StatTile, error) {
+	var out []plugin.StatTile
+	err := p.callFresh("Plugins.StatTiles", pluginsParams{Node: node, Role: role}, &out)
+	return out, err
+}
+
 func (p pluginsClient) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	var out plugin.PushResult
 	err := p.c.call("Plugins.Push", pluginsParams{Push: r}, &out)

@@ -179,3 +179,22 @@ func TestRelayRowHooksRoundTrip(t *testing.T) {
 		t.Fatalf("child saw %+v", ui.gotHooks)
 	}
 }
+
+func TestRelayStatTilesRoundTrip(t *testing.T) {
+	m := newRPCTestMaster(t)
+	ui := &fleetFakeUI{tiles: []plugin.StatTile{{PluginID: "p", SlotID: "down", Title: "Down", Stat: protocol.StatWidget{Value: "3", Tone: "warn"}}}}
+	installLocalPluginUI(t, ui)
+	nodeID := connectRelayChild(t, m, "web-1")
+	relay := &pluginRelay{hub: m.hub, rpc: m.reg}
+
+	got, err := relay.RelayStatTiles(plugin.StatTilesRequest{Node: nodeID, Role: manifest.RoleViewer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Stat.Value != "3" || got[0].Title != "Down" {
+		t.Fatalf("result %+v", got)
+	}
+	if len(ui.gotStats) != 1 || ui.gotStats[0] != manifest.RoleViewer {
+		t.Fatalf("child saw %+v", ui.gotStats)
+	}
+}

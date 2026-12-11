@@ -17,12 +17,13 @@ type rowAction struct {
 	order int
 }
 
-// RowHooks decides, from manifests and grants alone, which row actions each row shows; it never calls a plugin.
+// RowHooks decides, from manifests and grants alone, which row actions each row shows, and fills the plugin columns from the cache; it never waits for a plugin.
 func (u *UI) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+	actions := true
 	switch r.Object {
 	case "container", "node", "alert", "error":
 	case "service", "process":
-		return plugin.RowHooksResult{}, nil
+		actions = false
 	default:
 		return plugin.RowHooksResult{}, fmt.Errorf("row hooks: unknown object %q", r.Object)
 	}
@@ -36,8 +37,12 @@ func (u *UI) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
 	if inv == nil {
 		return plugin.RowHooksResult{}, protocol.ErrUnavailable
 	}
-	slot := manifest.Slot(r.Object + ".action")
 	r.Rows = dedupeRows(r.Rows)
+	res := plugin.RowHooksResult{Columns: u.columnsFor(inv, r)}
+	if !actions {
+		return res, nil
+	}
+	slot := manifest.Slot(r.Object + ".action")
 	rc := &rowCtx{ui: u}
 	byRow := map[string][]rowAction{}
 	for _, p := range inv.Enabled() {
@@ -47,7 +52,6 @@ func (u *UI) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
 			}
 		}
 	}
-	res := plugin.RowHooksResult{}
 	for key, list := range byRow {
 		sort.Slice(list, func(i, j int) bool {
 			a, b := list[i], list[j]

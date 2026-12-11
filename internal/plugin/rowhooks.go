@@ -40,3 +40,18 @@ type RowHooksResult struct {
 	Actions map[string][]RowAction `json:"actions,omitempty"`
 	Columns []RowColumn            `json:"columns,omitempty"`
 }
+
+// StatTile is one plugin tile in the dashboard's stat row.
+type StatTile struct {
+	PluginID   string              `json:"plugin_id"`
+	PluginName string              `json:"plugin_name"`
+	SlotID     string              `json:"slot_id"`
+	Title      string              `json:"title"`
+	Stat       protocol.StatWidget `json:"stat"`
+}
+
+// StatTilesRequest asks for the dashboard stat tiles a node's plugins offer to a role.
+type StatTilesRequest struct {
+	Node string        `json:"node,omitempty"`
+	Role manifest.Role `json:"role"`
+}

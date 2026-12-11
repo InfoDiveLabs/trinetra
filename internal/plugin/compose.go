@@ -85,12 +85,9 @@ func (m *composed) ActionRefusal(r ActionRefusalRequest) (ActionRefusalResult, e
 	return m.fleet.RelayRefusal(r)
 }
 
-// RowHooks answers for any number of rows by asking for at most protocol.MaxHookRows at a time; services and processes get no actions, and errors always use this node's plugins.
+// RowHooks answers for any number of rows by asking for at most protocol.MaxHookRows at a time; services and processes get columns but no actions, and errors always use this node's plugins.
 func (m *composed) RowHooks(r RowHooksRequest) (RowHooksResult, error) {
-	switch r.Object {
-	case "service", "process":
-		return RowHooksResult{}, nil
-	case "error":
+	if r.Object == "error" {
 		r.Node = ""
 	}
 	var out RowHooksResult
@@ -137,6 +134,19 @@ func (m *composed) rowHooksBatch(r RowHooksRequest) (RowHooksResult, error) {
 		return RowHooksResult{}, protocol.ErrUnavailable
 	}
 	return m.fleet.RelayRowHooks(r)
+}
+
+func (m *composed) StatTiles(node string, role manifest.Role) ([]StatTile, error) {
+	if IsLocalNode(node) {
+		if m.ui == nil {
+			return nil, protocol.ErrUnavailable
+		}
+		return m.ui.StatTiles(role)
+	}
+	if m.fleet == nil {
+		return nil, protocol.ErrUnavailable
+	}
+	return m.fleet.RelayStatTiles(StatTilesRequest{Node: node, Role: role})
 }
 
 func (m *composed) Push(r PushRequest) (PushResult, error) {

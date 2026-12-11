@@ -107,6 +107,10 @@ func (m *fakeManager) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult,
 	m.rec("RowHooks", r)
 	return plugin.RowHooksResult{Actions: map[string][]plugin.RowAction{"web": {{PluginID: "demo", ActionID: "stop", Ticketed: true}}}}, nil
 }
+func (m *fakeManager) StatTiles(node string, role manifest.Role) ([]plugin.StatTile, error) {
+	m.rec("StatTiles", [2]string{node, string(role)})
+	return []plugin.StatTile{{PluginID: "demo", SlotID: "n", Title: "Down", Stat: protocol.StatWidget{Value: "3"}}}, nil
+}
 func (m *fakeManager) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	m.rec("Push", r)
 	return plugin.PushResult{}, nil
@@ -217,6 +221,13 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 			return e
 		}, refReq},
 		{"RowHooks", func() error { _, e := p.RowHooks(hooksReq); return e }, hooksReq},
+		{"StatTiles", func() error {
+			g, e := p.StatTiles("n1", manifest.RoleViewer)
+			if e == nil && (len(g) != 1 || g[0].Stat.Value != "3") {
+				t.Errorf("StatTiles result %+v", g)
+			}
+			return e
+		}, [2]string{"n1", "viewer"}},
 		{"Catalog", func() error { _, e := p.Catalog(true); return e }, true},
 		{"Push", func() error { _, e := p.Push(push); return e }, push},
 		{"NodeStates", func() error { _, e := p.NodeStates("demo"); return e }, "demo"},

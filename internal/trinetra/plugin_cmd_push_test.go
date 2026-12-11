@@ -42,6 +42,9 @@ func (f *fakeFleetOps) RelayAction(protocol.UIActionRequest) (protocol.ActionRes
 func (f *fakeFleetOps) RelayRowHooks(plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
 	return plugin.RowHooksResult{}, nil
 }
+func (f *fakeFleetOps) RelayStatTiles(plugin.StatTilesRequest) ([]plugin.StatTile, error) {
+	return nil, nil
+}
 func (f *fakeFleetOps) RelayRefusal(plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
 	return plugin.ActionRefusalResult{}, nil
 }

@@ -18,7 +18,8 @@ import (
 // UI renders plugin slots and runs plugin actions after checking the manifest's declarations.
 type UI struct {
 	inventory func() plugin.Inventory
-	caller    *Caller
+	caller    uiCaller
+	rows      *rowCache
 	reg       *Registrar
 	actions   *Actions
 	node      func() string
@@ -29,9 +30,27 @@ type UI struct {
 
 var _ plugin.UI = (*UI)(nil)
 
+// uiCaller is the plugin calls the UI makes.
+type uiCaller interface {
+	RenderSlot(ctx context.Context, id string, req protocol.SlotRequest) (protocol.RenderResult, error)
+	RenderRows(ctx context.Context, id string, req protocol.RowsRequest) (protocol.RowsResult, error)
+	InvokeAction(ctx context.Context, id string, req protocol.ActionRequest) (protocol.ActionResult, error)
+}
+
 // NewUI returns a UI over the inventory, caller and registrar.
 func NewUI(inv func() plugin.Inventory, c *Caller, r *Registrar, a *Actions, node func() string) *UI {
-	return &UI{inventory: inv, caller: c, reg: r, actions: a, node: node}
+	u := &UI{inventory: inv, reg: r, actions: a, node: node, rows: newRowCache()}
+	if c != nil {
+		u.caller = c
+	}
+	return u
+}
+
+// InvalidateRows forgets the cached columns and tiles of plugin id.
+func (u *UI) InvalidateRows(id string) {
+	if u != nil && u.rows != nil {
+		u.rows.invalidate(id)
+	}
 }
 
 func (u *UI) enabled(id string) (plugin.Installed, error) {
@@ -159,6 +178,7 @@ func (u *UI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, er
 		}
 	}
 	res, err := u.caller.InvokeAction(context.Background(), r.PluginID, r.Request)
+	u.rows.invalidate(r.PluginID)
 	res.Widgets = u.hideProtected(p, r.Request.Context.Container, res.Widgets)
 	return res, err
 }

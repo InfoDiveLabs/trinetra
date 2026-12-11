@@ -32,6 +32,7 @@ type fakeManager struct {
 	refusalReqs []plugin.ActionRefusalRequest
 	hooksFn     func(plugin.RowHooksRequest) (plugin.RowHooksResult, error)
 	hooksReqs   []plugin.RowHooksRequest
+	statsFn     func(node string, role manifest.Role) ([]plugin.StatTile, error)
 	delay       map[string]time.Duration
 
 	installed []plugin.InstallRequest
@@ -277,6 +278,15 @@ func (f *fakeManager) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult,
 		return f.hooksFn(r)
 	}
 	return plugin.RowHooksResult{}, nil
+}
+
+func (f *fakeManager) StatTiles(node string, role manifest.Role) ([]plugin.StatTile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.statsFn != nil {
+		return f.statsFn(node, role)
+	}
+	return nil, nil
 }
 
 func (f *fakeManager) Push(r plugin.PushRequest) (plugin.PushResult, error) {

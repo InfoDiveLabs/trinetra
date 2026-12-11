@@ -293,6 +293,7 @@ type UI interface {
 	InvokeAction(protocol.UIActionRequest) (protocol.ActionResult, error)
 	ActionRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
 	RowHooks(RowHooksRequest) (RowHooksResult, error)
+	StatTiles(role manifest.Role) ([]StatTile, error)
 }
 
 // CatalogSource reads the signed registry index (registry track).
@@ -309,6 +310,7 @@ type FleetOps interface {
 	RelayAction(protocol.UIActionRequest) (protocol.ActionResult, error)
 	RelayRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
 	RelayRowHooks(RowHooksRequest) (RowHooksResult, error)
+	RelayStatTiles(StatTilesRequest) ([]StatTile, error)
 }
 
 // Manager is the Plugins.* management surface.
@@ -320,6 +322,7 @@ type Manager interface {
 	InvokeAction(protocol.UIActionRequest) (protocol.ActionResult, error)
 	ActionRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
 	RowHooks(RowHooksRequest) (RowHooksResult, error)
+	StatTiles(node string, role manifest.Role) ([]StatTile, error)
 	Push(PushRequest) (PushResult, error)
 	NodeStates(id string) ([]NodeState, error)
 }
