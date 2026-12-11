@@ -160,3 +160,22 @@ func TestRelayUnknownMethodIsUnavailable(t *testing.T) {
 		t.Fatalf("an old child's unknown method: %v", err)
 	}
 }
+
+func TestRelayRowHooksRoundTrip(t *testing.T) {
+	m := newRPCTestMaster(t)
+	ui := &fleetFakeUI{hooks: plugin.RowHooksResult{Actions: map[string][]plugin.RowAction{"db": {{PluginID: "p", ActionID: "stop", Ticketed: true}}}}}
+	installLocalPluginUI(t, ui)
+	nodeID := connectRelayChild(t, m, "web-1")
+	relay := &pluginRelay{hub: m.hub, rpc: m.reg}
+
+	got, err := relay.RelayRowHooks(plugin.RowHooksRequest{Node: nodeID, Object: "container", Rows: []protocol.RowRef{{Key: "db"}}, Role: manifest.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Actions["db"]) != 1 || got.Actions["db"][0].ActionID != "stop" || !got.Actions["db"][0].Ticketed {
+		t.Fatalf("result %+v", got)
+	}
+	if len(ui.gotHooks) != 1 || ui.gotHooks[0].Node != "" || ui.gotHooks[0].Role != manifest.RoleAdmin || ui.gotHooks[0].Rows[0].Key != "db" {
+		t.Fatalf("child saw %+v", ui.gotHooks)
+	}
+}

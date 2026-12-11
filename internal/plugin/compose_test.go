@@ -8,7 +8,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
-type fakeUI struct{ rendered, acted, slots, refused []string }
+type fakeUI struct{ rendered, acted, slots, refused, hooked []string }
 
 func (f *fakeUI) Slots(manifest.Slot) ([]SlotOffer, error) {
 	f.slots = append(f.slots, "local")
@@ -22,12 +22,16 @@ func (f *fakeUI) ActionRefusal(r ActionRefusalRequest) (ActionRefusalResult, err
 	f.refused = append(f.refused, "local")
 	return ActionRefusalResult{Reason: "local"}, nil
 }
+func (f *fakeUI) RowHooks(r RowHooksRequest) (RowHooksResult, error) {
+	f.hooked = append(f.hooked, "local")
+	return RowHooksResult{}, nil
+}
 func (f *fakeUI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.acted = append(f.acted, r.Node)
 	return protocol.ActionResult{}, nil
 }
 
-type fakeFleet struct{ rendered, acted, slots, refused []string }
+type fakeFleet struct{ rendered, acted, slots, refused, hooked []string }
 
 func (f *fakeFleet) Push(PushRequest) (PushResult, error)   { return PushResult{}, nil }
 func (f *fakeFleet) NodeStates(string) ([]NodeState, error) { return nil, nil }
@@ -43,6 +47,10 @@ func (f *fakeFleet) RelayRefusal(r ActionRefusalRequest) (ActionRefusalResult, e
 	f.refused = append(f.refused, r.Node)
 	return ActionRefusalResult{}, nil
 }
+func (f *fakeFleet) RelayRowHooks(r RowHooksRequest) (RowHooksResult, error) {
+	f.hooked = append(f.hooked, r.Node)
+	return RowHooksResult{}, nil
+}
 func (f *fakeFleet) RelayAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {
 	f.acted = append(f.acted, r.Node)
 	return protocol.ActionResult{}, nil
@@ -51,30 +59,32 @@ func (f *fakeFleet) RelayAction(r protocol.UIActionRequest) (protocol.ActionResu
 func TestComposeNilPartsReturnUnavailable(t *testing.T) {
 	m := Compose(nil, nil, nil, nil)
 	calls := map[string]func() error{
-		"List":          func() error { _, e := m.List(); return e },
-		"Get":           func() error { _, e := m.Get("x"); return e },
-		"Install":       func() error { _, e := m.Install(InstallRequest{}); return e },
-		"Enable":        func() error { return m.Enable(EnableRequest{}) },
-		"Disable":       func() error { return m.Disable("x", "a", "cli") },
-		"Remove":        func() error { return m.Remove("x", "a", "cli") },
-		"Update":        func() error { _, e := m.Update(UpdateRequest{}); return e },
-		"SetConfig":     func() error { return m.SetConfig(SetConfigRequest{}) },
-		"Config":        func() error { _, e := m.Config("x"); return e },
-		"File":          func() error { _, _, e := m.File("x", "y"); return e },
-		"PackageFile":   func() error { _, e := m.PackageFile("x"); return e },
-		"DevAttach":     func() error { _, e := m.DevAttach(DevRequest{}); return e },
-		"DevDetach":     func() error { return m.DevDetach("x") },
-		"Catalog":       func() error { _, e := m.Catalog(false); return e },
-		"Slots":         func() error { _, e := m.Slots("", manifest.SlotNavPage); return e },
-		"SlotsRemote":   func() error { _, e := m.Slots("abc", manifest.SlotNavPage); return e },
-		"RenderSlot":    func() error { _, e := m.RenderSlot(UIRequest{}); return e },
-		"RenderRemote":  func() error { _, e := m.RenderSlot(UIRequest{Node: "abc"}); return e },
-		"InvokeAction":  func() error { _, e := m.InvokeAction(protocol.UIActionRequest{}); return e },
-		"ActionRemote":  func() error { _, e := m.InvokeAction(protocol.UIActionRequest{Node: "abc"}); return e },
-		"Refusal":       func() error { _, e := m.ActionRefusal(ActionRefusalRequest{}); return e },
-		"RefusalRemote": func() error { _, e := m.ActionRefusal(ActionRefusalRequest{Node: "abc"}); return e },
-		"Push":          func() error { _, e := m.Push(PushRequest{}); return e },
-		"NodeStates":    func() error { _, e := m.NodeStates("x"); return e },
+		"List":           func() error { _, e := m.List(); return e },
+		"Get":            func() error { _, e := m.Get("x"); return e },
+		"Install":        func() error { _, e := m.Install(InstallRequest{}); return e },
+		"Enable":         func() error { return m.Enable(EnableRequest{}) },
+		"Disable":        func() error { return m.Disable("x", "a", "cli") },
+		"Remove":         func() error { return m.Remove("x", "a", "cli") },
+		"Update":         func() error { _, e := m.Update(UpdateRequest{}); return e },
+		"SetConfig":      func() error { return m.SetConfig(SetConfigRequest{}) },
+		"Config":         func() error { _, e := m.Config("x"); return e },
+		"File":           func() error { _, _, e := m.File("x", "y"); return e },
+		"PackageFile":    func() error { _, e := m.PackageFile("x"); return e },
+		"DevAttach":      func() error { _, e := m.DevAttach(DevRequest{}); return e },
+		"DevDetach":      func() error { return m.DevDetach("x") },
+		"Catalog":        func() error { _, e := m.Catalog(false); return e },
+		"Slots":          func() error { _, e := m.Slots("", manifest.SlotNavPage); return e },
+		"SlotsRemote":    func() error { _, e := m.Slots("abc", manifest.SlotNavPage); return e },
+		"RenderSlot":     func() error { _, e := m.RenderSlot(UIRequest{}); return e },
+		"RenderRemote":   func() error { _, e := m.RenderSlot(UIRequest{Node: "abc"}); return e },
+		"InvokeAction":   func() error { _, e := m.InvokeAction(protocol.UIActionRequest{}); return e },
+		"ActionRemote":   func() error { _, e := m.InvokeAction(protocol.UIActionRequest{Node: "abc"}); return e },
+		"Refusal":        func() error { _, e := m.ActionRefusal(ActionRefusalRequest{}); return e },
+		"RefusalRemote":  func() error { _, e := m.ActionRefusal(ActionRefusalRequest{Node: "abc"}); return e },
+		"RowHooks":       func() error { _, e := m.RowHooks(RowHooksRequest{}); return e },
+		"RowHooksRemote": func() error { _, e := m.RowHooks(RowHooksRequest{Node: "abc"}); return e },
+		"Push":           func() error { _, e := m.Push(PushRequest{}); return e },
+		"NodeStates":     func() error { _, e := m.NodeStates("x"); return e },
 	}
 	for name, call := range calls {
 		if err := call(); !errors.Is(err, protocol.ErrUnavailable) {
@@ -99,6 +109,12 @@ func TestComposeRoutesRemoteNodeToFleet(t *testing.T) {
 		if _, err := m.ActionRefusal(ActionRefusalRequest{Node: n}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := m.RowHooks(RowHooksRequest{Node: n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(ui.hooked) != 2 || len(fl.hooked) != 1 || fl.hooked[0] != "abc" {
+		t.Fatalf("row hooks routing: ui=%v fleet=%v", ui.hooked, fl.hooked)
 	}
 	if len(ui.refused) != 2 || len(fl.refused) != 1 || fl.refused[0] != "abc" {
 		t.Fatalf("refusal routing: ui=%v fleet=%v", ui.refused, fl.refused)

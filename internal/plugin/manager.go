@@ -188,6 +188,9 @@ type SlotOffer struct {
 	SlotID     string        `json:"slot_id"`
 	Title      string        `json:"title"`
 	MinRole    manifest.Role `json:"min_role"`
+	Order      int           `json:"order,omitempty"`
+	Section    string        `json:"section,omitempty"`
+	Icon       string        `json:"icon,omitempty"`
 }
 
 type CatalogEntry struct {
@@ -289,6 +292,7 @@ type UI interface {
 	RenderSlot(UIRequest) (protocol.RenderResult, error)
 	InvokeAction(protocol.UIActionRequest) (protocol.ActionResult, error)
 	ActionRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
+	RowHooks(RowHooksRequest) (RowHooksResult, error)
 }
 
 // CatalogSource reads the signed registry index (registry track).
@@ -304,6 +308,7 @@ type FleetOps interface {
 	RelayRender(UIRequest) (protocol.RenderResult, error)
 	RelayAction(protocol.UIActionRequest) (protocol.ActionResult, error)
 	RelayRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
+	RelayRowHooks(RowHooksRequest) (RowHooksResult, error)
 }
 
 // Manager is the Plugins.* management surface.
@@ -314,6 +319,7 @@ type Manager interface {
 	RenderSlot(UIRequest) (protocol.RenderResult, error)
 	InvokeAction(protocol.UIActionRequest) (protocol.ActionResult, error)
 	ActionRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
+	RowHooks(RowHooksRequest) (RowHooksResult, error)
 	Push(PushRequest) (PushResult, error)
 	NodeStates(id string) ([]NodeState, error)
 }

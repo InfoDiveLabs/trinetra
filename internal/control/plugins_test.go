@@ -103,6 +103,10 @@ func (m *fakeManager) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.Actio
 	m.rec("ActionRefusal", r)
 	return plugin.ActionRefusalResult{Reason: "r", NeverStarted: true}, nil
 }
+func (m *fakeManager) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+	m.rec("RowHooks", r)
+	return plugin.RowHooksResult{Actions: map[string][]plugin.RowAction{"web": {{PluginID: "demo", ActionID: "stop", Ticketed: true}}}}, nil
+}
 func (m *fakeManager) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	m.rec("Push", r)
 	return plugin.PushResult{}, nil
@@ -172,6 +176,7 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 		Context: protocol.SlotContext{Container: "c"}, User: protocol.UserContext{Name: "u", Role: manifest.RoleAdmin}}}
 	act := protocol.UIActionRequest{PluginID: "demo", Request: protocol.ActionRequest{Action: "go", Params: map[string]string{"a": "b"}, Confirmed: true}}
 	refReq := plugin.ActionRefusalRequest{PluginID: "demo", Node: "n1", Action: "start", Container: "c", Params: map[string]string{"a": "b"}}
+	hooksReq := plugin.RowHooksRequest{Node: "n1", Object: "container", Rows: []protocol.RowRef{{Key: "web", State: "running"}}, Role: manifest.RoleAdmin}
 	st := plugin.SetTargetsRequest{ID: "demo", Targets: map[manifest.Permission][]string{"docker.control": {"web-*"}}, Actor: "a", Via: "cli"}
 	bind := plugin.BindRequest{Consumer: "slo", Capability: "checks@1", Provider: "uptime", Actor: "a", Via: "cli"}
 	push := plugin.PushRequest{ID: "demo", Nodes: []string{"a", "b"}, Tag: "t", Actor: "a", Via: "cli", Remove: true, AcknowledgedRisk: true}
@@ -211,6 +216,7 @@ func TestPluginsDispatchRoundTrip(t *testing.T) {
 			}
 			return e
 		}, refReq},
+		{"RowHooks", func() error { _, e := p.RowHooks(hooksReq); return e }, hooksReq},
 		{"Catalog", func() error { _, e := p.Catalog(true); return e }, true},
 		{"Push", func() error { _, e := p.Push(push); return e }, push},
 		{"NodeStates", func() error { _, e := p.NodeStates("demo"); return e }, "demo"},

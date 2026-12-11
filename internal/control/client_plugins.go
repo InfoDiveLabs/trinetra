@@ -163,6 +163,12 @@ func (p pluginsClient) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.Acti
 	return out, err
 }
 
+func (p pluginsClient) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+	var out plugin.RowHooksResult
+	err := p.callFresh("Plugins.RowHooks", pluginsParams{RowHooks: r}, &out)
+	return out, err
+}
+
 func (p pluginsClient) Push(r plugin.PushRequest) (plugin.PushResult, error) {
 	var out plugin.PushResult
 	err := p.c.call("Plugins.Push", pluginsParams{Push: r}, &out)

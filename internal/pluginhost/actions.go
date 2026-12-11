@@ -451,6 +451,10 @@ func (a *Actions) Refused(c Call, err error) {
 	a.refused(c, user, via, err, now)
 }
 
+func (a *Actions) denied(name string) bool {
+	return a.d.Deny != nil && globAny(a.d.Deny(), name) != ""
+}
+
 func (a *Actions) protect(kind TargetKind, name string, f ContainerFacts) (string, bool) {
 	var deny []string
 	if a.d.Deny != nil {

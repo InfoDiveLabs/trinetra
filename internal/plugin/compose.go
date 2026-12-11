@@ -83,6 +83,19 @@ func (m *composed) ActionRefusal(r ActionRefusalRequest) (ActionRefusalResult, e
 	return m.fleet.RelayRefusal(r)
 }
 
+func (m *composed) RowHooks(r RowHooksRequest) (RowHooksResult, error) {
+	if IsLocalNode(r.Node) {
+		if m.ui == nil {
+			return RowHooksResult{}, protocol.ErrUnavailable
+		}
+		return m.ui.RowHooks(r)
+	}
+	if m.fleet == nil {
+		return RowHooksResult{}, protocol.ErrUnavailable
+	}
+	return m.fleet.RelayRowHooks(r)
+}
+
 func (m *composed) Push(r PushRequest) (PushResult, error) {
 	if m.fleet == nil {
 		return PushResult{}, protocol.ErrUnavailable

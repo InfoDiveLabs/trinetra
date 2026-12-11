@@ -23,6 +23,7 @@ type UI struct {
 	actions   *Actions
 	node      func() string
 	refuses   func(perm manifest.Permission, target string) bool
+	labelled  func() map[string]bool
 	why       func(perm manifest.Permission, target string) (reason string, neverStarted bool, err error)
 }
 
@@ -74,16 +75,26 @@ func (u *UI) Slots(slot manifest.Slot) ([]plugin.SlotOffer, error) {
 			if min == "" {
 				min = manifest.RoleViewer
 			}
-			out = append(out, plugin.SlotOffer{PluginID: p.ID, PluginName: p.Manifest.Name, Slot: d.Slot, SlotID: d.ID, Title: d.Title, MinRole: min})
+			out = append(out, plugin.SlotOffer{PluginID: p.ID, PluginName: p.Manifest.Name, Slot: d.Slot, SlotID: d.ID, Title: d.Title, MinRole: min,
+				Order: d.Order, Section: d.Section, Icon: d.Icon})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].PluginID != out[j].PluginID {
-			return out[i].PluginID < out[j].PluginID
-		}
-		return out[i].SlotID < out[j].SlotID
+		return offerLess(out[i], out[j])
 	})
 	return out, nil
+}
+
+func offerOrder(o plugin.SlotOffer) int { return manifest.SlotDecl{Order: o.Order}.SortOrder() }
+
+func offerLess(a, b plugin.SlotOffer) bool {
+	if oa, ob := offerOrder(a), offerOrder(b); oa != ob {
+		return oa < ob
+	}
+	if a.PluginID != b.PluginID {
+		return a.PluginID < b.PluginID
+	}
+	return a.SlotID < b.SlotID
 }
 
 // RenderSlot asks the plugin to render a slot it declared, for a user whose role suffices.

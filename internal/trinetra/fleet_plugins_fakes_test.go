@@ -147,6 +147,8 @@ type fleetFakeUI struct {
 	gotAct     []protocol.UIActionRequest
 	refusal    plugin.ActionRefusalResult
 	gotRefusal []plugin.ActionRefusalRequest
+	hooks      plugin.RowHooksResult
+	gotHooks   []plugin.RowHooksRequest
 	gotSlot    []manifest.Slot
 }
 
@@ -169,6 +171,13 @@ func (u *fleetFakeUI) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.Actio
 	defer u.mu.Unlock()
 	u.gotRefusal = append(u.gotRefusal, r)
 	return u.refusal, u.err
+}
+
+func (u *fleetFakeUI) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.gotHooks = append(u.gotHooks, r)
+	return u.hooks, u.err
 }
 
 func (u *fleetFakeUI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, error) {

@@ -28,6 +28,7 @@ type pluginsParams struct {
 	UI        plugin.UIRequest            `json:"ui"`
 	Action    protocol.UIActionRequest    `json:"action"`
 	Refusal   plugin.ActionRefusalRequest `json:"refusal"`
+	RowHooks  plugin.RowHooksRequest      `json:"row_hooks"`
 	Push      plugin.PushRequest          `json:"push"`
 	Bind      plugin.BindRequest          `json:"bind"`
 	Ref       string                      `json:"ref,omitempty"`
@@ -91,6 +92,8 @@ func dispatchPlugins(api core.API, method string, params json.RawMessage) (json.
 		return marshalResult(m.InvokeAction(p.Action))
 	case "Plugins.ActionRefusal":
 		return marshalResult(m.ActionRefusal(p.Refusal))
+	case "Plugins.RowHooks":
+		return marshalResult(m.RowHooks(p.RowHooks))
 	case "Plugins.Catalog":
 		return marshalResult(m.Catalog(p.Refresh))
 	case "Plugins.Plan":

@@ -30,6 +30,8 @@ type fakeManager struct {
 	actionFn    func(protocol.UIActionRequest) (protocol.ActionResult, error)
 	refusalFn   func(plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error)
 	refusalReqs []plugin.ActionRefusalRequest
+	hooksFn     func(plugin.RowHooksRequest) (plugin.RowHooksResult, error)
+	hooksReqs   []plugin.RowHooksRequest
 	delay       map[string]time.Duration
 
 	installed []plugin.InstallRequest
@@ -265,6 +267,16 @@ func (f *fakeManager) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.Actio
 		return f.refusalFn(r)
 	}
 	return plugin.ActionRefusalResult{}, nil
+}
+
+func (f *fakeManager) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hooksReqs = append(f.hooksReqs, r)
+	if f.hooksFn != nil {
+		return f.hooksFn(r)
+	}
+	return plugin.RowHooksResult{}, nil
 }
 
 func (f *fakeManager) Push(r plugin.PushRequest) (plugin.PushResult, error) {

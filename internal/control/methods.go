@@ -30,5 +30,5 @@ var errorsMethods = []string{"Errors.Groups", "Errors.Get", "Errors.Crashes", "E
 // PluginsMethods is every Plugins.* method.
 var PluginsMethods = []string{"Plugins.List", "Plugins.Get", "Plugins.Install", "Plugins.Enable", "Plugins.SetTargets", "Plugins.Disable",
 	"Plugins.Remove", "Plugins.Update", "Plugins.SetConfig", "Plugins.Config", "Plugins.File", "Plugins.PackageFile",
-	"Plugins.DevAttach", "Plugins.DevDetach", "Plugins.Slots", "Plugins.RenderSlot", "Plugins.InvokeAction", "Plugins.ActionRefusal",
+	"Plugins.DevAttach", "Plugins.DevDetach", "Plugins.Slots", "Plugins.RenderSlot", "Plugins.InvokeAction", "Plugins.ActionRefusal", "Plugins.RowHooks",
 	"Plugins.Catalog", "Plugins.Push", "Plugins.NodeStates", "Plugins.Bind", "Plugins.Plan", "Plugins.RemoveForce"}

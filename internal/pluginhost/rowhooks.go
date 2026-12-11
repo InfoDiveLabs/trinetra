@@ -1,0 +1,142 @@
+package pluginhost
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
+)
+
+const maxRowActions = 8
+
+type rowAction struct {
+	plugin.RowAction
+	order int
+}
+
+// RowHooks decides, from manifests and grants alone, which row actions each row shows; it never calls a plugin.
+func (u *UI) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+	switch r.Object {
+	case "container", "node", "alert", "error":
+	case "service", "process":
+		return plugin.RowHooksResult{}, nil
+	default:
+		return plugin.RowHooksResult{}, fmt.Errorf("row hooks: unknown object %q", r.Object)
+	}
+	if len(r.Rows) > protocol.MaxHookRows {
+		return plugin.RowHooksResult{}, fmt.Errorf("row hooks: %d rows, limit %d", len(r.Rows), protocol.MaxHookRows)
+	}
+	var inv plugin.Inventory
+	if u.inventory != nil {
+		inv = u.inventory()
+	}
+	if inv == nil {
+		return plugin.RowHooksResult{}, protocol.ErrUnavailable
+	}
+	slot := manifest.Slot(r.Object + ".action")
+	var labelled map[string]bool
+	if r.Object == "container" && u.labelled != nil {
+		labelled = u.labelled()
+	}
+	byRow := map[string][]rowAction{}
+	for _, p := range inv.Enabled() {
+		for _, a := range u.rowActionsOf(p, slot, r, labelled) {
+			for _, row := range a.rows {
+				byRow[row] = append(byRow[row], rowAction{a.RowAction, a.order})
+			}
+		}
+	}
+	res := plugin.RowHooksResult{}
+	for key, list := range byRow {
+		sort.Slice(list, func(i, j int) bool {
+			a, b := list[i], list[j]
+			if a.order != b.order {
+				return a.order < b.order
+			}
+			if a.PluginID != b.PluginID {
+				return a.PluginID < b.PluginID
+			}
+			return a.SlotID < b.SlotID
+		})
+		if len(list) > maxRowActions {
+			list = list[:maxRowActions]
+		}
+		if res.Actions == nil {
+			res.Actions = map[string][]plugin.RowAction{}
+		}
+		for _, a := range list {
+			res.Actions[key] = append(res.Actions[key], a.RowAction)
+		}
+	}
+	return res, nil
+}
+
+type slotRows struct {
+	rowAction
+	rows []string
+}
+
+func (u *UI) rowActionsOf(p plugin.Installed, slot manifest.Slot, r plugin.RowHooksRequest, labelled map[string]bool) []slotRows {
+	if major, minor, err := manifest.HostAPIFloor(p.Manifest.HostAPI); err != nil || major < 1 || major == 1 && minor < 5 {
+		return nil
+	}
+	var out []slotRows
+	for _, d := range p.Manifest.Contributes.Slots {
+		if d.Slot != slot || !p.PlacementGranted("action "+r.Object+" "+d.ActionID()) || !roleOK(r.Role, d.MinRole) {
+			continue
+		}
+		decl, ok := p.Manifest.ActionDecl(d.ActionID())
+		if !ok || !roleOK(r.Role, decl.MinRole) {
+			continue
+		}
+		info := manifest.InfoOf(decl.Permission)
+		ticketed := decl.Permission != "" && info.Ticketed()
+		var granted manifest.PermScope
+		if ticketed {
+			if r.Role != manifest.RoleAdmin {
+				continue
+			}
+			sc, ok, _ := u.actions.Grant(p.ID)
+			if g, has := sc.Perms[decl.Permission]; !ok || !has || !rowVerbGranted(info, decl.Verb, g) {
+				continue
+			} else {
+				granted = g
+			}
+		}
+		sr := slotRows{rowAction: rowAction{plugin.RowAction{PluginID: p.ID, PluginName: p.Manifest.Name, SlotID: d.ID, ActionID: decl.ID,
+			Label: decl.Label, Mutating: decl.Mutating, Ticketed: ticketed}, d.SortOrder()}}
+		for _, row := range r.Rows {
+			if !protocol.ValidRowKey(row.Key) || len(d.States) > 0 && !slices.Contains(d.States, row.State) {
+				continue
+			}
+			if ticketed && !u.rowTargetOK(r.Object, info, granted, row.Key, labelled) {
+				continue
+			}
+			sr.rows = append(sr.rows, row.Key)
+		}
+		if len(sr.rows) > 0 {
+			out = append(out, sr)
+		}
+	}
+	return out
+}
+
+func rowVerbGranted(info manifest.PermInfo, verb string, g manifest.PermScope) bool {
+	return len(info.Verbs) == 0 || slices.Contains(info.Verbs, verb) && g.AllowsVerb(verb)
+}
+
+func (u *UI) rowTargetOK(object string, info manifest.PermInfo, g manifest.PermScope, key string, labelled map[string]bool) bool {
+	if info.Targets == "" {
+		return true
+	}
+	if object != "container" || info.Targets != "containers" {
+		return false
+	}
+	if u.actions != nil && u.actions.denied(key) {
+		return false
+	}
+	return manifest.TargetMatch(g.Targets, key, labelled[key])
+}

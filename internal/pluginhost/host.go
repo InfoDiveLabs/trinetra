@@ -568,6 +568,17 @@ func (h *Host) wouldRefuse(perm manifest.Permission, target string) bool {
 	return false
 }
 
+// labelledContainers names the containers whose details carry trinetra.control=true.
+func (h *Host) labelledContainers() map[string]bool {
+	out := map[string]bool{}
+	for _, d := range h.containerDetails() {
+		if d.Labels[controlLabel] == "true" {
+			out[d.Name] = true
+		}
+	}
+	return out
+}
+
 const noNetworkFiles = "no hostname, hosts or resolv.conf"
 
 // refusalReason says why Begin would refuse a container action on target as protected, and whether that is the rule for a container that has never started; a container missing from the cache is an error, so Begin's own inspect decides.
