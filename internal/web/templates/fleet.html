@@ -1,8 +1,8 @@
 {{define "content"}}
 <div class="grid g-4" style="margin-bottom:18px">
   <a class="count good" href="/fleet?state=online"><div class="n">{{.Health.Online}}</div><div class="lb">Online</div></a>
-  <a class="count warnc" href="/fleet?state=lagging"><div class="n">{{.Health.Behind}}</div><div class="lb">Behind (lagging + stale)</div></a>
-  <a class="count bad" href="/fleet?state=down"><div class="n">{{.Health.Down}}</div><div class="lb">Down</div></a>
+  <a class="count{{if .Health.Behind}} warnc{{end}}" href="/fleet?state=lagging"><div class="n">{{.Health.Behind}}</div><div class="lb">Behind (lagging + stale)</div></a>
+  <a class="count{{if .Health.Down}} bad{{end}}" href="/fleet?state=down"><div class="n">{{.Health.Down}}</div><div class="lb">Down</div></a>
   <a class="count" href="/fleet?state=revoked"><div class="n">{{.Health.Revoked}}</div><div class="lb">Revoked</div></a>
 </div>
 
