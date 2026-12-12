@@ -15,7 +15,7 @@ branch; stable releases are tagged on `main`.
 - Plugin actions, columns and drawer sections on the core screens (host_api 1.5): plugin row actions and columns now appear on Monitoring (containers get actions and columns; services and processes get columns only), Fleet nodes, Alerts and Errors, and drawer sections in container details, the host page and alert details. A button runs from the row or the drawer, and the table and an open drawer refresh in place afterwards. An alert page can carry a plugin section (`alert.section`). Plugin authors: see `sdk/CHANGELOG.md` for SDK v0.4.0.
 - A confirmation dialog for every plugin action. It names the plugin, verb, target and node (not the permission id), and shows the plugin's own text, cut to 160 runes, apart from Trinetra's. A critical action still asks for the typed host name and a passkey.
 - A page reference may carry one parameter: `trinetra:page/<id>?<key>=<val>`. Trinetra passes it to that plugin's own page only, never to another slot or plugin.
-- Sidebar: at most 4 plugin pages sit under each core heading (Monitor and the others); the rest form a Plugins group directly under Monitor. A page your role cannot open is not listed. A plugin page that is turned off now says so, with a link to Integrations for an admin, instead of "Not found".
+- Sidebar: at most 8 plugin pages sit under each core heading (Monitor and the others); the rest form a Plugins group directly under Monitor. A page your role cannot open is not listed. A plugin page that is turned off now says so, with a link to Integrations for an admin, instead of "Not found".
 - `systemd.read` (tier low) and `proc.read` (tier medium) can be granted. They open no host method; they gate service and process columns.
 
 ### Changed

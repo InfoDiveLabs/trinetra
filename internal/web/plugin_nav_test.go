@@ -97,23 +97,19 @@ func TestNavSectionsAndIcons(t *testing.T) {
 	}
 }
 
-func TestNavCapsFourPerHeading(t *testing.T) {
+func TestNavCapsEightPerHeading(t *testing.T) {
 	m := newFakeManager()
-	for i, n := range []string{"zulu", "alpha", "echo", "bravo", "delta", "charlie"} {
-		order := 10
-		if i == 0 {
-			order = 5
-		}
-		m.offers = append(m.offers, navOffer("p"+n, n, strings.ToUpper(n[:1])+n[1:], "monitor", "", order))
+	for i := 0; i < 10; i++ {
+		m.offers = append(m.offers, navOffer(fmt.Sprintf("p%d", i), fmt.Sprintf("n%d", i), fmt.Sprintf("Page%d", i), "monitor", "", 10+i))
 	}
 	e := newPluginEnv(t, m)
 	gs := sidebarGroups(t, e.get(RoleAdmin, "/alerts").Body.String())
 	mon := navGroupOf(t, gs, "Monitor")
-	if got := fmt.Sprint(tail(mon.Labels, 4)); got != "[Zulu Alpha Bravo Charlie]" {
-		t.Errorf("Monitor ends with %s, want [Zulu Alpha Bravo Charlie]", got)
+	if got := fmt.Sprint(tail(mon.Labels, 8)); got != "[Page0 Page1 Page2 Page3 Page4 Page5 Page6 Page7]" {
+		t.Errorf("Monitor ends with %s", got)
 	}
-	if pl := navGroupOf(t, gs, "Plugins"); fmt.Sprint(pl.Labels) != "[Delta Echo]" {
-		t.Errorf("Plugins = %v, want [Delta Echo] (order, then name)", pl.Labels)
+	if pl := navGroupOf(t, gs, "Plugins"); fmt.Sprint(pl.Labels) != "[Page8 Page9]" {
+		t.Errorf("Plugins = %v, want the 9th and later [Page8 Page9]", pl.Labels)
 	}
 }
 

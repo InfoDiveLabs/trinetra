@@ -106,7 +106,7 @@ func slotRefs(r *http.Request, d Deps, slot manifest.Slot) []pluginSlotRef {
 var navHeadings = map[string]string{"monitor": "Monitor", "settings": "Settings"}
 
 // maxNavPerHeading is how many plugin pages sit under one core heading; the rest stay under "Plugins".
-const maxNavPerHeading = 4
+const maxNavPerHeading = 8
 
 func navItemFor(o plugin.SlotOffer, prefix string) NavItem {
 	ic := o.Icon
