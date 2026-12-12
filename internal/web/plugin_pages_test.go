@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -292,24 +293,17 @@ func TestContainerDrawerUsesQueryEncoding(t *testing.T) {
 	}
 }
 
-func TestContainerActionsMountInDrawerHeader(t *testing.T) {
+func TestContainerActionsMountInDrawerActionsRow(t *testing.T) {
 	b, err := os.ReadFile("assets/app.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
-	if !strings.Contains(s, "swPluginContainerSlots(head,body,d.name)") {
-		t.Error("drawer must pass the header to swPluginContainerSlots")
+	if !strings.Contains(s, "swPluginContainerSlots(actionRow,body,d.name,d.state||'')") || !strings.Contains(s, "['container.action',actions]") {
+		t.Error("container.action host must be appended to the drawer's Actions row")
 	}
-	if !strings.Contains(s, "function swPluginContainerSlots(head,body,name)") || !strings.Contains(s, "['container.action',head]") {
-		t.Error("container.action host must be appended to the drawer header")
-	}
-	css, err := os.ReadFile("assets/style.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(css), ".drawer .dh-actions") {
-		t.Error("header actions row has no styles")
+	if strings.Contains(s, "dh-actions") {
+		t.Error("plugin actions are still placed in the sticky drawer header")
 	}
 }
 
@@ -375,13 +369,20 @@ func TestContainerSectionPlaceholderNamesThePlugin(t *testing.T) {
 	a.Title = "ActionTitle"
 	m.offers = []plugin.SlotOffer{o, a}
 	e := newPluginEnv(t, m)
-	_, body := fragment(t, e, RoleViewer, "/plugins/slot?slot=container.section&container=web")
-	if !strings.Contains(body, "Resource &lt;watch&gt;") {
-		t.Errorf("section placeholder lacks its title: %s", body)
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{statW("1")}}, nil
 	}
-	_, body = fragment(t, e, RoleViewer, "/plugins/slot?slot=container.action&container=web")
+	_, body := fragment(t, e, RoleViewer, "/plugins/slot?slot=container.section&container=web")
+	if !strings.Contains(body, "Loading Plugin demo") {
+		t.Errorf("section placeholder lacks the plugin name: %s", body)
+	}
+	_, body = fragment(t, e, RoleViewer, "/plugins/slot?slot=container.section&plugin=demo&slot_id=cs&container=web&wrap=1")
+	if !strings.Contains(body, `<span class="eyebrow">Resource &lt;watch&gt;</span>`) {
+		t.Errorf("section lacks its label: %s", body)
+	}
+	_, body = fragment(t, e, RoleViewer, "/plugins/slot?slot=container.action&plugin=demo&slot_id=ca&container=web&wrap=1")
 	if strings.Contains(body, "ActionTitle") {
-		t.Errorf("action placeholder should not carry a section heading: %s", body)
+		t.Errorf("action should not carry a section heading: %s", body)
 	}
 }
 
@@ -390,16 +391,138 @@ func TestDashboardPanelKeepsItsTitleAfterLoading(t *testing.T) {
 	o := offer("a", manifest.SlotDashboardPanel, "one", manifest.RoleViewer)
 	o.Title = "Uptime overview"
 	m.offers = []plugin.SlotOffer{o}
-	e := newPluginEnv(t, m)
-	e.post(RoleViewer, "/dashboard/panels", map[string][]string{"panel": {"a/one"}})
-	_, dash := fragment(t, e, RoleViewer, "/")
-	i := strings.Index(dash, `class="plugin-panel"`)
-	if i < 0 {
-		t.Fatal("no plugin panel")
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{statW("1")}}, nil
 	}
-	panel := dash[i:]
-	title, loader := strings.Index(panel, "Uptime overview"), strings.Index(panel, "hx-get=")
-	if title < 0 || loader < 0 || title > loader {
-		t.Errorf("panel title must sit outside the element htmx replaces:\n%.400s", panel)
+	e := newPluginEnv(t, m)
+	_, body := fragment(t, e, RoleViewer, "/plugins/slot?slot=dashboard.panel&plugin=a&slot_id=one&wrap=1")
+	title, slot := strings.Index(body, "Uptime overview"), strings.Index(body, `class="plugin-slot"`)
+	if !strings.HasPrefix(body, `<div class="plugin-panel">`) || title < 0 || slot < 0 || title > slot {
+		t.Errorf("wrapped panel must carry its title above the slot:\n%.400s", body)
+	}
+}
+
+var hxGetRe = regexp.MustCompile(`hx-get="([^"]+)"`)
+
+func navParams(t *testing.T, m *fakeManager, e *pluginEnv, page, id string) map[string]string {
+	t.Helper()
+	m.mu.Lock()
+	m.renders = nil
+	m.mu.Unlock()
+	code, body := fragment(t, e, RoleViewer, page)
+	sm := hxGetRe.FindStringSubmatch(body)
+	if code != http.StatusOK || sm == nil {
+		t.Fatalf("%s: %d %s", page, code, body)
+	}
+	if code, body := fragment(t, e, RoleViewer, html.UnescapeString(sm[1])); code != http.StatusOK {
+		t.Fatalf("slot %s: %d %s", sm[1], code, body)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.renders {
+		if r.PluginID == id && r.Request.Slot == manifest.SlotNavPage {
+			return r.Request.Context.Params
+		}
+	}
+	t.Fatalf("%s: no nav page render", page)
+	return nil
+}
+
+func TestNavPageForwardsOneParam(t *testing.T) {
+	m := newFakeManager(statusNamed("hb"), statusNamed("other"))
+	m.offers = []plugin.SlotOffer{
+		offer("hb", manifest.SlotNavPage, "checks", manifest.RoleViewer),
+		offer("hb", manifest.SlotDashboardPanel, "p", manifest.RoleViewer),
+		offer("other", manifest.SlotNavPage, "checks", manifest.RoleViewer),
+	}
+	e := newPluginEnv(t, m)
+	if got := navParams(t, m, e, "/p/hb/checks?check=db1", "hb"); len(got) != 1 || got["check"] != "db1" {
+		t.Errorf("one param: %v", got)
+	}
+	if got := navParams(t, m, e, "/p/hb/checks?check=db2", "hb"); len(got) != 1 || got["check"] != "db2" {
+		t.Errorf("second value: %v", got)
+	}
+	if got := navParams(t, m, e, "/p/hb/checks?check=a%20b%26c", "hb"); got["check"] != "a b&c" {
+		t.Errorf("escaped value: %v", got)
+	}
+	for _, q := range []string{"", "?a=1&b=2", "?check=a&check=b", "?Check=db1", "?check=", "?check=a&", "?&check=a", "?check=db1&a;b=1", "?check=db1&%zz=1", "?check=%E2%80%AEx", "?check=%C2%85", "?check=a%0Ab",
+		"?check=" + strings.Repeat("v", 129)} {
+		if got := navParams(t, m, e, "/p/hb/checks"+q, "hb"); len(got) != 0 {
+			t.Errorf("%q: params %v", q, got)
+		}
+	}
+	if got := navParams(t, m, e, "/p/other/checks?check=db1", "other"); got["check"] != "db1" {
+		t.Errorf("other plugin's own page: %v", got)
+	}
+}
+
+func TestPageParamNeverReachesOtherSlots(t *testing.T) {
+	m := newFakeManager(statusNamed("hb"))
+	m.offers = []plugin.SlotOffer{
+		offer("hb", manifest.SlotNavPage, "checks", manifest.RoleViewer),
+		offer("hb", manifest.SlotDashboardPanel, "p", manifest.RoleViewer),
+	}
+	e := newPluginEnv(t, m)
+	fragment(t, e, RoleViewer, "/plugins/slot?slot=dashboard.panel&plugin=hb&slot_id=p&wrap=1&pk=check&pv=db1")
+	fragment(t, e, RoleViewer, "/plugins/slot?slot=dashboard.panel&plugin=hb&slot_id=p&wrap=1&check=db1")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.renders) != 2 {
+		t.Fatalf("%d renders", len(m.renders))
+	}
+	for _, r := range m.renders {
+		if len(r.Request.Context.Params) != 0 {
+			t.Errorf("panel saw params %v", r.Request.Context.Params)
+		}
+	}
+}
+
+func TestNavPageParamsHaveSeparateSlotURLs(t *testing.T) {
+	m := newFakeManager(statusNamed("hb"))
+	m.offers = []plugin.SlotOffer{offer("hb", manifest.SlotNavPage, "checks", manifest.RoleViewer)}
+	e := newPluginEnv(t, m)
+	_, a := fragment(t, e, RoleViewer, "/p/hb/checks?check=db1")
+	_, b := fragment(t, e, RoleViewer, "/p/hb/checks?check=db2")
+	_, c := fragment(t, e, RoleViewer, "/p/hb/checks")
+	ua, ub, uc := hxGetRe.FindString(a), hxGetRe.FindString(b), hxGetRe.FindString(c)
+	if ua == ub || ua == uc || ub == uc || strings.Contains(uc, "pv=") {
+		t.Errorf("slot urls share a render: %s %s %s", ua, ub, uc)
+	}
+}
+
+func TestNavPageRefreshKeepsParam(t *testing.T) {
+	m := newFakeManager(statusNamed("hb"))
+	m.offers = []plugin.SlotOffer{offer("hb", manifest.SlotNavPage, "checks", manifest.RoleViewer)}
+	m.renderFn = func(plugin.UIRequest) (protocol.RenderResult, error) {
+		return protocol.RenderResult{Widgets: []protocol.Widget{statW("V")}}, nil
+	}
+	e := newPluginEnv(t, m)
+	dataSrc := regexp.MustCompile(`data-src="([^"]+)"`)
+	_, body := fragment(t, e, RoleViewer, "/plugins/slot?slot=nav.page&plugin=hb&slot_id=checks&pk=check&pv=a%20b%26c")
+	sm := dataSrc.FindStringSubmatch(body)
+	if sm == nil {
+		t.Fatalf("no data-src: %s", body)
+	}
+	src := html.UnescapeString(sm[1])
+	u, err := url.Parse(src)
+	if err != nil || u.Query().Get("pk") != "check" || u.Query().Get("pv") != "a b&c" {
+		t.Fatalf("data-src %q drops the param", src)
+	}
+	m.mu.Lock()
+	m.renders = nil
+	m.mu.Unlock()
+	fragment(t, e, RoleViewer, src)
+	m.mu.Lock()
+	n, got := len(m.renders), ""
+	if n == 1 {
+		got = m.renders[0].Request.Context.Params["check"]
+	}
+	m.mu.Unlock()
+	if n != 1 || got != "a b&c" {
+		t.Fatalf("refresh renders: %d, check %q", n, got)
+	}
+	_, body = fragment(t, e, RoleViewer, "/plugins/slot?slot=nav.page&plugin=hb&slot_id=checks")
+	if sm := dataSrc.FindStringSubmatch(body); sm == nil || strings.Contains(sm[1], "pk=") {
+		t.Errorf("no-param data-src: %v", sm)
 	}
 }

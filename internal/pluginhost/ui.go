@@ -18,18 +18,39 @@ import (
 // UI renders plugin slots and runs plugin actions after checking the manifest's declarations.
 type UI struct {
 	inventory func() plugin.Inventory
-	caller    *Caller
+	caller    uiCaller
+	rows      *rowCache
 	reg       *Registrar
 	actions   *Actions
 	node      func() string
 	refuses   func(perm manifest.Permission, target string) bool
+	labelled  func() map[string]bool
+	why       func(perm manifest.Permission, target string) (reason string, neverStarted bool, err error)
 }
 
 var _ plugin.UI = (*UI)(nil)
 
+// uiCaller is the plugin calls the UI makes.
+type uiCaller interface {
+	RenderSlot(ctx context.Context, id string, req protocol.SlotRequest) (protocol.RenderResult, error)
+	RenderRows(ctx context.Context, id string, req protocol.RowsRequest) (protocol.RowsResult, error)
+	InvokeAction(ctx context.Context, id string, req protocol.ActionRequest) (protocol.ActionResult, error)
+}
+
 // NewUI returns a UI over the inventory, caller and registrar.
 func NewUI(inv func() plugin.Inventory, c *Caller, r *Registrar, a *Actions, node func() string) *UI {
-	return &UI{inventory: inv, caller: c, reg: r, actions: a, node: node}
+	u := &UI{inventory: inv, reg: r, actions: a, node: node, rows: newRowCache()}
+	if c != nil {
+		u.caller = c
+	}
+	return u
+}
+
+// InvalidateRows forgets the cached columns and tiles of plugin id.
+func (u *UI) InvalidateRows(id string) {
+	if u != nil && u.rows != nil {
+		u.rows.invalidate(id)
+	}
 }
 
 func (u *UI) enabled(id string) (plugin.Installed, error) {
@@ -45,6 +66,18 @@ func (u *UI) enabled(id string) (plugin.Installed, error) {
 		return plugin.Installed{}, fmt.Errorf("%w: %s is not enabled", protocol.ErrPermissionDenied, id)
 	}
 	return p, nil
+}
+
+// slotConsented reports whether a core-screen slot may be offered and rendered. An alert section always needs alerts.read. Below host_api 1.5 the slots new in 1.5 are refused; every other placement must have been consented to, an install from before consent was tracked there counting as consented to its own installed sections.
+func slotConsented(p plugin.Installed, d manifest.SlotDecl) bool {
+	if d.Slot == manifest.SlotAlertSection && len(manifest.Missing(p.Granted, []manifest.Permission{manifest.PermAlertsRead})) > 0 {
+		return false
+	}
+	if !hostFloor15(p) && d.Slot.NeedsHostAPI15(d.Section) {
+		return false
+	}
+	lines := manifest.EffectivePlacements(manifest.Manifest{HostAPI: p.Manifest.HostAPI, Contributes: manifest.Contributes{Slots: []manifest.SlotDecl{d}}})
+	return len(lines) == 0 || p.PlacementGranted(lines[0])
 }
 
 func roleOK(have, need manifest.Role) bool {
@@ -69,21 +102,24 @@ func (u *UI) Slots(slot manifest.Slot) ([]plugin.SlotOffer, error) {
 			if d.Slot != slot {
 				continue
 			}
+			if !slotConsented(p, d) {
+				continue
+			}
 			min := d.MinRole
 			if min == "" {
 				min = manifest.RoleViewer
 			}
-			out = append(out, plugin.SlotOffer{PluginID: p.ID, PluginName: p.Manifest.Name, Slot: d.Slot, SlotID: d.ID, Title: d.Title, MinRole: min})
+			out = append(out, plugin.SlotOffer{PluginID: p.ID, PluginName: p.Manifest.Name, Slot: d.Slot, SlotID: d.ID, Title: d.Title, MinRole: min,
+				Order: d.Order, Section: d.Section, Icon: d.Icon})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].PluginID != out[j].PluginID {
-			return out[i].PluginID < out[j].PluginID
-		}
-		return out[i].SlotID < out[j].SlotID
+		return offerLess(out[i], out[j])
 	})
 	return out, nil
 }
+
+func offerLess(a, b plugin.SlotOffer) bool { return plugin.OfferLess(a, b) }
 
 // RenderSlot asks the plugin to render a slot it declared, for a user whose role suffices.
 func (u *UI) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {
@@ -96,6 +132,9 @@ func (u *UI) RenderSlot(r plugin.UIRequest) (protocol.RenderResult, error) {
 	}
 	for _, d := range p.Manifest.Contributes.Slots {
 		if d.Slot == r.Request.Slot && d.ID == r.Request.SlotID {
+			if !slotConsented(p, d) {
+				return protocol.RenderResult{}, fmt.Errorf("%w: %s was not granted the placement of slot %s/%s", protocol.ErrPermissionDenied, r.PluginID, d.Slot, d.ID)
+			}
 			if !roleOK(r.Request.User.Role, d.MinRole) {
 				return protocol.RenderResult{}, fmt.Errorf("%w: slot %s needs role %s", protocol.ErrPermissionDenied, d.ID, d.MinRole)
 			}
@@ -147,6 +186,7 @@ func (u *UI) InvokeAction(r protocol.UIActionRequest) (protocol.ActionResult, er
 		}
 	}
 	res, err := u.caller.InvokeAction(context.Background(), r.PluginID, r.Request)
+	u.rows.invalidate(r.PluginID)
 	res.Widgets = u.hideProtected(p, r.Request.Context.Container, res.Widgets)
 	return res, err
 }
@@ -161,6 +201,27 @@ func uiTarget(info manifest.PermInfo, container string, params map[string]string
 		target = "host"
 	}
 	return target
+}
+
+// ActionRefusal says why the host would refuse a ticketed container action as protected, without calling the plugin.
+func (u *UI) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+	p, err := u.enabled(r.PluginID)
+	if err != nil {
+		return plugin.ActionRefusalResult{}, err
+	}
+	decl, ok := p.Manifest.ActionDecl(r.Action)
+	if !ok {
+		return plugin.ActionRefusalResult{}, fmt.Errorf("%w: %s does not declare action %s", protocol.ErrPermissionDenied, r.PluginID, r.Action)
+	}
+	info := manifest.InfoOf(decl.Permission)
+	if decl.Permission == "" || !info.Ticketed() || info.Targets != "containers" || u.why == nil {
+		return plugin.ActionRefusalResult{}, nil
+	}
+	reason, never, err := u.why(decl.Permission, uiTarget(info, r.Container, r.Params))
+	if err != nil {
+		return plugin.ActionRefusalResult{}, err
+	}
+	return plugin.ActionRefusalResult{Reason: reason, NeverStarted: never}, nil
 }
 
 func (u *UI) refused(p plugin.Installed, action, container string, params map[string]string) bool {

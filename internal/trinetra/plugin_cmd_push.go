@@ -130,6 +130,7 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 	if st.Trust != plugin.TrustUnverified {
 		fmt.Fprintf(stdout, "Push %s %s to %s.\nIt will run with these permissions on each node:\n", st.Manifest.Name, st.Version, targets)
 		printConsentLines(st.Manifest, perms)
+		printPlacements(st.Manifest)
 		fmt.Fprintln(stdout, "Each node applies its own limits and log roots; a node that refuses shows failed with the reason.")
 		if !in.yes("Push this plugin?") {
 			return errPushDeclined
@@ -138,6 +139,7 @@ func confirmPush(in pushPrompter, st plugin.Status, targets, accept string, risk
 	}
 	fmt.Fprintln(stdout, manifest.RiskWarningOn(st.Manifest.Name, st.Version, st.Manifest.Publisher, "the selected nodes"))
 	fmt.Fprintf(stdout, "\nIt will be installed and started on: %s\n\n", targets)
+	printPlacements(st.Manifest)
 	acceptSet := map[manifest.Permission]bool{}
 	for _, p := range splitList(accept) {
 		acceptSet[manifest.Permission(p)] = true

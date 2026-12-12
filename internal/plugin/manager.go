@@ -30,6 +30,7 @@ type InstallResult struct {
 	Trust          Trust                 `json:"trust"`
 	Permissions    []manifest.Permission `json:"permissions"`
 	NewPermissions []manifest.Permission `json:"new_permissions,omitempty"`
+	NewPlacements  []string              `json:"new_placements,omitempty"`
 	Enabled        bool                  `json:"enabled"`
 	Updated        bool                  `json:"updated"`
 	Pending        bool                  `json:"pending,omitempty"` // an update is staged awaiting consent
@@ -65,13 +66,14 @@ type UpdateRequest struct {
 }
 
 type UpdateResult struct {
-	ID           string                `json:"id"`
-	From         string                `json:"from"`
-	To           string                `json:"to"`
-	NeedsConsent []manifest.Permission `json:"needs_consent,omitempty"`
-	Pending      bool                  `json:"pending,omitempty"`      // an update is staged awaiting consent
-	NeedsEnable  bool                  `json:"needs_enable,omitempty"` // updated, but the plugin was not enabled, so it is not running
-	Error        string                `json:"error,omitempty"`
+	ID              string                `json:"id"`
+	From            string                `json:"from"`
+	To              string                `json:"to"`
+	NeedsConsent    []manifest.Permission `json:"needs_consent,omitempty"`
+	NeedsPlacements []string              `json:"needs_placements,omitempty"`
+	Pending         bool                  `json:"pending,omitempty"`      // an update is staged awaiting consent
+	NeedsEnable     bool                  `json:"needs_enable,omitempty"` // updated, but the plugin was not enabled, so it is not running
+	Error           string                `json:"error,omitempty"`
 }
 
 type SetConfigRequest struct {
@@ -101,8 +103,9 @@ type PlanStep struct {
 	Provides    []string              `json:"provides,omitempty"`
 	For         string                `json:"for,omitempty"` // the plugin this step was added for
 	Installed   bool                  `json:"installed,omitempty"`
-	SHA256      string                `json:"sha256"`            // the package the plan was made from; installs pin it
-	Details     []string              `json:"details,omitempty"` // scope details the consent screen shows
+	SHA256      string                `json:"sha256"`               // the package the plan was made from; installs pin it
+	Details     []string              `json:"details,omitempty"`    // scope details the consent screen shows
+	Placements  []string              `json:"placements,omitempty"` // PlacementLabels of the step's manifest
 	// ConsentDigest is the digest of the permissions and scope the step asks for.
 	ConsentDigest string `json:"consent_digest,omitempty"`
 }
@@ -163,6 +166,21 @@ type UIRequest struct {
 	Request  protocol.SlotRequest `json:"request"`
 }
 
+// ActionRefusalRequest names an action and the container it would act on.
+type ActionRefusalRequest struct {
+	PluginID  string            `json:"plugin_id"`
+	Node      string            `json:"node,omitempty"`
+	Action    string            `json:"action"`
+	Container string            `json:"container,omitempty"`
+	Params    map[string]string `json:"params,omitempty"`
+}
+
+// ActionRefusalResult is why the host would refuse the action as protected; an empty Reason means it would not.
+type ActionRefusalResult struct {
+	Reason       string `json:"reason,omitempty"`
+	NeverStarted bool   `json:"never_started,omitempty"`
+}
+
 type SlotOffer struct {
 	PluginID   string        `json:"plugin_id"`
 	PluginName string        `json:"plugin_name"`
@@ -170,6 +188,9 @@ type SlotOffer struct {
 	SlotID     string        `json:"slot_id"`
 	Title      string        `json:"title"`
 	MinRole    manifest.Role `json:"min_role"`
+	Order      int           `json:"order,omitempty"`
+	Section    string        `json:"section,omitempty"`
+	Icon       string        `json:"icon,omitempty"`
 }
 
 type CatalogEntry struct {
@@ -270,6 +291,9 @@ type UI interface {
 	Slots(slot manifest.Slot) ([]SlotOffer, error)
 	RenderSlot(UIRequest) (protocol.RenderResult, error)
 	InvokeAction(protocol.UIActionRequest) (protocol.ActionResult, error)
+	ActionRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
+	RowHooks(RowHooksRequest) (RowHooksResult, error)
+	StatTiles(role manifest.Role) ([]StatTile, error)
 }
 
 // CatalogSource reads the signed registry index (registry track).
@@ -284,6 +308,9 @@ type FleetOps interface {
 	RelaySlots(node string, slot manifest.Slot) ([]SlotOffer, error)
 	RelayRender(UIRequest) (protocol.RenderResult, error)
 	RelayAction(protocol.UIActionRequest) (protocol.ActionResult, error)
+	RelayRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
+	RelayRowHooks(RowHooksRequest) (RowHooksResult, error)
+	RelayStatTiles(StatTilesRequest) ([]StatTile, error)
 }
 
 // Manager is the Plugins.* management surface.
@@ -293,6 +320,9 @@ type Manager interface {
 	Slots(node string, slot manifest.Slot) ([]SlotOffer, error)
 	RenderSlot(UIRequest) (protocol.RenderResult, error)
 	InvokeAction(protocol.UIActionRequest) (protocol.ActionResult, error)
+	ActionRefusal(ActionRefusalRequest) (ActionRefusalResult, error)
+	RowHooks(RowHooksRequest) (RowHooksResult, error)
+	StatTiles(node string, role manifest.Role) ([]StatTile, error)
 	Push(PushRequest) (PushResult, error)
 	NodeStates(id string) ([]NodeState, error)
 }

@@ -23,7 +23,8 @@ func renderWith(t *testing.T, m *fakeManager, req plugin.UIRequest) string {
 	t.Helper()
 	d := Deps{Plugins: func() plugin.Manager { return m }}
 	r := httptest.NewRequest(http.MethodGet, "/p/demo/main", nil)
-	return string(renderSlot(context.Background(), d, r, req))
+	h, _, _ := renderSlot(context.Background(), d, r, req)
+	return string(h)
 }
 
 func TestRenderSlotErrorCardOnError(t *testing.T) {
@@ -121,19 +122,22 @@ func TestRenderEachWidgetKind(t *testing.T) {
 			{Kind: protocol.WidgetStatus, Status: &protocol.StatusWidget{Items: []protocol.StatusItem{{Name: "svc", State: "down", Detail: "d"}}}},
 		}}, nil
 	}
-	out := renderWith(t, m, slotReq("main"))
+	r := httptest.NewRequest(http.MethodGet, "/p/demo/main", nil)
+	r = r.WithContext(context.WithValue(r.Context(), userCtxKey{}, &User{ID: "u", Name: "u", Role: RoleAdmin}))
+	h, _, _ := renderSlot(context.Background(), Deps{Plugins: func() plugin.Manager { return m }}, r, slotReq("main"))
+	out := string(h)
 	for _, want := range []string{
 		`data-metrics="plugin.demo.a,plugin.demo.b"`, `data-labels="A,plugin.demo.b"`, `data-range="24h"`,
 		"42", "hinty", "Col1", "&lt;i&gt;cell&lt;/i&gt;", "k1", "line-two",
-		`action="/plugins/action"`, `name="csrf_token"`, `name="param.host"`, `<select`, `type="checkbox"`, `type="password"`,
-		"Restart it", `data-confirm="Really restart?"`, `name="confirmed"`, `name="param.svc"`,
+		`action="/plugins/confirm"`, `name="csrf_token"`, `name="param.host"`, `<select`, `type="checkbox"`, `type="password"`,
+		"Restart it", `data-plugin-confirm`, `href="/plugins/confirm?action=restart&amp;param.svc=x&amp;plugin=demo"`,
 		"<strong>bold</strong>", "&lt;u&gt;x&lt;/u&gt;", "led crit",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "leaky") {
+	if strings.Contains(out, "leaky") || strings.Contains(out, "data-confirm=") || strings.Contains(out, `name="confirmed"`) {
 		t.Error("secret field value echoed")
 	}
 	if strings.Contains(out, "<script") || strings.Contains(out, "onclick") {

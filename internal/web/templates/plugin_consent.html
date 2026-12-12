@@ -2,7 +2,8 @@
 <div id="plugin-consent" class="panel">
   <div class="head"><b>{{.Plugin.Manifest.Name}}</b> <span class="badge {{.Plugin.TrustClass}}">{{.Plugin.TrustLabel}}</span></div>
   {{if .Paused}}<div class="flash" role="status">Installing {{.Paused}} stopped here: this provider's update needs your approval first. Approve it, then install {{.Paused}} again.</div>{{end}}
-  {{if .Pending}}<p class="note">This update asks for additional permissions.</p>{{end}}
+  {{if .Pending}}{{if .NewPerms}}<p class="note">This update asks for additional permissions.</p>{{end}}
+  {{if .NewPlacements}}<p class="note" id="plugin-new-placements">This update adds where the plugin appears on core screens.</p>{{end}}{{end}}
   {{with .Changes}}<div class="cap-changes" id="plugin-cap-changes">
     {{if .NewRequires}}<div class="note">Now needs: {{range $i, $k := .NewRequires}}{{if $i}}, {{end}}<span class="mono">{{$k}}</span>{{end}}</div>{{end}}
     {{if .NewProvides}}<div class="note">Now provides: {{range $i, $k := .NewProvides}}{{if $i}}, {{end}}<span class="mono">{{$k}}</span>{{end}}</div>{{end}}
@@ -38,12 +39,14 @@
     </div>
     {{end}}
     {{end}}
-    {{else}}<div class="note">No special permissions are requested.</div>{{end}}
+    {{else if not .NewPlacements}}<div class="note">No special permissions are requested.</div>{{end}}
+    {{if .PlacementRows}}<h3 class="tier-head">Appears in</h3>
+    {{range .PlacementRows}}<div class="row perm-row"><div>{{.Label}}{{if .New}} <span class="badge ok">new</span>{{end}}</div></div>{{end}}{{end}}
     {{if .Unverified}}<label class="chk"><input type="checkbox" name="ack_risk" value="1" required> I understand this plugin is unverified and I trust its publisher.</label>{{end}}
     {{if .NeedsTypedID}}<label class="field"><span class="lb">Type the plugin id to confirm</span><input type="text" name="typed_id" autocomplete="off" spellcheck="false" required placeholder="{{.Plugin.ID}}"></label>{{end}}
     <div class="plugin-actions">
-      <button class="btn primary" type="submit">Grant and enable</button>
-      <a class="btn ghost" href="/integrations/{{.Plugin.ID}}">Cancel</a>
+      <button class="btn primary" type="submit">{{if .Pending}}Approve update{{else}}Grant and enable{{end}}</button>
+      <a class="btn ghost" href="/integrations/{{.Plugin.ID}}">{{if .Pending}}Not now{{else}}Cancel{{end}}</a>
     </div>
   </form>
   {{end}}

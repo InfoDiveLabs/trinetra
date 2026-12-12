@@ -49,7 +49,7 @@ func newReauthRig(t *testing.T) *reauthRig {
 }
 
 func (r *reauthRig) nonce(t *testing.T) string {
-	req := httptest.NewRequest(http.MethodGet, "/plugins/slot?slot=container.section&plugin=demo&slot_id=sec", nil)
+	req := httptest.NewRequest(http.MethodGet, "/plugins/confirm?plugin=demo&action=act", nil)
 	req.AddCookie(r.c)
 	rr := httptest.NewRecorder()
 	r.e.h.ServeHTTP(rr, req)

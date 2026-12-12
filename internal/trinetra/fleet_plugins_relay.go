@@ -14,9 +14,12 @@ import (
 )
 
 const (
-	rpcPluginSlots  = "plugin_slots"
-	rpcPluginRender = "plugin_render"
-	rpcPluginAction = "plugin_action"
+	rpcPluginSlots    = "plugin_slots"
+	rpcPluginRender   = "plugin_render"
+	rpcPluginAction   = "plugin_action"
+	rpcPluginRefusal  = "plugin_refusal"
+	rpcPluginRowHooks = "plugin_rowhooks"
+	rpcPluginStats    = "plugin_stattiles"
 
 	rpcPluginMaxBody = (1 << 20) - 1024
 )
@@ -61,7 +64,7 @@ func rpcPluginError(err error) rpcResultData {
 // dispatchPluginRPC runs a plugin_* relay method against this node's local plugin UI.
 func dispatchPluginRPC(req rpcFrameData) (rpcResultData, bool) {
 	switch req.Method {
-	case rpcPluginSlots, rpcPluginRender, rpcPluginAction:
+	case rpcPluginSlots, rpcPluginRender, rpcPluginAction, rpcPluginRefusal, rpcPluginRowHooks, rpcPluginStats:
 	default:
 		return rpcResultData{}, false
 	}
@@ -87,6 +90,38 @@ func dispatchPluginRPC(req rpcFrameData) (rpcResultData, bool) {
 		}
 		r.Node = ""
 		res, err := h.ui.RenderSlot(r)
+		if err != nil {
+			return rpcPluginError(err), true
+		}
+		return rpcJSONResult(res), true
+	case rpcPluginRefusal:
+		var r plugin.ActionRefusalRequest
+		if json.Unmarshal(req.Args, &r) != nil {
+			return rpcResultData{OK: false, Error: "bad args"}, true
+		}
+		r.Node = ""
+		res, err := h.ui.ActionRefusal(r)
+		if err != nil {
+			return rpcPluginError(err), true
+		}
+		return rpcJSONResult(res), true
+	case rpcPluginRowHooks:
+		var r plugin.RowHooksRequest
+		if json.Unmarshal(req.Args, &r) != nil {
+			return rpcResultData{OK: false, Error: "bad args"}, true
+		}
+		r.Node = ""
+		res, err := h.ui.RowHooks(r)
+		if err != nil {
+			return rpcPluginError(err), true
+		}
+		return rpcJSONResult(res), true
+	case rpcPluginStats:
+		var r plugin.StatTilesRequest
+		if json.Unmarshal(req.Args, &r) != nil {
+			return rpcResultData{OK: false, Error: "bad args"}, true
+		}
+		res, err := h.ui.StatTiles(r.Role)
 		if err != nil {
 			return rpcPluginError(err), true
 		}
@@ -135,6 +170,12 @@ func (r *pluginRelay) call(node, method string, args any, out any) error {
 		if msg == "" {
 			msg = "failed"
 		}
+		if msg == "unknown method" {
+			return fmt.Errorf("node %s: %w", id, protocol.ErrUnavailable)
+		}
+		if msg == "too large" {
+			return fmt.Errorf("node %s: %w", id, protocol.ErrTooLarge)
+		}
 		return fmt.Errorf("node %s: %s", id, msg)
 	}
 	if err := json.Unmarshal([]byte(res.Output), out); err != nil {
@@ -170,6 +211,39 @@ func (r *pluginRelay) RelayAction(req protocol.UIActionRequest) (protocol.Action
 	var out protocol.ActionResult
 	if err := r.call(node, rpcPluginAction, req, &out); err != nil {
 		return protocol.ActionResult{}, err
+	}
+	return out, nil
+}
+
+// RelayRefusal asks a child node why it would refuse the action as protected.
+func (r *pluginRelay) RelayRefusal(req plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+	node := req.Node
+	req.Node = ""
+	var out plugin.ActionRefusalResult
+	if err := r.call(node, rpcPluginRefusal, req, &out); err != nil {
+		return plugin.ActionRefusalResult{}, err
+	}
+	return out, nil
+}
+
+// RelayRowHooks asks a child node which row actions its plugins add.
+func (r *pluginRelay) RelayRowHooks(req plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+	node := req.Node
+	req.Node = ""
+	var out plugin.RowHooksResult
+	if err := r.call(node, rpcPluginRowHooks, req, &out); err != nil {
+		return plugin.RowHooksResult{}, err
+	}
+	return out, nil
+}
+
+// RelayStatTiles asks a child node which dashboard stat tiles its plugins offer.
+func (r *pluginRelay) RelayStatTiles(req plugin.StatTilesRequest) ([]plugin.StatTile, error) {
+	node := req.Node
+	req.Node = ""
+	var out []plugin.StatTile
+	if err := r.call(node, rpcPluginStats, req, &out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

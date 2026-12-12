@@ -136,11 +136,35 @@ func (p *Plugin) dispatch(ctx context.Context, req protocol.Request) (res any, e
 		}
 		cctx, cancel := context.WithTimeout(ctx, protocol.RenderSlotTimeout)
 		defer cancel()
-		ws, err := f(cctx, sr)
+		ws, state, err := f(cctx, sr)
 		if err != nil {
 			return nil, err
 		}
-		return protocol.RenderResult{Widgets: resolveLocal(ws, p.Hello().PluginID)}, nil
+		return protocol.RenderResult{Widgets: resolveLocal(ws, p.Hello().PluginID), State: state}, nil
+	case protocol.CallRenderRows:
+		var rr protocol.RowsRequest
+		if err := json.Unmarshal(req.Params, &rr); err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
+		f := p.rows[rr.SlotID]
+		p.mu.Unlock()
+		if f == nil {
+			return protocol.RowsResult{Cells: map[string]protocol.Cell{}}, nil
+		}
+		cctx, cancel := context.WithTimeout(ctx, protocol.RenderRowsTimeout)
+		defer cancel()
+		cells, err := f(cctx, rr)
+		if cctx.Err() == context.DeadlineExceeded {
+			return nil, fmt.Errorf("%w: the handler ran past %v", protocol.ErrDeadline, protocol.RenderRowsTimeout)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if cells == nil {
+			cells = map[string]protocol.Cell{}
+		}
+		return protocol.RowsResult{Cells: cells}, nil
 	case protocol.CallInvokeAction:
 		var ar protocol.ActionRequest
 		if err := json.Unmarshal(req.Params, &ar); err != nil {

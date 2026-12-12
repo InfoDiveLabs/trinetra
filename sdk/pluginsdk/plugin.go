@@ -33,7 +33,8 @@ type Plugin struct {
 
 	mu       sync.Mutex
 	getenv   func(string) string
-	slots    map[string]func(ctx context.Context, req protocol.SlotRequest) ([]protocol.Widget, error)
+	slots    map[string]func(ctx context.Context, req protocol.SlotRequest) ([]protocol.Widget, string, error)
+	rows     map[string]func(ctx context.Context, req protocol.RowsRequest) (map[string]protocol.Cell, error)
 	actions  map[string]func(ctx context.Context, req protocol.ActionRequest) (protocol.ActionResult, error)
 	validate func(cfg Config) manifest.FieldErrors
 	event    func(protocol.EventNotice)
@@ -54,7 +55,8 @@ func New(opts Options) *Plugin {
 	return &Plugin{
 		opts: opts, getenv: os.Getenv, args: func() []string { return os.Args }, out: os.Stdout,
 		reports: make(chan struct{}, maxReportsInFlight),
-		slots:   map[string]func(context.Context, protocol.SlotRequest) ([]protocol.Widget, error){},
+		slots:   map[string]func(context.Context, protocol.SlotRequest) ([]protocol.Widget, string, error){},
+		rows:    map[string]func(context.Context, protocol.RowsRequest) (map[string]protocol.Cell, error){},
 		actions: map[string]func(context.Context, protocol.ActionRequest) (protocol.ActionResult, error){},
 		deliver: map[string]func(context.Context, map[string]string, protocol.DeliverAlert) error{},
 		served:  map[string]func(context.Context, string, json.RawMessage) (any, error){},
@@ -70,8 +72,23 @@ func (p *Plugin) SetEnv(f func(string) string) {
 
 // HandleSlot registers the renderer for a declared slot id.
 func (p *Plugin) HandleSlot(slotID string, f func(ctx context.Context, req protocol.SlotRequest) ([]protocol.Widget, error)) {
+	p.HandleSlotState(slotID, func(ctx context.Context, req protocol.SlotRequest) ([]protocol.Widget, string, error) {
+		ws, err := f(ctx, req)
+		return ws, "", err
+	})
+}
+
+// HandleSlotState registers the renderer for slot slotID that also reports a state such as "unconfigured".
+func (p *Plugin) HandleSlotState(slotID string, f func(ctx context.Context, req protocol.SlotRequest) (ws []protocol.Widget, state string, err error)) {
 	p.mu.Lock()
 	p.slots[slotID] = f
+	p.mu.Unlock()
+}
+
+// HandleRows registers the cell provider for column slot slotID; keys it leaves out render empty.
+func (p *Plugin) HandleRows(slotID string, f func(ctx context.Context, req RowsRequest) (map[string]protocol.Cell, error)) {
+	p.mu.Lock()
+	p.rows[slotID] = f
 	p.mu.Unlock()
 }
 

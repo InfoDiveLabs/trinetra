@@ -81,6 +81,7 @@ type IntegrationPageData struct {
 	PageData
 	Plugin       integrationRow
 	Perms        []permLine
+	Placements   []string
 	Consents     []plugin.ConsentRecord
 	Logs         []protocol.LogEntry
 	Files        []manifest.FileDecl
@@ -110,7 +111,7 @@ func renderPluginErr(w http.ResponseWriter, r *http.Request, d Deps, err error) 
 func flashReason(err error) string {
 	msg := strings.TrimPrefix(err.Error(), protocol.ErrUnavailable.Error()+": ")
 	msg = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || plugin.HasBidiOrC1(string(r)) {
 			return -1
 		}
 		return r
@@ -185,12 +186,13 @@ func renderIntegrationDetail(w http.ResponseWriter, r *http.Request, d Deps, id 
 		webLog.Warnf("web: plugin %s config: %v", id, err)
 	}
 	data := IntegrationPageData{
-		PageData: newPageData(r, d, st.Manifest.Name, "Integration details"),
-		Plugin:   newIntegrationRow(st),
-		Perms:    permLines(st.Manifest, st.Manifest.Permissions),
-		Consents: st.Consents,
-		Logs:     st.Health.RecentLogs,
-		Files:    st.Manifest.Contributes.Files,
+		PageData:   newPageData(r, d, st.Manifest.Name, "Integration details"),
+		Plugin:     newIntegrationRow(st),
+		Perms:      permLines(st.Manifest, st.Manifest.Permissions),
+		Placements: plugin.PlacementLabels(st.Manifest),
+		Consents:   st.Consents,
+		Logs:       st.Health.RecentLogs,
+		Files:      st.Manifest.Contributes.Files,
 	}
 	data.Title = orDash(st.Manifest.Name)
 	if st.ID != "" && st.Manifest.Name == "" {
@@ -240,9 +242,20 @@ type ConsentPageData struct {
 	Version      string
 	Warning      []string
 	Digest       string
-	Notes        []string
-	Changes      *pendingChanges
-	Paused       string
+	Placements   []string
+	// NewPlacements are the labels of the placements a pending update adds; NewPerms says whether it asks for more than those.
+	NewPlacements []string
+	// PlacementRows is Placements with the ones a pending update adds marked, so "Appears in" is listed once.
+	PlacementRows []placementRow
+	NewPerms      bool
+	Notes         []string
+	Changes       *pendingChanges
+	Paused        string
+}
+
+type placementRow struct {
+	Label string
+	New   bool
 }
 
 type pendingChanges struct {
@@ -304,15 +317,20 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		data := ConsentPageData{
-			PageData: newPageData(r, d, "Enable "+orDash(mf.Name), "Review what this plugin may do"),
-			Plugin:   newIntegrationRow(st),
-			Perms:    permLines(mf, perms),
-			Pending:  pending,
-			Version:  mf.Version,
-			Digest:   plugin.ConsentDigest(mf, mf.Permissions, consentSHA(st, pending)),
-			Notes:    st.ConsentNotes,
+			PageData:   newPageData(r, d, "Enable "+orDash(mf.Name), "Review what this plugin may do"),
+			Plugin:     newIntegrationRow(st),
+			Perms:      permLines(mf, perms),
+			Pending:    pending,
+			Version:    mf.Version,
+			Digest:     plugin.ConsentDigest(mf, mf.Permissions, consentSHA(st, pending)),
+			Placements: plugin.PlacementLabels(mf),
+			Notes:      st.ConsentNotes,
 		}
 		if pending {
+			data.Title, data.Sub = fmt.Sprintf("Review the %s %s → %s update", orDash(mf.Name), st.Manifest.Version, mf.Version), "Approve or decline what changes"
+			data.Plugin.TrustLabel, data.Plugin.TrustClass = trustBadge(trust)
+			data.NewPlacements = plugin.PlacementLabelsFor(mf, st.Pending.NewPlacements)
+			data.NewPerms = len(perms) > 0 || len(data.NewPlacements) == 0
 			markGranted(data.Perms, permLines(st.Manifest, st.Manifest.Permissions))
 			if p := r.URL.Query().Get("paused"); manifest.IDPattern.MatchString(p) {
 				data.Paused = p
@@ -320,6 +338,9 @@ func integrationEnablePageHandler(d Deps) http.HandlerFunc {
 		}
 		if p := st.Pending; pending && p != nil && len(p.NewRequires)+len(p.NewProvides)+len(p.RemovedProvides)+len(p.Rebind) > 0 {
 			data.Changes = &pendingChanges{NewRequires: p.NewRequires, NewProvides: p.NewProvides, RemovedProvides: p.RemovedProvides, Affected: p.Affected, Rebind: p.Rebind}
+		}
+		for _, l := range data.Placements {
+			data.PlacementRows = append(data.PlacementRows, placementRow{Label: l, New: slices.Contains(data.NewPlacements, l)})
 		}
 		attachPickers(data.Perms, inventoryNames(r, d), keptTargets(st))
 		data.Groups = groupByTier(data.Perms)
@@ -378,6 +399,10 @@ func integrationEnableHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		if v, sent := r.PostForm["version"]; sent && (len(v) != 1 || v[0] != mf.Version) {
+			http.Error(w, "the plugin changed since this page was shown; review it again", http.StatusConflict)
+			return
+		}
+		if want, got := plugin.ConsentDigest(mf, mf.Permissions, consentSHA(st, pending)), r.PostForm.Get("consent_digest"); got != want && (got != "" || len(manifest.EffectivePlacements(mf)) > 0) {
 			http.Error(w, "the plugin changed since this page was shown; review it again", http.StatusConflict)
 			return
 		}

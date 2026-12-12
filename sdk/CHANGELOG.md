@@ -1,5 +1,23 @@
 # SDK changelog
 
+## v0.4.0
+
+- host_api 1.5
+- Slots `node.action`, `alert.action`, `error.action`, `container.column`, `service.column`, `process.column`, `node.column`, `alert.column`, `error.column`, `alert.section` and `dashboard.stat`, with `Slot.RowAction`, `Slot.RowColumn`, `Slot.Object` and `manifest.ColumnReadPerm`.
+- `SlotDecl` fields `order`, `section`, `icon`, `action`, `states` and `align`, with `SlotDecl.ActionID` and `SlotDecl.SortOrder`. Each new slot and field needs host_api ^1.5.
+- `manifest.Placements` lists the core-screen placements of a host_api 1.5 manifest.
+- `manifest.EffectivePlacements` is the list consent covers: `Placements` from host_api 1.5, and below that the section and nav placements the manifest's slots already give it. `Slot.NeedsHostAPI15(section)` is true for `alert.section` and for `nav.page` under `monitor` or `settings`, which `Manifest.Validate` refuses below ^1.5.
+- Protocol fields: `TableWidget.Cols`, `Cells` and `Layout` (a typed table, with `protocol.Column` and `protocol.Cell`), `Widget.Variant` (`compact`, `bare`) and `Widget.Group`, `RenderResult.State` (`unconfigured`), `TextWidget.Format` `code`, and `StatWidget.Href`.
+- The rows wire: `protocol.CallRenderRows` and `RenderRowsTimeout`, `RowRef`, `RowsRequest` and `RowsResult`, with the limits `MaxHookRows` (500 rows a call), `MaxRowKey` (200 bytes) and `MaxRowCellText` (120 bytes), and `ValidRowKey` and `CheckRowsResult`.
+- `SlotContext.Params`: a `nav.page` gets at most one page parameter (key `a-z0-9_`, value 1 to 128 printable bytes) from a `trinetra:page/<id>?<key>=<val>` link, an `alert.section` gets exactly `alert` (the alert's key), and every other slot gets none. `protocol.CheckSlotParams`, `ValidPageParam` and `HasBidiOrC1` apply the rule, and `pluginsdk.RefPageParam(slotID, key, val)` builds the link.
+- `systemd.read` (tier low) and `proc.read` (tier medium) are grantable as read-only gates for service and process columns. They need host_api ^1.5 and open no host method.
+- `(*pluginsdk.Plugin).HandleRows(slotID, f)` answers `RenderRows` for a column slot under `protocol.RenderRowsTimeout` (1 s); a slot with no handler answers no cells. `HandleSlotState` is `HandleSlot` that also returns a state such as `unconfigured`.
+- Constructors `TypedTable`, `Col`, `TextCell`, `BadgeCell`, `MeterCell`, `EmptyCell`, `LinkCell`, `Code`, `Compact`, `Bare` and `Grouped`, and the references `RefSettings`, `RefPage` and `RefCore` (query values URL-encoded).
+- `protocol.ParseRef`, `protocol.CoreRefKey` and `protocol.CoreRefNames` define the `trinetra:` references the host resolves (settings, `page/<id>`, `core/<page>` with at most one query key; an error id may not hold `/`). A raw space in a query value is accepted; the host re-encodes it.
+- `pluginsdktest`: `FakeHost.RenderRows` applies the 1 s deadline (`ErrDeadline`) and `protocol.CheckRowsResult`. The fake checks link, `Cell.Href` and `StatWidget.Href` targets with `protocol.ParseRef` (and, once `SetManifest` is called, that a `page/<id>` is a declared nav.page).
+- `protocol.CheckSeriesName(pluginID, name, v)` is the series rule the host applies to each published metric (pattern, no own-id prefix, finite value). `FakeHost` now applies it too, so a name the real host rejects is rejected in plugin tests.
+- `plugincheck`: using a 1.5 SDK identifier below host_api ^1.5 is `sdk-api`. A declared column slot, or `alert.section`, counts as a use of its read permission. docs-check requires the six new `SlotDecl` fields.
+
 ## v0.3.0
 
 - host_api 1.4

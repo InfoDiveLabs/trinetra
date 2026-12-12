@@ -60,7 +60,7 @@ func TestAlertsPageEscapesHistoryTitleOnce(t *testing.T) {
 // TestAlertHistoryRowsUsesMasterLocalZone pins that finding I1's second half.
 func TestAlertHistoryRowsUsesMasterLocalZone(t *testing.T) {
 	withLocalTZ(t, "Asia/Kolkata")
-	rows := alertHistoryRows([]protocol.AlertRecord{{Time: 1893456000, Key: "disk:/"}})
+	rows := alertHistoryRows("", []protocol.AlertRecord{{Time: 1893456000, Key: "disk:/"}})
 	if len(rows) != 1 {
 		t.Fatalf("alertHistoryRows returned %d rows, want 1", len(rows))
 	}

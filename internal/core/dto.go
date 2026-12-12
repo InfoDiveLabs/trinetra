@@ -1,5 +1,7 @@
 package core
 
+import "fmt"
+
 // Resolution selects the granularity a Series query is served at: raw
 // per-sample points, or the coarser 1-minute rollups.
 type Resolution int
@@ -94,6 +96,13 @@ type MonitoringProcessView struct {
 	CPUPct  float64 `json:"cpu_pct"`
 	MemMiB  float64 `json:"mem_mib"`
 	Threads int     `json:"threads"`
+	// StartTicks is /proc/<pid>/stat field 22; with PID it identifies a process across PID reuse.
+	StartTicks uint64 `json:"start_ticks,omitempty"`
+}
+
+// RowKey is the stable row identity: PID plus start time, never the name.
+func (p MonitoringProcessView) RowKey() string {
+	return fmt.Sprintf("%d:%d", p.PID, p.StartTicks)
 }
 
 // MonitoringDiskView is one mounted filesystem's full detail, a superset of

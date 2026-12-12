@@ -1,10 +1,12 @@
 package web
 
 import (
+	"cmp"
 	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
@@ -34,16 +36,32 @@ type integrationRow struct {
 	HealthClass string
 }
 
+func trustBadge(t plugin.Trust) (label, class string) {
+	switch t {
+	case plugin.TrustUnverified:
+		return "Unverified", "warn"
+	case plugin.TrustDev:
+		return "Dev", "warn"
+	}
+	return "Verified", "ok"
+}
+
+// attention ranks a card: failing first, then degraded or stopped, then a pending update, then the rest.
+func (r integrationRow) attention() int {
+	switch {
+	case r.State == plugin.StateRevoked || r.State == plugin.StateFailed || r.HealthLabel == "error":
+		return 0
+	case r.HealthLabel == "degraded" || r.HealthLabel == "stopped":
+		return 1
+	case r.Pending != nil:
+		return 2
+	}
+	return 3
+}
+
 func newIntegrationRow(st plugin.Status) integrationRow {
 	row := integrationRow{Status: st, StateLabel: string(st.State)}
-	switch st.Trust {
-	case plugin.TrustUnverified:
-		row.TrustLabel, row.TrustClass = "Unverified", "warn"
-	case plugin.TrustDev:
-		row.TrustLabel, row.TrustClass = "Dev", "warn"
-	default:
-		row.TrustLabel, row.TrustClass = "Verified", "ok"
-	}
+	row.TrustLabel, row.TrustClass = trustBadge(st.Trust)
 	switch {
 	case st.State != plugin.StateEnabled:
 		row.HealthLabel = "not running"
@@ -112,6 +130,9 @@ func buildIntegrationsPageData(r *http.Request, d Deps) IntegrationsPageData {
 		installed[st.ID] = true
 		data.Installed = append(data.Installed, newIntegrationRow(st))
 	}
+	slices.SortStableFunc(data.Installed, func(a, b integrationRow) int {
+		return cmp.Or(cmp.Compare(a.attention(), b.attention()), cmp.Compare(strings.ToLower(a.Manifest.Name), strings.ToLower(b.Manifest.Name)))
+	})
 	cat, err := m.Catalog(false)
 	switch {
 	case errors.Is(err, protocol.ErrNoRegistryKeys):
@@ -240,7 +261,7 @@ func integrationsUpdateHandler(d Deps) http.HandlerFunc {
 		logAudit(d, r, "plugin.update", id, "", "")
 		flash := "updated"
 		for _, u := range res {
-			if len(u.NeedsConsent) > 0 || u.Pending {
+			if len(u.NeedsConsent) > 0 || len(u.NeedsPlacements) > 0 || u.Pending {
 				http.Redirect(w, r, "/integrations/"+url.PathEscape(id)+"/enable?pending=1", http.StatusSeeOther)
 				return
 			}

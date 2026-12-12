@@ -553,6 +553,7 @@ func sortAndBuildFleetRows(filtered []protocol.NodeSummary, fq fleetQuery) []Fle
 type FleetTableData struct {
 	Rows        []FleetRow
 	QueryString string
+	Hooks       rowHooksView
 }
 
 // FleetPageData is what templates/fleet.html's "content" block (the full
@@ -575,6 +576,7 @@ type FleetPageData struct {
 	TopMem        []FleetTopRow
 	TopDisk       []FleetTopRow
 	DownNow       []FleetDownRow
+	Hooks         rowHooksView
 }
 
 // buildFleetPageData assembles FleetPageData for GET /fleet: the full roster (for the
@@ -615,14 +617,23 @@ func buildFleetPageData(r *http.Request, d Deps) FleetPageData {
 		TopMem:        topMem,
 		TopDisk:       topDisk,
 		DownNow:       downNow,
+		Hooks:         rowHooksLocal(r, d, "node", fleetRowRefs(rows)),
 	}
+}
+
+func fleetRowRefs(rows []FleetRow) []protocol.RowRef {
+	out := make([]protocol.RowRef, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, protocol.RowRef{Key: row.ID, State: row.State, Name: row.Name})
+	}
+	return out
 }
 
 // renderFleetPage renders templates/fleet.html's "content" block through the full app-shell
 // layout (base.html).
 func renderFleetPage(w http.ResponseWriter, data FleetPageData) error {
 	tmpl, err := template.New("base.html").Funcs(funcMap).
-		ParseFS(templatesFS, "templates/base.html", "templates/fleet.html")
+		ParseFS(templatesFS, "templates/base.html", "templates/fleet.html", "templates/plugin_widgets.html", "templates/plugin_rowhooks.html")
 	if err != nil {
 		return err
 	}
@@ -634,7 +645,7 @@ func renderFleetPage(w http.ResponseWriter, data FleetPageData) error {
 // base.html, no "content" wrapper.
 func renderFleetTableFragment(w http.ResponseWriter, data FleetTableData) error {
 	tmpl, err := template.New("fleet.html").Funcs(funcMap).
-		ParseFS(templatesFS, "templates/fleet.html")
+		ParseFS(templatesFS, "templates/fleet.html", "templates/plugin_widgets.html", "templates/plugin_rowhooks.html")
 	if err != nil {
 		return err
 	}
@@ -680,7 +691,13 @@ func fleetTableHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		fq := parseFleetQuery(r)
-		data := FleetTableData{Rows: buildFleetRows(fetchFleetNodes(r, d), fq, currentRole(r) == "admin"), QueryString: fq.encode()}
+		rows := buildFleetRows(fetchFleetNodes(r, d), fq, currentRole(r) == "admin")
+		data := FleetTableData{Rows: rows, QueryString: fq.encode(), Hooks: rowHooksLocal(r, d, "node", fleetRowRefs(rows))}
+		hooks, changed := data.Hooks.forPoll(r.URL.Query().Get("pc"))
+		if changed {
+			w.Header().Set("HX-Trigger", `{"fleet-columns":"`+data.Hooks.Sig()+`"}`)
+		}
+		data.Hooks = hooks
 		if err := renderFleetTableFragment(w, data); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}

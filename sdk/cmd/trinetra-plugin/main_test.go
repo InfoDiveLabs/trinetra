@@ -256,7 +256,7 @@ func TestReexecNotForMatchingVersionOrVersionCmd(t *testing.T) {
 	}
 	readBuildInfo = func() (*debug.BuildInfo, bool) { return &debug.BuildInfo{Main: debug.Module{Version: "v0.9.0"}}, true }
 	code, out, _ := do("version")
-	if code != 0 || len(h.execCalls) != 0 || out != "trinetra-plugin v0.9.0 host_api 1.4\n" {
+	if code != 0 || len(h.execCalls) != 0 || out != "trinetra-plugin v0.9.0 host_api 1.5\n" {
 		t.Fatalf("%d %q %v", code, out, h.execCalls)
 	}
 }

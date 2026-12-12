@@ -56,6 +56,7 @@ type PendingUpdate struct {
 	PackageSHA256  string                `json:"package_sha256"`
 	Trust          Trust                 `json:"trust"`
 	NewPermissions []manifest.Permission `json:"new_permissions"`
+	NewPlacements  []string              `json:"new_placements,omitempty"`
 	// NewRequires and NewProvides are capabilities the update adds; RemovedProvides it drops, with the bound consumers in Affected.
 	NewRequires     []string `json:"new_requires,omitempty"`
 	NewProvides     []string `json:"new_provides,omitempty"`
@@ -66,21 +67,23 @@ type PendingUpdate struct {
 }
 
 type Installed struct {
-	ID            string                `json:"id"`
-	Version       string                `json:"version"`
-	Trust         Trust                 `json:"trust"`
-	Manifest      manifest.Manifest     `json:"manifest"`
-	State         State                 `json:"state"`
-	Reason        string                `json:"reason,omitempty"`
-	Granted       []manifest.Permission `json:"granted,omitempty"`
-	GrantedScope  manifest.Scope        `json:"granted_scope,omitzero"`
-	Consents      []ConsentRecord       `json:"consents,omitempty"`
-	Source        string                `json:"source"` // registry | file:<path> | url:<url> | fleet:<masterNodeID> | dev:<dir>
-	PackageSHA256 string                `json:"package_sha256"`
-	InstalledAt   int64                 `json:"installed_at"`
-	UpdatedAt     int64                 `json:"updated_at"`
-	Pending       *PendingUpdate        `json:"pending,omitempty"`
-	SandboxUID    int                   `json:"sandbox_uid,omitempty"`
+	ID           string                `json:"id"`
+	Version      string                `json:"version"`
+	Trust        Trust                 `json:"trust"`
+	Manifest     manifest.Manifest     `json:"manifest"`
+	State        State                 `json:"state"`
+	Reason       string                `json:"reason,omitempty"`
+	Granted      []manifest.Permission `json:"granted,omitempty"`
+	GrantedScope manifest.Scope        `json:"granted_scope,omitzero"`
+	// GrantedPlacements are the core-screen placements consented to, in manifest.Placements form.
+	GrantedPlacements []string        `json:"granted_placements,omitempty"`
+	Consents          []ConsentRecord `json:"consents,omitempty"`
+	Source            string          `json:"source"` // registry | file:<path> | url:<url> | fleet:<masterNodeID> | dev:<dir>
+	PackageSHA256     string          `json:"package_sha256"`
+	InstalledAt       int64           `json:"installed_at"`
+	UpdatedAt         int64           `json:"updated_at"`
+	Pending           *PendingUpdate  `json:"pending,omitempty"`
+	SandboxUID        int             `json:"sandbox_uid,omitempty"`
 }
 
 type Health struct {

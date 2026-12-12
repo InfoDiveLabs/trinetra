@@ -59,8 +59,8 @@ func TestMissingSortedDedup(t *testing.T) {
 	}
 }
 
-func TestErrorsReadIsLastGrantable(t *testing.T) {
-	if Permissions[len(Permissions)-1] != PermErrorsRead {
+func TestErrorsReadThenReadGatesAreLastGrantable(t *testing.T) {
+	if !reflect.DeepEqual(Permissions[len(Permissions)-3:], []Permission{PermErrorsRead, PermSystemdRead, PermProcRead}) {
 		t.Fatalf("%v", Permissions)
 	}
 	m := validManifest()

@@ -31,9 +31,9 @@
       {{range .Fragments}}
       <tr>
         <td class="mono card-title" data-label="Tag">{{.TagText}}</td>
-        <td class="mono" data-label="Keys / values">{{if .KVText}}{{.KVText}}{{else}}<span class="note">-</span>{{end}}</td>
+        <td class="mono" data-label="Keys / values">{{if .KVText}}{{.KVText}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="mono note" data-label="Version">{{.Version}}</td>
-        <td class="mono note" data-label="Author">{{if .Author}}{{.Author}}{{else}}-{{end}}</td>
+        <td class="mono note" data-label="Author">{{if .Author}}{{.Author}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="card-actions" style="text-align:right">
           {{if $editable}}
           <a class="btn ghost" href="/fleet/managed?edit={{.ID}}">Edit</a>
@@ -104,12 +104,12 @@
         <td class="mono card-title" data-label="Node" title="{{.NodeID}}">{{.Node}}</td>
         <td class="mono note" data-label="Applied / desired">{{.VersionText}}</td>
         <td data-label="Applied"><span class="badge{{if eq .AppliedText "yes"}} ok{{else}} warn{{end}}">{{.AppliedText}}</span></td>
-        <td class="note" data-label="Error">{{if .Error}}{{.Error}}{{else}}<span class="note">-</span>{{end}}</td>
+        <td class="note" data-label="Error">{{if .Error}}{{.Error}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td data-label="Drift">
-          {{range .DriftKeys}}<span class="badge warn">{{.}}</span> {{else}}<span class="note">-</span>{{end}}
+          {{if .DriftKeys}}<span class="cell-group">{{range .DriftKeys}}<span class="badge warn">{{.}}</span> {{end}}</span>{{else}}<span class="note mono">-</span>{{end}}
         </td>
         <td class="note" data-label="Conflicts">
-          {{range .Conflicts}}<div class="mono">{{.}}</div>{{else}}<span class="note">-</span>{{end}}
+          {{if .Conflicts}}<span class="cell-group">{{range .Conflicts}}<div class="mono">{{.}}</div>{{end}}</span>{{else}}<span class="note mono">-</span>{{end}}
         </td>
       </tr>
       {{else}}

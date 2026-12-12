@@ -79,8 +79,8 @@
         <td class="mono note" data-label="Fired">{{.FiredText}}</td>
         <td class="mono note" data-label="Resolved">{{.ResolvedText}}</td>
         <td data-label="Delivered locally">{{if .DeliveredLocally}}yes{{else}}no{{end}}</td>
-        <td data-label="Silenced by">{{.SilencedBy}}</td>
-        <td data-label="Folded reason">{{.Folded}}</td>
+        <td data-label="Silenced by">{{cellText .SilencedBy}}</td>
+        <td data-label="Folded reason">{{cellText .Folded}}</td>
       </tr>
       <tr><td colspan="7" style="border-top:0; padding-top:0">
         <details>
@@ -93,7 +93,7 @@
                 <td class="mono note" data-label="When">{{.When}}</td>
                 <td data-label="Kind"><span class="badge">{{.Kind}}</span></td>
                 <td class="mono" data-label="Detail">{{.Text}}</td>
-                <td class="mono note" data-label="Actor">{{if .Actor}}{{.Actor}}{{else}}-{{end}}</td>
+                <td class="mono note" data-label="Actor">{{if .Actor}}{{.Actor}}{{else}}<span class="note mono">-</span>{{end}}</td>
               </tr>
               {{else}}
               <tr><td colspan="4" class="note">no explain trail for this key</td></tr>
@@ -117,7 +117,7 @@
         <td class="mono note" data-label="When">{{.When}}</td>
         <td data-label="Kind"><span class="badge">{{.Kind}}</span></td>
         <td class="mono" data-label="Detail">{{.Text}}</td>
-        <td class="mono note" data-label="Actor">{{if .Actor}}{{.Actor}}{{else}}-{{end}}</td>
+        <td class="mono note" data-label="Actor">{{if .Actor}}{{.Actor}}{{else}}<span class="note mono">-</span>{{end}}</td>
       </tr>
       {{else}}
       <tr><td colspan="4" class="note">no timeline events yet</td></tr>

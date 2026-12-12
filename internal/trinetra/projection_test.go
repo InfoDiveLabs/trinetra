@@ -54,3 +54,22 @@ func TestProjectDaysToFullTooFewPoints(t *testing.T) {
 		t.Fatal("ok = true, want false for a single point")
 	}
 }
+
+func TestProjectDaysToFullNeedsTwoDaysOfHistory(t *testing.T) {
+	var pts []Point
+	for i := 0; i <= 10; i++ {
+		pct := 40 + float64(i)*0.5
+		pts = append(pts, Point{TS: int64(i * 60), Min: pct, Avg: pct, Max: pct})
+	}
+	if _, ok := projectDaysToFull(pts, 45); ok {
+		t.Fatal("ok = true for ten minutes of history, want false until 48h")
+	}
+	pts = nil
+	for i := 0; i <= 3; i++ {
+		pct := 40 + float64(i)*2
+		pts = append(pts, Point{TS: int64(i * 86400), Min: pct, Avg: pct, Max: pct})
+	}
+	if _, ok := projectDaysToFull(pts, 46); !ok {
+		t.Fatal("ok = false for three days of history, want true")
+	}
+}

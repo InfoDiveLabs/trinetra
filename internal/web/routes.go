@@ -156,6 +156,11 @@ func newHandler(d Deps) http.Handler {
 	mux.HandleFunc("POST /integrations/{id}/push", integrationsMutation(d, integrationPushHandler(d)))
 	mux.HandleFunc("GET /p/{plugin}/{page}", requireRole(RoleViewer, d, pluginPageHandler(d)))
 	mux.HandleFunc("GET /plugins/slot", requireRole(RoleViewer, d, pluginSlotHandler(d)))
+	mux.HandleFunc("GET /plugins/rowcells", requireRole(RoleViewer, d, pluginRowCellsHandler(d)))
+	mux.HandleFunc("GET /plugins/confirm", requireRole(RoleViewer, d, pluginConfirmHandler(d)))
+	mux.HandleFunc("POST /plugins/confirm", requireRole(RoleViewer, d, func(w http.ResponseWriter, r *http.Request) {
+		requireCSRF(pluginConfirmHandler(d)).ServeHTTP(w, r)
+	}))
 	mux.HandleFunc("POST /plugins/action", requireRole(RoleViewer, d, func(w http.ResponseWriter, r *http.Request) {
 		requireCSRF(pluginActionHandler(d)).ServeHTTP(w, r)
 	}))
@@ -188,6 +193,7 @@ func newHandler(d Deps) http.Handler {
 	// /alerts: alert history + active alerts, both read over the control socket
 	// (Deps.API.AlertHistory/ActiveAlerts), viewer+ per the design doc.
 	mux.HandleFunc("GET /alerts", requireRole(RoleViewer, d, alertsPageHandler(d)))
+	mux.HandleFunc("GET /alerts/detail", requireRole(RoleViewer, d, alertDetailHandler(d)))
 	mux.HandleFunc("POST /alerts/{key}/ack", requireRole(RoleResponder, d, func(w http.ResponseWriter, r *http.Request) {
 		requireCSRF(alertsAckHandler(d)).ServeHTTP(w, r)
 	}))

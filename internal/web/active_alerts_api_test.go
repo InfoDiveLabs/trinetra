@@ -33,14 +33,14 @@ func TestActiveAlertsViaAPIMapsAndSorts(t *testing.T) {
 		t.Fatalf("activeAlertsViaAPI len = %d, want 3", len(got))
 	}
 
-	wantKeys := []string{"mem", "disk", "cpu"} // most-recent-first by Since
+	wantKeys := []string{"cpu", "disk", "mem"} // critical first, then oldest first
 	for i, k := range wantKeys {
 		if got[i].Key != k {
-			t.Errorf("got[%d].Key = %q, want %q (most-recent-first order)", i, got[i].Key, k)
+			t.Errorf("got[%d].Key = %q, want %q (critical first, then oldest first)", i, got[i].Key, k)
 		}
 	}
 
-	cpu := got[2]
+	cpu := got[0]
 	if cpu.Reason != "cpu = 95 >= 90" {
 		t.Errorf("cpu Reason = %q, want the Source text", cpu.Reason)
 	}
@@ -54,7 +54,7 @@ func TestActiveAlertsViaAPIMapsAndSorts(t *testing.T) {
 		t.Errorf("cpu Acked = true, want false")
 	}
 
-	mem := got[0]
+	mem := got[2]
 	if mem.Critical {
 		t.Errorf("mem Critical = true, want false (severity warning)")
 	}

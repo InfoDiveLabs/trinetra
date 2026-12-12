@@ -1,6 +1,8 @@
 package pluginsdk
 
 import (
+	"net/url"
+
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -69,6 +71,86 @@ func Form(title, actionID, submit string, fields ...protocol.FormField) protocol
 // Link is optional text and 1 to MaxLinksPerWidget https links that open in a new tab.
 func Link(title, text string, links ...protocol.Link) protocol.Widget {
 	return protocol.Widget{Kind: protocol.WidgetLink, Title: title, Link: &protocol.LinkWidget{Text: text, Links: links}}
+}
+
+// TypedTable is a table of typed cells; each row of cells holds one cell per column.
+func TypedTable(title string, cols []protocol.Column, cells [][]protocol.Cell) protocol.Widget {
+	return protocol.Widget{Kind: protocol.WidgetTable, Title: title, Table: &protocol.TableWidget{Cols: cols, Cells: cells}}
+}
+
+// Col is a typed-table column with default alignment and width.
+func Col(label string) protocol.Column { return protocol.Column{Label: label} }
+
+// TextCell is a plain text cell.
+func TextCell(s string) protocol.Cell { return protocol.Cell{Text: s} }
+
+// BadgeCell is a badge in tone "", ok, warn, crit or muted.
+func BadgeCell(s, tone string) protocol.Cell { return protocol.Cell{Text: s, Tone: tone, Badge: true} }
+
+// MeterCell is a bar filled to v (0..1) with label as its text; row cells refuse it.
+func MeterCell(label string, v float64, tone string) protocol.Cell {
+	return protocol.Cell{Text: label, Tone: tone, Meter: &v}
+}
+
+// EmptyCell renders as the host's em-dash.
+func EmptyCell() protocol.Cell { return protocol.Cell{Empty: true} }
+
+// LinkCell is text linking to href, an https URL or a Ref* reference.
+func LinkCell(s, href string) protocol.Cell { return protocol.Cell{Text: s, Href: href} }
+
+// Code is monospace text the host shows with a copy button.
+func Code(title, text string) protocol.Widget {
+	return protocol.Widget{Kind: protocol.WidgetText, Title: title, Text: &protocol.TextWidget{Text: text, Format: "code"}}
+}
+
+// Compact returns w drawn as a tight card with a one-line title.
+func Compact(w protocol.Widget) protocol.Widget {
+	w.Variant = "compact"
+	return w
+}
+
+// Bare returns w drawn without a card.
+func Bare(w protocol.Widget) protocol.Widget {
+	w.Variant = "bare"
+	return w
+}
+
+// Grouped returns copies of ws that share one card; group is 1 to 32 bytes of [a-z0-9-].
+func Grouped(group string, ws ...protocol.Widget) []protocol.Widget {
+	out := make([]protocol.Widget, len(ws))
+	for i, w := range ws {
+		w.Group = group
+		out[i] = w
+	}
+	return out
+}
+
+// RefSettings links to the plugin's own Integrations page.
+func RefSettings() string { return "trinetra:settings" }
+
+// RefPage links to the plugin's declared nav.page slotID.
+func RefPage(slotID string) string { return "trinetra:page/" + slotID }
+
+// RefPageParam links to the plugin's declared nav.page slotID with one parameter, which reaches that page as SlotContext.Params[key].
+func RefPageParam(slotID, key, val string) string {
+	return RefPage(slotID) + "?" + url.Values{key: {val}}.Encode()
+}
+
+// RefCore links to the core page name, with kv as key, value pairs such as RefCore("alert", "key", k).
+func RefCore(name string, kv ...string) string {
+	ref := "trinetra:core/" + name
+	if len(kv) == 0 {
+		return ref
+	}
+	v := url.Values{}
+	for i := 0; i < len(kv); i += 2 {
+		val := ""
+		if i+1 < len(kv) {
+			val = kv[i+1]
+		}
+		v.Add(kv[i], val)
+	}
+	return ref + "?" + v.Encode()
 }
 
 func resolveLocal(ws []protocol.Widget, pluginID string) []protocol.Widget {

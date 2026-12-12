@@ -55,6 +55,15 @@ var sdkMethods = map[string]string{
 	"FollowLogFileWith": protocol.MethodReadLogFile,
 }
 
+// sdkAPI maps pluginsdk identifiers added after host_api 1.0 to the host_api they need.
+var sdkAPI = map[string]string{
+	"HandleRows": "1.5", "HandleSlotState": "1.5",
+	"TypedTable": "1.5", "Col": "1.5", "TextCell": "1.5", "BadgeCell": "1.5", "MeterCell": "1.5", "EmptyCell": "1.5", "LinkCell": "1.5",
+	"Code": "1.5", "Compact": "1.5", "Bare": "1.5", "Grouped": "1.5", "RefSettings": "1.5", "RefPage": "1.5", "RefCore": "1.5",
+}
+
+var sdkMethodAPI = map[string]bool{"HandleRows": true, "HandleSlotState": true}
+
 var gpuMarkers = []string{"/dev/nvidia", "/dev/dri", "nvidia-smi", "rocm-smi"}
 
 type scan struct {
@@ -63,6 +72,7 @@ type scan struct {
 	methods map[string]string
 	used    map[manifest.Permission]string
 	calls   map[string]string
+	sdkUses map[string]string
 	local   map[string]bool
 	uses    []capUse
 	logArgs map[string]bool
@@ -141,7 +151,7 @@ func Source(dir string, m manifest.Manifest, contracts map[string]capability.Con
 		return nil, err
 	}
 	sort.Strings(paths)
-	s := &scan{fset: token.NewFileSet(), id: m.ID, used: map[manifest.Permission]string{}, calls: map[string]string{}, local: map[string]bool{}, logArgs: map[string]bool{}, hostLog: map[ast.Node]bool{}}
+	s := &scan{fset: token.NewFileSet(), id: m.ID, used: map[manifest.Permission]string{}, calls: map[string]string{}, sdkUses: map[string]string{}, local: map[string]bool{}, logArgs: map[string]bool{}, hostLog: map[ast.Node]bool{}}
 	var files []*ast.File
 	for _, p := range paths {
 		if strings.HasSuffix(p, "_test.go") {
@@ -169,6 +179,18 @@ func Source(dir string, m manifest.Manifest, contracts map[string]capability.Con
 	}
 	if m.Resources != nil {
 		s.use(manifest.PermResourcesRaise, "resources")
+	}
+	for _, d := range m.Contributes.Slots {
+		if p := manifest.ColumnReadPerm(d.Slot); p != "" {
+			s.use(p, "slot "+string(d.Slot)+"/"+d.ID)
+		} else if d.Slot == manifest.SlotAlertSection {
+			s.use(manifest.PermAlertsRead, "slot "+string(d.Slot)+"/"+d.ID)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.sdkUses)) {
+		if min := sdkAPI[name]; !floorAtLeast(m.HostAPI, min) {
+			s.out = append(s.out, plugincheck.Finding{Rule: "sdk-api", Msg: fmt.Sprintf("%s: pluginsdk %s needs host_api ^%s; plugin declares %s", s.sdkUses[name], name, min, m.HostAPI)})
+		}
 	}
 	for method, why := range s.calls {
 		for _, p := range protocol.MethodPermissions[method] {
@@ -275,8 +297,24 @@ func (s *scan) file(f *ast.File) {
 	})
 }
 
+func floorAtLeast(declared, min string) bool {
+	wantMaj, wantMin, err := manifest.ParseHostAPI(min)
+	if err != nil {
+		return false
+	}
+	maj, mn, err := manifest.HostAPIFloor(declared)
+	return err == nil && (maj > wantMaj || (maj == wantMaj && mn >= wantMin))
+}
+
 func (s *scan) selector(x *ast.SelectorExpr, pkgOf func(ast.Expr) string) {
 	name := x.Sel.Name
+	if _, ok := sdkAPI[name]; ok {
+		pkg := pkgOf(x.X)
+		sdkFunc := !sdkMethodAPI[name] && (pkg == "pluginsdk" || strings.HasSuffix(pkg, "/pluginsdk"))
+		if _, seen := s.sdkUses[name]; !seen && (sdkFunc || (sdkMethodAPI[name] && pkg == "" && !s.local[name])) {
+			s.sdkUses[name] = s.at(x)
+		}
+	}
 	if pkgOf(x.X) == "net/http" && name == "DefaultClient" {
 		s.use(manifest.PermNetOutbound, s.at(x)+" uses http.DefaultClient")
 		return

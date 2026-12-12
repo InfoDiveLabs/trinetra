@@ -214,15 +214,16 @@ func (h *FakeHost) gate(p protocol.PublishRequest) protocol.PublishResponse {
 		sort.Strings(names)
 		return protocol.PublishResponse{Rejected: names[:min(len(names), 20)]}
 	}
-	if h.seriesCap <= 0 {
-		return protocol.PublishResponse{Accepted: len(p.Metrics)}
-	}
 	if h.known == nil {
 		h.known = map[string]bool{}
 	}
 	var resp protocol.PublishResponse
-	for name := range p.Metrics {
-		if !h.known[name] && len(h.known) >= h.seriesCap {
+	for name, v := range p.Metrics {
+		if protocol.CheckSeriesName(h.id, name, v) != nil {
+			resp.Rejected = append(resp.Rejected, name)
+			continue
+		}
+		if h.seriesCap > 0 && !h.known[name] && len(h.known) >= h.seriesCap {
 			resp.Rejected = append(resp.Rejected, name)
 			continue
 		}
@@ -514,20 +515,175 @@ func (h *FakeHost) Logs() []protocol.LogEntry {
 	return append([]protocol.LogEntry(nil), h.logs...)
 }
 
-// Render calls the plugin's RenderSlot for slotID as an admin user and refuses a link widget the web would not show.
+// Render calls the plugin's RenderSlot for slotID as an admin user; it returns an error for a link widget the web would not show and for Params the web would drop.
 func (h *FakeHost) Render(slotID string, ctx protocol.SlotContext) (protocol.RenderResult, error) {
 	var out protocol.RenderResult
+	if err := h.checkParams(slotID, ctx.Params); err != nil {
+		return out, err
+	}
 	err := h.Call(protocol.CallRenderSlot, protocol.SlotRequest{SlotID: slotID, Context: ctx,
 		User: protocol.UserContext{Name: "tester", Role: manifest.RoleAdmin}}, &out)
 	if err != nil {
 		return out, err
 	}
 	for i, w := range out.Widgets {
-		if w.Kind != protocol.WidgetLink {
+		if err := checkWidgetText(w); err != nil {
+			return out, fmt.Errorf("pluginsdktest: widget %d: %w", i, err)
+		}
+		if err := h.checkWidgetLinks(w); err != nil {
+			return out, fmt.Errorf("pluginsdktest: widget %d: %w", i, err)
+		}
+	}
+	return out, nil
+}
+
+// checkParams refuses Params the host would never send, by the same rule the host follows (protocol.CheckSlotParams) for the slot kinds the manifest declares under slotID.
+func (h *FakeHost) checkParams(slotID string, params map[string]string) error {
+	h.mu.Lock()
+	m := h.manifest
+	h.mu.Unlock()
+	kinds := []manifest.Slot{manifest.SlotNavPage, manifest.SlotAlertSection}
+	if m.ID != "" {
+		kinds = kinds[:0]
+		for _, s := range m.Contributes.Slots {
+			if s.ID == slotID {
+				kinds = append(kinds, s.Slot)
+			}
+		}
+		if len(kinds) == 0 {
+			if len(params) > 0 {
+				return fmt.Errorf("pluginsdktest: slot %s is not declared, so the host sends it no params", slotID)
+			}
+			return nil
+		}
+	}
+	var errs []error
+	for _, k := range kinds {
+		err := protocol.CheckSlotParams(k, params)
+		if err == nil {
+			return nil
+		}
+		errs = append(errs, err)
+	}
+	return fmt.Errorf("pluginsdktest: %w", errors.Join(errs...))
+}
+
+var errBidiC1 = errors.New("the host refuses a bidi or C1 control character here")
+
+// checkWidgetText refuses the widget texts the host refuses for a bidi or C1 control character.
+func checkWidgetText(w protocol.Widget) error {
+	if protocol.HasBidiOrC1(w.Title) {
+		return fmt.Errorf("title: %w", errBidiC1)
+	}
+	switch {
+	case w.Kind == protocol.WidgetKV && w.KV != nil:
+		for i, kv := range w.KV.Items {
+			if protocol.HasBidiOrC1(kv.Key) {
+				return fmt.Errorf("item %d key: %w", i, errBidiC1)
+			}
+		}
+	case w.Kind == protocol.WidgetStatus && w.Status != nil:
+		for i, it := range w.Status.Items {
+			if protocol.HasBidiOrC1(it.Name) {
+				return fmt.Errorf("item %d name: %w", i, errBidiC1)
+			}
+		}
+	case w.Kind == protocol.WidgetForm && w.Form != nil:
+		if protocol.HasBidiOrC1(w.Form.Submit) {
+			return fmt.Errorf("submit label: %w", errBidiC1)
+		}
+		for i, f := range w.Form.Fields {
+			if protocol.HasBidiOrC1(f.Label) {
+				return fmt.Errorf("field %d label: %w", i, errBidiC1)
+			}
+		}
+	case w.Kind == protocol.WidgetTable && w.Table != nil:
+		for i, c := range w.Table.Columns {
+			if protocol.HasBidiOrC1(c) {
+				return fmt.Errorf("column %d label: %w", i, errBidiC1)
+			}
+		}
+		for i, c := range w.Table.Cols {
+			if protocol.HasBidiOrC1(c.Label) {
+				return fmt.Errorf("column %d label: %w", i, errBidiC1)
+			}
+		}
+		for i, row := range w.Table.Cells {
+			for j, c := range row {
+				if protocol.HasBidiOrC1(c.Text) {
+					return fmt.Errorf("cell %d,%d: %w", i, j, errBidiC1)
+				}
+			}
+		}
+	case w.Kind == protocol.WidgetLink && w.Link != nil:
+		if protocol.HasBidiOrC1(w.Link.Text) {
+			return fmt.Errorf("link text: %w", errBidiC1)
+		}
+		for i, l := range w.Link.Links {
+			if protocol.HasBidiOrC1(l.Label) {
+				return fmt.Errorf("link %d label: %w", i, errBidiC1)
+			}
+		}
+	}
+	return nil
+}
+
+func (h *FakeHost) checkWidgetLinks(w protocol.Widget) error {
+	switch {
+	case w.Kind == protocol.WidgetLink:
+		return h.checkLinkWidget(w.Link)
+	case w.Kind == protocol.WidgetStat && w.Stat != nil && w.Stat.Href != "":
+		return h.checkLinkURL(w.Stat.Href)
+	case w.Kind == protocol.WidgetTable && w.Table != nil:
+		for _, row := range w.Table.Cells {
+			for _, c := range row {
+				if c.Href == "" {
+					continue
+				}
+				if err := h.checkLinkURL(c.Href); err != nil {
+					return fmt.Errorf("cell link %.40q: %w", c.Href, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// RenderRows calls the plugin's RenderRows for column slot slotID as role, under the host's deadline and result checks.
+// It is stricter than the host: one bad cell (bidi, C1, control character, or text over 120 bytes) fails the whole call, where the host blanks or clips that cell; a meter range is not checked here, the host clamps it.
+func (h *FakeHost) RenderRows(slotID string, rows []protocol.RowRef, role manifest.Role) (protocol.RowsResult, error) {
+	if len(rows) > protocol.MaxHookRows {
+		return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: %d rows, limit %d", len(rows), protocol.MaxHookRows)
+	}
+	for _, r := range rows {
+		if !protocol.ValidRowKey(r.Key) {
+			return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: invalid row key %.40q", r.Key)
+		}
+	}
+	req := protocol.RowsRequest{SlotID: slotID, Rows: rows, Role: role}
+	h.mu.Lock()
+	for _, d := range h.manifest.Contributes.Slots {
+		if d.ID == slotID && d.Slot.RowColumn() {
+			req.Slot = d.Slot
+		}
+	}
+	h.mu.Unlock()
+	var out protocol.RowsResult
+	if err := h.call(protocol.CallRenderRows, req, &out, protocol.RenderRowsTimeout); err != nil {
+		return protocol.RowsResult{}, err
+	}
+	if err := protocol.CheckRowsResult(req, out); err != nil {
+		return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: %w", err)
+	}
+	for k, c := range out.Cells {
+		if protocol.HasBidiOrC1(c.Text) || strings.ContainsFunc(c.Text, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: row %.40q: cell text: %w", k, errBidiC1)
+		}
+		if c.Href == "" {
 			continue
 		}
-		if err := checkLinkWidget(w.Link); err != nil {
-			return out, fmt.Errorf("pluginsdktest: widget %d: %w", i, err)
+		if err := h.checkLinkURL(c.Href); err != nil {
+			return protocol.RowsResult{}, fmt.Errorf("pluginsdktest: row %.40q: %w", k, err)
 		}
 	}
 	return out, nil
@@ -576,12 +732,16 @@ type reply struct {
 
 // Call makes one raw core-to-plugin call over the plugin socket.
 func (h *FakeHost) Call(method string, params, result any) error {
+	return h.call(method, params, result, 5*time.Second)
+}
+
+func (h *FakeHost) call(method string, params, result any, timeout time.Duration) error {
 	conn, err := net.DialTimeout("unix", h.plugSck, 3*time.Second)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	r := bufio.NewReader(conn)
 	if err := protocol.WriteFrame(conn, protocol.Hello{Hello: protocol.PluginHelloMagic, Version: protocol.PluginProtocolVersion, Token: fakeToken}); err != nil {
 		return err
@@ -599,6 +759,9 @@ func (h *FakeHost) Call(method string, params, result any) error {
 	}
 	var resp reply
 	if err := protocol.ReadFrame(r, &resp); err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return fmt.Errorf("%w: %s after %v", protocol.ErrDeadline, method, timeout)
+		}
 		return err
 	}
 	if !resp.OK {
@@ -1430,7 +1593,7 @@ func (h *FakeHost) journalErrors(q protocol.ErrorsQuery) protocol.ErrorsResponse
 	return out
 }
 
-func checkLinkWidget(l *protocol.LinkWidget) error {
+func (h *FakeHost) checkLinkWidget(l *protocol.LinkWidget) error {
 	if l == nil || len(l.Links) == 0 || len(l.Links) > protocol.MaxLinksPerWidget {
 		return fmt.Errorf("a link widget needs 1 to %d links", protocol.MaxLinksPerWidget)
 	}
@@ -1438,14 +1601,29 @@ func checkLinkWidget(l *protocol.LinkWidget) error {
 		if len(k.Label) == 0 || len(k.Label) > protocol.MaxLinkLabel {
 			return fmt.Errorf("a link label must be 1 to %d bytes", protocol.MaxLinkLabel)
 		}
-		if err := checkLinkURL(k.URL); err != nil {
+		if err := h.checkLinkURL(k.URL); err != nil {
 			return fmt.Errorf("link %.40q: %w", k.URL, err)
 		}
 	}
 	return nil
 }
 
-func checkLinkURL(raw string) error {
+func (h *FakeHost) checkLinkURL(raw string) error {
+	if strings.HasPrefix(raw, protocol.RefScheme) {
+		ref, err := protocol.ParseRef(raw)
+		if err != nil {
+			return err
+		}
+		h.mu.Lock()
+		m := h.manifest
+		h.mu.Unlock()
+		if ref.Kind == protocol.RefPage && m.ID != "" {
+			if _, ok := m.SlotDecl(manifest.SlotNavPage, ref.ID); !ok {
+				return fmt.Errorf("page %s is not a declared nav.page", ref.ID)
+			}
+		}
+		return nil
+	}
 	if len(raw) > protocol.MaxLinkURL {
 		return fmt.Errorf("a link URL must be at most %d bytes", protocol.MaxLinkURL)
 	}

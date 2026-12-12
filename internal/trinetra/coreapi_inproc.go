@@ -141,7 +141,7 @@ func buildMonitoringView(snap Snapshot, cfg *config.Config) core.MonitoringView 
 		v.Processes = make([]core.MonitoringProcessView, 0, len(snap.Processes.Top))
 		for _, p := range snap.Processes.Top {
 			v.Processes = append(v.Processes, core.MonitoringProcessView{
-				PID: p.PID, Name: p.Name, State: p.State, CPUPct: p.CPUPct, MemMiB: p.MemMiB, Threads: p.Threads,
+				PID: p.PID, Name: p.Name, State: p.State, CPUPct: p.CPUPct, MemMiB: p.MemMiB, Threads: p.Threads, StartTicks: p.StartTicks,
 			})
 		}
 	}

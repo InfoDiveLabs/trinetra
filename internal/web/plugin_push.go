@@ -18,6 +18,7 @@ type pushView struct {
 	Nodes      []protocol.NodeSummary
 	Tags       []string
 	Perms      []permLine
+	Placements []string
 	ShownPerms string
 	Unverified bool
 	Warning    []string
@@ -34,7 +35,7 @@ func buildPushView(r *http.Request, d Deps, m plugin.Manager, st plugin.Status) 
 	if !isMaster {
 		return nil
 	}
-	pv := &pushView{Perms: permLines(st.Manifest, st.Manifest.Permissions), ShownPerms: shownPermsFor(st.Manifest)}
+	pv := &pushView{Perms: permLines(st.Manifest, st.Manifest.Permissions), Placements: plugin.PlacementLabels(st.Manifest), ShownPerms: shownPermsFor(st.Manifest)}
 	for _, l := range pv.Perms {
 		if l.Picker = buildPicker(manifest.Permission(l.Name), nil, nil); l.Picker != nil {
 			pv.Pickers = append(pv.Pickers, l)
@@ -153,6 +154,9 @@ func shownPermsFor(m manifest.Manifest) string {
 	h := sha256.New()
 	for _, l := range lines {
 		fmt.Fprintf(h, "%s\x00%s\x00", l.Name, strings.Join(l.Details, "\x01"))
+	}
+	for _, p := range manifest.EffectivePlacements(m) {
+		fmt.Fprintf(h, "\x02placement %s\x00", p)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

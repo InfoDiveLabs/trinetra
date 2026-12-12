@@ -23,3 +23,8 @@ func ParseHostAPI(rng string) (major, minor int, err error) {
 
 // HostAPIFloor returns the lower bound of a host_api range such as "^1.1".
 func HostAPIFloor(rng string) (major, minor int, err error) { return ParseHostAPI(rng) }
+
+func floorAtLeast(rng string, major, minor int) bool {
+	maj, mn, err := HostAPIFloor(rng)
+	return err == nil && (maj > major || (maj == major && mn >= minor))
+}

@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"sort"
+	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -22,7 +23,41 @@ type activeAlertView struct {
 	// Critical mirrors trinetra.ActiveAlert.Critical -- the severity of whatever condition
 	// raised this alert, recorded at fire time -- so callers.
 	Critical bool
+	Severity string
+	// From names the plugin that raised the alert ("Uptime"); empty for core alerts, whose Reason says why.
+	From string
 }
+
+// alertFrom is the display name of the plugin behind source ("plugin:uptime"), or "" when the alert is core's.
+func alertFrom(d Deps, source string) string {
+	id, ok := strings.CutPrefix(source, "plugin:")
+	if !ok || id == "" {
+		return ""
+	}
+	if m := pluginManager(d); m != nil {
+		if st, err := m.Get(id); err == nil && st.Manifest.Name != "" {
+			return hostLabel(st.Manifest.Name, 60)
+		}
+	}
+	return hostLabel(id, 60)
+}
+
+// SevClass and SevWord are the severity badge's tone and text.
+func (a activeAlertView) SevClass() string {
+	if a.IsCritical() {
+		return "crit"
+	}
+	return "warn"
+}
+
+func (a activeAlertView) SevWord() string {
+	if a.IsCritical() {
+		return "critical"
+	}
+	return "warning"
+}
+
+func (a activeAlertView) IsCritical() bool { return a.Critical || a.Severity == "critical" }
 
 // activeAlertsViaAPI returns this request's active alerts, memoized via the request-scoped
 // fleetMemo (fleet_memo.go) so every call site in the same request.
@@ -52,14 +87,19 @@ func fetchActiveAlertsViaAPI(r *http.Request, d Deps) []activeAlertView {
 			Key:      rec.Key,
 			Title:    rec.Title,
 			Reason:   rec.Source,
+			From:     alertFrom(d, rec.Source),
 			Since:    rec.Time,
 			Acked:    rec.Acked,
 			Critical: rec.Severity == "critical",
+			Severity: rec.Severity,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if ci, cj := out[i].IsCritical(), out[j].IsCritical(); ci != cj {
+			return ci
+		}
 		if out[i].Since != out[j].Since {
-			return out[i].Since > out[j].Since
+			return out[i].Since < out[j].Since
 		}
 		return out[i].Key < out[j].Key
 	})
@@ -103,16 +143,21 @@ func containerBars(list []ContainerView, value func(ContainerView) float64, form
 // (nav/topbar/CSRF) embedded, the live DashboardView, the current active-alerts list.
 type DashboardPageData struct {
 	PageData
-	View       DashboardView
-	Host       HostSummary
-	Alerts     []activeAlertView
-	TopCPUBars []containerBar
-	TopMemBars []containerBar
-	NoChannels bool
+	View   DashboardView
+	Host   HostSummary
+	Alerts []activeAlertView
+	// AlertsShown is the active alerts the dashboard lists; the rest are one click away on /alerts.
+	AlertsShown []activeAlertView
+	TopCPUBars  []containerBar
+	TopMemBars  []containerBar
+	NoChannels  bool
 	// PluginPanels are the signed-in user's chosen plugin panels, each loaded by htmx.
 	PluginPanels  []pluginSlotRef
 	CanPickPanels bool
+	StatTiles     []statTileView
 }
+
+const dashboardAlertRows = 6
 
 // buildDashboardPageData assembles DashboardPageData from Deps: the live snapshot.
 func buildDashboardPageData(r *http.Request, d Deps) DashboardPageData {
@@ -134,8 +179,10 @@ func buildDashboardPageData(r *http.Request, d Deps) DashboardPageData {
 		View:          view,
 		Host:          buildHostSummary(r, d),
 		PluginPanels:  chosenPanels(r, d),
-		CanPickPanels: len(slotOffers(r, d, manifest.SlotDashboardPanel)) > 0,
+		CanPickPanels: len(slotOffers(r, d, manifest.SlotDashboardPanel)) > 0 || len(statOffers(r, d)) > 0,
+		StatTiles:     dashboardStatTiles(r, d),
 		Alerts:        alerts,
+		AlertsShown:   alerts[:min(len(alerts), dashboardAlertRows)],
 		TopCPUBars: containerBars(view.TopCPUContainers,
 			func(c ContainerView) float64 { return c.CPUPct },
 			func(v float64) string { return fmt.Sprintf("%.0f%%", v) }),
@@ -229,7 +276,7 @@ const diskFullSoonDays = 14
 // "▼ stable" trend column text.
 func diskTrendText(days float64, known bool) string {
 	if !known {
-		return "▼ stable"
+		return "–"
 	}
 	if days <= diskFullSoonDays {
 		return fmt.Sprintf("▲ full in %.0fd", days)
@@ -237,9 +284,12 @@ func diskTrendText(days float64, known bool) string {
 	return fmt.Sprintf("▼ %.0fd to full", days)
 }
 
-// diskTrendClass is diskTrendText's companion CSS class ("up"/"dn").
+// diskTrendClass is diskTrendText's companion CSS class ("up"/"dn", "flat" when unknown).
 func diskTrendClass(days float64, known bool) string {
-	if known && days <= diskFullSoonDays {
+	switch {
+	case !known:
+		return "flat"
+	case days <= diskFullSoonDays:
 		return "up"
 	}
 	return "dn"

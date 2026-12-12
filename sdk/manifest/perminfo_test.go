@@ -129,11 +129,38 @@ func TestRefusedPermissionMessage(t *testing.T) {
 }
 
 func TestNewNamesAreNotGrantableYet(t *testing.T) {
-	m := validManifest()
-	m.Permissions = []Permission{PermSystemdRead}
-	err := m.Validate()
-	if err == nil || !strings.Contains(err.Error(), `unknown permission "systemd.read"`) {
-		t.Fatalf("got %v", err)
+	for _, p := range []Permission{PermSystemdControl, PermProcSignal} {
+		m := validManifest()
+		m.Permissions = []Permission{p}
+		err := m.Validate()
+		if err == nil || !strings.Contains(err.Error(), `unknown permission "`+string(p)+`"`) {
+			t.Fatalf("%s: got %v", p, err)
+		}
+	}
+}
+
+func TestReadGatesAreGrantable(t *testing.T) {
+	rows := []struct {
+		p    Permission
+		tier Tier
+		desc string
+	}{
+		{PermSystemdRead, TierLow, "can see this host's systemd services and whether they are running"},
+		{PermProcRead, TierMedium, "can see the processes running on this host: their IDs, names, state and start times"},
+	}
+	for _, r := range rows {
+		m := validManifest()
+		m.Permissions = []Permission{r.p}
+		if err := m.Validate(); err != nil {
+			t.Fatalf("%s: %v", r.p, err)
+		}
+		i := InfoOf(r.p)
+		if !r.p.Known() || i.Tier != r.tier || i.Mode != ModeRead || i.Ticketed() {
+			t.Fatalf("%s: %+v", r.p, i)
+		}
+		if got := Describe(r.p); got != r.desc {
+			t.Fatalf("%s: %q", r.p, got)
+		}
 	}
 }
 
@@ -167,5 +194,25 @@ func TestErrorsReadIsGrantableMediumRead(t *testing.T) {
 	}
 	if got := Describe(PermErrorsRead); got != "can read Trinetra's error reports from all components and fleet nodes, which may include host names and file paths; secrets are redacted on a best-effort basis" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestReadGatesTakeNoScope(t *testing.T) {
+	for _, c := range []struct {
+		p  Permission
+		sc PermScope
+	}{
+		{PermProcRead, PermScope{Flags: []string{"cmdline"}}},
+		{PermProcRead, PermScope{}},
+		{PermSystemdRead, PermScope{}},
+	} {
+		m := validManifest()
+		m.HostAPI = "^1.5"
+		m.Permissions = []Permission{c.p}
+		m.PermScopes = map[Permission]PermScope{c.p: c.sc}
+		err := m.Validate()
+		if err == nil || !strings.Contains(err.Error(), "manifest: scope: "+string(c.p)+" takes no scope") {
+			t.Fatalf("%s %+v: got %v", c.p, c.sc, err)
+		}
 	}
 }

@@ -14,6 +14,8 @@ type ProcInfo struct {
 	CPUPct  float64
 	MemMiB  float64
 	Threads int
+	// StartTicks is /proc/<pid>/stat field 22, constant for the life of a process.
+	StartTicks uint64
 }
 
 // ProcSnapshot is the live process-table overview: aggregate counts by state plus a bounded
@@ -28,33 +30,36 @@ type ProcSnapshot struct {
 const procTopN = 15
 
 // parseProcPidStat parses the content of one /proc/<pid>/stat file.
-func parseProcPidStat(content string) (comm, state string, utime, stime uint64, numThreads int, rssPages int64, ok bool) {
+func parseProcPidStat(content string) (comm, state string, utime, stime uint64, numThreads int, rssPages int64, startTicks uint64, ok bool) {
 	openIdx := strings.IndexByte(content, '(')
 	closeIdx := strings.LastIndexByte(content, ')')
 	if openIdx < 0 || closeIdx < 0 || closeIdx < openIdx {
-		return "", "", 0, 0, 0, 0, false
+		return "", "", 0, 0, 0, 0, 0, false
 	}
 	comm = content[openIdx+1 : closeIdx]
 	rest := strings.Fields(content[closeIdx+1:])
 	const needFields = 22 // highest index used below (21) + 1
 	if len(rest) < needFields {
-		return "", "", 0, 0, 0, 0, false
+		return "", "", 0, 0, 0, 0, 0, false
 	}
 	state = rest[0]
 	var err error
 	if utime, err = strconv.ParseUint(rest[11], 10, 64); err != nil {
-		return "", "", 0, 0, 0, 0, false
+		return "", "", 0, 0, 0, 0, 0, false
 	}
 	if stime, err = strconv.ParseUint(rest[12], 10, 64); err != nil {
-		return "", "", 0, 0, 0, 0, false
+		return "", "", 0, 0, 0, 0, 0, false
 	}
 	if numThreads, err = strconv.Atoi(rest[17]); err != nil {
-		return "", "", 0, 0, 0, 0, false
+		return "", "", 0, 0, 0, 0, 0, false
 	}
 	if rssPages, err = strconv.ParseInt(rest[21], 10, 64); err != nil {
-		return "", "", 0, 0, 0, 0, false
+		return "", "", 0, 0, 0, 0, 0, false
 	}
-	return comm, state, utime, stime, numThreads, rssPages, true
+	if startTicks, err = strconv.ParseUint(rest[19], 10, 64); err != nil {
+		return "", "", 0, 0, 0, 0, 0, false
+	}
+	return comm, state, utime, stime, numThreads, rssPages, startTicks, true
 }
 
 // ProcCPUCalc turns cumulative per-process CPU jiffies (utime+stime from /proc/<pid>/stat)
@@ -96,6 +101,7 @@ func collectProcesses(fs FileSource, cpucalc *ProcCPUCalc, pageSizeKB int) ProcS
 		jiffies  uint64
 		threads  int
 		rssPages int64
+		start    uint64
 	}
 	procs := make([]parsedProc, 0, len(paths))
 	for _, p := range paths {
@@ -107,11 +113,11 @@ func collectProcesses(fs FileSource, cpucalc *ProcCPUCalc, pageSizeKB int) ProcS
 		if err != nil {
 			continue // vanished mid-scan (or otherwise unreadable): skip, don't fail
 		}
-		comm, state, utime, stime, threads, rss, ok := parseProcPidStat(string(b))
+		comm, state, utime, stime, threads, rss, start, ok := parseProcPidStat(string(b))
 		if !ok {
 			continue // malformed/short stat line: skip
 		}
-		procs = append(procs, parsedProc{pid, comm, state, utime + stime, threads, rss})
+		procs = append(procs, parsedProc{pid, comm, state, utime + stime, threads, rss, start})
 		snap.Total++
 		switch state {
 		case "R":
@@ -145,12 +151,13 @@ func collectProcesses(fs FileSource, cpucalc *ProcCPUCalc, pageSizeKB int) ProcS
 			anyCPU = true
 		}
 		top = append(top, ProcInfo{
-			PID:     pr.pid,
-			Name:    pr.comm,
-			State:   pr.state,
-			CPUPct:  cp,
-			MemMiB:  float64(pr.rssPages) * float64(pageSizeKB) / 1024,
-			Threads: pr.threads,
+			PID:        pr.pid,
+			Name:       pr.comm,
+			State:      pr.state,
+			CPUPct:     cp,
+			MemMiB:     float64(pr.rssPages) * float64(pageSizeKB) / 1024,
+			Threads:    pr.threads,
+			StartTicks: pr.start,
 		})
 	}
 	if anyCPU {

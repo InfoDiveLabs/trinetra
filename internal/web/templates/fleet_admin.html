@@ -48,9 +48,9 @@
       <tr>
         <td class="mono card-title" data-label="ID">{{.ID}}</td>
         <td class="mono" data-label="Uses left">{{.UsesLeft}}</td>
-        <td class="mono note" data-label="Expires">{{.Expires}}</td>
-        <td data-label="Tags">{{if .Tags}}{{.Tags}}{{else}}<span class="note">-</span>{{end}}</td>
-        <td class="mono note" data-label="Created by">{{if .Creator}}{{.Creator}}{{else}}<span class="note">-</span>{{end}}</td>
+        <td class="mono note" data-label="Expires">{{cellText .Expires}}</td>
+        <td data-label="Tags">{{if .Tags}}{{.Tags}}{{else}}<span class="note mono">-</span>{{end}}</td>
+        <td class="mono note" data-label="Created by">{{if .Creator}}{{.Creator}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td class="card-actions" style="text-align:right">
           <form method="post" action="/fleet/tokens/{{.ID}}/delete" hx-post="/fleet/tokens/{{.ID}}/delete" hx-target="#fleet-admin-page" hx-swap="outerHTML" style="display:inline">
             <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
@@ -136,9 +136,9 @@
         <td data-label="State"><span class="badge{{if eq .State "online"}} ok{{else if eq .State "down"}} crit{{else if or (eq .State "lagging") (eq .State "stale")}} warn{{end}}">{{.State}}</span></td>
         <td class="mono note" data-label="Last seen">{{nodeAgo .LastSeen}}</td>
         <td data-label="Skew">{{if .SkewWarn}}<div class="fleet-link-warn">{{.SkewWarn}}</div>{{else}}<span class="mono note">{{.SkewText}}</span>{{end}}</td>
-        <td data-label="Outbox"><span class="mono note">{{if .OutboxText}}{{.OutboxText}}{{else}}-{{end}}{{if .OldestText}} · oldest {{.OldestText}}{{end}}{{if .OutboxGaps}} · {{.OutboxGaps}} gaps{{end}}</span></td>
+        <td data-label="Outbox"><span class="mono note">{{if .OutboxText}}{{.OutboxText}}{{else}}<span class="note mono">-</span>{{end}}{{if .OldestText}} · oldest {{.OldestText}}{{end}}{{if .OutboxGaps}} · {{.OutboxGaps}} gaps{{end}}</span></td>
         <td data-label="Replica drops">{{if .DropsWarn}}<div class="fleet-link-warn">{{.DropsWarn}}</div>{{else}}<span class="note">none</span>{{end}}</td>
-        <td class="mono note" data-label="Remote address">{{if .RemoteAddr}}{{.RemoteAddr}}{{else}}-{{end}}</td>
+        <td class="mono note" data-label="Remote address">{{if .RemoteAddr}}{{.RemoteAddr}}{{else}}<span class="note mono">-</span>{{end}}</td>
       </tr>
       {{else}}
       <tr><td colspan="7" class="note">no other fleet nodes yet</td></tr>
@@ -154,10 +154,10 @@
       {{range .PluginStates}}
       <tr>
         <td class="mono card-title" data-label="Node">{{.NodeName}}</td>
-        <td data-label="Plugin">{{.Plugin}}</td>
-        <td class="mono note" data-label="Version">{{orDash .Version}}</td>
+        <td data-label="Plugin">{{cellText .Plugin}}</td>
+        <td class="mono note" data-label="Version">{{if .Version}}{{.Version}}{{else}}<span class="note mono">-</span>{{end}}</td>
         <td data-label="Phase"><span class="badge{{if eq .Phase "failed"}} crit{{else if or (eq .Phase "installed") (eq .Phase "enabled")}} ok{{end}}">{{.Phase}}</span></td>
-        <td class="note" data-label="Detail">{{if .Error}}{{.Error}}{{else if .Size}}{{.Received}} / {{.Size}} bytes{{else}}-{{end}}</td>
+        <td class="note" data-label="Detail">{{if .Error}}{{.Error}}{{else if .Size}}{{.Received}} / {{.Size}} bytes{{else}}<span class="note mono">-</span>{{end}}</td>
       </tr>
       {{end}}
     </tbody>

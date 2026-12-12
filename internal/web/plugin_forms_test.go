@@ -163,3 +163,18 @@ func TestDetailShowsPermissionsLogsAndFiles(t *testing.T) {
 		t.Errorf("unknown plugin status %d", rr.Code)
 	}
 }
+
+func TestArraySettingEditor(t *testing.T) {
+	for _, c := range []struct {
+		val  string
+		want int
+	}{{"", 4}, {"a\nb", 4}, {"a\nb\nc\nd\ne\nf", 7}, {strings.Repeat("x\n", 40), 20}} {
+		if got := arrayRows(c.val); got != c.want {
+			t.Errorf("arrayRows(%q) = %d, want %d", c.val, got, c.want)
+		}
+	}
+	body := newPluginEnv(t, settingsFixture(t)).get(RoleAdmin, "/integrations/demo").Body.String()
+	if !strings.Contains(body, `<textarea name="targets" wrap="off" class="mono cfg-lines" rows="4">`) {
+		t.Errorf("array field is not the no-wrap mono editor: %s", body)
+	}
+}

@@ -42,6 +42,11 @@ type (
 	TextWidget          = protocol.TextWidget
 	StatusWidget        = protocol.StatusWidget
 	LinkWidget          = protocol.LinkWidget
+	Column              = protocol.Column
+	Cell                = protocol.Cell
+	RowRef              = protocol.RowRef
+	RowsRequest         = protocol.RowsRequest
+	RowsResult          = protocol.RowsResult
 	DashboardView       = protocol.DashboardView
 	ProcessCounts       = protocol.ProcessCounts
 	ContainerView       = protocol.ContainerView

@@ -28,6 +28,8 @@ func alertHistoryViaAPI(r *http.Request, d Deps) []protocol.AlertRecord {
 
 // alertHistoryRow is one row of the /alerts "Recent history" table.
 type alertHistoryRow struct {
+	Key       string
+	Href      string
 	Severity  string
 	Title     string
 	Source    string
@@ -48,13 +50,15 @@ func deliveredNames(r protocol.AlertRecord) string {
 // first, already alertHistoryViaAPI's order) for the "Recent history" table.
 const maxAlertHistoryRows = 100
 
-func alertHistoryRows(events []protocol.AlertRecord) []alertHistoryRow {
+func alertHistoryRows(prefix string, events []protocol.AlertRecord) []alertHistoryRow {
 	if len(events) > maxAlertHistoryRows {
 		events = events[:maxAlertHistoryRows]
 	}
 	out := make([]alertHistoryRow, 0, len(events))
 	for _, ev := range events {
 		out = append(out, alertHistoryRow{
+			Key:      ev.Key,
+			Href:     alertOpenHref(prefix, ev.Key),
 			Severity: ev.Severity,
 			Title:    ev.Title,
 			Source:   ev.Source,
@@ -73,6 +77,7 @@ type activeAlertRow struct {
 	activeAlertView
 	Since string // human "Xm ago" / "Xh ago"
 	Param string // credentialParam([]byte(Key)), for the Ack form's URL
+	Href  string // the page URL that opens this alert's detail
 }
 
 // agoText renders a Unix timestamp as a short "Xm ago"/"Xh ago"/"Xd ago"
@@ -91,13 +96,18 @@ func agoText(unixSec int64) string {
 	}
 }
 
-func activeAlertRows(active []activeAlertView) []activeAlertRow {
+func alertOpenHref(prefix, key string) string {
+	return nodeHref(prefix, "/alerts?alert="+url.QueryEscape(key))
+}
+
+func activeAlertRows(prefix string, active []activeAlertView) []activeAlertRow {
 	out := make([]activeAlertRow, 0, len(active))
 	for _, a := range active {
 		out = append(out, activeAlertRow{
 			activeAlertView: a,
 			Since:           agoText(a.Since),
 			Param:           credentialParam([]byte(a.Key)),
+			Href:            alertOpenHref(prefix, a.Key),
 		})
 	}
 	return out
@@ -125,6 +135,42 @@ type AlertsPageData struct {
 	// remote ack/unack's backend failure.
 	Flash    string
 	FlashErr bool
+	Hooks    rowHooksView
+}
+
+// FiringSpan is the colspan of a full-width row of the Firing table.
+func (d AlertsPageData) FiringSpan() int {
+	n := 3 + len(d.Hooks.Columns)
+	if d.CanRespond || d.Hooks.HasActions {
+		n++
+	}
+	return n
+}
+
+// alertRowRefs lists the Firing rows as row hooks see them; a key a plugin cannot be given is left out.
+func alertRowRefs(active []activeAlertView) []protocol.RowRef {
+	out := make([]protocol.RowRef, 0, len(active))
+	for _, a := range active {
+		if !protocol.ValidRowKey(a.Key) {
+			continue
+		}
+		out = append(out, protocol.RowRef{Key: a.Key, State: alertState(a.Acked), Name: cutRunes(alertName(a), 120)})
+	}
+	return out
+}
+
+func alertState(acked bool) string {
+	if acked {
+		return "acked"
+	}
+	return "firing"
+}
+
+func alertName(a activeAlertView) string {
+	if a.Title != "" {
+		return a.Title
+	}
+	return a.Key
 }
 
 // nodeConnectedFor reports whether ack/unack should be treated as a live action for r's
@@ -213,10 +259,16 @@ func buildAlertsPageData(r *http.Request, d Deps) AlertsPageData {
 	uptime, hasUptime := uptimePct30d(r, d)
 
 	flash, flashErr := resolveAlertsFlash(r)
+	var hooks rowHooksView
+	if nodeConnectedFor(r) {
+		hooks = rowHooksFor(r, d, "alert", alertRowRefs(active))
+	}
+	prefix := nodeFrom(r).Prefix
 	return AlertsPageData{
+		Hooks:         hooks,
 		PageData:      newPageData(r, d, "Alerts & incidents", "Firing now + history"),
-		ActiveAlerts:  activeAlertRows(active),
-		History:       alertHistoryRows(events),
+		ActiveAlerts:  activeAlertRows(prefix, active),
+		History:       alertHistoryRows(prefix, events),
 		FiringCount:   firing,
 		AckedCount:    acked,
 		Resolved7d:    resolvedInWindow(events, 7*24*time.Hour),
@@ -232,7 +284,7 @@ func buildAlertsPageData(r *http.Request, d Deps) AlertsPageData {
 
 func renderAlertsPage(w http.ResponseWriter, data AlertsPageData) error {
 	tmpl, err := template.New("base.html").Funcs(funcMap).
-		ParseFS(templatesFS, "templates/base.html", "templates/alerts.html")
+		ParseFS(templatesFS, "templates/base.html", "templates/alerts.html", "templates/plugin_widgets.html", "templates/plugin_rowhooks.html")
 	if err != nil {
 		return err
 	}

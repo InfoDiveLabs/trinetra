@@ -91,7 +91,7 @@ func TestDashboardRendersRealSnapshotValues(t *testing.T) {
 		"6 cores",
 		"3<span class=\"of\">/5", // containers running/total
 		"3<span class=\"of\">",   // failed units
-		"/ 177",                  // units total (rendered as "3<span class=\"of\">/ 177")
+		"/177",                   // units total (rendered as "3<span class=\"of\">/177")
 		"333",                    // process total
 		"sw-nextcloud",
 		"sw-postgres",

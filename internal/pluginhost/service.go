@@ -146,6 +146,10 @@ func NewService(d ServiceDeps) (*Service, error) {
 	})
 	ui := NewUI(d.Inventory, caller, reg, actions, d.NodeName)
 	ui.refuses = host.wouldRefuse
+	ui.why = host.refusalReason
+	ui.labelled = host.labelledContainers
+	ui.rows.now = d.Now
+	ui.rows.logf = d.Log.Warnf
 	*svc = Service{Host: host, UI: ui, Caller: caller, Registrar: reg, Alerts: book,
 		Series: series, Logs: logs, Actions: actions, Jobs: jobs, notice: caller.Event, now: d.Now, tokens: tokens, core: d.Core}
 	return svc, nil
@@ -214,6 +218,7 @@ func (s *Service) Close() error {
 
 // Register admits id to the host socket and returns its token.
 func (s *Service) Register(id string, granted []manifest.Permission, dev bool) (string, error) {
+	s.UI.InvalidateRows(id)
 	return s.Registrar.Register(id, granted, dev)
 }
 
@@ -225,6 +230,7 @@ func (s *Service) HelloRefusal(id string) error { return s.Host.HelloRefusal(id)
 
 // Unregister revokes id's token and ends its streams and queued events.
 func (s *Service) Unregister(id string) {
+	s.UI.InvalidateRows(id)
 	s.Registrar.Unregister(id)
 	if s.Actions != nil {
 		s.Actions.DropTickets(id)
@@ -236,6 +242,7 @@ func (s *Service) Unregister(id string) {
 
 // NotifyConfig pushes cfg to id's config streams and tells it a change happened.
 func (s *Service) NotifyConfig(id string, cfg protocol.ConfigResponse) {
+	s.UI.InvalidateRows(id)
 	s.Host.Notify(id, cfg)
 	s.Caller.Event(id, protocol.EventNotice{Kind: protocol.EventConfigChanged, Time: time.Now().Unix()})
 }
@@ -259,6 +266,7 @@ func (s *Service) Health(id string) plugin.Health {
 
 // Forget drops the state held for id; the runtime calls it when a plugin is removed.
 func (s *Service) Forget(id string) {
+	s.UI.InvalidateRows(id)
 	s.Series.Forget(id)
 	if s.Logs != nil {
 		s.Logs.Forget(id)

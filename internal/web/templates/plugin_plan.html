@@ -15,11 +15,12 @@
         {{if not .Root}}<div class="also">also installs: {{.Name}} (provides {{range $i, $k := .Provides}}{{if $i}}, {{end}}{{$k}}{{end}}){{if .For}} for <span class="mono">{{.For}}</span>{{end}}</div>{{end}}
         {{if .Perms}}{{range .Perms}}<div class="row"><span class="mono">{{.Name}}</span> &mdash; {{.Desc}}{{range .Details}}<div class="note mono perm-detail">{{.}}</div>{{end}}</div>{{end}}
         {{else}}<div class="note">No special permissions are requested.</div>{{end}}
+        {{if .Placements}}<div class="note">Appears in:</div>{{range .Placements}}<div class="note perm-detail">{{.}}</div>{{end}}{{end}}
         {{if and .Root .Unverified}}<div class="flash err plugin-risk">This plugin is unverified, so it asks for its own consent: it is installed but not enabled until you review it next.</div>{{end}}
       </div>
       {{end}}
     </div>
-    <label class="chk"><input type="checkbox" name="confirm_plan" value="1" required> I have reviewed these plugins and the permissions they ask for.</label>
+    <label class="chk"><input type="checkbox" name="confirm_plan" value="1" required> I have reviewed these plugins, the permissions they ask for and where they appear.</label>
     <div class="plugin-actions">
       <button class="btn primary" type="submit">Install and enable</button>
       <a class="btn ghost" href="/integrations">Cancel</a>

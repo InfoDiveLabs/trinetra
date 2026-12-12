@@ -32,6 +32,7 @@ Each SDK version speaks exactly one `host_api`. `host_api` is the wire contract 
 | v0.2.0 | 1.3 | same as v0.1.0 |
 | v0.2.1 | 1.3 | same as v0.1.0 |
 | v0.3.0 | 1.4 | 0.8.0-beta.2 |
+| v0.4.0 | 1.5 | 0.8.0-beta.3 |
 
 ## Versioning
 

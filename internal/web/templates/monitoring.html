@@ -1,5 +1,5 @@
 {{define "content"}}
-{{$v := .View}}{{$pick := .StatusPick}}
+{{$v := .View}}{{$pick := .StatusPick}}{{$ch := .ContainerHooks}}{{$sh := .ServiceHooks}}{{$ph := .ProcessHooks}}
 <div data-tabs>
 
   <div class="grid g-4" style="margin-bottom:18px">
@@ -31,8 +31,8 @@
   <p class="note" style="margin:-6px 0 14px">Tip: click a row for details, live charts, and actions.{{if $pick}} Tick containers or services to show them on the public status page.{{end}}</p>
 
   <!-- CONTAINERS -->
-  <div class="tabpane on" data-pane="containers"><div class="panel pad0 cardpanel"><div class="tablewrap"><table id="tbl-containers" class="cards">
-    <thead><tr>{{if $pick}}<th class="pick"><input type="checkbox" data-pick-all="#tbl-containers" aria-label="Select all visible containers" title="Select all visible"></th>{{end}}<th>State</th><th>Container</th><th style="width:150px">CPU</th><th style="width:150px">Mem</th><th title="Network received ↓ / sent ↑, KB/s">Net I/O</th></tr></thead>
+  <div class="tabpane on" data-pane="containers"><div class="panel pad0 cardpanel"><div class="tablewrap"><table id="tbl-containers" class="cards"{{template "rh-table" $ch}}>
+    <thead><tr>{{if $pick}}<th class="pick"><input type="checkbox" data-pick-all="#tbl-containers" aria-label="Select all visible containers" title="Select all visible"></th>{{end}}<th>State</th><th>Container</th><th style="width:150px">CPU</th><th style="width:150px">Mem</th><th title="Network received ↓ / sent ↑, KB/s">Net I/O</th>{{template "rh-heads" $ch}}</tr></thead>
     <tbody>
       {{range $v.Containers}}
       <tr data-detail data-kind="container" data-name="{{.Name}}" data-state="{{.State}}"{{if .Paused}} data-paused="true"{{end}}{{if $v.ContainerStatsEnabled}} data-stats="true"{{end}}{{if .HasStats}} data-cpu="{{printf "%.0f" .CPUPct}}%" data-mem="{{printf "%.0f" .MemMiB}}M" data-net="↓{{printf "%.1f" .NetRxMB}} ↑{{printf "%.1f" .NetTxMB}} MB/s"{{end}}>
@@ -41,7 +41,7 @@
         <td class="mono card-title">{{.Name}}{{if .Paused}} <span class="badge paused-tag">paused</span>{{end}}</td>
         <td data-label="CPU">{{if .HasStats}}<div class="meter"><div class="bar {{ledClass .CPUPct 70 90}}"><i style="width:{{printf "%.0f" .CPUPct}}%"></i></div><span class="pct">{{printf "%.0f" .CPUPct}}%</span></div>{{else}}<span class="note mono">-</span>{{end}}</td>
         <td data-label="Mem">{{if .HasStats}}<div class="meter"><div class="bar violet"><i style="width:{{printf "%.0f" (memBarPct .MemMiB)}}%"></i></div><span class="pct">{{printf "%.0f" .MemMiB}}M</span></div>{{else}}<span class="note mono">-</span>{{end}}</td>
-        <td class="mono note" data-label="Net I/O">{{if .HasStats}}↓{{printf "%.1f" .NetRxMB}} ↑{{printf "%.1f" .NetTxMB}}{{else}}--{{end}}</td>
+        <td class="mono note" data-label="Net I/O">{{if .HasStats}}↓{{printf "%.1f" .NetRxMB}} ↑{{printf "%.1f" .NetTxMB}}{{else}}<span class="note mono">-</span>{{end}}</td>{{template "rh-cells" ($ch.Row .Name)}}
       </tr>
       {{else}}
       <tr><td colspan="6" class="note">no containers discovered</td></tr>
@@ -49,12 +49,12 @@
     </tbody></table></div></div></div>
 
   <!-- SERVICES -->
-  <div class="tabpane" data-pane="services"><div class="panel pad0 cardpanel"><div class="tablewrap"><table id="tbl-services" class="cards">
-    <thead><tr>{{if $pick}}<th class="pick"><input type="checkbox" data-pick-all="#tbl-services" aria-label="Select all visible services" title="Select all visible"></th>{{end}}<th>State</th><th>Unit</th><th>Description</th><th title="systemd load state">Load</th></tr></thead>
+  <div class="tabpane" data-pane="services"><div class="panel pad0 cardpanel"><div class="tablewrap"><table id="tbl-services" class="cards"{{template "rh-table" $sh}}>
+    <thead><tr>{{if $pick}}<th class="pick"><input type="checkbox" data-pick-all="#tbl-services" aria-label="Select all visible services" title="Select all visible"></th>{{end}}<th>State</th><th>Unit</th><th>Description</th><th title="systemd load state">Load</th>{{template "rh-heads" $sh}}</tr></thead>
     <tbody>
       {{if $v.UnitsEnabled}}
         {{range $v.Units}}
-        <tr data-detail data-kind="service" data-name="{{.Name}}" data-state="{{.Active}}" data-description="{{.Description}}" data-load="{{.Load}}">{{if $pick}}<td class="pick" data-label="Select"><input type="checkbox" name="target" form="sp-add" value="unit:{{.Name}}{{with $pick.Node}}@{{.}}{{end}}" aria-label="Select {{.Name}}"></td>{{end}}<td data-label="State"><span class="badge {{if eq .Active "active"}}ok{{else if eq .Active "failed"}}crit{{else}}warn{{end}}">{{.Active}}</span></td><td class="mono card-title">{{.Name}}</td><td class="note" data-label="Description">{{.Description}}</td><td class="mono note" data-label="Load">{{.Load}}</td></tr>
+        <tr data-detail data-kind="service" data-name="{{.Name}}" data-state="{{.Active}}" data-description="{{.Description}}" data-load="{{.Load}}">{{if $pick}}<td class="pick" data-label="Select"><input type="checkbox" name="target" form="sp-add" value="unit:{{.Name}}{{with $pick.Node}}@{{.}}{{end}}" aria-label="Select {{.Name}}"></td>{{end}}<td data-label="State"><span class="badge {{if eq .Active "active"}}ok{{else if eq .Active "failed"}}crit{{else}}warn{{end}}">{{.Active}}</span></td><td class="mono card-title">{{.Name}}</td><td class="note" data-label="Description">{{.Description}}</td><td class="mono note" data-label="Load">{{.Load}}</td>{{template "rh-cells" ($sh.Row .Name)}}</tr>
         {{else}}
         <tr><td colspan="5" class="note">no units reported</td></tr>
         {{end}}
@@ -78,7 +78,7 @@
         <td class="mono" data-label="Size">{{humanBytes .SizeBytes}}</td>
         <td class="mono" data-label="Free">{{humanBytes .FreeBytes}}</td>
         <td class="mono note" data-label="Inodes">{{printf "%.0f" .InodePct}}%</td>
-        <td class="trend {{diskTrendClass .DaysToFull .DaysToFullKnown}}" data-label="Trend">{{diskTrendText .DaysToFull .DaysToFullKnown}}</td>
+        <td class="trend {{diskTrendClass .DaysToFull .DaysToFullKnown}}" data-label="Trend"{{if not .DaysToFullKnown}} title="Needs 48 h of history"{{end}}>{{diskTrendText .DaysToFull .DaysToFullKnown}}</td>
       </tr>
       {{else}}
       <tr><td colspan="8" class="note">no filesystems discovered</td></tr>
@@ -86,8 +86,8 @@
     </tbody></table></div></div></div>
 
   <!-- PROCESSES -->
-  <div class="tabpane" data-pane="proc"><div class="panel pad0 cardpanel"><div class="tablewrap"><table id="tbl-proc" class="cards">
-    <thead><tr><th>PID</th><th>Process</th><th>State</th><th style="width:150px">CPU</th><th style="width:150px">Mem</th><th>Threads</th></tr></thead>
+  <div class="tabpane" data-pane="proc"><div class="panel pad0 cardpanel"><div class="tablewrap"><table id="tbl-proc" class="cards"{{template "rh-table" $ph}}>
+    <thead><tr><th>PID</th><th>Process</th><th>State</th><th style="width:150px">CPU</th><th style="width:150px">Mem</th><th>Threads</th>{{template "rh-heads" $ph}}</tr></thead>
     <tbody>
       {{if $v.ProcessesEnabled}}
         {{range $v.Processes}}
@@ -95,7 +95,7 @@
           <td class="mono note" data-label="PID">{{.PID}}</td><td class="mono card-title">{{.Name}}</td><td class="mono note" data-label="State">{{.State}}</td>
           <td data-label="CPU"><div class="meter"><div class="bar {{ledClass .CPUPct 70 90}}"><i style="width:{{printf "%.0f" .CPUPct}}%"></i></div><span class="pct">{{printf "%.0f" .CPUPct}}%</span></div></td>
           <td data-label="Mem"><div class="meter"><div class="bar violet"><i style="width:{{printf "%.0f" (memBarPct .MemMiB)}}%"></i></div><span class="pct">{{printf "%.0f" .MemMiB}}M</span></div></td>
-          <td class="mono" data-label="Threads">{{.Threads}}</td>
+          <td class="mono" data-label="Threads">{{.Threads}}</td>{{template "rh-cells" ($ph.Row .RowKey)}}
         </tr>
         {{else}}
         <tr><td colspan="6" class="note">no processes reported</td></tr>

@@ -139,7 +139,7 @@
   var drawer=document.getElementById('swDrawer'), dScrim=document.getElementById('swScrim');
   function closeDrawer(){drawer.classList.remove('on');dScrim.classList.remove('on');}
   dScrim.addEventListener('click',closeDrawer);
-  document.addEventListener('keydown',function(e){if(e.key==='Escape')closeDrawer();});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!document.querySelector('dialog[open]'))closeDrawer();});
   // el builds a node with a class and, when txt is given, sets it via
   // textContent so untrusted data-* values are never parsed as HTML.
   function mkEl(tag,cls,txt){var n=document.createElement(tag); if(cls)n.className=cls; if(txt!=null)n.textContent=txt; return n;}
@@ -178,7 +178,7 @@
   // only for the fixed chart/action templates below, never for data-* values.
   function staticInto(parent,html){var t=document.createElement('div'); t.innerHTML=html; while(t.firstChild)parent.appendChild(t.firstChild);}
   document.addEventListener('click',function(e){
-    if(e.target.closest('.pick')) return;
+    if(e.target.closest('.pick, td.card-actions')) return;
     var row=e.target.closest('[data-detail]'); if(!row) return;
     var d=row.dataset, kind=d.kind||'item';
     var role=document.body.dataset.role||'admin';
@@ -239,7 +239,7 @@
     // logs" is now wired to /api/container/logs (#115); "Pause monitoring" is
     // still parked and renders disabled rather than as a dead button.
     staticInto(body,'<div class="section-label"><span class="eyebrow">Actions</span></div>');
-    var actionRow=mkEl('div'); actionRow.style.display='flex'; actionRow.style.gap='8px'; actionRow.style.flexWrap='wrap';
+    var actionRow=mkEl('div','drawer-actions'); actionRow.style.display='flex'; actionRow.style.gap='8px'; actionRow.style.flexWrap='wrap';
     var logBtn=null;
     if(role==='admin'){
       if(kind==='container'){
@@ -281,14 +281,49 @@
     body.appendChild(pauseNote);
     if(logBtn) mountLogViewer(body,logBtn,d.name||'');
 
-    if(kind==='container'&&d.name) swPluginContainerSlots(head,body,d.name);
+    if(kind==='container'&&d.name) swPluginContainerSlots(actionRow,body,d.name,d.state||'');
 
-    drawer.innerHTML='';
+    drawer.innerHTML=''; drawer.removeAttribute('data-src');
     drawer.appendChild(head); drawer.appendChild(body);
     document.getElementById('swClose').addEventListener('click',closeDrawer);
     drawer.classList.add('on'); dScrim.classList.add('on');
     if(window.htmx) htmx.process(drawer);
   });
+
+  // ---- alert detail drawer: a host fragment loaded into the drawer ----
+  var drawerSeq=0;
+  function swLoadDrawer(url){
+    var seq=++drawerSeq;
+    drawer.setAttribute('data-src',url);
+    function show(inner){ drawer.innerHTML=inner; drawer.classList.add('on'); dScrim.classList.add('on'); if(window.htmx) htmx.process(drawer); }
+    fetch(url,{credentials:'same-origin'})
+      .then(function(r){
+        if(r.status===401||r.redirected&&/\/login/.test(r.url)) throw new Error('Session expired \u2014 reload to sign in');
+        return r.text().then(function(t){ if(r.status!==200&&r.status!==404) throw new Error('HTTP '+r.status); if(seq===drawerSeq) show(t); });
+      })
+      .catch(function(err){
+        if(seq!==drawerSeq) return;
+        drawer.innerHTML='';
+        var head=mkEl('div','dh'); head.appendChild(mkEl('div','eyebrow','alert'));
+        var x=mkEl('button','icon-btn','\u2715'); x.setAttribute('data-drawer-close',''); head.appendChild(x);
+        var body=mkEl('div','db'); body.appendChild(mkEl('p','note',/^Session/.test(err.message)?err.message:'Could not load this alert: '+err.message));
+        drawer.appendChild(head); drawer.appendChild(body);
+        drawer.classList.add('on'); dScrim.classList.add('on');
+      });
+  }
+  function swOpenAlert(key){ swLoadDrawer(nodeURL('/alerts/detail?key='+encodeURIComponent(key))); }
+  drawer.addEventListener('click',function(e){ if(e.target.closest('[data-drawer-close]')) closeDrawer(); });
+  document.addEventListener('click',function(e){
+    if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey) return;
+    var link=e.target.closest('a.alert-open');
+    if(!link&&e.target.closest('a,button,form,summary,details,td.card-actions')) return;
+    var row=e.target.closest('tr[data-alert-key]'); if(!row) return;
+    e.preventDefault(); swOpenAlert(row.getAttribute('data-alert-key'));
+  });
+  (function(){
+    var key=new URLSearchParams(location.search).get('alert');
+    if(key) swOpenAlert(key);
+  })();
 
   // ---- container log viewer (drawer) ----
   // Container output is untrusted: every line goes in via textContent only.
@@ -419,7 +454,8 @@
       a.href=u; a.download=(name||'container').replace(/[^\w.-]/g,'_')+'-logs.txt'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(u);},1000);
     });
 
-    new MutationObserver(function(){ if(ctl&&(!wrap.isConnected||!drawer.classList.contains('on'))) stop(); }).observe(drawer,{attributes:true,childList:true});
+    var obs=new MutationObserver(function(){ if(!wrap.isConnected) obs.disconnect(); if(ctl&&(!wrap.isConnected||!drawer.classList.contains('on'))) stop(); });
+    obs.observe(drawer,{attributes:true,childList:true});
 
     logBtn.addEventListener('click',function(){
       wrap.style.display='block';
@@ -527,16 +563,18 @@
   document.addEventListener('click',function(e){var c=e.target.closest('.chip');if(c&&c.parentElement&&c.parentElement.classList.contains('chips')){c.parentElement.querySelectorAll('.chip').forEach(function(x){x.classList.remove('on')});c.classList.add('on');}});
   // fleet admin (task 7): a generic "copy this element's text" button --
   // data-copy names the id of the element to copy (fleet_admin.html's
-  // join-code <code> box). Delegated + always registered (like the chip/
+  // join-code <code> box); an empty data-copy copies the sibling <pre>
+  // (a plugin code text). Delegated + always registered (like the chip/
   // tabs handlers above) rather than gated on a page-specific root element,
   // since any future page can reuse the same [data-copy] hook. Falls back
   // to a hidden-textarea + execCommand('copy') when the async Clipboard API
   // isn't available (non-secure context, or an older browser).
   document.addEventListener('click',function(e){
     var b=e.target.closest('[data-copy]'); if(!b) return;
-    var target=document.getElementById(b.getAttribute('data-copy')); if(!target) return;
+    var id=b.getAttribute('data-copy');
+    var target=id?document.getElementById(id):b.parentElement&&b.parentElement.querySelector('pre'); if(!target) return;
     var text=target.textContent||'';
-    var flash=function(){ var prev=b.textContent; b.textContent='Copied'; setTimeout(function(){ b.textContent=prev; },1500); };
+    var flash=function(){ if(b.dataset.copied) return; var prev=b.textContent; b.dataset.copied='1'; b.textContent='Copied'; setTimeout(function(){ b.textContent=prev; delete b.dataset.copied; },2000); };
     if(navigator.clipboard && navigator.clipboard.writeText){
       navigator.clipboard.writeText(text).then(flash,function(){});
       return;
@@ -1414,7 +1452,7 @@
           var i=document.createElement('input'); i.type='hidden'; i.name=p[0]; i.value=p[1]; f.appendChild(i);
         });
         f.setAttribute('data-reauth-done','1');
-        f.submit();
+        if(f.requestSubmit) f.requestSubmit(); else f.submit();
       })
       .catch(function(err){ say(pkErrorText(err,false)); });
   });
@@ -1790,14 +1828,94 @@
   // client work is mounting uPlot charts from the data-* attributes of
   // .plugin-slot [data-plugin-chart] and attaching container-drawer slots.
   var PLUGIN_RANGE_SECONDS={'1h':3600,'6h':21600,'24h':86400,'7d':604800};
-  function swPluginContainerSlots(head,body,name){
-    [['container.section',body],['container.action',head]].forEach(function(p){
-      var host=mkEl('div',p[1]===head?'plugin-slot-host dh-actions':'plugin-slot-host');
-      host.setAttribute('hx-get',nodeURL('/plugins/slot?slot='+encodeURIComponent(p[0])+'&container='+encodeURIComponent(name)));
+  function swPluginContainerSlots(actions,body,name,state){
+    [['container.section',body],['container.action',actions]].forEach(function(p){
+      var host=mkEl('div','plugin-slot-host');
+      var q='/plugins/slot?slot='+encodeURIComponent(p[0])+'&container='+encodeURIComponent(name);
+      if(p[0]==='container.action'&&state) q+='&state='+encodeURIComponent(state);
+      host.setAttribute('hx-get',nodeURL(q));
       host.setAttribute('hx-trigger','load');
+      host.setAttribute('hx-swap','outerHTML');
       p[1].appendChild(host);
     });
   }
+  function swRowCells(){
+    if(!window.htmx) return;
+    document.querySelectorAll('table[data-rowcells]').forEach(function(t){
+      htmx.ajax('GET',t.getAttribute('data-rowcells'),{source:t,swap:'none'});
+    });
+  }
+  if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
+  var swColdTries=0;
+  document.addEventListener('rowcells-cold',function(){
+    if(swColdTries<2){ swColdTries++; setTimeout(swRowCells,1000); }
+  });
+  function swRefreshDrawer(){
+    if(!drawer.classList.contains('on')) return;
+    var src=drawer.getAttribute('data-src');
+    if(src){ swLoadDrawer(src); return; }
+    var h=drawer.querySelector('.dh h3'), k=drawer.querySelector('.dh .eyebrow');
+    if(!h||!k) return;
+    var rows=document.querySelectorAll('[data-detail][data-kind="'+k.textContent+'"]');
+    for(var j=0;j<rows.length;j++){ if(rows[j].dataset.name===h.textContent){ rows[j].click(); break; } }
+  }
+  function swTableRefresh(from){
+    var fb=document.getElementById('fleet-tbody');
+    if(fb&&window.htmx){ htmx.ajax('GET',fb.getAttribute('hx-get'),{source:fb,target:fb,swap:'outerHTML'}); return; }
+    var tables=document.querySelectorAll('table[data-rh][id]');
+    if(!tables.length||!window.htmx) return;
+    var ae=from&&document.contains(from)?from:document.activeElement, href=ae&&ae.closest&&ae.closest('table[data-rh] a[href]') ? ae.closest('a[href]').getAttribute('href') : '';
+    var row=ae&&ae.closest?ae.closest('table[data-rh] tr[data-name]'):null, rowName=row?row.dataset.name:'';
+    fetch(location.pathname+location.search,{credentials:'same-origin'}).then(function(r){ return r.ok?r.text():Promise.reject(); }).then(function(txt){
+      var doc=new DOMParser().parseFromString(txt,'text/html');
+      document.querySelectorAll('[data-rh-pad]').forEach(function(x){ x.style.paddingBottom=''; x.removeAttribute('data-rh-pad'); });
+      tables.forEach(function(t){
+        var n=doc.getElementById(t.id);
+        if(!n) return;
+        t.replaceWith(n); htmx.process(n);
+      });
+      if(href){
+        var again=document.querySelector('table[data-rh] a[href="'+href.replace(/(["\\])/g,'\\$1')+'"]');
+        if(again) again.focus();
+        else if(rowName){ var rr=[].find.call(document.querySelectorAll('table[data-rh] tr[data-name]'),function(x){ return x.dataset.name===rowName; }); if(rr){ rr.tabIndex=-1; rr.focus(); } }
+      }
+      swColdTries=0;
+      swRefreshDrawer(); pickSync();
+      document.querySelectorAll('[data-filter]').forEach(function(inp){ if(inp.value) inp.dispatchEvent(new Event('input',{bubbles:true})); });
+      if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
+    }).catch(function(){});
+  }
+  document.addEventListener('fleet-columns',function(e){
+    var k='swfc:'+(e.detail&&e.detail.value);
+    try{ if(sessionStorage.getItem(k)) return; sessionStorage.setItem(k,'1'); }catch(_){ return; }
+    location.reload();
+  });
+  document.addEventListener('click',function(e){
+    document.querySelectorAll('details.rh-more[open]').forEach(function(d){
+      if(!d.contains(e.target)||e.target.closest('.rh-menu a')) d.removeAttribute('open');
+    });
+  },true);
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape') document.querySelectorAll('details.rh-more[open]').forEach(function(d){
+      var f=d.contains(document.activeElement); d.removeAttribute('open'); if(f) d.querySelector('summary').focus();
+    });
+  });
+  // Keeps an open More menu inside its clipping panel: opens up, else grows the table.
+  document.addEventListener('toggle',function(e){
+    var d=e.target;
+    if(!d.matches||!d.matches('details.rh-more')) return;
+    d.classList.remove('rh-up');
+    document.querySelectorAll('[data-rh-pad]').forEach(function(x){ x.style.paddingBottom=''; x.removeAttribute('data-rh-pad'); });
+    var m=d.querySelector('.rh-menu');
+    if(!d.open||!m||getComputedStyle(m).position!=='absolute') return;
+    var c=d.parentElement;
+    while(c&&c!==document.body&&getComputedStyle(c).overflowY==='visible') c=c.parentElement;
+    if(!c||c===document.body) return;
+    var cb=c.getBoundingClientRect(), mb=m.getBoundingClientRect(), over=mb.bottom-cb.bottom+1;
+    if(over<=0) return;
+    if(d.getBoundingClientRect().top-cb.top>=mb.height+8){ d.classList.add('rh-up'); return; }
+    var w=d.closest('.tablewrap')||c; w.setAttribute('data-rh-pad',''); w.style.paddingBottom=over+'px';
+  },true);
   function swPluginMerge(responses){
     var tsSet={};
     responses.forEach(function(s){ (s[0]||[]).forEach(function(t){tsSet[t]=true;}); });
@@ -1826,11 +1944,19 @@
           .then(function(j){ return (j&&j.series&&j.series.length>=2)?j.series:[[],[]]; })
           .catch(function(){ return [[],[]]; });
       })).then(function(responses){
+        function hasPoint(r){ return (r[1]||[]).some(function(v){return v!=null;}); }
+        var keep=responses.map(hasPoint);
+        if(!keep.some(Boolean)){ el.replaceChildren(mkEl('p','note','No data yet. The first points appear within a minute of the plugin running.')); return; }
+        var shown=[];
         var series=[{}];
-        metrics.forEach(function(m,i){ var c=palette[i%palette.length]; series.push({label:labels[i]||m,stroke:c,width:1.8,fill:c+'22',spanGaps:true}); });
+        metrics.forEach(function(m,i){ if(!keep[i]) return; shown.push(responses[i]); var c=palette[i%palette.length]; series.push({label:labels[i]||m,stroke:c,width:1.8,fill:c+'22',spanGaps:true}); });
         var pAxes=swAxesOpt();
         pAxes[1]=Object.assign({},pAxes[1],{size:64,values:function(u,vals){return vals.map(swCompact);}});
-        var u=new uPlot({width:el.clientWidth||600,height:el.clientHeight||180,series:series,cursor:{show:true},legend:{show:metrics.length>1},axes:pAxes},swPluginMerge(responses),el);
+        var first=Infinity;
+        shown.forEach(function(r){ var ts=r[0]||[],vs=r[1]||[]; for(var k=0;k<ts.length;k++){ if(vs[k]!=null){ if(ts[k]<first) first=ts[k]; break; } } });
+        var scales={x:{range:[isFinite(first)?Math.max(from,first-300):from,to]}};
+        if(el.dataset.unit==='%') scales.y={range:[0,100]};
+        var u=new uPlot({width:el.clientWidth||600,height:el.clientHeight||180,scales:scales,series:series,cursor:{show:true},legend:{show:series.length>2},axes:pAxes},swPluginMerge(shown),el);
         swRegisterChart(u,el);
         el._pluginChart=u;
         el.addEventListener('mouseenter',function(){ el.classList.add('hov'); });
@@ -1847,5 +1973,102 @@
     swBootPluginCharts(document);
   });
   swBootPluginCharts(document);
+  (function(){ var a=document.querySelector('[data-focus-alert]'); if(a) a.focus(); })();
+
+  document.addEventListener('htmx:beforeSwap',function(e){ var t=e.detail&&e.detail.target; if(t&&!t.isConnected) e.detail.shouldSwap=false; });
+  // A slot whose request fails shows a host-written error card instead of "Loading…".
+  function swSlotFailed(e){
+    var el=e.detail&&e.detail.elt;
+    if(!el||!el.getAttribute||(el.getAttribute('hx-get')||el.getAttribute('data-src')||'').indexOf('/plugins/slot')<0) return;
+    var card=mkEl('div','plugin-slot plugin-error');
+    card.appendChild(mkEl('span','led warn'));
+    card.appendChild(document.createTextNode(' '));
+    card.appendChild(mkEl('b',null,el.getAttribute('data-plugin-name')||'A plugin'));
+    card.appendChild(document.createTextNode(' could not be loaded. '));
+    card.appendChild(mkEl('span','note','Reload the page to try again.'));
+    el.removeAttribute('hx-get'); el.removeAttribute('data-src');
+    el.replaceChildren(card);
+  }
+  document.addEventListener('htmx:responseError',swSlotFailed);
+  document.addEventListener('htmx:sendError',swSlotFailed);
+
+  // ---- plugin actions: one host-owned confirmation dialog (templates/plugin_confirm.html) ----
+  (function(){
+    var dlg=document.getElementById('plugin-confirm');
+    if(!dlg||!dlg.showModal||!window.htmx) return;
+    var opener=null, done=false;
+    function load(verb,url,source){
+      var o={target:dlg};
+      if(source) o.source=source;
+      htmx.ajax(verb,url,o);
+    }
+    function begin(el){ if(!dlg.contains(el)){ opener=el; done=false; } }
+    document.addEventListener('click',function(e){
+      var a=e.target.closest&&e.target.closest('a[data-plugin-confirm]');
+      if(a){
+        if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey) return;
+        e.preventDefault(); e.stopPropagation();
+        begin(a); load('GET',a.getAttribute('href'));
+        return;
+      }
+      var c=e.target.closest&&e.target.closest('[data-pc-close]');
+      if(c&&dlg.contains(c)){ e.preventDefault(); dlg.close(); }
+    },true);
+    document.addEventListener('submit',function(e){
+      var f=e.target;
+      if(f.matches('form[data-plugin-confirm]')){ e.preventDefault(); begin(f); load('POST',f.getAttribute('action'),f); return; }
+      if(!dlg.contains(f)||(f.hasAttribute('data-reauth')&&!f.getAttribute('data-reauth-done'))) return;
+      e.preventDefault();
+      f.querySelectorAll('button[type=submit]').forEach(function(b){ b.disabled=true; });
+      load('POST',f.getAttribute('action'),f);
+    });
+    document.addEventListener('htmx:beforeSwap',function(e){
+      if(e.detail.target!==dlg) return;
+      e.detail.shouldSwap=true; e.detail.isError=false;
+      if(!/class="pc[ "]/.test(e.detail.serverResponse||'')){
+        e.detail.shouldSwap=false;
+        var box=mkEl('div','pc pc-error');
+        var gone=/\/login/.test(e.detail.xhr.responseURL||'');
+        var h=mkEl('h2',null,gone?'Session expired':'Cannot open this action'); h.id='pc-title'; box.appendChild(h);
+        box.appendChild(mkEl('p','pc-note',gone?'Your session has ended. Sign in again, then retry the action.':'Trinetra answered '+e.detail.xhr.status+'. Reload the page and try again.'));
+        var act=mkEl('div','dialog-actions'), close=mkEl('button','btn','Close'); close.type='button'; close.setAttribute('data-pc-close','');
+        act.appendChild(close);
+        if(gone){ var si=mkEl('a','btn primary','Sign in'); si.href='/login'; act.appendChild(si); }
+        box.appendChild(act);
+        dlg.replaceChildren(box);
+        if(!dlg.open) dlg.showModal();
+      }
+    });
+    document.addEventListener('htmx:afterSwap',function(e){
+      if(e.detail.target!==dlg) return;
+      if(!dlg.open) dlg.showModal();
+      var f=dlg.querySelector('input[name=typed_host]')||dlg.querySelector('.dialog-actions .btn.primary')||dlg.querySelector('.dialog-actions .btn');
+      if(f) f.focus();
+    });
+    document.addEventListener('plugin-action-done',function(){ done=true; });
+    dlg.addEventListener('close',function(){
+      var el=opener; opener=null; dlg.replaceChildren();
+      if(done&&el&&document.contains(el)) el.dispatchEvent(new CustomEvent('plugin-refresh',{bubbles:true}));
+      if(done) swTableRefresh(el);
+      done=false;
+    });
+    // The default refresh re-reads the slot the button sat in.
+    document.addEventListener('plugin-refresh',function(e){
+      var s=e.target.closest&&e.target.closest('.plugin-slot[data-src]');
+      if(s) htmx.ajax('GET',s.getAttribute('data-src'),{source:s,target:s,swap:'outerHTML'});
+      setTimeout(swRowCells,1000);
+    });
+  })();
+
+  // A no-JavaScript action result links back with ?container=<name>; reopen that drawer.
+  (function(){
+    var name=new URLSearchParams(location.search).get('container');
+    if(!name) return;
+    function open(){
+      var rows=document.querySelectorAll('[data-detail][data-kind="container"]');
+      for(var i=0;i<rows.length;i++){ if(rows[i].dataset.name===name){ rows[i].click(); break; } }
+    }
+    if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',open); else open();
+  })();
   // ---- end plugins ----
 })();

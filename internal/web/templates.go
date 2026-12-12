@@ -179,23 +179,19 @@ type navEntry struct {
 	MasterOnly bool
 }
 
-// navItems is the sidebar.
+// navItems is the sidebar: what an operator watches first, admin tools last.
 var navItems = []navEntry{
-	{NavItem: NavItem{Heading: "Fleet"}},
-	{NavItem: NavItem{Href: "/fleet", Icon: "fleet", Label: "Fleet"}, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/incidents", Icon: "incidents", Label: "Incidents"}, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/updates", Icon: "update", Label: "Fleet updates"}, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/silences", Icon: "silence", Label: "Silences"}, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/alerting", Icon: "zap", Label: "Alerting"}, AdminOnly: true, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/admin", Icon: "shield", Label: "Fleet admin"}, AdminOnly: true, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/managed", Icon: "file", Label: "Managed config"}, AdminOnly: true, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/audit", Icon: "list", Label: "Audit"}, AdminOnly: true, MasterOnly: true},
 	{NavItem: NavItem{Heading: "Monitor"}},
 	{NavItem: NavItem{Href: "/", Icon: "dashboard", Label: "Dashboard"}},
 	{NavItem: NavItem{Href: "/monitoring", Icon: "pulse", Label: "Monitoring"}},
 	{NavItem: NavItem{Href: "/host", Icon: "host", Label: "Host"}},
 	{NavItem: NavItem{Href: "/alerts", Icon: "bell", Label: "Alerts"}},
 	{NavItem: NavItem{Href: "/history", Icon: "history", Label: "History"}},
+	{NavItem: NavItem{Heading: "Fleet"}},
+	{NavItem: NavItem{Href: "/fleet", Icon: "fleet", Label: "Fleet"}, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/incidents", Icon: "incidents", Label: "Incidents"}, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/updates", Icon: "update", Label: "Fleet updates"}, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/silences", Icon: "silence", Label: "Silences"}, MasterOnly: true},
 	{NavItem: NavItem{Heading: "Status page"}},
 	{NavItem: NavItem{Href: "/status-page/incidents", Icon: "announce", Label: "Status updates"}, MinRole: RoleResponder},
 	{NavItem: NavItem{Href: "/status-page/services", Icon: "status", Label: "Services"}, AdminOnly: true},
@@ -207,6 +203,10 @@ var navItems = []navEntry{
 	{NavItem: NavItem{Href: "/integrations", Icon: "plug", Label: "Integrations"}, AdminOnly: true},
 	{NavItem: NavItem{Href: "/updates", Icon: "update", Label: "Updates"}, AdminOnly: true},
 	{NavItem: NavItem{Href: "/errors", Icon: "bug", Label: "Errors"}, AdminOnly: true},
+	{NavItem: NavItem{Href: "/fleet/alerting", Icon: "zap", Label: "Alerting"}, AdminOnly: true, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/admin", Icon: "shield", Label: "Fleet admin"}, AdminOnly: true, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/managed", Icon: "file", Label: "Managed config"}, AdminOnly: true, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/audit", Icon: "list", Label: "Audit"}, AdminOnly: true, MasterOnly: true},
 }
 
 // navForRole returns navItems filtered to what role may see.
@@ -330,8 +330,6 @@ type PageData struct {
 	// NodeLabel is the switcher button's own text: "this server" for a self-scoped page (solo,
 	// a master's own view, a child's own view -- Node.Self).
 	NodeLabel string
-	// PluginNav is the sidebar "Plugins" section from nav.page slots the role may see.
-	PluginNav []NavItem
 }
 
 // switcherNodeCap is the most nodes the topbar switcher/Ctrl-K palette lists.
@@ -478,6 +476,8 @@ func newPageData(r *http.Request, d Deps, title, sub string) PageData {
 			switcher = buildSwitcherNodes(nodes, node, switcherTargetPath(r.URL.Path, r.URL.RawQuery))
 		}
 	}
+	nav := navForRole(role, navCountsFor(r, d, fleetInfo.role), node, fleetInfo.role)
+	nav = pluginNavFor(r, d, nav)
 	return PageData{
 		Title:           title,
 		Sub:             sub,
@@ -489,7 +489,7 @@ func newPageData(r *http.Request, d Deps, title, sub string) PageData {
 		Name:            name,
 		Initial:         firstInitial(name),
 		Active:          nodeHref(node.Prefix, r.URL.Path),
-		Nav:             navForRole(role, navCountsFor(r, d, fleetInfo.role), node, fleetInfo.role),
+		Nav:             nav,
 		Nonce:           nonceFromContext(r),
 		CSRF:            csrf,
 		CoreVersion:     coreVer,
@@ -502,7 +502,6 @@ func newPageData(r *http.Request, d Deps, title, sub string) PageData {
 		MasterURL:       fleetInfo.masterURL,
 		Switcher:        switcher,
 		NodeLabel:       nodeLabelFor(node, r.URL.Path),
-		PluginNav:       pluginNavFor(r, d),
 	}
 }
 

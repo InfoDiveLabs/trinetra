@@ -16,7 +16,8 @@ import (
 
 var docFields = []string{"schema", "id", "name", "version", "publisher", "description", "homepage", "host_api", "min_trinetra",
 	"permissions", "binaries", "config_schema", "contributes", "activation", "slots", "actions", "files",
-	"min_role", "confirm", "mutating", "scope", "verb", "content_type", "x-order", "x-section", "format", "pattern", "default", "maxItems"}
+	"min_role", "confirm", "mutating", "scope", "verb", "content_type", "x-order", "x-section", "format", "pattern", "default", "maxItems",
+	"order", "section", "icon", "action", "states", "align"}
 
 var widgetKinds = []protocol.WidgetKind{protocol.WidgetTimeseries, protocol.WidgetStat, protocol.WidgetTable, protocol.WidgetKV,
 	protocol.WidgetLog, protocol.WidgetForm, protocol.WidgetAction, protocol.WidgetText, protocol.WidgetStatus, protocol.WidgetLink}

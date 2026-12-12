@@ -27,6 +27,7 @@ type configField struct {
 	Placeholder string
 	Required    bool
 	Err         string
+	Rows        int
 }
 
 func rawToString(raw json.RawMessage) string {
@@ -100,7 +101,7 @@ func buildConfigFields(rc plugin.RedactedConfig, section manifest.Slot, overlay 
 		case len(p.Enum) > 0:
 			f.Kind, f.Options, f.Value = "select", p.Enum, val
 		case p.Type == "array":
-			f.Kind, f.Value = "textarea", val
+			f.Kind, f.Value, f.Rows = "textarea", val, arrayRows(val)
 		case p.Type == "integer" || p.Type == "number":
 			f.Kind, f.Value, f.Min, f.Max = "number", val, fmtBound(p.Minimum), fmtBound(p.Maximum)
 			f.Step = "1"
@@ -229,4 +230,9 @@ func integrationConfigHandler(d Deps) http.HandlerFunc {
 		logAudit(d, r, "plugin.config", id, "", strings.Join(keys, ","))
 		redirectIntegrations(w, r, "/integrations/"+url.PathEscape(id), "saved")
 	}
+}
+
+// arrayRows sizes an array setting's editor: one row per line plus a spare, within 4..20.
+func arrayRows(v string) int {
+	return min(max(strings.Count(v, "\n")+2, 4), 20)
 }

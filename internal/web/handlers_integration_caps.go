@@ -334,7 +334,7 @@ func integrationsInstallPlanHandler(d Deps) http.HandlerFunc {
 		case res.Updated || root.Installed:
 			http.Redirect(w, r, target, http.StatusSeeOther)
 		default:
-			if err := enableAccepted(m, d, r, res.ID, root.SHA256); err != nil {
+			if err := enableAccepted(m, d, r, res.ID, root); err != nil {
 				if errors.Is(err, errPlanChanged) {
 					http.Error(w, res.ID+" "+err.Error(), http.StatusConflict)
 					return
@@ -363,23 +363,27 @@ func installAndEnableStep(m plugin.Manager, d Deps, r *http.Request, s plugin.Pl
 	case res.Updated:
 		return "", nil
 	}
-	return "", enableAccepted(m, d, r, res.ID, s.SHA256)
+	return "", enableAccepted(m, d, r, res.ID, s)
 }
 
-// enableAccepted enables id with the permissions its installed manifest declares, once the installed package is the one the plan showed.
-func enableAccepted(m plugin.Manager, d Deps, r *http.Request, id, sha string) error {
+// enableAccepted enables id with the permissions its installed manifest declares, once the installed package and its consent digest are the ones the plan showed.
+func enableAccepted(m plugin.Manager, d Deps, r *http.Request, id string, s plugin.PlanStep) error {
 	st, err := m.Get(id)
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(st.PackageSHA256, sha) {
+	if !strings.EqualFold(st.PackageSHA256, s.SHA256) {
+		return errPlanChanged
+	}
+	digest := plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions, st.PackageSHA256)
+	if digest != s.ConsentDigest && (s.ConsentDigest != "" || len(manifest.EffectivePlacements(st.Manifest)) > 0) {
 		return errPlanChanged
 	}
 	if st.State == plugin.StateEnabled {
 		return nil
 	}
 	perms := st.Manifest.Permissions
-	if err := m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: perms, ConsentDigest: plugin.ConsentDigest(st.Manifest, perms, st.PackageSHA256), TypedID: r.FormValue("typed_id")}); err != nil {
+	if err := m.Enable(plugin.EnableRequest{ID: id, Actor: auditUser(r), Via: "web", Accepted: perms, ConsentDigest: digest, TypedID: r.FormValue("typed_id")}); err != nil {
 		return err
 	}
 	names := make([]string, len(perms))

@@ -42,6 +42,11 @@ func CheckEnable(rec plugin.Installed, req plugin.EnableRequest, pol EnablePolic
 		}
 		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s requires %s", protocol.ErrConsentRequired, rec.ID, strings.Join(names, ", "))
 	}
+	if len(manifest.EffectivePlacements(mf)) > 0 {
+		if err := mf.Validate(); err != nil {
+			return plugin.ConsentRecord{}, fmt.Errorf("plugin %s: invalid manifest: %w", rec.ID, err)
+		}
+	}
 	if want := plugin.ConsentDigest(mf, mf.Permissions, sha); req.ConsentDigest != want && (req.ConsentDigest != "" || plugin.HasConsentDetails(mf)) {
 		return plugin.ConsentRecord{}, fmt.Errorf("%w: %s changed or was not shown with its scope; review the permissions again (consent digest %s)", protocol.ErrConsentRequired, rec.ID, want)
 	}
@@ -80,14 +85,14 @@ func highestPerm(perms []manifest.Permission) manifest.Permission {
 	return best
 }
 
-// PlanUpdate returns the permissions next adds over the current grant, including those whose scope it widens.
-func PlanUpdate(cur plugin.Installed, next manifest.Manifest) []manifest.Permission {
-	out := manifest.Missing(cur.Granted, next.Permissions)
+// PlanUpdate returns the permissions next adds over the current grant, including those whose scope it widens, and the placements it adds.
+func PlanUpdate(cur plugin.Installed, next manifest.Manifest) (perms []manifest.Permission, placements []string) {
+	perms = manifest.Missing(cur.Granted, next.Permissions)
 	for _, p := range plugin.ScopeWidened(cur.GrantedScope, next.Scope()) {
-		if !containsPermission(out, p) {
-			out = append(out, p)
+		if !containsPermission(perms, p) {
+			perms = append(perms, p)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
+	sort.Slice(perms, func(i, j int) bool { return perms[i] < perms[j] })
+	return perms, plugin.PlacementsAdded(cur.ConsentedPlacements(), manifest.EffectivePlacements(next))
 }

@@ -182,6 +182,13 @@ func (c *Caller) RenderSlot(ctx context.Context, id string, req protocol.SlotReq
 	return out, err
 }
 
+// RenderRows asks id for one column slot's cells.
+func (c *Caller) RenderRows(ctx context.Context, id string, req protocol.RowsRequest) (protocol.RowsResult, error) {
+	var out protocol.RowsResult
+	err := c.Call(ctx, id, protocol.CallRenderRows, req, &out, protocol.RenderRowsTimeout)
+	return out, err
+}
+
 // InvokeAction runs one of id's actions.
 func (c *Caller) InvokeAction(ctx context.Context, id string, req protocol.ActionRequest) (protocol.ActionResult, error) {
 	var out protocol.ActionResult

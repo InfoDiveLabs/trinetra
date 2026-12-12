@@ -81,7 +81,7 @@ func TestEnablePendingUsesStagedManifest(t *testing.T) {
 func TestPlanUpdateNoNewPermissions(t *testing.T) {
 	cur := recWith(plugin.TrustVerified, manifest.PermMetricsRead)
 	cur.Granted = cur.Manifest.Permissions
-	if got := PlanUpdate(cur, cur.Manifest); len(got) != 0 {
+	if got, _ := PlanUpdate(cur, cur.Manifest); len(got) != 0 {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -92,7 +92,7 @@ func TestPlanUpdateNewPermissions(t *testing.T) {
 	next := testManifest("demo", func(m *manifest.Manifest) {
 		m.Permissions = []manifest.Permission{manifest.PermMetricsRead, manifest.PermNetOutbound, manifest.PermAlertsRaise}
 	})
-	got := PlanUpdate(cur, next)
+	got, _ := PlanUpdate(cur, next)
 	if !reflect.DeepEqual(got, []manifest.Permission{manifest.PermAlertsRaise, manifest.PermNetOutbound}) {
 		t.Fatalf("got %v", got)
 	}

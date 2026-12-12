@@ -33,13 +33,13 @@
   {{end}}
 
   <!-- summary counts -->
-  <div class="grid g-4">
+  <div class="grid g-stat">
     <div class="count {{if lt $v.ContainersRunning $v.ContainersTotal}}bad{{else}}good{{end}}">
       <div class="n">{{$v.ContainersRunning}}<span class="of">/{{$v.ContainersTotal}}</span></div>
       <div class="lb">Containers running · {{subInt $v.ContainersTotal $v.ContainersRunning}} down</div>
     </div>
     <div class="count {{if gt $v.UnitsFailed 0}}bad{{else}}good{{end}}">
-      <div class="n">{{$v.UnitsFailed}}<span class="of">/ {{$v.UnitsTotal}}</span></div>
+      <div class="n">{{$v.UnitsFailed}}<span class="of">/{{$v.UnitsTotal}}</span></div>
       <div class="lb">systemd units failed · of {{$v.UnitsTotal}}</div>
     </div>
     <div class="count {{if gt $v.DisksCritical 0}}bad{{else}}good{{end}}">
@@ -50,6 +50,12 @@
       <div class="n" style="font-size:30px">{{if $v.Online}}Online{{else}}Offline{{end}}</div>
       <div class="lb">Internet reachability</div>
     </div>
+    {{range .StatTiles}}{{if .Href}}<a class="count{{if .Class}} {{.Class}}{{end}}" href="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer nofollow"{{end}}{{if .Hint}} title="{{.Hint}}"{{end}}>{{else}}<div class="count{{if .Class}} {{.Class}}{{end}}"{{if .Hint}} title="{{.Hint}}"{{end}}>{{end}}
+      <div class="n{{if .Word}} word{{end}}">{{.Value}}{{if .Unit}}<span class="of"> {{.Unit}}</span>{{end}}</div>
+      <div class="lb">{{.Label}}</div>{{if .Host}}
+      <div class="lb host mono">{{.Host}}</div>{{end}}
+    {{if .Href}}</a>{{else}}</div>{{end}}
+    {{end}}
   </div>
 
   {{$av := $v.Availability}}
@@ -61,7 +67,7 @@
   </div>
 
   <div class="section-label"><span class="eyebrow">Resources · live</span></div>
-  <div class="grid g-tiles">
+  <div class="grid g-tiles g-res">
     <div class="tile"><div class="k"><span class="eyebrow">CPU</span><span id="led-cpu" class="led {{ledClass $v.CPU 70 90}}"></span></div>
       <div class="val" id="val-cpu">{{printf "%.0f" $v.CPU}}<span class="u">%</span></div>
       <div class="sub" id="sub-cpu">{{$v.Cores}} cores</div>
@@ -93,9 +99,10 @@
       <span class="badge {{if .Alerts}}crit{{else}}ok{{end}}">{{len .Alerts}} firing</span></div>
       <div class="rows">
         {{if .Alerts}}
-        {{range .Alerts}}
-        <div class="row"><span class="led {{if .Acked}}warn{{else}}crit{{end}}"></span><div class="name"><b>{{if .Title}}{{.Title}}{{else}}{{.Key}}{{end}}</b><div class="note">{{if .Title}}<span class="mono">{{.Key}}</span> &middot; {{end}}{{.Reason}}</div></div></div>
+        {{range .AlertsShown}}
+        <div class="row"><span class="led {{if .Acked}}warn{{else}}{{.SevClass}}{{end}}"></span><div class="name"><b>{{if .Title}}{{.Title}}{{else}}{{.Key}}{{end}}</b><div class="note">{{if .From}}from {{.From}}{{else}}{{if .Title}}<span class="mono">{{.Key}}</span> &middot; {{end}}{{.Reason}}{{end}}</div></div></div>
         {{end}}
+        {{if gt (len .Alerts) (len .AlertsShown)}}<a class="note" href="{{nodeHref .Node.Prefix "/alerts"}}">View all {{len .Alerts}} alerts →</a>{{end}}
         {{else}}
         <div class="row"><span class="led ok"></span><div class="name"><b>No active alerts</b><div class="note">everything is within threshold</div></div></div>
         {{end}}
@@ -129,7 +136,7 @@
       <tr><td class="mono card-title">{{.Mount}}</td><td class="mono note" data-label="Device">{{.Device}}</td>
         <td data-label="Usage"><div class="meter"><div class="bar {{ledClass .UsagePct (diskWarnPct) (diskCriticalPct)}}"><i style="width:{{printf "%.0f" .UsagePct}}%"></i></div><span class="pct">{{printf "%.0f" .UsagePct}}%</span></div></td>
         <td class="mono" data-label="Free">{{humanBytes .FreeBytes}}</td>
-        <td class="trend {{diskTrendClass .DaysToFull .DaysToFullKnown}}" data-label="Trend">{{diskTrendText .DaysToFull .DaysToFullKnown}}</td></tr>
+        <td class="trend {{diskTrendClass .DaysToFull .DaysToFullKnown}}" data-label="Trend"{{if not .DaysToFullKnown}} title="Needs 48 h of history"{{end}}>{{diskTrendText .DaysToFull .DaysToFullKnown}}</td></tr>
       {{else}}
       <tr><td colspan="5" class="note">no filesystems discovered</td></tr>
       {{end}}
@@ -144,11 +151,13 @@
   </div>
 
   {{if or .PluginPanels .CanPickPanels}}
+  <section class="plugin-band">
   <div class="section-label"><span class="eyebrow">Plugins</span>{{if .CanPickPanels}}<a href="/dashboard/panels" class="note mono">choose panels →</a>{{end}}</div>
   {{if .PluginPanels}}<div class="grid g-2 plugin-panels">
-    {{range .PluginPanels}}<div class="plugin-panel"><div class="plugin-panel-head"><span class="eyebrow">{{.Title}}</span><span class="note">{{.Plugin}}</span></div><div hx-get="{{.Src}}" hx-trigger="load" hx-swap="innerHTML"><div class="panel"><div class="note">Loading&hellip;</div></div></div></div>
+    {{range .PluginPanels}}<div class="plugin-panel" hx-get="{{.Wrap}}" hx-trigger="load" hx-swap="outerHTML" data-plugin-name="{{.Plugin}}"><div class="plugin-panel-head"><span class="eyebrow">{{.Title}}</span>{{if ne .Title .Plugin}}<span class="note">{{.Plugin}}</span>{{end}}</div><div class="panel"><div class="note">Loading {{.Plugin}}&hellip;</div></div></div>
     {{end}}
   </div>{{end}}
+  </section>
   {{end}}
 
 </div>

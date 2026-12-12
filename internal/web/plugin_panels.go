@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
@@ -74,6 +75,9 @@ type panelChoice struct {
 type PanelsPageData struct {
 	PageData
 	Choices []panelChoice
+	// Tiles and Panels split Choices in dashboard order: the stat row sits above the panels.
+	Tiles, Panels []panelChoice
+	Err           string
 }
 
 func panelKey(o plugin.SlotOffer) string { return o.PluginID + "/" + o.SlotID }
@@ -99,17 +103,26 @@ func chosenPanels(r *http.Request, d Deps) []pluginSlotRef {
 
 func panelsPageHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		data := PanelsPageData{PageData: newPageData(r, d, "Dashboard panels", "Choose which plugin panels appear on your dashboard")}
 		chosen := map[string]bool{}
 		for _, k := range newPanelStore(d.StateDir).Get(auditUser(r)) {
 			chosen[k] = true
 		}
-		for _, o := range slotOffers(r, d, manifest.SlotDashboardPanel) {
-			data.Choices = append(data.Choices, panelChoice{Key: panelKey(o), Plugin: o.PluginName, Title: o.Title, Checked: chosen[panelKey(o)]})
-		}
-		if err := renderIntegrationsPageStatus(w, "plugin_panels.html", data, http.StatusOK); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-		}
+		renderPanelsPage(w, r, d, chosen, "", http.StatusOK)
+	}
+}
+
+func renderPanelsPage(w http.ResponseWriter, r *http.Request, d Deps, chosen map[string]bool, msg string, status int) {
+	data := PanelsPageData{PageData: newPageData(r, d, "Dashboard panels", "Choose which plugin panels appear on your dashboard"), Err: msg}
+	for _, o := range slotOffers(r, d, manifest.SlotDashboardPanel) {
+		data.Panels = append(data.Panels, panelChoice{Key: panelKey(o), Plugin: o.PluginName, Title: o.Title, Checked: chosen[panelKey(o)]})
+	}
+	for _, o := range statOffers(r, d) {
+		k := statKey(o.PluginID, o.SlotID)
+		data.Tiles = append(data.Tiles, panelChoice{Key: k, Plugin: o.PluginName, Title: o.Title, Checked: chosen[k]})
+	}
+	data.Choices = append(append(data.Choices, data.Tiles...), data.Panels...)
+	if err := renderIntegrationsPageStatus(w, "plugin_panels.html", data, status); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
@@ -123,13 +136,24 @@ func panelsSaveHandler(d Deps) http.HandlerFunc {
 		for _, o := range slotOffers(r, d, manifest.SlotDashboardPanel) {
 			valid[panelKey(o)] = true
 		}
+		for _, o := range statOffers(r, d) {
+			valid[statKey(o.PluginID, o.SlotID)] = true
+		}
 		var picked []string
 		seen := map[string]bool{}
+		stats := 0
 		for _, k := range r.PostForm["panel"] {
 			if valid[k] && !seen[k] {
 				seen[k] = true
 				picked = append(picked, k)
+				if strings.HasPrefix(k, "stat:") {
+					stats++
+				}
 			}
+		}
+		if stats > maxStatTiles {
+			renderPanelsPage(w, r, d, seen, "Pick at most 4 tiles.", http.StatusUnprocessableEntity)
+			return
 		}
 		if err := newPanelStore(d.StateDir).Set(auditUser(r), picked); err != nil {
 			http.Error(w, "could not save panels", http.StatusInternalServerError)

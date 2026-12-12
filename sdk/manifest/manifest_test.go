@@ -156,3 +156,15 @@ func TestManifestLookups(t *testing.T) {
 		t.Fatal("RoleRank")
 	}
 }
+
+func TestActionConfirmTextIsLengthLimited(t *testing.T) {
+	m := validManifest()
+	m.Contributes.Actions[0].Confirm = strings.Repeat("é", 160)
+	if err := m.Validate(); err != nil {
+		t.Fatalf("160 runes refused: %v", err)
+	}
+	m.Contributes.Actions[0].Confirm = strings.Repeat("é", 161)
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "confirm") {
+		t.Fatalf("161 runes accepted: %v", err)
+	}
+}

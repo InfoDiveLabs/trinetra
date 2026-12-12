@@ -74,9 +74,9 @@ func TestIntegrationsListShowsPendingBadge(t *testing.T) {
 	st.State = plugin.StateEnabled
 	st.Pending = &plugin.PendingUpdate{Version: "1.2.1", Manifest: st.Manifest, Trust: plugin.TrustVerified}
 	e := newPluginEnv(t, newFakeManager(st))
-	mustContain(t, e.get(RoleAdmin, "/integrations").Body.String(), "Update 1.2.1 awaits review")
+	mustContain(t, e.get(RoleAdmin, "/integrations").Body.String(), "Update 1.2.1 needs review")
 	e = newPluginEnv(t, newFakeManager(scopedStatus(plugin.TrustVerified)))
-	mustNotContain(t, e.get(RoleAdmin, "/integrations").Body.String(), "awaits review")
+	mustNotContain(t, e.get(RoleAdmin, "/integrations").Body.String(), "needs review")
 }
 
 func TestUnverifiedConsentWarningIsOneParagraph(t *testing.T) {

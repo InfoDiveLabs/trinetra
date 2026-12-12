@@ -1,8 +1,12 @@
 package web
 
 import (
+	"context"
 	"html/template"
 	"net/http"
+	"sync"
+
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // MonitoringPageData is what templates/monitoring.html renders against: the shared PageData
@@ -19,6 +23,8 @@ type MonitoringPageData struct {
 	DisksWarnCrit int
 	// StatusPick is set when the viewer can add rows to the status page.
 	StatusPick *statusPick
+
+	ContainerHooks, ServiceHooks, ProcessHooks rowHooksView
 }
 
 // monitoringMemBarNormalMiB is the MemMiB value templates/monitoring.html's
@@ -59,6 +65,17 @@ func buildMonitoringPageData(r *http.Request, d Deps) MonitoringPageData {
 	}
 	warnCrit := view.DisksWarnCritCount()
 
+	hooks := [3]rowHooksView{}
+	var wg sync.WaitGroup
+	for i, object := range []string{"container", "service", "process"} {
+		wg.Add(1)
+		safego.Once("web", func(context.Context) {
+			defer wg.Done()
+			hooks[i] = rowHooksFor(r, d, object, monitoringRowRefs(view, object))
+		})
+	}
+	wg.Wait()
+
 	return MonitoringPageData{
 		PageData:        newPageData(r, d, "Monitoring", "Containers · services · filesystems · processes"),
 		View:            view,
@@ -66,6 +83,9 @@ func buildMonitoringPageData(r *http.Request, d Deps) MonitoringPageData {
 		ContainersTotal: total,
 		DisksWarnCrit:   warnCrit,
 		StatusPick:      buildStatusPick(r, d),
+		ContainerHooks:  hooks[0],
+		ServiceHooks:    hooks[1],
+		ProcessHooks:    hooks[2],
 	}
 }
 
@@ -73,7 +93,7 @@ func buildMonitoringPageData(r *http.Request, d Deps) MonitoringPageData {
 // (base.html), the same parse/execute shape renderPageStatus.
 func renderMonitoringPage(w http.ResponseWriter, data MonitoringPageData) error {
 	tmpl, err := template.New("base.html").Funcs(funcMap).
-		ParseFS(templatesFS, "templates/base.html", "templates/monitoring.html")
+		ParseFS(templatesFS, "templates/base.html", "templates/monitoring.html", "templates/plugin_widgets.html", "templates/plugin_rowhooks.html")
 	if err != nil {
 		return err
 	}

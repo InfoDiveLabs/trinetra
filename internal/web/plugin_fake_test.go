@@ -26,9 +26,14 @@ type fakeManager struct {
 	files    map[string][]byte
 	nodes    []plugin.NodeState
 
-	renderFn func(plugin.UIRequest) (protocol.RenderResult, error)
-	actionFn func(protocol.UIActionRequest) (protocol.ActionResult, error)
-	delay    map[string]time.Duration
+	renderFn    func(plugin.UIRequest) (protocol.RenderResult, error)
+	actionFn    func(protocol.UIActionRequest) (protocol.ActionResult, error)
+	refusalFn   func(plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error)
+	refusalReqs []plugin.ActionRefusalRequest
+	hooksFn     func(plugin.RowHooksRequest) (plugin.RowHooksResult, error)
+	hooksReqs   []plugin.RowHooksRequest
+	statsFn     func(node string, role manifest.Role) ([]plugin.StatTile, error)
+	delay       map[string]time.Duration
 
 	installed []plugin.InstallRequest
 	enabled   []plugin.EnableRequest
@@ -253,6 +258,35 @@ func (f *fakeManager) InvokeAction(r protocol.UIActionRequest) (protocol.ActionR
 		return protocol.ActionResult{OK: true, Message: "done"}, nil
 	}
 	return fn(r)
+}
+
+func (f *fakeManager) ActionRefusal(r plugin.ActionRefusalRequest) (plugin.ActionRefusalResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refusalReqs = append(f.refusalReqs, r)
+	if f.refusalFn != nil {
+		return f.refusalFn(r)
+	}
+	return plugin.ActionRefusalResult{}, nil
+}
+
+func (f *fakeManager) RowHooks(r plugin.RowHooksRequest) (plugin.RowHooksResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hooksReqs = append(f.hooksReqs, r)
+	if f.hooksFn != nil {
+		return f.hooksFn(r)
+	}
+	return plugin.RowHooksResult{}, nil
+}
+
+func (f *fakeManager) StatTiles(node string, role manifest.Role) ([]plugin.StatTile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.statsFn != nil {
+		return f.statsFn(node, role)
+	}
+	return nil, nil
 }
 
 func (f *fakeManager) Push(r plugin.PushRequest) (plugin.PushResult, error) {

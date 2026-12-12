@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -841,5 +842,46 @@ func TestFleetBudgetProtectsMasterRecords(t *testing.T) {
 	}
 	if err := ingestChildErrors(j, reg, lim, last, batch(0, 16, maxRecord), masterNow.Add(time.Minute)); err != nil {
 		t.Fatalf("after a minute: %v", err)
+	}
+}
+
+func TestPluginErrorLookupSeesAgentNodes(t *testing.T) {
+	old := daemonJournal
+	t.Cleanup(func() { daemonJournal = old })
+	daemonJournal = masterJournal(t)
+	daemonJournal.Write(errlog.Record{Level: errlog.LevelError, Component: "daemon", Msg: "local trouble"})
+	if err := ingestChildErrors(daemonJournal, fakeNamer{nodeA: "web-1"}, newNodeLimiter("m"), nodeA, batch(1, 1, nil), masterNow); err != nil {
+		t.Fatal(err)
+	}
+	daemonJournal.Flush(5 * time.Second)
+
+	m := manifest.Manifest{ID: "issues", Version: "1.0.0", HostAPI: "^1.4", Permissions: []manifest.Permission{manifest.PermErrorsRead}}
+	inv := newHostTestInventory(plugin.Installed{ID: "issues", Version: "1.0.0", State: plugin.StateEnabled, Granted: m.Permissions, Manifest: m})
+	reg := pluginhost.NewRegistrar(control.NewTokens())
+	if _, err := reg.Register("issues", m.Permissions, false); err != nil {
+		t.Fatal(err)
+	}
+	h := pluginhost.NewHost(pluginhost.HostDeps{Inventory: func() plugin.Inventory { return inv }, Registrar: reg, Errors: daemonErrorJournal{}})
+	if _, err := h.Hello("issues", protocol.HelloRequest{HostAPI: m.HostAPI, PluginVersion: m.Version, PluginID: m.ID}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := h.Errors("issues", protocol.ErrorsQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agent, local bool
+	for _, g := range resp.Groups {
+		agent = agent || slices.Contains(g.Hosts, "web-1")
+		local = local || g.Message == "local trouble"
+	}
+	if !agent || !local {
+		t.Fatalf("errors lookup lacks a web-1 group or the master's own group: %+v", resp.Groups)
+	}
+	d, err := h.Error("issues", protocol.ErrorRequest{ErrID: nodeErrID(nodeA, "collector", fmt.Sprintf("%012x", 1), "")})
+	if err != nil {
+		t.Fatalf("agent error not found by its master id: %v", err)
+	}
+	if b, _ := json.Marshal(d); !strings.Contains(string(b), "web-1") {
+		t.Fatalf("detail lacks the agent host: %s", b)
 	}
 }
