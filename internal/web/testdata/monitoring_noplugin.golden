@@ -79,7 +79,7 @@
         <td class="mono" data-label="Size">100.0 GB</td>
         <td class="mono" data-label="Free">10.0 GB</td>
         <td class="mono note" data-label="Inodes">12%</td>
-        <td class="trend dn" data-label="Trend" title="Needs 48 h of history">–</td>
+        <td class="trend flat" data-label="Trend" title="Needs 48 h of history">–</td>
       </tr>
       
     </tbody></table></div></div></div>
