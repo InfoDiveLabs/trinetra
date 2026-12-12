@@ -15,6 +15,7 @@
 - Constructors `TypedTable`, `Col`, `TextCell`, `BadgeCell`, `MeterCell`, `EmptyCell`, `LinkCell`, `Code`, `Compact`, `Bare` and `Grouped`, and the references `RefSettings`, `RefPage` and `RefCore` (query values URL-encoded).
 - `protocol.ParseRef`, `protocol.CoreRefKey` and `protocol.CoreRefNames` define the `trinetra:` references the host resolves (settings, `page/<id>`, `core/<page>` with at most one query key; an error id may not hold `/`). A raw space in a query value is accepted; the host re-encodes it.
 - `pluginsdktest`: `FakeHost.RenderRows` applies the 1 s deadline (`ErrDeadline`) and `protocol.CheckRowsResult`. The fake checks link, `Cell.Href` and `StatWidget.Href` targets with `protocol.ParseRef` (and, once `SetManifest` is called, that a `page/<id>` is a declared nav.page).
+- `protocol.CheckSeriesName(pluginID, name, v)` is the series rule the host applies to each published metric (pattern, no own-id prefix, finite value). `FakeHost` now applies it too, so a name the real host rejects is rejected in plugin tests.
 - `plugincheck`: using a 1.5 SDK identifier below host_api ^1.5 is `sdk-api`. A declared column slot, or `alert.section`, counts as a use of its read permission. docs-check requires the six new `SlotDecl` fields.
 
 ## v0.3.0

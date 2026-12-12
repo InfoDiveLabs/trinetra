@@ -214,15 +214,16 @@ func (h *FakeHost) gate(p protocol.PublishRequest) protocol.PublishResponse {
 		sort.Strings(names)
 		return protocol.PublishResponse{Rejected: names[:min(len(names), 20)]}
 	}
-	if h.seriesCap <= 0 {
-		return protocol.PublishResponse{Accepted: len(p.Metrics)}
-	}
 	if h.known == nil {
 		h.known = map[string]bool{}
 	}
 	var resp protocol.PublishResponse
-	for name := range p.Metrics {
-		if !h.known[name] && len(h.known) >= h.seriesCap {
+	for name, v := range p.Metrics {
+		if protocol.CheckSeriesName(h.id, name, v) != nil {
+			resp.Rejected = append(resp.Rejected, name)
+			continue
+		}
+		if h.seriesCap > 0 && !h.known[name] && len(h.known) >= h.seriesCap {
 			resp.Rejected = append(resp.Rejected, name)
 			continue
 		}

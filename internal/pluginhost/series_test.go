@@ -161,3 +161,15 @@ func TestSeriesGateRejectsIDPrefix(t *testing.T) {
 		t.Fatalf("%v", s.got)
 	}
 }
+
+func TestPublishAgreesWithSharedSeriesRule(t *testing.T) {
+	for _, name := range []string{"good", "probe.x", "probe", "Upper", "a/b", "", "v-1_2.3", strings.Repeat("a", 97)} {
+		for _, v := range []float64{1, math.NaN(), math.Inf(1)} {
+			g := newGate(t, t.TempDir(), &sink{ok: true})
+			resp := g.Publish("probe", protocol.PublishRequest{Metrics: map[string]float64{name: v}})
+			if want := protocol.CheckSeriesName("probe", name, v) == nil; (resp.Accepted == 1) != want {
+				t.Errorf("%q=%v: host accepted=%d, shared rule ok=%v", name, v, resp.Accepted, want)
+			}
+		}
+	}
+}

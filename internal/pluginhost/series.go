@@ -2,15 +2,12 @@ package pluginhost
 
 import (
 	"encoding/json"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
@@ -105,7 +102,7 @@ func (g *SeriesGate) Publish(id string, r protocol.PublishRequest) protocol.Publ
 	var rejected, fresh []string
 	for _, name := range sortedNames(r.Metrics) {
 		v := r.Metrics[name]
-		if !manifest.MetricPattern.MatchString(name) || strings.HasPrefix(name, id+".") || math.IsNaN(v) || math.IsInf(v, 0) {
+		if protocol.CheckSeriesName(id, name, v) != nil {
 			rejected = append(rejected, name)
 			continue
 		}
