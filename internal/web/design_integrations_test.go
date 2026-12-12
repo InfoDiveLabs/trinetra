@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 func connected(id, name string) plugin.Status {
@@ -106,6 +107,19 @@ func TestDisabledPluginPageSaysItIsTurnedOff(t *testing.T) {
 	}
 	if rr := e.get(RoleAdmin, "/p/nope/main"); !strings.Contains(rr.Body.String(), "Not found") || strings.Contains(rr.Body.String(), "turned off") {
 		t.Error("an unknown plugin id must stay a plain 404")
+	}
+}
+
+func TestDisabledPluginPageHonoursMinRole(t *testing.T) {
+	st := connected("uptime", "Uptime")
+	st.State = plugin.StateInstalled
+	st.Manifest.Contributes.Slots = []manifest.SlotDecl{{Slot: manifest.SlotNavPage, ID: "main", Title: "Uptime", MinRole: manifest.RoleAdmin}}
+	e := newPluginEnv(t, newFakeManager(st))
+	if v := e.get(RoleViewer, "/p/uptime/main").Body.String(); strings.Contains(v, "turned off") {
+		t.Errorf("a viewer learns an admin-only page exists:\n%s", v)
+	}
+	if a := e.get(RoleAdmin, "/p/uptime/main").Body.String(); !strings.Contains(a, "Uptime is turned off") {
+		t.Errorf("admin lost the turned-off page:\n%s", a)
 	}
 }
 

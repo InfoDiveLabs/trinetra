@@ -100,7 +100,7 @@
       <div class="rows">
         {{if .Alerts}}
         {{range .AlertsShown}}
-        <div class="row"><span class="led {{if .Acked}}warn{{else}}crit{{end}}"></span><div class="name"><b>{{if .Title}}{{.Title}}{{else}}{{.Key}}{{end}}</b><div class="note">{{if .From}}from {{.From}}{{else}}{{if .Title}}<span class="mono">{{.Key}}</span> &middot; {{end}}{{.Reason}}{{end}}</div></div></div>
+        <div class="row"><span class="led {{if .Acked}}warn{{else}}{{.SevClass}}{{end}}"></span><div class="name"><b>{{if .Title}}{{.Title}}{{else}}{{.Key}}{{end}}</b><div class="note">{{if .From}}from {{.From}}{{else}}{{if .Title}}<span class="mono">{{.Key}}</span> &middot; {{end}}{{.Reason}}{{end}}</div></div></div>
         {{end}}
         {{if gt (len .Alerts) (len .AlertsShown)}}<a class="note" href="{{nodeHref .Node.Prefix "/alerts"}}">View all {{len .Alerts}} alerts →</a>{{end}}
         {{else}}

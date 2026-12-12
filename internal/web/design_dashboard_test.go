@@ -183,3 +183,14 @@ func TestMonitoringRowShowsWhyAStartIsRefused(t *testing.T) {
 		t.Errorf("refusal requests = %+v, want one for the created container", m.refusalReqs)
 	}
 }
+
+func TestDashboardWarningAlertLEDIsNotCritical(t *testing.T) {
+	recs := sixteenAlerts()[:1]
+	recs[0].Severity = "warning"
+	body := alertsEnv(t, recs).get(RoleAdmin, "/").Body.String()
+	i := strings.Index(body, "Active alerts")
+	panel := body[i : i+strings.Index(body[i:], "Top containers")]
+	if !strings.Contains(panel, `<span class="led warn">`) || strings.Contains(panel, `led crit`) {
+		t.Errorf("warning alert LED: %s", panel)
+	}
+}

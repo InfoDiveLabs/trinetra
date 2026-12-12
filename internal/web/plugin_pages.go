@@ -190,7 +190,7 @@ func pluginPageHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		if m := pluginManager(d); m != nil {
-			if st, err := m.Get(pid); err == nil && st.State == plugin.StateInstalled && hasNavSlot(st, sid) {
+			if st, err := m.Get(pid); err == nil && st.State == plugin.StateInstalled && hasNavSlot(r, st, sid) {
 				renderPluginOff(w, r, d, st)
 				return
 			}
@@ -212,9 +212,10 @@ func pluginPageSub(d Deps, o plugin.SlotOffer) string {
 	return "From the " + o.PluginName + " plugin"
 }
 
-func hasNavSlot(st plugin.Status, slotID string) bool {
+func hasNavSlot(r *http.Request, st plugin.Status, slotID string) bool {
+	rank := manifest.RoleRank(manifest.Role(currentRole(r)))
 	for _, s := range st.Manifest.Contributes.Slots {
-		if s.Slot == manifest.SlotNavPage && s.ID == slotID {
+		if s.Slot == manifest.SlotNavPage && s.ID == slotID && rank > 0 && rank >= manifest.RoleRank(s.MinRole) {
 			return true
 		}
 	}

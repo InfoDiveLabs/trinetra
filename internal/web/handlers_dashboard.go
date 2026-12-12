@@ -284,9 +284,12 @@ func diskTrendText(days float64, known bool) string {
 	return fmt.Sprintf("▼ %.0fd to full", days)
 }
 
-// diskTrendClass is diskTrendText's companion CSS class ("up"/"dn").
+// diskTrendClass is diskTrendText's companion CSS class ("up"/"dn", "flat" when unknown).
 func diskTrendClass(days float64, known bool) string {
-	if known && days <= diskFullSoonDays {
+	switch {
+	case !known:
+		return "flat"
+	case days <= diskFullSoonDays:
 		return "up"
 	}
 	return "dn"
