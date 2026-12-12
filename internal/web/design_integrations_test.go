@@ -102,6 +102,18 @@ func TestDisabledPluginPageSaysItIsTurnedOff(t *testing.T) {
 	if strings.Contains(body, "no such page") {
 		t.Error("a disabled plugin page reads as missing")
 	}
+	chip := func(s string) string {
+		const k = `<div style="font-size:12.5px">`
+		i := strings.Index(s, k)
+		if i < 0 {
+			return ""
+		}
+		s = s[i+len(k):]
+		return s[:strings.Index(s, "<")]
+	}
+	if want, got := chip(e.get(RoleAdmin, "/integrations").Body.String()), chip(body); want == "" || got != want {
+		t.Errorf("sidebar user chip on the turned-off page = %q, want %q", got, want)
+	}
 	if v := e.get(RoleViewer, "/p/uptime/main").Body.String(); !strings.Contains(v, "Uptime is turned off") || strings.Contains(v, `href="/integrations/uptime"`) {
 		t.Errorf("a viewer should be told to ask an admin, not linked to settings:\n%s", v)
 	}

@@ -1,4 +1,4 @@
 {{define "content"}}
 <div class="panel denied"><div class="key">{{icon "plug"}}</div><h2 style="margin:0 0 6px">{{.Sub}}</h2>
-{{if .CanToggle}}<p class="note">Turn it on under Integrations to see this page.</p><p><a class="btn primary" href="{{.Href}}">Open {{.Name}} in Integrations</a></p>{{else}}<p class="note">Ask an admin to turn it on.</p>{{end}}</div>
+{{if .CanToggle}}<p class="note">Turn it on under Integrations to see this page.</p><p><a class="btn primary" href="{{.Href}}">Open {{.PluginName}} in Integrations</a></p>{{else}}<p class="note">Ask an admin to turn it on.</p>{{end}}</div>
 {{end}}

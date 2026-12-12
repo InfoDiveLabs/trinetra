@@ -225,8 +225,8 @@ func hasNavSlot(r *http.Request, st plugin.Status, slotID string) bool {
 // PluginOffData is the page a bookmark to a disabled plugin's page lands on.
 type PluginOffData struct {
 	PageData
-	Name, Href string
-	CanToggle  bool
+	PluginName, Href string
+	CanToggle        bool
 }
 
 func renderPluginOff(w http.ResponseWriter, r *http.Request, d Deps, st plugin.Status) {
@@ -234,7 +234,7 @@ func renderPluginOff(w http.ResponseWriter, r *http.Request, d Deps, st plugin.S
 	if name == "" {
 		name = hostLabel(st.ID, 60)
 	}
-	data := PluginOffData{PageData: newPageData(r, d, name, name+" is turned off"), Name: name, Href: "/integrations/" + url.PathEscape(st.ID), CanToggle: currentRole(r) == string(RoleAdmin)}
+	data := PluginOffData{PageData: newPageData(r, d, name, name+" is turned off"), PluginName: name, Href: "/integrations/" + url.PathEscape(st.ID), CanToggle: currentRole(r) == string(RoleAdmin)}
 	tmpl, err := template.New("base.html").Funcs(funcMap).ParseFS(templatesFS, "templates/base.html", "templates/plugin_off.html")
 	if err == nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
