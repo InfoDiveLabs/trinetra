@@ -8,7 +8,7 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
-## [0.8.0-beta.3] - 2026-12-11
+## [0.8.0-beta.3] - 2026-12-12
 
 ### Added
 
@@ -43,6 +43,10 @@ branch; stable releases are tagged on `main`.
 - Action results drop "Trinetra ran": a plain action reads "Ran Send now: done.", and a stopped or restarted container reads "Stopped web on node." with Trinetra's own note "The container list updates within a minute." The result line always starts with Trinetra's words; the plugin's text comes after it, marked "The plugin says".
 - Errors: the same warning from several plugins is one row ("16 plugins: running without cgroup limits (rlimits only)") with the plugins listed under it.
 - Plugin charts start at their first data point instead of showing a 6 hour axis with a sliver at the edge, and say "No data yet" when empty. Chart legends no longer use the table-header capitals. Fleet count tiles at zero are not toned, and the node table comes first on a phone.
+
+### Fixed
+
+- SMART on a host without smartmontools: the smart collector is skipped instead of failing, so a fresh install no longer fires a critical "collector smart failing" alert. An installed smartctl that fails still reports.
 
 ## [0.8.0-beta.2] - 2026-12-11
 
