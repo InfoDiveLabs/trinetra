@@ -80,6 +80,9 @@ func normaliseActions(s string) string {
 
 func compatNormalise(s string) string {
 	s = normaliseActions(s)
+	if h, err := os.Hostname(); err == nil && h != "" {
+		s = strings.ReplaceAll(s, h, "HOST")
+	}
 	for _, n := range compatNorms {
 		s = n.re.ReplaceAllString(s, n.to)
 	}
