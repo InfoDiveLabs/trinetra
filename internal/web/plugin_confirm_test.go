@@ -441,7 +441,7 @@ func TestNonMutatingRunsOnlyOnCSRFPost(t *testing.T) {
 	if rr.Code != http.StatusOK || len(m.actions) != 1 || m.actions[0].Request.Action != "ping" {
 		t.Fatalf("%d actions=%d\n%s", rr.Code, len(m.actions), body)
 	}
-	inOrder(t, body, `class="pw-host-mark"`, "<b>Ping</b>: done.", "The plugin says", "done")
+	inOrder(t, body, `class="pw-host-mark"`, "Ran <b>Ping</b>", ": done.", "The plugin says", "done")
 	rr = a.hx(http.MethodPost, "/plugins/confirm", map[string][]string{"plugin": {"demo"}, "action": {"ping"}})
 	if rr.Code != http.StatusOK || len(m.actions) != 2 {
 		t.Fatalf("form POST to confirm: %d actions=%d", rr.Code, len(m.actions))
@@ -757,7 +757,21 @@ func TestNoJSPath(t *testing.T) {
 	rr = httptest.NewRecorder()
 	e2.h.ServeHTTP(rr, req)
 	out = a2.post("/plugins/action", dialogForm(t, rr.Body.String()[strings.Index(rr.Body.String(), `id="plugin-action-result"`):])).Body.String()
-	mustContain(t, out, "<b>Send now</b>: done.", `href="/p/digest/main"`)
+	mustContain(t, out, "Ran <b>Send now</b>", ": done.", `href="/p/digest/main"`)
+}
+
+func TestResultLineStartsWithHostVerb(t *testing.T) {
+	st := demoStatus()
+	st.Manifest.Contributes.Actions[1].Label = "Stopped db on prod"
+	e, _ := confirmEnv(t, st)
+	a := e.as(RoleViewer)
+	body := a.hx(http.MethodPost, "/plugins/action", dialogForm(t, a.hx(http.MethodGet, "/plugins/confirm?plugin=demo&action=ping", nil).Body.String())).Body.String()
+	i := strings.Index(body, `class="pw-host-mark"`)
+	j := strings.Index(body[i:], "</span>")
+	line := body[i+j+len("</span>"):]
+	if !strings.HasPrefix(strings.TrimSpace(line), "Ran <b>Stopped db on prod</b>") {
+		t.Fatalf("result line does not start with the host verb:\n%.300s", line)
+	}
 }
 
 func TestDialogBidiStrings(t *testing.T) {
