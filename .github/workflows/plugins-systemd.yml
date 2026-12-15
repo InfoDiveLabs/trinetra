@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: InfoDiveLabs/trinetra-plugins
@@ -38,9 +39,10 @@ jobs:
           stat -fc %T /sys/fs/cgroup
       - name: build
         run: |
-          go build -o trinetra ./cmd/trinetra
-          go build -o trinetra-ctl ./cmd/trinetra-ctl
-          go build -o trinetra-web ./cmd/trinetra-web
+          ld="-X github.com/InfoDiveLabs/trinetra/internal/version.Version=$(git describe --tags --abbrev=0 --match 'v*')"
+          go build -ldflags "$ld" -o trinetra ./cmd/trinetra
+          go build -ldflags "$ld" -o trinetra-ctl ./cmd/trinetra-ctl
+          go build -ldflags "$ld" -o trinetra-web ./cmd/trinetra-web
           mkdir -p "$RUNNER_TEMP/bin"
           (cd sdk && go build -buildvcs=false -o "$RUNNER_TEMP/bin/trinetra-plugin" ./cmd/trinetra-plugin)
       - name: install daemon
@@ -162,9 +164,10 @@ jobs:
         with: { go-version-file: go.mod }
       - name: build
         run: |
-          go build -o trinetra ./cmd/trinetra
-          go build -o trinetra-ctl ./cmd/trinetra-ctl
-          go build -o trinetra-web ./cmd/trinetra-web
+          ld="-X github.com/InfoDiveLabs/trinetra/internal/version.Version=$TAG"
+          go build -ldflags "$ld" -o trinetra ./cmd/trinetra
+          go build -ldflags "$ld" -o trinetra-ctl ./cmd/trinetra-ctl
+          go build -ldflags "$ld" -o trinetra-web ./cmd/trinetra-web
       - name: install daemon
         run: |
           sudo ./trinetra install
