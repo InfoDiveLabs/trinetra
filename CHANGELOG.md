@@ -8,6 +8,63 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
+The stable cut of the `0.7.0-beta.1`…`beta.4` and `0.8.0-beta.1`…`beta.3`
+lines (no stable 0.7.0 was released). Everything below is the beta content
+promoted unchanged; see the beta entries for full detail. Highlights:
+
+- **Plugins.** Installable, signed and sandboxed plugins from the
+  [registry](https://github.com/InfoDiveLabs/trinetra-plugins), each running
+  with only the permissions you approve, in the strongest isolation the host
+  offers (systemd, a namespace jail as root, or a user-namespace jail). Managed
+  with `trinetra plugin` and the **Integrations** page, pushed across a fleet
+  with per-node consent. First-party plugins include uptime, slo, containers,
+  issues, channels (Teams, Matrix, PagerDuty, Opsgenie, Pushover), digest,
+  forecast, correlate, heartbeat, logwatch, proxmox, gpu, assets, noise,
+  prometheus and mcp.
+- **Plugins on the core screens.** Plugin actions, columns and drawer sections
+  on Monitoring, Fleet, Alerts and Errors; every action asks in a dialog that
+  names the plugin, verb, target and node. Installing or updating a plugin
+  shows where it appears, and an update that adds a place waits for approval.
+- **Container control.** `docker.control`, `docker.prune` and `docker.update`
+  permissions, each through a broker that re-checks the target, never touches
+  Trinetra's own container, and writes an audit log.
+- **Error journal and crash reports.** Warnings, errors and panics of the
+  daemon, web UI, brokers and plugins are recorded, redacted, under
+  `/var/lib/trinetra/errors`; daemon loops recover from panics; `trinetra
+  errors`, `trinetra doctor` and the admin **Errors** page show them, fleet-wide
+  on a master.
+- **Staged fleet rollouts.** A master rolls signed releases out to its
+  children in stages (canary, batches, soak, automatic pause on failure), with
+  a **Fleet updates** page. (#143)
+- **ZFS pools**, Telegram dashboard cards with `/mute` (#104), per-container
+  CPU and memory history and live log follow (#111, #115), per-channel delivery
+  outcomes in alert history, and a one-line install script.
+- **Reproducible, static release binaries** with a rebuild check before the
+  maintainer co-signs (#137); the 0.6.0 amd64 binaries did not run on musl.
+- **Plugin SDK** as its own module (`github.com/InfoDiveLabs/trinetra/sdk`,
+  v0.4.0, host_api 1.5) with the `trinetra-plugin` developer CLI.
+- **Fixes** for fleet alert history and incident timelines (#184, #192),
+  duplicate down pages after a partition (#144), double-escaped alert text
+  (#185), `trinetra-web` outliving the daemon (#190), passkey errors on the
+  login page (#193), and SMART on hosts without smartmontools.
+
+### Upgrading from 0.6.0
+
+- Plugins need isolation to run. Hosts running as root under systemd need
+  nothing; for a non-root daemon on Ubuntu 23.10 or later, run
+  `sudo trinetra apparmor-install`. `sudo trinetra doctor` says what a host
+  lacks.
+- `plugins.*` config keys can be changed only on the host (the config file
+  plus `SIGHUP`, or `sudo trinetra config set`), not from the web UI, the
+  control socket or a fleet push.
+- `go install github.com/InfoDiveLabs/trinetra/cmd/trinetra@<version>` no
+  longer works. Use a release binary or build from a checkout.
+- Fleet: upgrade the master and its children together. A plugin push between
+  a master and a node on different versions can be refused (it fails closed)
+  until both run 0.8.0.
+
 ## [0.8.0-beta.3] - 2026-12-12
 
 ### Added

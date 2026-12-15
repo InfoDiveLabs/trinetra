@@ -21,7 +21,7 @@ jobs:
         with:
           repository: InfoDiveLabs/trinetra-plugins
           ref: main
-          path: registry
+          path: _registry
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod, cache: false }
@@ -36,7 +36,7 @@ jobs:
       - name: Unit tests (race)
         shell: bash
         env:
-          TRINETRA_REGISTRY_DIR: ${{ github.workspace }}/registry
+          TRINETRA_REGISTRY_DIR: ${{ github.workspace }}/_registry
         run: go test -race -count=1 -json ./... | tee go-test.json
       - name: sudo timeout test
         env:

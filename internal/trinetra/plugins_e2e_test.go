@@ -129,7 +129,7 @@ func startE2EDaemonFleet(t *testing.T, root string, keys update.KeySet, cfg *con
 		stateDir: stateDir, libDir: filepath.Join(root, "lib"), hostDir: filepath.Join(root, "h"),
 		getCfg: func() *config.Config { return cfg }, self: api,
 		submitSeries: sink.submit, deliverAlert: sink.deliver,
-		log: errlog.For("plugins"), now: time.Now, coreVersion: "0.6.0", fleet: fp,
+		log: errlog.For("plugins"), now: time.Now, coreVersion: "0.8.0", fleet: fp,
 	}
 	mgr, stop := startPlugins(d)
 	t.Cleanup(stop)
@@ -455,4 +455,14 @@ func TestPluginsSurviveDaemonRestart(t *testing.T) {
 	if st.Health.SeriesCount != 1 {
 		t.Errorf("series count after restart = %d, want 1", st.Health.SeriesCount)
 	}
+}
+
+func enableAsShown(t *testing.T, mgr plugin.Manager, id string) error {
+	t.Helper()
+	st, err := mgr.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mgr.Enable(plugin.EnableRequest{ID: id, Actor: "root", Via: "cli", Accepted: st.Manifest.Permissions,
+		ConsentDigest: plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions, st.PackageSHA256)})
 }

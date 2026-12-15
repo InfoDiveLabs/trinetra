@@ -57,7 +57,7 @@ func TestPrometheusPluginEndToEnd(t *testing.T) {
 	}
 	addr := ln.Addr().String()
 	ln.Close()
-	if err := e.mgr.Enable(plugin.EnableRequest{ID: "prometheus", Actor: "root", Via: "cli", Accepted: pkg.Manifest.Permissions}); err != nil {
+	if err := enableAsShown(t, e.mgr, "prometheus"); err != nil {
 		t.Fatalf("enable: %v", err)
 	}
 	if err := e.mgr.SetConfig(plugin.SetConfigRequest{ID: "prometheus", Values: map[string]string{"listen": addr, "bearer_token": "e2e-token"}, Actor: "root", Via: "cli"}); err != nil {
