@@ -14,13 +14,14 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // fleetFiveNodeRoster is the Step 1 fixture: self online, web1 online tagged "web", web2
 // lagging.
-func fleetFiveNodeRoster() []core.NodeSummary {
-	return []core.NodeSummary{
-		{ID: core.SelfNodeID, Name: "self", Self: true, State: "online", CPU: 5, MemPct: 20, WorstDiskPct: 30, Load1: 0.5, Version: "1.2.3"},
+func fleetFiveNodeRoster() []protocol.NodeSummary {
+	return []protocol.NodeSummary{
+		{ID: protocol.SelfNodeID, Name: "self", Self: true, State: "online", CPU: 5, MemPct: 20, WorstDiskPct: 30, Load1: 0.5, Version: "1.2.3"},
 		{ID: "web1", Name: "web1", State: "online", Tags: []string{"web"}, CPU: 12, MemPct: 40, WorstDiskPct: 55, Load1: 0.8, Version: "1.2.3", LastSeen: 1000},
 		{ID: "web2", Name: "web2", State: "lagging", Tags: []string{"web"}, CPU: 30, MemPct: 60, WorstDiskPct: 70, Load1: 1.1, Version: "1.2.2", LastSeen: 990,
 			SkewSec: 45, DroppedOutOfOrder: 3, DroppedCardinality: 1, DroppedDuplicate: 2, OutboxBytes: 2048, OutboxOldest: 900},
@@ -31,7 +32,7 @@ func fleetFiveNodeRoster() []core.NodeSummary {
 
 // fleetMasterDeps builds a master Deps (fleetTestDeps, node_scope_test.go) whose
 // Fleet().Nodes/Status report the given roster -- config.RoleMaster.
-func fleetMasterDeps(t *testing.T, nodes []core.NodeSummary) Deps {
+func fleetMasterDeps(t *testing.T, nodes []protocol.NodeSummary) Deps {
 	t.Helper()
 	fleet := &fakeFleet{status: core.FleetStatus{Role: config.RoleMaster}, nodes: nodes}
 	return fleetTestDeps(t, masterFakeAPI(fleet, nil))
@@ -41,7 +42,7 @@ func fleetMasterDeps(t *testing.T, nodes []core.NodeSummary) Deps {
 // mirroring a genuinely solo daemon's Fleet().Nodes (fleet_provider.go).
 func fleetSoloDeps(t *testing.T) Deps {
 	t.Helper()
-	fleet := &fakeFleet{status: core.FleetStatus{Role: config.RoleSolo}, nodes: []core.NodeSummary{{ID: core.SelfNodeID, Self: true, State: "online"}}}
+	fleet := &fakeFleet{status: core.FleetStatus{Role: config.RoleSolo}, nodes: []protocol.NodeSummary{{ID: protocol.SelfNodeID, Self: true, State: "online"}}}
 	return fleetTestDeps(t, masterFakeAPI(fleet, nil))
 }
 
@@ -49,7 +50,7 @@ func fleetSoloDeps(t *testing.T) Deps {
 // daemon's own Fleet().Nodes never lists siblings -- it only knows its master).
 func fleetChildDeps(t *testing.T) Deps {
 	t.Helper()
-	fleet := &fakeFleet{status: core.FleetStatus{Role: config.RoleChild}, nodes: []core.NodeSummary{{ID: core.SelfNodeID, Self: true, State: "online"}}}
+	fleet := &fakeFleet{status: core.FleetStatus{Role: config.RoleChild}, nodes: []protocol.NodeSummary{{ID: protocol.SelfNodeID, Self: true, State: "online"}}}
 	return fleetTestDeps(t, masterFakeAPI(fleet, nil))
 }
 
@@ -141,13 +142,13 @@ func TestFleetOverviewHealthStripAndTable(t *testing.T) {
 func TestFleetSkewWarnTextVerbatim(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		n    core.NodeSummary
+		n    protocol.NodeSummary
 		want string
 	}{
-		{"ahead", core.NodeSummary{SkewSec: 45}, "clock differs from this master's by +45s (fix NTP on that host)"},
-		{"behind", core.NodeSummary{SkewSec: -60}, "clock differs from this master's by -60s (fix NTP on that host)"},
-		{"within threshold", core.NodeSummary{SkewSec: 30}, ""},
-		{"self always exempt", core.NodeSummary{Self: true, SkewSec: 999}, ""},
+		{"ahead", protocol.NodeSummary{SkewSec: 45}, "clock differs from this master's by +45s (fix NTP on that host)"},
+		{"behind", protocol.NodeSummary{SkewSec: -60}, "clock differs from this master's by -60s (fix NTP on that host)"},
+		{"within threshold", protocol.NodeSummary{SkewSec: 30}, ""},
+		{"self always exempt", protocol.NodeSummary{Self: true, SkewSec: 999}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := fleetSkewWarnText(tc.n); got != tc.want {
@@ -162,15 +163,15 @@ func TestFleetSkewWarnTextVerbatim(t *testing.T) {
 func TestFleetDropsWarnTextIgnoresDuplicatesAlone(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		n    core.NodeSummary
+		n    protocol.NodeSummary
 		want string
 	}{
-		{"duplicates only", core.NodeSummary{DroppedDuplicate: 5}, ""},
-		{"none at all", core.NodeSummary{}, ""},
-		{"self always exempt", core.NodeSummary{Self: true, DroppedOutOfOrder: 9}, ""},
-		{"out of order", core.NodeSummary{DroppedOutOfOrder: 1},
+		{"duplicates only", protocol.NodeSummary{DroppedDuplicate: 5}, ""},
+		{"none at all", protocol.NodeSummary{}, ""},
+		{"self always exempt", protocol.NodeSummary{Self: true, DroppedOutOfOrder: 9}, ""},
+		{"out of order", protocol.NodeSummary{DroppedOutOfOrder: 1},
 			"replica drops: 1 out of order, 0 over the series limit, 0 duplicates (harmless re-sends)"},
-		{"over the series limit", core.NodeSummary{DroppedCardinality: 1},
+		{"over the series limit", protocol.NodeSummary{DroppedCardinality: 1},
 			"replica drops: 0 out of order, 1 over the series limit, 0 duplicates (harmless re-sends)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -207,7 +208,7 @@ func TestFleetOverviewFilters(t *testing.T) {
 // TestFleetOverviewBehindStateIncludesStale pins that the health strip's "Behind" link
 // (?state=lagging) also surfaces a "stale" node, not just "lagging" ones.
 func TestFleetOverviewBehindStateIncludesStale(t *testing.T) {
-	nodes := append(fleetFiveNodeRoster(), core.NodeSummary{ID: "cache1", Name: "cache1", State: "stale", LastSeen: 800})
+	nodes := append(fleetFiveNodeRoster(), protocol.NodeSummary{ID: "cache1", Name: "cache1", State: "stale", LastSeen: 800})
 	d := fleetMasterDeps(t, nodes)
 	rr := fleetGetAsViewer(t, d, "/fleet?state=lagging")
 	if rr.Code != http.StatusOK {
@@ -241,7 +242,7 @@ func TestFleetOverviewSort(t *testing.T) {
 		}
 		return i
 	}
-	iWeb2, iWeb1, iSelf := idx("web2"), idx("web1"), idx(core.SelfNodeID)
+	iWeb2, iWeb1, iSelf := idx("web2"), idx("web1"), idx(protocol.SelfNodeID)
 	if !(iWeb2 < iWeb1 && iWeb1 < iSelf) {
 		t.Errorf("sort=cpu&dir=desc: expected web2 < web1 < self by position, got web2=%d web1=%d self=%d", iWeb2, iWeb1, iSelf)
 	}
@@ -264,13 +265,13 @@ func TestFleetOverviewDefaultSort(t *testing.T) {
 		return i
 	}
 	iDb1 := idx("db1")
-	for _, other := range []string{core.SelfNodeID, "web1", "web2", "old1"} {
+	for _, other := range []string{protocol.SelfNodeID, "web1", "web2", "old1"} {
 		if idx(other) < iDb1 {
 			t.Errorf("default sort: expected db1 (down) before %q, got db1=%d %s=%d", other, iDb1, other, idx(other))
 		}
 	}
 	// Among the non-down nodes, name-ascending: old1 < self < web1 < web2.
-	iOld1, iSelf, iWeb1, iWeb2 := idx("old1"), idx(core.SelfNodeID), idx("web1"), idx("web2")
+	iOld1, iSelf, iWeb1, iWeb2 := idx("old1"), idx(protocol.SelfNodeID), idx("web1"), idx("web2")
 	if !(iOld1 < iSelf && iSelf < iWeb1 && iWeb1 < iWeb2) {
 		t.Errorf("default sort: expected name-ascending among non-down nodes, got old1=%d self=%d web1=%d web2=%d", iOld1, iSelf, iWeb1, iWeb2)
 	}
@@ -334,7 +335,7 @@ func TestFleetNodesAPI(t *testing.T) {
 	if ct := rr.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", ct)
 	}
-	var got []core.NodeSummary
+	var got []protocol.NodeSummary
 	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v\nbody: %s", err, rr.Body.String())
 	}
@@ -351,10 +352,10 @@ func TestFleetNodesAPI(t *testing.T) {
 
 	// state=lagging on the JSON API is an EXACT match -- a "stale" node
 	// must NOT be included (unlike the HTML page's health-strip link).
-	nodes := append(fleetFiveNodeRoster(), core.NodeSummary{ID: "cache1", Name: "cache1", State: "stale"})
+	nodes := append(fleetFiveNodeRoster(), protocol.NodeSummary{ID: "cache1", Name: "cache1", State: "stale"})
 	d2 := fleetMasterDeps(t, nodes)
 	rr2 := fleetGetAsViewer(t, d2, "/api/fleet/nodes?state=lagging")
-	var got2 []core.NodeSummary
+	var got2 []protocol.NodeSummary
 	if err := json.Unmarshal(rr2.Body.Bytes(), &got2); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -426,8 +427,8 @@ func TestFleetOverviewViewerCanSee(t *testing.T) {
 func TestFleetRequestScopedMemoLimitsRoundTrips(t *testing.T) {
 	fakeF := &fakeFleet{
 		status: core.FleetStatus{Role: config.RoleMaster},
-		nodes: []core.NodeSummary{
-			{ID: core.SelfNodeID, Self: true, State: "online"},
+		nodes: []protocol.NodeSummary{
+			{ID: protocol.SelfNodeID, Self: true, State: "online"},
 			{ID: "child1", Name: "child-one", State: "online"},
 		},
 	}
@@ -483,7 +484,7 @@ func TestFleetNodesAPIRedactsRemoteAddrForNonAdmin(t *testing.T) {
 	if rrViewer.Code != http.StatusOK {
 		t.Fatalf("viewer GET /api/fleet/nodes status = %d, want 200, body: %s", rrViewer.Code, rrViewer.Body.String())
 	}
-	var viewerGot []core.NodeSummary
+	var viewerGot []protocol.NodeSummary
 	if err := json.Unmarshal(rrViewer.Body.Bytes(), &viewerGot); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -497,7 +498,7 @@ func TestFleetNodesAPIRedactsRemoteAddrForNonAdmin(t *testing.T) {
 	if rrAdmin.Code != http.StatusOK {
 		t.Fatalf("admin GET /api/fleet/nodes status = %d, want 200, body: %s", rrAdmin.Code, rrAdmin.Body.String())
 	}
-	var adminGot []core.NodeSummary
+	var adminGot []protocol.NodeSummary
 	if err := json.Unmarshal(rrAdmin.Body.Bytes(), &adminGot); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -550,7 +551,7 @@ func TestFleetNodesAPIQueryNonAdminNeverMatchesRemoteAddr(t *testing.T) {
 	if rrViewer.Code != http.StatusOK {
 		t.Fatalf("viewer GET /api/fleet/nodes?q=10.0.0.5 status = %d, want 200, body: %s", rrViewer.Code, rrViewer.Body.String())
 	}
-	var viewerGot []core.NodeSummary
+	var viewerGot []protocol.NodeSummary
 	if err := json.Unmarshal(rrViewer.Body.Bytes(), &viewerGot); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -562,7 +563,7 @@ func TestFleetNodesAPIQueryNonAdminNeverMatchesRemoteAddr(t *testing.T) {
 	if rrAdmin.Code != http.StatusOK {
 		t.Fatalf("admin GET /api/fleet/nodes?q=10.0.0.5 status = %d, want 200, body: %s", rrAdmin.Code, rrAdmin.Body.String())
 	}
-	var adminGot []core.NodeSummary
+	var adminGot []protocol.NodeSummary
 	if err := json.Unmarshal(rrAdmin.Body.Bytes(), &adminGot); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -585,7 +586,7 @@ func TestFleetQueryNonAdminStillMatchesTags(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200, body: %s", rr.Code, rr.Body.String())
 	}
-	var got []core.NodeSummary
+	var got []protocol.NodeSummary
 	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -639,8 +640,8 @@ func TestFleetRoutesAnonymousRedirectToLogin(t *testing.T) {
 
 // fleetHeatBandRoster is the fixture for the heatmap's discrete colour ramp: a neutral CPU
 // (50, below 70), an amber-low CPU (75, 70<=x<85), an amber-full CPU (92, >=85).
-func fleetHeatBandRoster() []core.NodeSummary {
-	return []core.NodeSummary{
+func fleetHeatBandRoster() []protocol.NodeSummary {
+	return []protocol.NodeSummary{
 		{ID: "n1", Name: "n1", State: "online", CPU: 50},
 		{ID: "n2", Name: "n2", State: "online", CPU: 75},
 		{ID: "n3", Name: "n3", State: "online", CPU: 92},
@@ -682,8 +683,8 @@ func TestFleetHeatmapColorBandsAndOverrides(t *testing.T) {
 }
 
 // fleetLoadBandRoster exercises the load metric's absolute thresholds.
-func fleetLoadBandRoster() []core.NodeSummary {
-	return []core.NodeSummary{
+func fleetLoadBandRoster() []protocol.NodeSummary {
+	return []protocol.NodeSummary{
 		{ID: "lo", Name: "lo", State: "online", Load1: 0.5},
 		{ID: "mid", Name: "mid", State: "online", Load1: 2},
 		{ID: "hi", Name: "hi", State: "online", Load1: 5},
@@ -769,8 +770,8 @@ func TestFleetHeatmapMetricSelectorEscapesQueryValue(t *testing.T) {
 }
 
 // fleetTopNRoster gives every online node a distinct, non-overlapping value per metric.
-func fleetTopNRoster() []core.NodeSummary {
-	return []core.NodeSummary{
+func fleetTopNRoster() []protocol.NodeSummary {
+	return []protocol.NodeSummary{
 		{ID: "a", Name: "a", State: "online", CPU: 10, MemPct: 95, WorstDiskPct: 5},
 		{ID: "b", Name: "b", State: "online", CPU: 95, MemPct: 10, WorstDiskPct: 50},
 		{ID: "c", Name: "c", State: "online", CPU: 85, MemPct: 20, WorstDiskPct: 97},
@@ -848,8 +849,8 @@ func TestFleetTopNPanelsRankAndExcludeDownRevoked(t *testing.T) {
 // TestFleetDownNowPanelListsDownNodesWithLastSeen pins the "Down now" panel:
 // every down node listed with its last-seen text, online nodes excluded.
 func TestFleetDownNowPanelListsDownNodesWithLastSeen(t *testing.T) {
-	nodes := []core.NodeSummary{
-		{ID: core.SelfNodeID, Self: true, State: "online"},
+	nodes := []protocol.NodeSummary{
+		{ID: protocol.SelfNodeID, Self: true, State: "online"},
 		{ID: "d1", Name: "d1", State: "down", LastSeen: 500},
 		{ID: "d2", Name: "d2", State: "down", LastSeen: 900},
 		{ID: "up1", Name: "up1", State: "online"},
@@ -891,7 +892,7 @@ func TestFleetHeatmapAndPanelsRespectFilters(t *testing.T) {
 			t.Errorf("?tag=web: expected heatmap tile for %s, body:\n%s", id, body)
 		}
 	}
-	for _, id := range []string{"db1", "old1", core.SelfNodeID} {
+	for _, id := range []string{"db1", "old1", protocol.SelfNodeID} {
 		if strings.Contains(body, `data-node-id="`+id+`"`) {
 			t.Errorf("?tag=web: unexpected table row for %s, body:\n%s", id, body)
 		}
@@ -923,8 +924,8 @@ func TestFleetHeatmapPanelsUseSingleNodesCall(t *testing.T) {
 
 // fleetBigRoster builds an n-node roster with varied state/metric values for
 // the performance test below.
-func fleetBigRoster(n int) []core.NodeSummary {
-	nodes := make([]core.NodeSummary, 0, n)
+func fleetBigRoster(n int) []protocol.NodeSummary {
+	nodes := make([]protocol.NodeSummary, 0, n)
 	for i := 0; i < n; i++ {
 		id := fmt.Sprintf("node%03d", i)
 		state := "online"
@@ -936,7 +937,7 @@ func fleetBigRoster(n int) []core.NodeSummary {
 		case i%11 == 0:
 			state = "lagging"
 		}
-		nodes = append(nodes, core.NodeSummary{
+		nodes = append(nodes, protocol.NodeSummary{
 			ID: id, Name: id, State: state,
 			CPU: float64(i % 100), MemPct: float64((i * 3) % 100), WorstDiskPct: float64((i * 7) % 100),
 			Load1: float64(i%10) / 2, LastSeen: int64(1000 + i),

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Image for the fleet e2e harness (fleet/compose.yml) and the older
 # single-host scenarios (docker-compose.yml). Build context: the repo root.
-FROM golang:1.24-bookworm
+FROM golang:1.27-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends \
     stress-ng smartmontools docker.io curl sudo procps && rm -rf /var/lib/apt/lists/*
 WORKDIR /src

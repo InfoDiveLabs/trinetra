@@ -11,6 +11,7 @@ import (
 
 // newHandler builds the full ServeMux Start binds an http.Server around.
 func newHandler(d Deps) http.Handler {
+	useDaemonBindGap(d)
 	assetsSub, err := fs.Sub(assetsFS, "assets")
 	if err != nil {
 		// assetsFS is a compile-time //go:embed of a directory that exists in this package
@@ -40,6 +41,9 @@ func newHandler(d Deps) http.Handler {
 	// /api/container/logs (#115): a docker-logs snapshot for the dashboard
 	// drawer's "View logs" action. Admin-gated -- logs can carry secrets.
 	mux.HandleFunc("GET /api/container/logs", requireRole(RoleAdmin, d, containerLogsHandler(d)))
+	// /api/container/logs/stream: the live-follow counterpart (admin-only, never public).
+	mux.HandleFunc("GET /api/container/logs/stream", requireRole(RoleAdmin, d, containerLogsStreamHandler(d)))
+	mux.HandleFunc("POST /api/container/monitoring", fleetAdminMutation(d, containerMonitoringHandler(d)))
 	// /fleet + /fleet/table + /api/fleet/nodes: the fleet overview -- health strip,
 	// filterable/sortable node table, and its htmx poll fragment/JSON API.
 	mux.HandleFunc("GET /fleet", requireRole(RoleViewer, d, fleetOverviewHandler(d)))
@@ -91,6 +95,19 @@ func newHandler(d Deps) http.Handler {
 	mux.HandleFunc("POST /fleet/nodes/{id}/tags", fleetAdminMutation(d, fleetNodeTagsHandler(d)))
 	mux.HandleFunc("POST /fleet/nodes/{id}/revoke", fleetAdminMutation(d, fleetNodeRevokeHandler(d)))
 	mux.HandleFunc("POST /fleet/nodes/{id}/remove", fleetAdminMutation(d, fleetNodeRemoveHandler(d)))
+	// /fleet/updates (+ /table poll fragment, + the admin rollout actions): staged fleet rollouts.
+	mux.HandleFunc("GET /fleet/updates", requireRole(RoleViewer, d, fleetUpdatesPageHandler(d)))
+	mux.HandleFunc("GET /fleet/updates/table", requireRole(RoleViewer, d, fleetUpdatesTableHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/check", fleetAdminMutation(d, fleetUpdatesCheckHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/start", fleetAdminMutation(d, fleetUpdatesStartHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/pause", fleetAdminMutation(d, fleetUpdatesPauseHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/resume", fleetAdminMutation(d, fleetUpdatesResumeHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/abort", fleetAdminMutation(d, fleetUpdatesAbortHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/retry", fleetAdminMutation(d, fleetUpdatesRetryHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/pin", fleetAdminMutation(d, fleetUpdatesPinHandler(d)))
+	mux.HandleFunc("POST /fleet/updates/hold", fleetAdminMutation(d, fleetUpdatesHoldHandler(d, true)))
+	mux.HandleFunc("POST /fleet/updates/release", fleetAdminMutation(d, fleetUpdatesHoldHandler(d, false)))
+	mux.HandleFunc("POST /fleet/updates/settings", fleetAdminMutation(d, fleetUpdatesSettingsHandler(d)))
 	// /fleet/managed (+ /{id}/delete) + /fleet/audit: the managed-config fragment editor +
 	// per-node status, and the fleet audit log.
 	mux.HandleFunc("GET /fleet/managed", requireRole(RoleViewer, d, fleetManagedPageHandler(d)))
@@ -117,9 +134,44 @@ func newHandler(d Deps) http.Handler {
 	// /updates: self-update status + manual actions over
 	// core.API.UpdateStatus/UpdateCheck/UpdateApply/UpdateRollback.
 	mux.HandleFunc("GET /updates", requireRole(RoleAdmin, d, updatesPageHandler(d)))
+	mux.HandleFunc("GET /errors", requireRole(RoleAdmin, d, errorsPageHandler(d)))
+	mux.HandleFunc("GET /errors/{id}", requireRole(RoleAdmin, d, errorDetailHandler(d)))
+	mux.HandleFunc("GET /errors/crash/{name}", requireRole(RoleAdmin, d, crashPageHandler(d)))
 	mux.HandleFunc("POST /updates/check", updatesMutation(d, updatesCheckHandler(d)))
 	mux.HandleFunc("POST /updates/apply", updatesMutation(d, updatesApplyHandler(d)))
 	mux.HandleFunc("POST /updates/rollback", updatesMutation(d, updatesRollbackHandler(d)))
+	mux.HandleFunc("GET /integrations", requireRole(RoleAdmin, d, integrationsPageHandler(d)))
+	mux.HandleFunc("POST /integrations/install", integrationsMutation(d, integrationsInstallHandler(d)))
+	mux.HandleFunc("POST /integrations/install-plan", integrationsMutation(d, integrationsInstallPlanHandler(d)))
+	mux.HandleFunc("POST /integrations/catalog/refresh", integrationsMutation(d, integrationsRefreshHandler(d)))
+	mux.HandleFunc("POST /integrations/{id}/update", integrationsMutation(d, integrationsUpdateHandler(d)))
+	mux.HandleFunc("GET /integrations/{id}", requireRole(RoleAdmin, d, integrationDetailHandler(d)))
+	mux.HandleFunc("POST /integrations/{id}/config", integrationsMutation(d, integrationConfigHandler(d)))
+	mux.HandleFunc("GET /integrations/{id}/enable", requireRole(RoleAdmin, d, integrationEnablePageHandler(d)))
+	mux.HandleFunc("POST /integrations/{id}/enable", integrationsMutation(d, integrationEnableHandler(d)))
+	mux.HandleFunc("POST /integrations/{id}/targets", integrationsMutation(d, integrationTargetsHandler(d)))
+	mux.HandleFunc("POST /integrations/{id}/bind", integrationsMutation(d, integrationBindHandler(d)))
+	mux.HandleFunc("POST /integrations/{id}/disable", integrationsMutation(d, integrationDisableHandler(d)))
+	mux.HandleFunc("POST /integrations/{id}/remove", integrationsMutation(d, integrationRemoveHandler(d)))
+	mux.HandleFunc("POST /integrations/{id}/push", integrationsMutation(d, integrationPushHandler(d)))
+	mux.HandleFunc("GET /p/{plugin}/{page}", requireRole(RoleViewer, d, pluginPageHandler(d)))
+	mux.HandleFunc("GET /plugins/slot", requireRole(RoleViewer, d, pluginSlotHandler(d)))
+	mux.HandleFunc("GET /plugins/rowcells", requireRole(RoleViewer, d, pluginRowCellsHandler(d)))
+	mux.HandleFunc("GET /plugins/confirm", requireRole(RoleViewer, d, pluginConfirmHandler(d)))
+	mux.HandleFunc("POST /plugins/confirm", requireRole(RoleViewer, d, func(w http.ResponseWriter, r *http.Request) {
+		requireCSRF(pluginConfirmHandler(d)).ServeHTTP(w, r)
+	}))
+	mux.HandleFunc("POST /plugins/action", requireRole(RoleViewer, d, func(w http.ResponseWriter, r *http.Request) {
+		requireCSRF(pluginActionHandler(d)).ServeHTTP(w, r)
+	}))
+	mux.HandleFunc("POST /plugins/action/reauth", requireRole(RoleAdmin, d, func(w http.ResponseWriter, r *http.Request) {
+		requireCSRF(reauthBeginHandler(d)).ServeHTTP(w, r)
+	}))
+	mux.HandleFunc("GET /plugins/{id}/files/{name}", requireRole(RoleViewer, d, pluginFileHandler(d)))
+	mux.HandleFunc("GET /dashboard/panels", requireRole(RoleViewer, d, panelsPageHandler(d)))
+	mux.HandleFunc("POST /dashboard/panels", requireRole(RoleViewer, d, func(w http.ResponseWriter, r *http.Request) {
+		requireCSRF(panelsSaveHandler(d)).ServeHTTP(w, r)
+	}))
 	// /channels: CRUD over config.Channels (table + add/edit modal).
 	mux.HandleFunc("GET /channels", requireRole(RoleAdmin, d, channelsPageHandler(d)))
 	mux.HandleFunc("POST /channels", channelsMutation(d, channelsAddHandler(d)))
@@ -141,6 +193,7 @@ func newHandler(d Deps) http.Handler {
 	// /alerts: alert history + active alerts, both read over the control socket
 	// (Deps.API.AlertHistory/ActiveAlerts), viewer+ per the design doc.
 	mux.HandleFunc("GET /alerts", requireRole(RoleViewer, d, alertsPageHandler(d)))
+	mux.HandleFunc("GET /alerts/detail", requireRole(RoleViewer, d, alertDetailHandler(d)))
 	mux.HandleFunc("POST /alerts/{key}/ack", requireRole(RoleResponder, d, func(w http.ResponseWriter, r *http.Request) {
 		requireCSRF(alertsAckHandler(d)).ServeHTTP(w, r)
 	}))
@@ -163,7 +216,7 @@ func newHandler(d Deps) http.Handler {
 	users := newUserStore(d.StateDir)
 	// gzipMiddleware is the outermost wrap: it compresses large responses (history/series
 	// JSON) for congested uplinks, gated on Accept-Encoding: gzip and a 1KB minimum.
-	return gzipMiddleware(securityHeaders(sessionMiddleware(sessions, userMiddleware(users, withFleetMemo(withNodeRouter(d, mux))))))
+	return recoverHandler(gzipMiddleware(securityHeaders(sessionMiddleware(sessions, userMiddleware(users, withFleetMemo(withNodeRouter(d, mux)))))))
 }
 
 // assetHandler wraps http.FileServer to force a deterministic Content-Type for the

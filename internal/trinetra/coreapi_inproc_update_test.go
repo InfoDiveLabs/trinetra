@@ -60,8 +60,16 @@ func newBlockingUpdateAPI(t *testing.T, release chan struct{}) *inprocAPI {
 // TestInprocUpdateApplyReturnsBeforeSlowSourceFinishes pins that UpdateApply returns almost
 // immediately, well before a permanently blocked Source finishes.
 func TestInprocUpdateApplyReturnsBeforeSlowSourceFinishes(t *testing.T) {
-	release := make(chan struct{}) // never closed in this test
+	release := make(chan struct{})
 	api := newBlockingUpdateAPI(t, release)
+	t.Cleanup(func() {
+		close(release)
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if v, err := api.UpdateStatus(); err == nil && !v.InProgress {
+				return
+			}
+		}
+	})
 
 	done := make(chan error, 1)
 	start := time.Now()

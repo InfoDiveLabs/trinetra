@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "correlate",
+  "name": "Correlate",
+  "version": "0.2.0",
+  "publisher": "InfoDiveLabs",
+  "description": "When an alert fires, shows which local metrics and containers changed around that time.",
+  "host_api": "^1.1",
+  "permissions": ["alerts.read", "metrics.read", "docker.read", "notify.send"],
+  "permission_reasons": {
+    "alerts.read": "Reads active alerts to find when one fired and which alert to explain.",
+    "metrics.read": "Reads metric history around an alert to find which series moved.",
+    "docker.read": "Reads container state and events around an alert to show what changed.",
+    "notify.send": "Sends the top-movers report through your notification channels when notifications are enabled."
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra/tree/main/plugins/correlate",
+  "binaries": [],
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "notify": {
+        "type": "boolean",
+        "title": "Send a summary when a report is ready",
+        "description": "Sends the top movers and container events through your notification channels. At most 6 messages per hour; reports that land within a minute are combined.",
+        "default": false
+      }
+    },
+    "x-order": ["notify"]
+  },
+  "contributes": {
+    "slots": [
+      {"slot": "nav.page", "id": "reports", "title": "Correlate", "min_role": "viewer"},
+      {"slot": "settings.form", "id": "settings", "title": "Correlate settings", "min_role": "admin"}
+    ]
+  }
+}

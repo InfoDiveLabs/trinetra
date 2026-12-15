@@ -96,6 +96,62 @@ func PickResolution(from, to int64, nowUnix int64, rawRetention time.Duration) R
 	return Res1m
 }
 
+// queryAuto answers a ResAuto query: PickResolution's tier, but when that is the 1m rollup it
+// also covers whatever the rollup does not hold yet (a fresh host, or the raw tail since the
+// last Downsample) from raw data, bucketed to 1m so the point count stays bounded by the
+// raw retention in minutes.
+func queryAuto(store SampleStore, metric string, from, to, nowUnix int64, rawRetention time.Duration) ([]Point, error) {
+	res := PickResolution(from, to, nowUnix, rawRetention)
+	if res == ResRaw {
+		return store.Query(metric, from, to, ResRaw)
+	}
+	pts, err := store.Query(metric, from, to, Res1m)
+	if err != nil {
+		return nil, err
+	}
+	tailFrom := from
+	if n := len(pts); n > 0 {
+		tailFrom = pts[n-1].TS + tsRollupBucketSeconds
+	}
+	if tailFrom > to {
+		return pts, nil
+	}
+	if cut := nowUnix - int64(rawRetention.Seconds()); tailFrom < cut {
+		tailFrom = cut
+	}
+	raw, err := store.Query(metric, tailFrom, to, ResRaw)
+	if err != nil {
+		return nil, err
+	}
+	return append(pts, bucketTo1m(raw)...), nil
+}
+
+// bucketTo1m folds raw points into 1m min/avg/max buckets, ascending by bucket start.
+func bucketTo1m(raw []Point) []Point {
+	var out []Point
+	var sum float64
+	var count int64
+	for _, p := range raw {
+		key := (p.TS / tsRollupBucketSeconds) * tsRollupBucketSeconds
+		if n := len(out); n > 0 && out[n-1].TS == key {
+			b := &out[n-1]
+			if p.Min < b.Min {
+				b.Min = p.Min
+			}
+			if p.Max > b.Max {
+				b.Max = p.Max
+			}
+			sum += p.Avg
+			count++
+			b.Avg = sum / float64(count)
+			continue
+		}
+		out = append(out, Point{TS: key, Min: p.Min, Avg: p.Avg, Max: p.Max})
+		sum, count = p.Avg, 1
+	}
+	return out
+}
+
 // OpenStore constructs a SampleStore for the named backend rooted at dir, applying opts
 // (retention policy) to it.
 func OpenStore(backend, dir string, opts StoreOptions) (SampleStore, error) {

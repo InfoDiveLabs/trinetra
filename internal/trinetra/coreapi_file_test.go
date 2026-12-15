@@ -10,6 +10,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // TestFileAPIReadsStatusJSON checks newFileAPI reads status.json from stateDir back as a
@@ -47,14 +48,14 @@ func TestFileAPISnapshotMatchesBuildDashboardView(t *testing.T) {
 	}
 
 	want := buildDashboardView(snap)
-	want.Availability = core.Availability{}
+	want.Availability = protocol.Availability{}
 
 	api := newFileAPI(dir, cfg)
 	got, err := api.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	got.Availability = core.Availability{}
+	got.Availability = protocol.Availability{}
 
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("newFileAPI(...).Snapshot() != buildDashboardView(snap):\ngot:  %+v\nwant: %+v", got, want)
@@ -202,7 +203,7 @@ func TestFileAPIActiveAlertsMapsFields(t *testing.T) {
 		t.Fatalf("ActiveAlerts: %v", err)
 	}
 
-	want := []core.AlertRecord{
+	want := []protocol.AlertRecord{
 		{Key: "cpu", Severity: "critical", Kind: "", Source: "cpu = 95.0 >= threshold 90.0", Time: 1000, Acked: false},
 		{Key: "mem", Severity: "warning", Kind: "", Source: "mem = 80.0 >= threshold 75.0", Time: 2000, Acked: true, AckedAt: 2500},
 	}
@@ -234,7 +235,7 @@ func TestFileAPIAlertHistoryNewestFirstAndLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AlertHistory(0, 0): %v", err)
 	}
-	wantAll := []core.AlertRecord{
+	wantAll := []protocol.AlertRecord{
 		{Key: "mem", Severity: "warning", Kind: "fire", Source: "threshold", Time: 300, Acked: false, Title: "Mem high"},
 		{Key: "cpu", Severity: "critical", Kind: "recover", Source: "threshold", Time: 200, Acked: false, Title: "CPU normal"},
 		{Key: "cpu", Severity: "critical", Kind: "fire", Source: "threshold", Time: 100, Acked: false, Title: "CPU high"},

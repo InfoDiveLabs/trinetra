@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"os"
 	"strings"
 	"testing"
@@ -229,15 +228,12 @@ func TestRunDueCheckFreshPointerEndsEpisode(t *testing.T) {
 	}
 }
 
-// captureLog redirects the standard logger's output to a buffer for the rest
+// captureLog redirects the daemon's log output to a buffer for the rest
 // of the test, restoring it on cleanup.
-func captureLog(t *testing.T) *bytes.Buffer {
+func captureLog(t *testing.T) *lockedLogBuf {
 	t.Helper()
-	var buf bytes.Buffer
-	orig := log.Writer()
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(orig) })
-	return &buf
+	buf, _ := withJournal(t)
+	return buf
 }
 
 // TestRunDueCheckNeverVerifiedPointer: freeze detection only makes sense once a host has
@@ -379,5 +375,36 @@ func TestNotifyPendingResultLegacyLast(t *testing.T) {
 	notifyPendingResult(p, func(a Alert) { got = append(got, a) })
 	if len(got) != 1 {
 		t.Fatalf("alerts = %d, want 1: %+v", len(got), got)
+	}
+}
+
+func TestUpdateAvailableOnMasterNamesTheRolloutCommand(t *testing.T) {
+	st := update.State{Available: "0.5.0"}
+	plain, _ := updateAvailableAlert(st, mustVer("0.4.1"))
+	master, ok := updateAvailableAlertHint(st, mustVer("0.4.1"), true)
+	if !ok || master.Title == plain.Title || !strings.Contains(master.Title, "fleet rollout") {
+		t.Fatalf("master title = %q, plain = %q", master.Title, plain.Title)
+	}
+	if strings.Contains(master.Title, "sudo trinetra update apply") {
+		t.Fatalf("master still told to apply locally: %q", master.Title)
+	}
+}
+
+func TestUpdateLoopTickUsesRolloutHint(t *testing.T) {
+	p := testUpdatePaths(t)
+	update.SaveState(p.dir(), update.State{Available: "0.5.0"})
+	cfg := config.Default()
+	cfg.Update.Channel = "off"
+	u := updater{paths: p, keys: testKeys(), now: time.Now, running: mustVer("0.4.1"), rolloutHint: func() bool { return true }}
+	var got []Alert
+	updateLoopTick(context.Background(), u, cfg, func(a Alert) { got = append(got, a) })
+	found := false
+	for _, a := range got {
+		if a.Key == "update:available" && strings.Contains(a.Title, "fleet rollout") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("alerts = %+v", got)
 	}
 }

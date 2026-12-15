@@ -1,12 +1,16 @@
 package trinetra
 
 import (
-	"log"
+	"context"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
+	"github.com/InfoDiveLabs/trinetra/internal/version"
 )
 
 // This file implements the web supervisor: the goroutine IN the core trinetra daemon that
@@ -21,10 +25,14 @@ type supervisedProc interface {
 
 // execProc adapts *exec.Cmd to supervisedProc.
 type execProc struct {
-	cmd *exec.Cmd
+	cmd  *exec.Cmd
+	tail *tailBuffer
 }
 
 func (p *execProc) Wait() error { return p.cmd.Wait() }
+
+// Tail returns the cleaned last output of the process, if it was captured.
+func (p *execProc) Tail() string { return p.tail.Tail() }
 
 // Kill sends an immediate kill (SIGKILL via os.Process.Kill) rather than a graceful
 // SIGTERM-then-wait. trinetra-web holds no state of its own.
@@ -37,6 +45,7 @@ var startWebProc = func(path string, env []string) (supervisedProc, error) {
 	cmd.Env = env
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	setParentDeathSignal(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -53,7 +62,7 @@ var resolveWebPlugin = func() (string, error) {
 var supervisorSleep = func(d time.Duration) { time.Sleep(d) }
 
 // supervisorLog is the seam over logging.
-var supervisorLog = log.Printf
+var supervisorLog = errlog.For("web").Stamped()
 
 // timeNow is the seam over the clock, so tests can freeze time for the
 // "healthy child resets backoff" logic.
@@ -73,75 +82,35 @@ func shouldStartWeb(cfg *config.Config, socketUp bool) bool {
 
 // startWeb launches the web supervisor goroutine and returns a stop func that signals the
 // loop to exit, kills any running child, and blocks until the loop has actually exited.
+// stop is safe to call more than once.
 func startWeb(socketPath, token string) (stop func()) {
-	stopCh := make(chan struct{})
-	done := make(chan struct{})
-	go superviseWeb(socketPath, token, stopCh, done)
-	return func() {
-		close(stopCh)
-		<-done
+	env := os.Environ()
+	if dir := daemonJournal.Dir(); dir != "" {
+		env = append(env, "TRINETRA_ERRORS_DIR="+dir)
 	}
+	return startCompanion(companionSpec{
+		Name:    "web",
+		Resolve: func() (string, error) { return resolveWebPlugin() },
+		Env: append(env,
+			"TRINETRA_CONTROL_SOCKET="+socketPath,
+			"TRINETRA_CONTROL_TOKEN="+token,
+			// Compat: kept for one release so a pre-rename serverwatch-web binary (which only reads
+			// the old names) still works when spawned by a new core.
+			"SERVERWATCH_CONTROL_SOCKET="+socketPath,
+			"SERVERWATCH_CONTROL_TOKEN="+token,
+		),
+		Start:  func(path string, env []string) (supervisedProc, error) { return startWebProc(path, env) },
+		OnExit: func(error, time.Duration) bool { adoptWebCrash(daemonJournal); return true },
+		Log:    supervisorLog,
+	})
 }
 
-// superviseWeb resolves and spawns trinetra-web, then restarts it with capped backoff
-// whenever it exits on its own, until stopCh closes.
-func superviseWeb(socketPath, token string, stopCh <-chan struct{}, done chan<- struct{}) {
-	defer close(done)
-	env := append(os.Environ(),
-		"TRINETRA_CONTROL_SOCKET="+socketPath,
-		"TRINETRA_CONTROL_TOKEN="+token,
-		// Compat: kept for one release so a pre-rename serverwatch-web binary (which only reads
-		// the old names) still works when spawned by a new core.
-		"SERVERWATCH_CONTROL_SOCKET="+socketPath,
-		"SERVERWATCH_CONTROL_TOKEN="+token,
-	)
-
-	backoff := webBackoffMin
-	for {
-		select {
-		case <-stopCh:
-			return
-		default:
-		}
-
-		path, err := resolveWebPlugin()
-		if err != nil {
-			supervisorLog("web: refusing to start trinetra-web: %v (run `trinetra install` after a rebuild)", err)
-			if !sleepOrStop(backoff, stopCh) {
-				return
-			}
-			backoff = nextBackoff(backoff)
-			continue
-		}
-
-		proc, err := startWebProc(path, env)
-		if err != nil {
-			supervisorLog("web: failed to spawn %s: %v", path, err)
-			if !sleepOrStop(backoff, stopCh) {
-				return
-			}
-			backoff = nextBackoff(backoff)
-			continue
-		}
-
-		start := timeNow()
-		waitCh := make(chan error, 1)
-		go func() { waitCh <- proc.Wait() }()
-		select {
-		case <-stopCh:
-			_ = proc.Kill()
-			<-waitCh
-			return
-		case werr := <-waitCh:
-			supervisorLog("web: trinetra-web exited: %v", werr)
-			if timeNow().Sub(start) >= webBackoffReset {
-				backoff = webBackoffMin
-			}
-			if !sleepOrStop(backoff, stopCh) {
-				return
-			}
-			backoff = nextBackoff(backoff)
-		}
+func adoptWebCrash(j *errlog.Journal) {
+	if j == nil {
+		return
+	}
+	if _, err := errlog.AdoptCrashOutput(j.Dir(), "trinetra-web", j, version.String()); err != nil {
+		supervisorLog.Warnf("web: crash output: adopt failed: %v", err)
 	}
 }
 
@@ -154,14 +123,24 @@ func nextBackoff(d time.Duration) time.Duration {
 // for the sleep to finish) if stopCh closes first.
 func sleepOrStop(d time.Duration, stopCh <-chan struct{}) bool {
 	slept := make(chan struct{})
-	go func() {
-		supervisorSleep(d)
+	sleep := supervisorSleep
+	safego.Once("companion:sleep", func(context.Context) {
+		sleep(d)
 		close(slept)
-	}()
+	})
 	select {
 	case <-slept:
 		return true
 	case <-stopCh:
 		return false
+	}
+}
+
+// runStops calls each stop func that has been stored, in order.
+func runStops(stops ...*atomic.Pointer[func()]) {
+	for _, s := range stops {
+		if stop := s.Load(); stop != nil {
+			(*stop)()
+		}
 	}
 }

@@ -57,7 +57,7 @@ func TestAlertLogTee(t *testing.T) {
 func TestOutboxTeeAppendsAllKinds(t *testing.T) {
 	ob, _ := fleet.OpenOutbox(t.TempDir(), 64<<20)
 	defer ob.Close()
-	tee := newOutboxTee(ob, t.Logf)
+	tee := newOutboxTee(ob, funcLog(t.Logf))
 	tee.Samples(100, MetricSet{"cpu": 1})
 	tee.Event(DownEvent{Type: "power_down", Start: 50, End: 60, DurationSec: 10})
 	tee.Alert(AlertEvent{Time: 101, Key: "cpu"})

@@ -7,13 +7,13 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // TestRunStatusJSON: `status --json` emits valid JSON carrying the snapshot's fields (json
 // tags), for piping into jq etc. The --json flag may appear anywhere in the args.
 func TestRunStatusJSON(t *testing.T) {
-	api := &fakeAPI{snapshot: core.DashboardView{Online: true, CPU: 42.5, Cores: 8}}
+	api := &fakeAPI{snapshot: protocol.DashboardView{Online: true, CPU: 42.5, Cores: 8}}
 	var buf bytes.Buffer
 	if code := run(api, []string{"status", "--json"}, &buf); code != 0 {
 		t.Fatalf("status --json exit = %d, want 0\n%s", code, buf.String())
@@ -29,7 +29,7 @@ func TestRunStatusJSON(t *testing.T) {
 
 // TestRunAlertsJSON: `alerts --json` emits a JSON array of the active alerts.
 func TestRunAlertsJSON(t *testing.T) {
-	api := &fakeAPI{active: []core.AlertRecord{{Key: "docker:web", Severity: "critical"}}}
+	api := &fakeAPI{active: []protocol.AlertRecord{{Key: "docker:web", Severity: "critical"}}}
 	var buf bytes.Buffer
 	if code := run(api, []string{"--json", "alerts"}, &buf); code != 0 {
 		t.Fatalf("alerts --json exit = %d, want 0", code)

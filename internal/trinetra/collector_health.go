@@ -8,7 +8,7 @@ import "fmt"
 const collectorAlertThreshold = 3
 
 // slowCollectorKeys is the fixed set of slow-tier collectors whose health is tracked.
-var slowCollectorKeys = []string{"disk", "docker", "services", "smart"}
+var slowCollectorKeys = []string{"disk", "docker", "services", "smart", "zfs"}
 
 // CollectorStat is one collector's rolling health (#110): Fails is the count of consecutive
 // failed cycles (0 when healthy).
@@ -87,6 +87,10 @@ func carryForwardFailedCollectors(prev *Snapshot, cur *Snapshot) {
 	if _, failed := cur.CollectorErrors["smart"]; failed {
 		cur.SmartHealth = prev.SmartHealth
 		cur.SmartAttrs = prev.SmartAttrs
+	}
+	if _, failed := cur.CollectorErrors["zfs"]; failed {
+		cur.ZFSPools = prev.ZFSPools
+		cur.ZFSStatus = prev.ZFSStatus
 	}
 	cur.SlowStale = true
 }

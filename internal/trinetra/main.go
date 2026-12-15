@@ -90,12 +90,20 @@ func Main(args []string) int {
 		return cmdDowntime(args[1:])
 	case "alerts":
 		return cmdAlerts(args[1:])
+	case "errors":
+		return cmdErrors(args[1:])
 	case "fleet":
 		return cmdFleet(args[1:])
 	case "status-page":
 		return cmdStatusPage(args[1:])
 	case "update":
 		return cmdUpdate(args[1:])
+	case "plugin":
+		return cmdPlugin(args[1:])
+	case "plugin-exec":
+		return cmdPluginExec(args[1:])
+	case "apparmor-install":
+		return cmdAppArmorInstall(args[1:])
 	case "cli":
 		return cmdFrontDoor("cli", "ctl", args[1:])
 	case "web":
@@ -179,6 +187,8 @@ usage:
   trinetra alerts [list] [--since 24h] [--limit 20]
   trinetra alerts ack <key>
   trinetra alerts unack <key>
+  trinetra errors [--since 24h] [--component C] [--host H] [--json]
+  trinetra errors show <err_id> [--json]
   trinetra fleet init --address HOST[,IP] [--port 9443]
   trinetra fleet join <code> [--name NAME] | leave [--purge] | disable [--purge]
   trinetra fleet status | nodes [--tag T] [--state S] [--q TEXT]
@@ -186,6 +196,7 @@ usage:
   trinetra fleet token create [--tags a,b] [--ttl 1h] [--uses 1] | list | delete <id>
   trinetra status-page service|incident ...   # manage the public status page (services, incidents)
   trinetra update status [--json] | check | apply [--version V] [--bundle DIR] [--channel C] [--force] | rollback
+  trinetra plugin catalog|install|enable|disable|remove|update|set|list|status|push|dev ...   # manage plugins
   trinetra cli                       # interactive management (trinetra-ctl)
   trinetra web                       # web UI (trinetra-web)
   trinetra users list | invite --role R | set-role <name> <role> | remove <name>   # web UI users`

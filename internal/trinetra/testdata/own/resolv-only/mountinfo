@@ -1,0 +1,12 @@
+22 29 0:21 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+23 29 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:13 - proc proc rw
+24 29 0:5 / /dev rw,nosuid,relatime shared:2 - devtmpfs udev rw,size=1967200k,nr_inodes=491800,mode=755,inode64
+25 24 0:23 / /dev/pts rw,nosuid,noexec,relatime shared:3 - devpts devpts rw,gid=5,mode=620,ptmxmode=000
+26 29 0:24 / /run rw,nosuid,nodev,noexec,relatime shared:5 - tmpfs tmpfs rw,size=401404k,mode=755,inode64
+29 1 252:1 / / rw,relatime shared:1 - ext4 /dev/vda1 rw,discard,errors=remount-ro,commit=30
+30 22 0:6 / /sys/kernel/security rw,nosuid,nodev,noexec,relatime shared:8 - securityfs securityfs rw
+31 24 0:25 / /dev/shm rw,nosuid,nodev shared:4 - tmpfs tmpfs rw,inode64
+33 22 0:27 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot
+62 29 252:15 / /boot/efi rw,relatime shared:31 - vfat /dev/vda15 rw,fmask=0077,dmask=0077,codepage=437,iocharset=iso8859-1,shortname=mixed,errors=remount-ro
+612 26 0:45 / /run/user/1000 rw,nosuid,nodev,relatime shared:340 - tmpfs tmpfs rw,size=401400k,nr_inodes=100350,mode=700,uid=1000,gid=1000,inode64
+640 29 0:24 /systemd/resolve/stub-resolv.conf /etc/resolv.conf ro,nosuid,nodev,noexec,relatime - tmpfs tmpfs rw,size=401404k,mode=755,inode64

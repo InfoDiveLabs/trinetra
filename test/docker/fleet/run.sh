@@ -87,6 +87,8 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
+trap 'trap "" INT TERM; STEP=; exit 130' INT
+trap 'trap "" INT TERM; STEP=; exit 143' TERM
 
 step() { STEP="$1"; echo "== $1 == (+$(( $(date +%s) - T_START ))s)"; }
 pass() { echo "PASS $STEP${1:+: $1}"; }
@@ -153,7 +155,7 @@ incident_acked() { on master trinetra fleet incident "$1" | grep "^acked by: " >
 # triggering the action being waited on (set as a plain global right before
 # each wait_until call; bash resolves it at call time, not definition time).
 mem_delivered_once() { [ "$(msg_count "child1: mem =")" -gt "$BASE_MEM" ]; }
-fallback_delivered_once() { [ "$(msg_count "via local fallback: master unreachable")" -gt "$BASE_FALLBACK" ]; }
+fallback_delivered_once() { [ "$(msg_count "via local fallback: master did not confirm delivery")" -gt "$BASE_FALLBACK" ]; }
 mem_routed_once() { [ "$(msg_count "child2: mem =")" -gt "$BASE_C2MEM3" ]; }
 # replica_has_min <node-id> <metric> <n>: the master's replica of that node's
 # raw series already holds at least n whole records (tscmp's .tsd layout: a
@@ -524,23 +526,23 @@ echo "  child1 mem incident $INC1 delivered once, from the master, prefixed with
 DISK_TARGET=$(on child1 trinetra monitor list | awk '$1 ~ /^disk:/ {print $1; exit}')
 [ -n "$DISK_TARGET" ] || fail "child1 has no discovered disk:* target to threshold (monitor list): $(on child1 trinetra monitor list)"
 echo "  using child1's discovered disk target: $DISK_TARGET"
-BASE_FALLBACK=$(msg_count "via local fallback: master unreachable")
+BASE_FALLBACK=$(msg_count "via local fallback: master did not confirm delivery")
 docker network disconnect "$NET" "$(ctr child1)"
 on child1 trinetra monitor threshold "$DISK_TARGET" 1 >/dev/null || fail "monitor threshold $DISK_TARGET failed"
 wait_until 85 "child1 link retrying (handoff)" link_is child1 retrying
 wait_until $(( FALLBACK_AFTER + 60 )) "child1 delivered its disk alert via local fallback" fallback_delivered_once
 sleep $(( 3 * FAST ))
-AFTER_FALLBACK=$(msg_count "via local fallback: master unreachable")
+AFTER_FALLBACK=$(msg_count "via local fallback: master did not confirm delivery")
 [ "$AFTER_FALLBACK" -eq $(( BASE_FALLBACK + 1 )) ] || fail "expected exactly one local-fallback message, got $(( AFTER_FALLBACK - BASE_FALLBACK ))"
-mocktg_has "via local fallback: master unreachable" || fail "mock telegram never got a local-fallback message"
+mocktg_has "via local fallback: master did not confirm delivery" || fail "mock telegram never got a local-fallback message"
 [ "$(msg_count "child1: $DISK_TARGET =")" -eq 0 ] || fail "the master delivered child1's disk alert even though child1 was partitioned"
-echo "  child1 delivered its own disk alert locally after ${FALLBACK_AFTER}s of no receipt, prefixed 'via local fallback: master unreachable'"
+echo "  child1 delivered its own disk alert locally after ${FALLBACK_AFTER}s of no receipt, prefixed 'via local fallback: master did not confirm delivery'"
 
 docker network connect "$NET" "$(ctr child1)"
 wait_until 60 "child1 link linked after handoff" link_is child1 linked
 wait_until 60 "child1 outbox drained after handoff" unsent_is_zero child1
 sleep $(( 3 * FAST ))
-[ "$(msg_count "via local fallback: master unreachable")" -eq "$AFTER_FALLBACK" ] || fail "the master re-sent the already-fallback-delivered disk alert after reconnecting"
+[ "$(msg_count "via local fallback: master did not confirm delivery")" -eq "$AFTER_FALLBACK" ] || fail "the master re-sent the already-fallback-delivered disk alert after reconnecting"
 [ "$(msg_count "child1: $DISK_TARGET =")" -eq 0 ] || fail "the master sent a duplicate child1 disk message after reconnecting"
 SWAP_INC=$(on master trinetra fleet incidents --node "$ID_child1" --state firing | awk '$0 ~ /disk:/ {print $1; exit}')
 [ -n "$SWAP_INC" ] || fail "the master never recorded child1's fallback-delivered disk incident after reconnecting"
@@ -762,10 +764,6 @@ on master trinetra config set public.enabled true >/dev/null
 on master trinetra status-page service add api --name "API" --hold 30s --target "node:$ID_child1" >/dev/null \
   || fail "status-page service add"
 stop_daemon master
-# stopping the daemon leaves its trinetra-web child running on :8088; the
-# restarted daemon's own web plugin could not bind it.
-on master sh -c 'pkill -f "[t]rinetra-web" || true'
-wait_until 30 "old trinetra-web to exit" on master sh -c '! pgrep -f "[t]rinetra-web"'
 start_daemon master
 wait_until 30 "trinetra-web listening again" on solo curl -sf -o /dev/null http://master:8088/login
 sp_service_operational() { on master trinetra status-page service list | grep -E '^api .*operational' >/dev/null; }

@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -99,6 +100,10 @@ type Config struct {
 		SmartAttrs *bool `json:"smart_attrs,omitempty"`
 		// SmartInterval is the minimum seconds between SMART scans.
 		SmartInterval int `json:"smart_interval,omitempty"`
+		// ZFS gates the slow-tier ZFS pool collector; nil means auto (on when zpool is on PATH).
+		ZFS *bool `json:"zfs,omitempty"`
+		// ZFSScrubMaxDays is the scrub age in days past which a pool raises a warning.
+		ZFSScrubMaxDays int `json:"zfs_scrub_max_days,omitempty"`
 		// PublicIP gates the host's public-IP lookup (#102), an outbound call to a third-party
 		// echo service.
 		PublicIP *bool `json:"public_ip,omitempty"`
@@ -162,7 +167,233 @@ type Config struct {
 		Source        string `json:"source,omitempty"`         // github | none; "" = github
 		GitHubToken   string `json:"github_token,omitempty"`   // read-only token for a private repo
 		CheckInterval string `json:"check_interval,omitempty"` // Go duration >= 1h; "" = 24h
+		FleetRollout  string `json:"fleet_rollout,omitempty"`  // accept | refuse; "" = accept
 	} `json:"update"`
+	// Plugins configures the plugin system.
+	Plugins struct {
+		AllowUnverified *bool  `json:"allow_unverified,omitempty"`
+		RegistryURL     string `json:"registry_url,omitempty"`
+		// AllowUnisolated lets plugins run without any isolation on hosts that cannot provide it.
+		AllowUnisolated bool `json:"allow_unisolated,omitempty"`
+		// MaxMemory, MaxCPU and MaxTasks bound what resources.raise may grant; LogRoots bound where logs.files may read.
+		MaxMemory string   `json:"max_memory,omitempty"`
+		MaxCPU    string   `json:"max_cpu,omitempty"`
+		MaxTasks  int      `json:"max_tasks,omitempty"`
+		LogRoots  []string `json:"log_roots,omitempty"`
+		// ControlDeny names targets (a trailing * is a prefix) that plugins may never act on.
+		ControlDeny         []string `json:"control_deny,omitempty"`
+		AcceptPushedControl bool     `json:"accept_pushed_control,omitempty"`
+		UnverifiedMaxRisk   string   `json:"unverified_max_risk,omitempty"`
+	} `json:"plugins"`
+}
+
+// DefaultPluginRegistryURL is where the signed plugin index is fetched from by default.
+const DefaultPluginRegistryURL = "https://github.com/InfoDiveLabs/trinetra-plugins/releases/download/index/"
+
+// PluginsAllowUnverified defaults to true when unset.
+func (c *Config) PluginsAllowUnverified() bool {
+	return c.Plugins.AllowUnverified == nil || *c.Plugins.AllowUnverified
+}
+
+// PluginsControlDeny lists target names (containers, units, guests, programs; a trailing * is a prefix) no plugin may act on.
+func (c *Config) PluginsControlDeny() []string {
+	return append([]string(nil), c.Plugins.ControlDeny...)
+}
+
+// PluginsAcceptPushedControl reports whether fleet pushes of high or critical permissions are taken; default false.
+func (c *Config) PluginsAcceptPushedControl() bool { return c.Plugins.AcceptPushedControl }
+
+// PluginsUnverifiedMaxRisk is the highest risk tier an unverified plugin may be granted; default high. An invalid stored value resolves to low.
+func (c *Config) PluginsUnverifiedMaxRisk() string {
+	r := c.Plugins.UnverifiedMaxRisk
+	if r == "" {
+		return "high"
+	}
+	if validPluginRisk(r) {
+		return r
+	}
+	return "low"
+}
+
+func validPluginRisk(r string) bool {
+	return r == "low" || r == "medium" || r == "high" || r == "critical"
+}
+
+// SamePlugins reports whether a and b hold identical plugins sections.
+func SamePlugins(a, b *Config) bool {
+	x, errA := json.Marshal(a.Plugins)
+	y, errB := json.Marshal(b.Plugins)
+	return errA == nil && errB == nil && string(x) == string(y)
+}
+
+var pluginControlDenyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:+-]{0,199}\*?$`)
+
+func parsePluginControlDeny(val string) ([]string, error) {
+	parts := strings.Split(val, ",")
+	if len(parts) > 64 {
+		return nil, fmt.Errorf("plugins.control_deny invalid: at most 64 entries")
+	}
+	for _, p := range parts {
+		if !pluginControlDenyRE.MatchString(p) {
+			return nil, fmt.Errorf("plugins.control_deny %q invalid: want names (containers, units, guests, programs), optionally ending in *, separated by commas", p)
+		}
+	}
+	return parts, nil
+}
+
+// Defaults of the plugin limit ceilings and log roots.
+const (
+	DefaultPluginMaxMemory = "1G"
+	DefaultPluginMaxCPU    = "200%"
+	DefaultPluginMaxTasks  = 512
+	DefaultPluginLogRoot   = "/var/log"
+
+	pluginMinMemoryMiB = 256
+	pluginMinCPU       = 50
+	pluginMinTasks     = 64
+)
+
+// PluginsMaxMemory is the largest memory a plugin may be granted; default 1G.
+func (c *Config) PluginsMaxMemory() string {
+	if c.Plugins.MaxMemory == "" {
+		return DefaultPluginMaxMemory
+	}
+	return c.Plugins.MaxMemory
+}
+
+// PluginsMaxCPU is the largest CPU quota a plugin may be granted; default 200%.
+func (c *Config) PluginsMaxCPU() string {
+	if c.Plugins.MaxCPU == "" {
+		return DefaultPluginMaxCPU
+	}
+	return c.Plugins.MaxCPU
+}
+
+// PluginsMaxTasks is the most tasks a plugin may be granted; default 512.
+func (c *Config) PluginsMaxTasks() int {
+	if c.Plugins.MaxTasks == 0 {
+		return DefaultPluginMaxTasks
+	}
+	return c.Plugins.MaxTasks
+}
+
+// PluginsLogRoots are the directories logs.files patterns must sit in; default /var/log.
+func (c *Config) PluginsLogRoots() []string {
+	if len(c.Plugins.LogRoots) == 0 {
+		return []string{DefaultPluginLogRoot}
+	}
+	return append([]string(nil), c.Plugins.LogRoots...)
+}
+
+// pluginProtectedDirs are Trinetra's own state, runtime, plugin and binary directories; no log root may hold or sit in one.
+var pluginProtectedDirs = []string{"/var/lib/trinetra", "/var/lib/private", "/usr/local/lib/trinetra", "/usr/local/bin", "/run/trinetra"}
+
+var pluginDeniedRoots = []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/proc", "/sys", "/dev", "/root"}
+
+func parseCanonicalUint(s string) (uint64, error) {
+	if s == "" || len(s) > 10 || s[0] == '0' {
+		return 0, fmt.Errorf("not a canonical number")
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, fmt.Errorf("not a canonical number")
+		}
+	}
+	return strconv.ParseUint(s, 10, 32)
+}
+
+// ValidatePlugins checks the plugin ceilings and log roots as stored; unset values are the defaults.
+func (c *Config) ValidatePlugins() error {
+	var t Config
+	if c.Plugins.MaxMemory != "" {
+		if err := t.Set("plugins.max_memory", c.Plugins.MaxMemory); err != nil {
+			return err
+		}
+	}
+	if c.Plugins.MaxCPU != "" {
+		if err := t.Set("plugins.max_cpu", c.Plugins.MaxCPU); err != nil {
+			return err
+		}
+	}
+	if c.Plugins.MaxTasks != 0 {
+		if err := t.Set("plugins.max_tasks", strconv.Itoa(c.Plugins.MaxTasks)); err != nil {
+			return err
+		}
+	}
+	if len(c.Plugins.LogRoots) > 0 {
+		if err := t.Set("plugins.log_roots", strings.Join(c.Plugins.LogRoots, ",")); err != nil {
+			return err
+		}
+	}
+	if len(c.Plugins.ControlDeny) > 0 {
+		if err := t.Set("plugins.control_deny", strings.Join(c.Plugins.ControlDeny, ",")); err != nil {
+			return err
+		}
+	}
+	if c.Plugins.UnverifiedMaxRisk != "" {
+		if err := t.Set("plugins.unverified_max_risk", c.Plugins.UnverifiedMaxRisk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parsePluginMemory(key, val string) (int, error) {
+	var n uint64
+	var err error
+	if len(val) >= 2 && (val[len(val)-1] == 'M' || val[len(val)-1] == 'G') {
+		n, err = parseCanonicalUint(val[:len(val)-1])
+	}
+	if err != nil || n == 0 {
+		return 0, fmt.Errorf("%s %q invalid: want an integer with M or G, such as 1G", key, val)
+	}
+	if val[len(val)-1] == 'G' {
+		n *= 1024
+	}
+	if n > 1<<20 {
+		return 0, fmt.Errorf("%s %q invalid: too large", key, val)
+	}
+	return int(n), nil
+}
+
+func parsePluginLogRoots(val string) ([]string, error) {
+	var out []string
+	for _, r := range strings.Split(val, ",") {
+		r = strings.TrimSpace(r)
+		switch {
+		case r == "":
+			return nil, fmt.Errorf("plugins.log_roots %q invalid: empty entry", val)
+		case !strings.HasPrefix(r, "/") || filepath.Clean(r) != r || strings.ContainsAny(r, "\x00*?[\\"):
+			return nil, fmt.Errorf("plugins.log_roots %q invalid: want clean absolute directories without wildcards", r)
+		case strings.ContainsAny(r, " \t\"'`") || strings.IndexFunc(r, func(c rune) bool { return c < 0x20 || c == 0x7f }) >= 0:
+			return nil, fmt.Errorf("plugins.log_roots %q invalid: whitespace, quotes and control characters are not allowed", r)
+		case strings.Count(r, "/") < 2:
+			return nil, fmt.Errorf("plugins.log_roots %q invalid: want at least two path segments, such as /var/log", r)
+		}
+		for _, d := range pluginDeniedRoots {
+			if r == d || strings.HasPrefix(r, d+"/") {
+				return nil, fmt.Errorf("plugins.log_roots %q invalid: %s is not a log directory", r, d)
+			}
+		}
+		for _, d := range pluginProtectedDirs {
+			if strings.HasPrefix(r, d) || strings.HasPrefix(d, r+"/") {
+				return nil, fmt.Errorf("plugins.log_roots %q invalid: it holds or lies inside %s, which plugins must never read", r, d)
+			}
+		}
+		if strings.HasPrefix(r, "/run/trinetra") {
+			return nil, fmt.Errorf("plugins.log_roots %q invalid: /run/trinetra* is Trinetra's runtime directory", r)
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// PluginsRegistryURL defaults to DefaultPluginRegistryURL.
+func (c *Config) PluginsRegistryURL() string {
+	if c.Plugins.RegistryURL == "" {
+		return DefaultPluginRegistryURL
+	}
+	return c.Plugins.RegistryURL
 }
 
 // KeepFleetIdentity copies the fleet identity keys (role, address, master URL, CA pin, node
@@ -217,6 +448,23 @@ func (c *Config) SmartIntervalSec() int {
 		return 1800
 	}
 	return c.Collect.SmartInterval
+}
+
+// ZFSSetting reports the ZFS collector gate: auto when collect.zfs is unset, otherwise on is
+// the explicit value.
+func (c *Config) ZFSSetting() (on, auto bool) {
+	if c.Collect.ZFS == nil {
+		return false, true
+	}
+	return *c.Collect.ZFS, false
+}
+
+// ZFSScrubMaxDaysN is the effective scrub-age warning limit in days; unset/<=0 means 35.
+func (c *Config) ZFSScrubMaxDaysN() int {
+	if c.Collect.ZFSScrubMaxDays <= 0 {
+		return 35
+	}
+	return c.Collect.ZFSScrubMaxDays
 }
 
 // EnrollMaxAttempts is the effective number of consecutive wrong "/start <pin>"
@@ -299,7 +547,7 @@ func (c *Config) StatusAutoResolveAfter() time.Duration {
 }
 
 // FleetFallbackAfter is how long a child waits for the master's receipt of a routed alert
-// before delivering locally ("via local fallback: master unreachable"); default 2m.
+// before delivering locally ("via local fallback: master did not confirm delivery"); default 2m.
 func (c *Config) FleetFallbackAfter() time.Duration {
 	if d, err := time.ParseDuration(c.Fleet.FallbackAfter); err == nil && d > 0 {
 		return d
@@ -331,6 +579,14 @@ func (c *Config) UpdateSource() string {
 		return "github"
 	}
 	return c.Update.Source
+}
+
+// UpdateFleetRollout is whether this host takes fleet rollout offers: "accept" (default) or "refuse".
+func (c *Config) UpdateFleetRollout() string {
+	if c.Update.FleetRollout == "" {
+		return "accept"
+	}
+	return c.Update.FleetRollout
 }
 
 // UpdateCheckInterval is the effective interval between self-update checks: unset,
@@ -607,6 +863,9 @@ func Load(path string) (*Config, error) {
 	if err := json.Unmarshal(b, c); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	if err := c.ValidatePlugins(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	if c.SampleInterval == 0 {
 		c.SampleInterval = 60
 	}
@@ -739,6 +998,14 @@ func (c *Config) Get(key string) (string, bool) {
 		return strconv.FormatBool(c.SmartAttrsEnabled()), true
 	case "collect.smart_interval":
 		return strconv.Itoa(c.SmartIntervalSec()), true
+	case "collect.zfs":
+		on, auto := c.ZFSSetting()
+		if auto {
+			return "auto", true
+		}
+		return strconv.FormatBool(on), true
+	case "collect.zfs_scrub_max_days":
+		return strconv.Itoa(c.ZFSScrubMaxDaysN()), true
 	case "setup.completed":
 		return strconv.FormatBool(c.Setup.Completed), true
 	case "web.enabled":
@@ -805,6 +1072,28 @@ func (c *Config) Get(key string) (string, bool) {
 			return "24h", true
 		}
 		return c.Update.CheckInterval, true
+	case "plugins.allow_unverified":
+		return strconv.FormatBool(c.PluginsAllowUnverified()), true
+	case "plugins.registry_url":
+		return c.PluginsRegistryURL(), true
+	case "plugins.allow_unisolated":
+		return strconv.FormatBool(c.Plugins.AllowUnisolated), true
+	case "plugins.max_memory":
+		return c.PluginsMaxMemory(), true
+	case "plugins.max_cpu":
+		return c.PluginsMaxCPU(), true
+	case "plugins.max_tasks":
+		return strconv.Itoa(c.PluginsMaxTasks()), true
+	case "plugins.log_roots":
+		return strings.Join(c.PluginsLogRoots(), ","), true
+	case "plugins.control_deny":
+		return strings.Join(c.Plugins.ControlDeny, ","), true
+	case "plugins.accept_pushed_control":
+		return strconv.FormatBool(c.PluginsAcceptPushedControl()), true
+	case "plugins.unverified_max_risk":
+		return c.PluginsUnverifiedMaxRisk(), true
+	case "update.fleet_rollout":
+		return c.UpdateFleetRollout(), true
 	}
 	return "", false
 }
@@ -1001,6 +1290,22 @@ func (c *Config) Set(key, val string) error {
 			return fmt.Errorf("collect.smart_interval must be an integer >= 1")
 		}
 		c.Collect.SmartInterval = n
+	case "collect.zfs":
+		if strings.EqualFold(val, "auto") {
+			c.Collect.ZFS = nil
+			return nil
+		}
+		b, err := strconv.ParseBool(val)
+		if err != nil {
+			return fmt.Errorf("collect.zfs: want true, false or auto")
+		}
+		c.Collect.ZFS = &b
+	case "collect.zfs_scrub_max_days":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 {
+			return fmt.Errorf("collect.zfs_scrub_max_days must be an integer >= 1")
+		}
+		c.Collect.ZFSScrubMaxDays = n
 	case "setup.completed":
 		b, err := strconv.ParseBool(val)
 		if err != nil {
@@ -1101,8 +1406,8 @@ func (c *Config) Set(key, val string) error {
 		}
 		c.Update.Channel = val
 	case "update.source":
-		if val != "github" && val != "none" {
-			return fmt.Errorf("update.source %q invalid: want one of github|none", val)
+		if val != "github" && val != "none" && val != "fleet" {
+			return fmt.Errorf("update.source %q invalid: want one of github|none|fleet", val)
 		}
 		c.Update.Source = val
 	case "update.github_token":
@@ -1113,6 +1418,99 @@ func (c *Config) Set(key, val string) error {
 			return fmt.Errorf("update.check_interval %q invalid: want a duration >= 1h, e.g. 24h", val)
 		}
 		c.Update.CheckInterval = val
+	case "plugins.allow_unverified":
+		b, err := strconv.ParseBool(val)
+		if err != nil {
+			return fmt.Errorf("plugins.allow_unverified: %w", err)
+		}
+		c.Plugins.AllowUnverified = &b
+	case "plugins.allow_unisolated":
+		b, err := strconv.ParseBool(val)
+		if err != nil {
+			return fmt.Errorf("plugins.allow_unisolated: %w", err)
+		}
+		c.Plugins.AllowUnisolated = b
+	case "plugins.max_memory":
+		if val == "" {
+			c.Plugins.MaxMemory = ""
+			break
+		}
+		n, err := parsePluginMemory(key, val)
+		if err != nil {
+			return err
+		}
+		if n < pluginMinMemoryMiB {
+			return fmt.Errorf("plugins.max_memory %q invalid: below the default plugin limit 256M", val)
+		}
+		c.Plugins.MaxMemory = val
+	case "plugins.max_cpu":
+		if val == "" {
+			c.Plugins.MaxCPU = ""
+			break
+		}
+		n, err := parseCanonicalUint(strings.TrimSuffix(val, "%"))
+		if err != nil || !strings.HasSuffix(val, "%") || n == 0 || n > 1<<16 {
+			return fmt.Errorf("plugins.max_cpu %q invalid: want an integer percentage such as 200%%", val)
+		}
+		if n < pluginMinCPU {
+			return fmt.Errorf("plugins.max_cpu %q invalid: below the default plugin limit 50%%", val)
+		}
+		c.Plugins.MaxCPU = val
+	case "plugins.max_tasks":
+		if val == "" {
+			c.Plugins.MaxTasks = 0
+			break
+		}
+		u, err := parseCanonicalUint(val)
+		n := int(u)
+		if err != nil || n <= 0 || n > 1<<20 {
+			return fmt.Errorf("plugins.max_tasks %q invalid: want a positive integer", val)
+		}
+		if n < pluginMinTasks {
+			return fmt.Errorf("plugins.max_tasks %q invalid: below the default plugin limit 64", val)
+		}
+		c.Plugins.MaxTasks = n
+	case "plugins.log_roots":
+		if val == "" {
+			c.Plugins.LogRoots = nil
+			break
+		}
+		roots, err := parsePluginLogRoots(val)
+		if err != nil {
+			return err
+		}
+		c.Plugins.LogRoots = roots
+	case "plugins.control_deny":
+		if val == "" {
+			c.Plugins.ControlDeny = nil
+			break
+		}
+		deny, err := parsePluginControlDeny(val)
+		if err != nil {
+			return err
+		}
+		c.Plugins.ControlDeny = deny
+	case "plugins.accept_pushed_control":
+		b, err := strconv.ParseBool(val)
+		if err != nil {
+			return fmt.Errorf("plugins.accept_pushed_control: %w", err)
+		}
+		c.Plugins.AcceptPushedControl = b
+	case "plugins.unverified_max_risk":
+		if !validPluginRisk(val) {
+			return fmt.Errorf("plugins.unverified_max_risk %q invalid: want low, medium, high or critical", val)
+		}
+		c.Plugins.UnverifiedMaxRisk = val
+	case "plugins.registry_url":
+		if !strings.HasPrefix(val, "https://") {
+			return fmt.Errorf("plugins.registry_url %q invalid: want an https:// URL", val)
+		}
+		c.Plugins.RegistryURL = val
+	case "update.fleet_rollout":
+		if val != "accept" && val != "refuse" {
+			return fmt.Errorf("update.fleet_rollout %q invalid: want one of accept|refuse", val)
+		}
+		c.Update.FleetRollout = val
 	default:
 		return fmt.Errorf("unknown key %q", key)
 	}
@@ -1191,6 +1589,8 @@ var keyCatalog = []KeyInfo{
 	{Name: "collect.processes", Group: "Collection", Kind: "bool", Help: "Collect the process-table overview."},
 	{Name: "collect.smart_attrs", Group: "Collection", Kind: "bool", Help: "Collect per-device SMART attribute reads."},
 	{Name: "collect.smart_interval", Group: "Collection", Kind: "int", Help: "Minimum seconds between SMART scans."},
+	{Name: "collect.zfs", Group: "Collection", Kind: "string", Help: "Collect ZFS pool health: auto (when zpool is installed), true or false."},
+	{Name: "collect.zfs_scrub_max_days", Group: "Collection", Kind: "int", Help: "Warn when a ZFS pool's last scrub is older than this many days."},
 
 	{Name: "setup.completed", Group: "Setup", Kind: "bool", Help: "Set once the guided first run in trinetra cli is finished or skipped."},
 
@@ -1219,9 +1619,21 @@ var keyCatalog = []KeyInfo{
 	{Name: "server.name", Group: "Identity", Kind: "string", Help: "Display name/id for this host. Defaults to the system hostname."},
 
 	{Name: "update.channel", Group: "Updates", Kind: "enum", Help: "Release channel for signed updates: stable, beta, or off."},
-	{Name: "update.source", Group: "Updates", Kind: "enum", Help: "Where to look for releases: github, or none (bundle directories only)."},
+	{Name: "update.source", Group: "Updates", Kind: "enum", Help: "Where to look for releases: github, none (bundle directories only), or fleet (a child reads the master's relayed, signed pointer and releases)."},
 	{Name: "update.github_token", Group: "Updates", Kind: "string", Secret: true, Help: "Read-only GitHub token, needed while the release repo is private."},
 	{Name: "update.check_interval", Group: "Updates", Kind: "duration", Help: "How often to check for a newer signed release (>= 1h). Default 24h."},
+
+	{Name: "plugins.allow_unverified", Group: "Plugins", Kind: "bool", Help: "Allow installing plugins that are not signed by the Trinetra registry. Default true."},
+	{Name: "plugins.allow_unisolated", Group: "Plugins", Kind: "bool", Help: "Run plugins with no isolation on hosts that cannot isolate them (no systemd, namespaces unavailable). Default false: plugins are refused instead."},
+	{Name: "plugins.max_memory", Group: "Plugins", Kind: "string", Help: "Largest memory a plugin may be granted with resources.raise, such as 1G (default 1G). Plugins asking for more are refused."},
+	{Name: "plugins.max_cpu", Group: "Plugins", Kind: "string", Help: "Largest CPU quota a plugin may be granted with resources.raise; 100% is one core (default 200%)."},
+	{Name: "plugins.max_tasks", Group: "Plugins", Kind: "int", Help: "Most tasks (processes and threads) a plugin may be granted with resources.raise (default 512)."},
+	{Name: "plugins.log_roots", Group: "Plugins", Kind: "csv", Help: "Comma-separated directories plugins with logs.files may read log files from (default /var/log)."},
+	{Name: "plugins.control_deny", Group: "Plugins", Kind: "csv", Help: "Target names (containers, units, guests, programs; a trailing * is a prefix) that plugins may never act on. Host-only."},
+	{Name: "plugins.accept_pushed_control", Group: "Plugins", Kind: "bool", Help: "Take fleet pushes of plugins holding high or critical permissions (default false). Host-only."},
+	{Name: "plugins.unverified_max_risk", Group: "Plugins", Kind: "enum", Help: "Highest risk tier an unverified plugin may be granted: low, medium, high or critical (default high). Host-only."},
+	{Name: "plugins.registry_url", Group: "Plugins", Kind: "string", Help: "https URL of the signed plugin registry index."},
+	{Name: "update.fleet_rollout", Group: "Updates", Kind: "enum", Help: "Whether a fleet child takes rollout offers from its master: accept or refuse."},
 }
 
 // effectiveFastInterval returns c.FastInterval, or the default (5) for a

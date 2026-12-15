@@ -14,12 +14,14 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // buildDashboardView adapts a trinetra.Snapshot into a core.DashboardView.
-func buildDashboardView(snap Snapshot) core.DashboardView {
-	v := core.DashboardView{
+func buildDashboardView(snap Snapshot) protocol.DashboardView {
+	v := protocol.DashboardView{
 		TS:      snap.TS,
 		Online:  snap.Online,
 		CPU:     snap.CPU,
@@ -30,7 +32,7 @@ func buildDashboardView(snap Snapshot) core.DashboardView {
 		Load15:  snap.Load15,
 		TempC:   snap.TempC,
 		Cores:   runtime.NumCPU(),
-		Processes: core.ProcessCounts{
+		Processes: protocol.ProcessCounts{
 			Total:    snap.Processes.Total,
 			Running:  snap.Processes.Running,
 			Sleeping: snap.Processes.Sleeping,
@@ -68,14 +70,14 @@ func buildDashboardView(snap Snapshot) core.DashboardView {
 
 // degradedCollectorViews projects the currently-failing slow-tier collectors (Fails > 0)
 // into DTO views for the dashboard/ctl (#110).
-func degradedCollectorViews(health map[string]CollectorStat) []core.CollectorHealthView {
-	var out []core.CollectorHealthView
+func degradedCollectorViews(health map[string]CollectorStat) []protocol.CollectorHealthView {
+	var out []protocol.CollectorHealthView
 	for _, name := range slowCollectorKeys {
 		st, ok := health[name]
 		if !ok || st.Fails == 0 {
 			continue
 		}
-		out = append(out, core.CollectorHealthView{
+		out = append(out, protocol.CollectorHealthView{
 			Name: name, Fails: st.Fails, LastError: st.LastError, LastSuccessUnix: st.LastSuccessUnix,
 		})
 	}
@@ -93,6 +95,7 @@ func targetViewsFromTargets(targets []Target) []core.TargetView {
 
 func buildMonitoringView(snap Snapshot, cfg *config.Config) core.MonitoringView {
 	var v core.MonitoringView
+	v.ContainerStatsEnabled = cfg != nil && cfg.ContainerStatsEnabled()
 
 	if len(snap.Containers) > 0 {
 		names := make([]string, 0, len(snap.Containers))
@@ -110,6 +113,7 @@ func buildMonitoringView(snap Snapshot, cfg *config.Config) core.MonitoringView 
 				row.NetTxMB = cs.NetTxMB
 				row.HasStats = true
 			}
+			row.Paused = cfg != nil && !cfg.TargetEnabled("docker:"+name)
 			v.Containers = append(v.Containers, row)
 		}
 	}
@@ -137,7 +141,7 @@ func buildMonitoringView(snap Snapshot, cfg *config.Config) core.MonitoringView 
 		v.Processes = make([]core.MonitoringProcessView, 0, len(snap.Processes.Top))
 		for _, p := range snap.Processes.Top {
 			v.Processes = append(v.Processes, core.MonitoringProcessView{
-				PID: p.PID, Name: p.Name, State: p.State, CPUPct: p.CPUPct, MemMiB: p.MemMiB, Threads: p.Threads,
+				PID: p.PID, Name: p.Name, State: p.State, CPUPct: p.CPUPct, MemMiB: p.MemMiB, Threads: p.Threads, StartTicks: p.StartTicks,
 			})
 		}
 	}
@@ -178,13 +182,13 @@ func monitoringDiskViews(disks map[string]float64, detail map[string]DiskDetail)
 
 // topContainers builds the "top by CPU%"/"top by memory" container lists (each capped to
 // dashboardTopContainerCap) from snap.ContainerStats -- read-only.
-func topContainers(states map[string]string, stats map[string]ContainerStat) (byCPU, byMem []core.ContainerView) {
+func topContainers(states map[string]string, stats map[string]ContainerStat) (byCPU, byMem []protocol.ContainerView) {
 	if len(stats) == 0 {
 		return nil, nil
 	}
-	all := make([]core.ContainerView, 0, len(stats))
+	all := make([]protocol.ContainerView, 0, len(stats))
 	for name, cs := range stats {
-		all = append(all, core.ContainerView{
+		all = append(all, protocol.ContainerView{
 			Name:   name,
 			State:  states[name],
 			CPUPct: cs.CPUPct,
@@ -192,14 +196,14 @@ func topContainers(states map[string]string, stats map[string]ContainerStat) (by
 		})
 	}
 
-	byCPUAll := append([]core.ContainerView(nil), all...)
+	byCPUAll := append([]protocol.ContainerView(nil), all...)
 	sort.Slice(byCPUAll, func(i, j int) bool {
 		if byCPUAll[i].CPUPct != byCPUAll[j].CPUPct {
 			return byCPUAll[i].CPUPct > byCPUAll[j].CPUPct
 		}
 		return byCPUAll[i].Name < byCPUAll[j].Name
 	})
-	byMemAll := append([]core.ContainerView(nil), all...)
+	byMemAll := append([]protocol.ContainerView(nil), all...)
 	sort.Slice(byMemAll, func(i, j int) bool {
 		if byMemAll[i].MemMiB != byMemAll[j].MemMiB {
 			return byMemAll[i].MemMiB > byMemAll[j].MemMiB
@@ -214,7 +218,7 @@ func topContainers(states map[string]string, stats map[string]ContainerStat) (by
 // as a plain constant rather than reached into across the package boundary).
 const dashboardTopContainerCap = 4
 
-func capContainers(all []core.ContainerView) []core.ContainerView {
+func capContainers(all []protocol.ContainerView) []protocol.ContainerView {
 	if len(all) > dashboardTopContainerCap {
 		return all[:dashboardTopContainerCap]
 	}
@@ -223,7 +227,7 @@ func capContainers(all []core.ContainerView) []core.ContainerView {
 
 // diskViews merges Snapshot.Disks (mount -> usage%, always populated) with
 // Snapshot.DiskDetail.
-func diskViews(disks map[string]float64, detail map[string]DiskDetail) []core.DiskView {
+func diskViews(disks map[string]float64, detail map[string]DiskDetail) []protocol.DiskView {
 	if len(disks) == 0 {
 		return nil
 	}
@@ -233,9 +237,9 @@ func diskViews(disks map[string]float64, detail map[string]DiskDetail) []core.Di
 	}
 	sort.Strings(mounts)
 
-	out := make([]core.DiskView, 0, len(mounts))
+	out := make([]protocol.DiskView, 0, len(mounts))
 	for _, m := range mounts {
-		dv := core.DiskView{Mount: m, UsagePct: disks[m]}
+		dv := protocol.DiskView{Mount: m, UsagePct: disks[m]}
 		if dd, ok := detail[m]; ok {
 			dv.Device = dd.Device
 			dv.FreeBytes = dd.FreeBytes
@@ -250,7 +254,7 @@ func diskViews(disks map[string]float64, detail map[string]DiskDetail) []core.Di
 
 // netIfaceViews converts Snapshot.NetRates (interface -> IfaceRate) into a slice sorted by
 // interface name -- read-only, see buildDashboardView's CONCURRENCY note.
-func netIfaceViews(rates map[string]IfaceRate) []core.NetIfaceView {
+func netIfaceViews(rates map[string]IfaceRate) []protocol.NetIfaceView {
 	if len(rates) == 0 {
 		return nil
 	}
@@ -260,9 +264,9 @@ func netIfaceViews(rates map[string]IfaceRate) []core.NetIfaceView {
 	}
 	sort.Strings(names)
 
-	out := make([]core.NetIfaceView, 0, len(names))
+	out := make([]protocol.NetIfaceView, 0, len(names))
 	for _, n := range names {
-		out = append(out, core.NetIfaceView{Name: n, RxBps: rates[n].RxBps, TxBps: rates[n].TxBps})
+		out = append(out, protocol.NetIfaceView{Name: n, RxBps: rates[n].RxBps, TxBps: rates[n].TxBps})
 	}
 	return out
 }
@@ -291,11 +295,9 @@ type inprocAPI struct {
 	// enroll is the shared Telegram enrollment-pin holder cmdDaemon also hands to pollLoop
 	// (daemon.go, enroll.go) -- EnrollmentPIN below just reads through it.
 	enroll *enrollState
-	// updateMu/updateInProgress/updateLastErr track a background UpdateApply/UpdateRollback
-	// goroutine: UpdateApply and UpdateRollback below run their fast checks synchronously.
-	updateMu         sync.Mutex
-	updateInProgress bool
-	updateLastErr    string
+	// updates is the single in-flight apply/rollback slot, shared with the fleet rollout code.
+	updates  *updateSlot
+	slotOnce sync.Once
 	// newUpdaterFn is a test seam: it lets a test substitute a fully-controlled updater --
 	// e.g. one whose Source blocks until the test releases it.
 	newUpdaterFn func(*config.Config) updater
@@ -312,51 +314,34 @@ func (a *inprocAPI) newUpdaterFor(c *config.Config) updater {
 	return u
 }
 
-// errUpdateAlreadyRunning is returned by UpdateApply/UpdateRollback while a previous call's
-// background goroutine (beginUpdateWork) is unfinished.
-var errUpdateAlreadyRunning = errors.New("update: an update is already in progress")
-
-// beginUpdateWork claims the single in-flight apply/rollback slot, refusing with
-// errUpdateAlreadyRunning if one is already running.
-func (a *inprocAPI) beginUpdateWork() (done func(error), err error) {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	if a.updateInProgress {
-		return nil, errUpdateAlreadyRunning
-	}
-	a.updateInProgress = true
-	return func(opErr error) {
-		a.updateMu.Lock()
-		defer a.updateMu.Unlock()
-		a.updateInProgress = false
-		if opErr != nil {
-			a.updateLastErr = opErr.Error()
-		} else {
-			a.updateLastErr = ""
+// slot returns the shared update slot, creating a private one for a literal inprocAPI.
+func (a *inprocAPI) slot() *updateSlot {
+	a.slotOnce.Do(func() {
+		if a.updates == nil {
+			a.updates = &updateSlot{}
 		}
-	}, nil
+	})
+	return a.updates
 }
 
-// abortUpdateWork releases the slot beginUpdateWork claimed WITHOUT recording anything in
-// LastError: used when a synchronous preflight check.
-func (a *inprocAPI) abortUpdateWork() {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	a.updateInProgress = false
-}
+// beginUpdateWork claims the update slot, refusing with errUpdateAlreadyRunning if it is held.
+func (a *inprocAPI) beginUpdateWork() (done func(error), err error) { return a.slot().begin() }
 
-// updateProgress reads the current InProgress/LastError pair for
-// UpdateStatus, under the same mutex beginUpdateWork/its done func use.
-func (a *inprocAPI) updateProgress() (inProgress bool, lastErr string) {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	return a.updateInProgress, a.updateLastErr
-}
+// abortUpdateWork releases the slot without recording an error, for a failed preflight.
+func (a *inprocAPI) abortUpdateWork() { a.slot().abort() }
+
+// updateProgress reads the slot's InProgress/LastError pair for UpdateStatus.
+func (a *inprocAPI) updateProgress() (inProgress bool, lastErr string) { return a.slot().progress() }
 
 // newInprocAPI builds a core.API backed directly by the running daemon's state:
 // getSnap/getCfg are the same race-safe closures cmdDaemon.
 func newInprocAPI(getSnap func() Snapshot, getCfg func() *config.Config, store SampleStore, stateDir string, reload func(*config.Config) error, bus *eventBus, enroll *enrollState) core.API {
-	return &inprocAPI{getSnap: getSnap, getCfg: getCfg, store: store, stateDir: stateDir, reload: reload, bus: bus, enroll: enroll}
+	return newInprocAPIWithSlot(getSnap, getCfg, store, stateDir, reload, bus, enroll, &updateSlot{})
+}
+
+// newInprocAPIWithSlot is newInprocAPI with an update slot the caller shares with other users.
+func newInprocAPIWithSlot(getSnap func() Snapshot, getCfg func() *config.Config, store SampleStore, stateDir string, reload func(*config.Config) error, bus *eventBus, enroll *enrollState, updates *updateSlot) core.API {
+	return &inprocAPI{getSnap: getSnap, getCfg: getCfg, store: store, stateDir: stateDir, reload: reload, bus: bus, enroll: enroll, updates: updates}
 }
 
 // alertStatePath/alertLogPath mirror Store.AlertStatePath/Store.AlertLogPath (store.go)
@@ -366,7 +351,7 @@ func (a *inprocAPI) alertLogPath() string   { return filepath.Join(a.stateDir, "
 
 // Snapshot implements core.API: it projects the daemon's live Snapshot via
 // buildDashboardView, then computes Availability fresh.
-func (a *inprocAPI) Snapshot() (core.DashboardView, error) {
+func (a *inprocAPI) Snapshot() (protocol.DashboardView, error) {
 	v := buildDashboardView(a.getSnap())
 	v.Availability = core.ComputeAvailability(a, time.Now().Unix())
 	return v, nil
@@ -378,18 +363,19 @@ func (a *inprocAPI) Monitoring() (core.MonitoringView, error) {
 }
 
 // Series implements core.API: core.ResAuto resolves to raw-vs-1m via the existing
-// PickResolution.
-func (a *inprocAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+// queryAuto.
+func (a *inprocAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	if a.store == nil {
 		return nil, nil
 	}
 
-	var swRes Resolution
+	var pts []Point
+	var err error
 	switch res {
 	case core.ResRaw:
-		swRes = ResRaw
+		pts, err = a.store.Query(metric, from, to, ResRaw)
 	case core.Res1m:
-		swRes = Res1m
+		pts, err = a.store.Query(metric, from, to, Res1m)
 	default: // core.ResAuto (or any future/unrecognized value): let the picker decide
 		rawRetention := defaultRawRetention
 		if a.getCfg != nil {
@@ -397,16 +383,15 @@ func (a *inprocAPI) Series(metric string, from, to int64, res core.Resolution) (
 				rawRetention = configuredRawRetention(cfg)
 			}
 		}
-		swRes = PickResolution(from, to, time.Now().Unix(), rawRetention)
+		pts, err = queryAuto(a.store, metric, from, to, time.Now().Unix(), rawRetention)
 	}
 
-	pts, err := a.store.Query(metric, from, to, swRes)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]core.SeriesPoint, len(pts))
+	out := make([]protocol.SeriesPoint, len(pts))
 	for i, p := range pts {
-		out[i] = core.SeriesPoint{TS: p.TS, Min: p.Min, Avg: p.Avg, Max: p.Max}
+		out[i] = protocol.SeriesPoint{TS: p.TS, Min: p.Min, Avg: p.Avg, Max: p.Max}
 	}
 	return out, nil
 }
@@ -430,14 +415,19 @@ func (a *inprocAPI) Events(from, to int64) ([]core.DownEventView, error) {
 
 // ActiveAlerts implements core.API: it loads alerts.json (LoadAlertState) and maps it via
 // the shared activeAlertRecords helper (coreapi_alerts.go).
-func (a *inprocAPI) ActiveAlerts() ([]core.AlertRecord, error) {
+func (a *inprocAPI) ActiveAlerts() ([]protocol.AlertRecord, error) {
 	state := LoadAlertState(a.alertStatePath(), osFS{})
-	return activeAlertRecords(state), nil
+	recs := activeAlertRecords(state)
+	if book := pluginAlertBook.Load(); book != nil {
+		recs = append(recs, book.Active()...)
+		sort.SliceStable(recs, func(i, j int) bool { return recs[i].Key < recs[j].Key })
+	}
+	return recs, nil
 }
 
 // AlertHistory implements core.API: it delegates to the shared alertHistoryRecords helper
 // (coreapi_alerts.go), the same one fileAPI.AlertHistory (coreapi_file.go) calls.
-func (a *inprocAPI) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (a *inprocAPI) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	return alertHistoryRecords(NewAlertLog(a.alertLogPath()), since, limit)
 }
 
@@ -455,7 +445,14 @@ func (a *inprocAPI) Doctor() (core.DoctorReport, error) {
 
 // HostInfo implements core.API (#100).
 func (a *inprocAPI) HostInfo() (core.HostInfoView, error) {
-	return buildHostInfoView(collectHostInfoFor(a.getCfg()), time.Now().Unix()), nil
+	return buildHostInfoView(withSnapshotZFS(collectHostInfoFor(a.getCfg()), a.getSnap()), time.Now().Unix()), nil
+}
+
+// withSnapshotZFS fills the ZFS fields from the latest slow-tier snapshot, so reading the host
+// inventory never shells out to zpool.
+func withSnapshotZFS(h HostInfo, s Snapshot) HostInfo {
+	h.ZFSPools, h.ZFSStatus = s.ZFSPools, s.ZFSStatus
+	return h
 }
 
 // Version implements core.API: the daemon's own build-stamped version (#107).
@@ -497,10 +494,12 @@ func (a *inprocAPI) UpdateApply(ctx context.Context, version string) error {
 		a.abortUpdateWork()
 		return err
 	}
-	go func() {
-		_, applyErr := u.apply(context.Background(), c, opts)
-		done(applyErr)
-	}()
+	safego.Once("update:apply", func(context.Context) {
+		_ = releasing(done, func() error {
+			_, err := u.apply(context.Background(), c, opts)
+			return err
+		})
+	})
 	return nil
 }
 
@@ -518,9 +517,9 @@ func (a *inprocAPI) UpdateRollback() error {
 		a.abortUpdateWork()
 		return err
 	}
-	go func() {
-		done(u.rollback())
-	}()
+	safego.Once("update:rollback", func(context.Context) {
+		_ = releasing(done, u.rollback)
+	})
 	return nil
 }
 
@@ -528,6 +527,11 @@ func (a *inprocAPI) UpdateRollback() error {
 // docker container.
 func (a *inprocAPI) ContainerLogs(name string, lines int) (string, error) {
 	return collectContainerLogs(osExec{}, osFS{}, name, lines)
+}
+
+// FollowContainerLogs implements core.API: a bounded, cancellable `docker logs --follow`.
+func (a *inprocAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	return defaultLogFollower.follow(ctx, osExec{}, osFS{}, name, tail)
 }
 
 // buildHostInfoView adapts the trinetra HostInfo into the core DTO, deriving UptimeSec from
@@ -548,7 +552,17 @@ func buildHostInfoView(h HostInfo, nowUnix int64) core.HostInfoView {
 			Mount:      d.Mount,
 		})
 	}
+	var pools []core.HostZPoolView
+	for _, p := range h.ZFSPools {
+		st := h.ZFSStatus[p.Name]
+		pools = append(pools, core.HostZPoolView{
+			Name: p.Name, Health: p.Health, SizeBytes: p.Size, AllocBytes: p.Alloc, FreeBytes: p.Free,
+			CapPct: p.CapPct, FragPct: p.FragPct, LastScrubUnix: st.LastScrubUnix,
+			Scrubbing: st.Scrubbing(), Errors: st.Errors,
+		})
+	}
 	return core.HostInfoView{
+		ZFSPools:      pools,
 		Hostname:      h.Hostname,
 		Kernel:        h.Kernel,
 		OS:            h.OS,
@@ -566,29 +580,34 @@ func buildHostInfoView(h HostInfo, nowUnix int64) core.HostInfoView {
 	}
 }
 
-// collectContainerLogs validates name and returns a `docker logs --tail lines` snapshot for
-// it.
-func collectContainerLogs(x Exec, fs FileSource, name string, lines int) (string, error) {
+// resolveContainer validates name and returns the docker access method, refusing containers
+// the daemon cannot see.
+func resolveContainer(x Exec, fs FileSource, name string) (dockerAccess, error) {
 	if !validContainerName(name) {
-		return "", fmt.Errorf("invalid container name %q", name)
+		return dockerAccess{}, fmt.Errorf("invalid container name %q", name)
 	}
 	da := probeDocker(x, fs)
 	if !da.available {
-		return "", errors.New("docker is not available on this host")
+		return dockerAccess{}, errors.New("docker is not available on this host")
 	}
 	list, err := da.list(x)
 	if err != nil {
-		return "", err
+		return dockerAccess{}, err
 	}
-	known := false
 	for _, c := range list {
 		if c.Name == name {
-			known = true
-			break
+			return da, nil
 		}
 	}
-	if !known {
-		return "", fmt.Errorf("no such container %q", name)
+	return dockerAccess{}, fmt.Errorf("no such container %q", name)
+}
+
+// collectContainerLogs validates name and returns a `docker logs --tail lines` snapshot for
+// it.
+func collectContainerLogs(x Exec, fs FileSource, name string, lines int) (string, error) {
+	da, err := resolveContainer(x, fs, name)
+	if err != nil {
+		return "", err
 	}
 	return da.logs(x, name, lines)
 }
@@ -615,13 +634,28 @@ func (a *inprocAPI) MonitorTargets(ctx context.Context) ([]core.TargetView, erro
 	return targetViewsFromTargets(DiscoverLocal()), nil
 }
 
-// ApplyConfig implements core.API: it delegates straight to a.reload, the daemon's own
-// save-then-apply closure (see the field's doc), now reachable over the control socket.
-func (a *inprocAPI) ApplyConfig(c *config.Config) error { return a.reload(c) }
+// ApplyConfig implements core.API: it delegates to a.reload, the daemon's save-then-apply closure,
+// and refuses any change to the plugins.* section, which only the host may make.
+func (a *inprocAPI) ApplyConfig(c *config.Config) error {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
+	if !config.SamePlugins(c, a.getCfg()) {
+		return errors.New("plugin settings (plugins.*) can only be changed on the host: sudo trinetra config set <key> <value>")
+	}
+	onDisk, err := config.Load(cfgPath)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	c.Plugins = onDisk.Plugins
+	return a.reload(c)
+}
 
 // AckAlert implements core.API: it loads alerts.json (LoadAlertState, same helper
 // ActiveAlerts/AlertHistory above use), acks key via AlertState.Ack (anomaly.go).
 func (a *inprocAPI) AckAlert(key string) error {
+	if book := pluginAlertBook.Load(); book != nil && book.Owns(key) {
+		return book.Ack(key, time.Now().Unix())
+	}
 	statePath := a.alertStatePath()
 	state := LoadAlertState(statePath, osFS{})
 	if err := state.Ack(key, time.Now().Unix()); err != nil {
@@ -632,6 +666,9 @@ func (a *inprocAPI) AckAlert(key string) error {
 
 // UnackAlert implements core.API: AckAlert's mirror image, via AlertState.Unack.
 func (a *inprocAPI) UnackAlert(key string) error {
+	if book := pluginAlertBook.Load(); book != nil && book.Owns(key) {
+		return book.Unack(key)
+	}
 	statePath := a.alertStatePath()
 	state := LoadAlertState(statePath, osFS{})
 	if err := state.Unack(key); err != nil {
@@ -659,9 +696,9 @@ func (a *inprocAPI) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 		return nil, errStreamRequiresDaemon
 	}
 	ch, cancel := a.bus.Subscribe()
-	go func() {
+	safego.Once("control:subscribe", func(context.Context) {
 		<-ctx.Done()
 		cancel()
-	}()
+	})
 	return ch, nil
 }

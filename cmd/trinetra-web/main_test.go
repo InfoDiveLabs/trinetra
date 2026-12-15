@@ -1,40 +1,46 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/web"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // fakeAPI is a minimal core.API test double (core.API has no shared one): read fields back
 // one read method each.
 type fakeAPI struct {
-	snapshot core.DashboardView
+	snapshot protocol.DashboardView
 	events   []core.DownEventView
 	cfg      *config.Config
 
 	testedChannel string
 }
 
-func (f *fakeAPI) Snapshot() (core.DashboardView, error)    { return f.snapshot, nil }
-func (f *fakeAPI) Monitoring() (core.MonitoringView, error) { return core.MonitoringView{}, nil }
-func (f *fakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (f *fakeAPI) Snapshot() (protocol.DashboardView, error) { return f.snapshot, nil }
+func (f *fakeAPI) Monitoring() (core.MonitoringView, error)  { return core.MonitoringView{}, nil }
+func (f *fakeAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	return nil, nil
 }
 func (f *fakeAPI) Events(from, to int64) ([]core.DownEventView, error) { return f.events, nil }
-func (f *fakeAPI) ActiveAlerts() ([]core.AlertRecord, error)           { return nil, nil }
-func (f *fakeAPI) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (f *fakeAPI) ActiveAlerts() ([]protocol.AlertRecord, error)       { return nil, nil }
+func (f *fakeAPI) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	return nil, nil
 }
 func (f *fakeAPI) Config() (*config.Config, error) { return f.cfg, nil }
@@ -65,6 +71,10 @@ func (f *fakeAPI) TestChannel(name string) error                         { f.tes
 func (f *fakeAPI) ValidateChannel(cc config.ChannelConfig) error {
 	return nil
 }
+func (f *fakeAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	return nil, errors.New("not supported")
+}
+
 func (f *fakeAPI) Subscribe(ctx context.Context) (<-chan core.Event, error) {
 	return nil, errors.New("not supported in fakeAPI")
 }
@@ -211,7 +221,7 @@ func TestResolveConnConfigFlagsOverrideEnv(t *testing.T) {
 func TestBuildDepsWiresLiveDataThroughSocket(t *testing.T) {
 	dir := t.TempDir()
 	api := &fakeAPI{
-		snapshot: core.DashboardView{TS: 1234, CPU: 42},
+		snapshot: protocol.DashboardView{TS: 1234, CPU: 42},
 		events:   []core.DownEventView{{Type: "power_down", Start: 1, End: 2, DurationSec: 1}},
 		cfg:      config.Default(),
 	}
@@ -306,7 +316,7 @@ func TestPublicPageServesLiveSnapshotOverSocket(t *testing.T) {
 	cfg.Public.Panels = []string{"cpu"}
 
 	api := &fakeAPI{
-		snapshot: core.DashboardView{CPU: 77},
+		snapshot: protocol.DashboardView{CPU: 77},
 		cfg:      cfg,
 	}
 	sock := startFakeServer(t, api, "sekret")
@@ -408,5 +418,130 @@ func TestLastGoodConfigSurvivesFailedReads(t *testing.T) {
 	got.QuietHours = "mutated"
 	if again := cfg(); again.QuietHours != "22-6" {
 		t.Fatal("a caller's edit leaked into the cached config")
+	}
+}
+
+type fakeErrors struct {
+	mu   sync.Mutex
+	recs []core.ErrorRecord
+}
+
+func (f *fakeErrors) Groups(core.ErrorQuery) ([]core.ErrorGroup, error) {
+	return []core.ErrorGroup{{ErrID: "0123456789ab"}}, nil
+}
+func (f *fakeErrors) Get(string) (core.ErrorDetail, error) {
+	return core.ErrorDetail{}, core.ErrNotFound
+}
+func (f *fakeErrors) Crashes() ([]core.CrashInfo, error) { return nil, nil }
+func (f *fakeErrors) Crash(string) (core.CrashReport, error) {
+	return core.CrashReport{}, core.ErrNotFound
+}
+func (f *fakeErrors) Report(recs []core.ErrorRecord) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recs = append(f.recs, recs...)
+	return nil
+}
+
+func (f *fakeErrors) reported() []core.ErrorRecord {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]core.ErrorRecord(nil), f.recs...)
+}
+
+type errorsAPI struct {
+	*fakeAPI
+	e *fakeErrors
+}
+
+func (a errorsAPI) Errors() core.ErrorsAPI { return a.e }
+
+func TestBuildDepsWiresErrors(t *testing.T) {
+	api := &fakeAPI{cfg: config.Default()}
+	fe := &fakeErrors{}
+	client, err := control.Dial(startFakeServer(t, errorsAPI{api, fe}, "sekret"), "sekret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	deps := buildDeps(client, connConfig{stateDir: t.TempDir()})
+	if deps.Errors == nil {
+		t.Fatal("deps.Errors is nil")
+	}
+	g, err := deps.Errors().Groups(core.ErrorQuery{})
+	if err != nil || len(g) != 1 || g[0].ErrID != "0123456789ab" {
+		t.Fatalf("Groups %+v %v", g, err)
+	}
+}
+
+func TestStartLoggingForwardsToDaemon(t *testing.T) {
+	api := &fakeAPI{cfg: config.Default()}
+	fe := &fakeErrors{}
+	client, err := control.Dial(startFakeServer(t, errorsAPI{api, fe}, "sekret"), "sekret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	prev, pw, pf := slog.Default(), log.Writer(), log.Flags()
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(pw)
+		log.SetFlags(pf)
+	})
+	var stderr bytes.Buffer
+	fwd := startLogging(&stderr, client.Errors().Report)
+	errlog.For("web").Stamped().Warnf("web: plugin %s slot %s: %v", "p", "s", "boom")
+	errlog.For("web").Infof("web: hello")
+	fwd.Close()
+	got := fe.reported()
+	if len(got) != 1 || got[0].Component != "web" || got[0].Msg != "web: plugin p slot s: boom" {
+		t.Fatalf("forwarded %+v", got)
+	}
+	if !strings.HasSuffix(stderr.String(), " web: plugin p slot s: boom\nweb: hello\n") {
+		t.Fatalf("stderr %q", stderr.String())
+	}
+}
+
+func TestCrashDirFollowsDaemon(t *testing.T) {
+	cc, err := resolveConnConfig(nil, envLookup(map[string]string{"TRINETRA_ERRORS_DIR": "/srv/custom/errors"}))
+	if err != nil || cc.errorsDir != "/srv/custom/errors" || cc.stateDir != defaultStateDir {
+		t.Fatalf("cc = %+v, %v", cc, err)
+	}
+	cc, _ = resolveConnConfig([]string{"-state-dir", "/x"}, envLookup(nil))
+	if cc.errorsDir != errlog.Dir("/x") {
+		t.Fatalf("default errorsDir = %q", cc.errorsDir)
+	}
+}
+
+func TestCheckErrorsDir(t *testing.T) {
+	base := t.TempDir()
+	loose := filepath.Join(base, "loose")
+	if err := os.Mkdir(loose, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(loose, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(base, "private")
+	if err := os.Mkdir(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		dir string
+		ok  bool
+	}{
+		{"relative/errors", false},
+		{"", false},
+		{loose, false},
+		{private, true},
+		{filepath.Join(base, "new"), true},
+	}
+	for _, c := range cases {
+		if err := checkErrorsDir(c.dir); (err == nil) != c.ok {
+			t.Errorf("checkErrorsDir(%q) = %v", c.dir, err)
+		}
+	}
+	if fi, _ := os.Stat(loose); fi.Mode().Perm() != 0o755 {
+		t.Fatalf("loose dir re-moded to %v", fi.Mode().Perm())
 	}
 }

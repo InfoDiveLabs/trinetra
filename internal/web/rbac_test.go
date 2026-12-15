@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // rbacTestDeps builds Deps + the UserStore/SessionStore instances pointed at
@@ -154,7 +154,7 @@ func TestRoleRankAndValid(t *testing.T) {
 // A responder may ack/unack alerts but must be denied every admin page and mutation.
 func TestResponderCanAckAlerts(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
+	d.API = fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)
@@ -219,7 +219,7 @@ func TestResponderDeniedAdminRoutes(t *testing.T) {
 
 func TestResponderCanUnackAlerts(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
+	d.API = fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)
@@ -244,5 +244,21 @@ func TestResolveEnrollRoleRejectsInvalidTokenRole(t *testing.T) {
 	tok = tokens.Issue(RoleResponder, time.Hour)
 	if r, _, err := resolveEnrollRole(tokens, users, tok, true); err != nil || r != RoleResponder {
 		t.Errorf("responder token = %q, %v", r, err)
+	}
+}
+
+func TestErrorsPageAdminOnly(t *testing.T) {
+	api := sampleErrors()
+	h, users, sessions := errorsTestServer(t, api)
+	for _, role := range []Role{RoleViewer, RoleResponder} {
+		for _, route := range []string{"/errors", "/errors/bbbbbbbbbbbb", "/errors/crash/crash-20261211T101010.000Z.json"} {
+			rr := getAs(t, h, users, sessions, role, route)
+			if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "Higher role needed") {
+				t.Errorf("%s GET %s = %d, want the denied page", role, route, rr.Code)
+			}
+		}
+	}
+	if api.calls != 0 {
+		t.Errorf("ErrorsAPI called %d times for denied requests", api.calls)
 	}
 }

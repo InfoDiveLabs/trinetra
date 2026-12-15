@@ -1,8 +1,8 @@
 {{define "content"}}
 <div class="grid g-4" style="margin-bottom:18px">
   <a class="count good" href="/fleet?state=online"><div class="n">{{.Health.Online}}</div><div class="lb">Online</div></a>
-  <a class="count warnc" href="/fleet?state=lagging"><div class="n">{{.Health.Behind}}</div><div class="lb">Behind (lagging + stale)</div></a>
-  <a class="count bad" href="/fleet?state=down"><div class="n">{{.Health.Down}}</div><div class="lb">Down</div></a>
+  <a class="count{{if .Health.Behind}} warnc{{end}}" href="/fleet?state=lagging"><div class="n">{{.Health.Behind}}</div><div class="lb">Behind (lagging + stale)</div></a>
+  <a class="count{{if .Health.Down}} bad{{end}}" href="/fleet?state=down"><div class="n">{{.Health.Down}}</div><div class="lb">Down</div></a>
   <a class="count" href="/fleet?state=revoked"><div class="n">{{.Health.Revoked}}</div><div class="lb">Revoked</div></a>
 </div>
 
@@ -77,6 +77,7 @@
       <th><a href="{{index .SortLinks "lastseen"}}" title="Time since the master last heard from the node">Last seen</a></th>
       <th>Tags</th>
       <th title="Replication link: clock skew, queued data and warnings">Link</th>
+      {{template "rh-heads" .Hooks}}
     </tr></thead>
     {{template "fleet_rows" .}}
   </table>
@@ -111,7 +112,7 @@
      whatever request this same element already has outstanding, so at
      most one is ever in flight and the table can only ever show the
      latest data. */}}
-{{define "fleet_rows"}}<tbody id="fleet-tbody" hx-get="/fleet/table?{{.QueryString}}" hx-trigger="every 5s" hx-swap="outerHTML" hx-sync="this:replace">
+{{define "fleet_rows"}}<tbody id="fleet-tbody" hx-get="/fleet/table?{{.QueryString}}{{with .Hooks.Sig}}{{if $.QueryString}}&{{end}}pc={{.}}{{end}}" hx-trigger="every 5s" hx-swap="outerHTML" hx-sync="this:replace">
 {{range .Rows}}
 <tr data-node-id="{{.ID}}">
   <td><input type="checkbox" class="fleet-compare-check" value="{{.ID}}"></td>
@@ -121,16 +122,17 @@
   <td class="mono" data-label="Mem">{{printf "%.0f" .MemPct}}%</td>
   <td class="mono" data-label="Disk">{{printf "%.0f" .WorstDiskPct}}%</td>
   <td class="mono" data-label="Load">{{printf "%.2f" .Load1}}</td>
-  <td class="mono note" data-label="Version">{{if .Version}}{{.Version}}{{else}}-{{end}}</td>
+  <td class="mono note" data-label="Version">{{if .Version}}{{.Version}}{{else}}<span class="note mono">-</span>{{end}}</td>
   <td class="mono note" data-label="Last seen">{{nodeAgo .LastSeen}}</td>
-  <td data-label="Tags">{{range .Tags}}<span class="badge">{{.}}</span> {{else}}<span class="note">-</span>{{end}}</td>
-  <td data-label="Link">
+  <td data-label="Tags">{{if .Tags}}<span class="cell-group">{{range .Tags}}<span class="badge">{{.}}</span> {{end}}</span>{{else}}<span class="note mono">-</span>{{end}}</td>
+  <td data-label="Link"><span class="cell-group">
     {{if .SkewWarn}}<span class="badge warn nowrap" title="{{.SkewWarn}}">clock {{.SkewText}}</span>{{end}}
     {{if .DropsWarn}}<span class="badge warn nowrap" title="{{.DropsWarn}}">replica drops</span>{{end}}
     {{if and (not .SkewWarn) (not .DropsWarn)}}<span class="note mono">{{.SkewText}}{{if .OutboxText}} · {{.OutboxText}} queued{{end}}</span>{{end}}
-  </td>
+  </span></td>
+  {{template "rh-cells" ($.Hooks.Row .ID)}}
 </tr>
 {{else}}
-<tr><td colspan="11" class="note">no fleet nodes match this filter</td></tr>
+<tr><td colspan="{{.Hooks.Span 11}}" class="note">no fleet nodes match this filter</td></tr>
 {{end}}
 </tbody>{{end}}

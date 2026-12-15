@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": {{json .ID}},
+  "name": {{json .Name}},
+  "version": "0.1.0",
+  "publisher": {{json .Publisher}},
+  "description": "A minimal plugin that shows a greeting on its own page.",
+  "host_api": "^1.0",
+  "permissions": [],
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/plugins/{{.ID}}",
+  "binaries": [],
+  "contributes": {
+    "slots": [
+      {"slot": "nav.page", "id": {{json .ID}}, "title": {{json .Name}}, "min_role": "viewer"}
+    ]
+  }
+}

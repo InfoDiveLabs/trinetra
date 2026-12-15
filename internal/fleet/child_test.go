@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -458,11 +460,11 @@ func TestShipperRecoversFromOutboxDivergence(t *testing.T) {
 	sh := NewShipper(ShipperConfig{
 		MasterURL: f.srv.URL, Pin: f.pin, Identity: id, Outbox: ob, Gaps: &fakeGaps{},
 		LiveEvery: time.Hour,
-		Logf: func(format string, args ...any) {
+		Log: funcLog(func(format string, args ...any) {
 			if strings.Contains(fmt.Sprintf(format, args...), "diverged") {
 				logged.Add(1)
 			}
-		},
+		}),
 	})
 	sh.backoff = func(int) time.Duration { return 5 * time.Millisecond }
 	ctx, cancel := context.WithCancel(context.Background())
@@ -636,5 +638,118 @@ func TestShipperCatchingUpWhileDataLaneRetries(t *testing.T) {
 	waitFor(t, "linked", func() bool { return sh.Status().State == "linked" })
 	if st := sh.Status(); st.Outbox.Unacked != 0 || st.LastError != "" {
 		t.Fatalf("status after drain %+v", st)
+	}
+}
+
+func TestShipperSendsErrorsOutboxByBackfill(t *testing.T) {
+	f := newMasterFixture(t)
+	ob, _ := OpenOutbox(t.TempDir(), 64<<20)
+	errs, _ := OpenOutbox(t.TempDir(), 4<<20)
+	appendN(t, ob, 1, 3)
+	for i := 0; i < 2; i++ {
+		if _, err := errs.Append(KindErrors, int64(10+i), []byte(`{"records":[]}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "fleet-child")
+	if _, err := Join(context.Background(), joinCode(f, t, 1), "box", "v1", nil, dir); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := LoadIdentity(dir)
+	sh := NewShipper(ShipperConfig{
+		MasterURL: f.srv.URL, Pin: f.pin, Identity: id, Outbox: ob, Errors: errs,
+		Live:      func() (LiveUpdate, error) { return LiveUpdate{Version: "v1", Snapshot: json.RawMessage(`{}`)}, nil },
+		LiveEvery: 50 * time.Millisecond,
+	})
+	sh.backoff = func(int) time.Duration { return 5 * time.Millisecond }
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go sh.Run(ctx)
+	waitFor(t, "both outboxes acked", func() bool { return ob.Acked() == 3 && errs.Acked() == 2 })
+	nodeID := nodeIDFromOutbox(t, f, ob)
+	bf := f.sink.BackfillFor(nodeID)
+	if len(bf) != 2 || bf[0].Kind != KindErrors || bf[1].Kind != KindErrors {
+		t.Fatalf("backfilled %+v", bf)
+	}
+	for _, r := range f.sink.AppliedRecsFor(nodeID) {
+		if r.Kind == KindErrors {
+			t.Fatalf("errors record on the sequenced lane: %+v", r)
+		}
+	}
+}
+
+func errorsLaneShipper(t *testing.T, handler http.HandlerFunc, now *time.Time) (*Shipper, *Outbox, *atomic.Int32) {
+	t.Helper()
+	f := newMasterFixture(t)
+	dir := filepath.Join(t.TempDir(), "fleet-child")
+	if _, err := Join(context.Background(), joinCode(f, t, 1), "box", "v1", nil, dir); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := LoadIdentity(dir)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		handler(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	errs, _ := OpenOutboxSegmented(t.TempDir(), 1<<20, 64<<10)
+	t.Cleanup(func() { errs.Close() })
+	for i := 0; i < 3; i++ {
+		if _, err := errs.Append(KindErrors, int64(i), []byte(`{"records":[]}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh := NewShipper(ShipperConfig{MasterURL: srv.URL, Identity: id, Errors: errs, Now: func() time.Time { return *now }})
+	sh.client = srv.Client()
+	sh.backoff = func(int) time.Duration { return time.Second }
+	return sh, errs, &hits
+}
+
+func TestErrorsLaneBacksOffOnBusy(t *testing.T) {
+	now := time.Unix(1000, 0)
+	busy := true
+	sh, errs, hits := errorsLaneShipper(t, func(w http.ResponseWriter, r *http.Request) {
+		if busy {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}, &now)
+	ctx := context.Background()
+	if sh.shipErrors(ctx) || errs.Acked() != 0 || hits.Load() != 1 {
+		t.Fatalf("busy: acked %d hits %d", errs.Acked(), hits.Load())
+	}
+	now = now.Add(10 * time.Second)
+	if sh.shipErrors(ctx) || hits.Load() != 1 {
+		t.Fatalf("retried before Retry-After: hits %d", hits.Load())
+	}
+	busy = false
+	now = now.Add(30 * time.Second)
+	if !sh.shipErrors(ctx) || errs.Acked() != 3 || hits.Load() != 2 {
+		t.Fatalf("after wait: acked %d hits %d", errs.Acked(), hits.Load())
+	}
+}
+
+func TestErrorsLaneDropsRefusedBatch(t *testing.T) {
+	now := time.Unix(1000, 0)
+	sh, errs, hits := errorsLaneShipper(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "bad batch", http.StatusBadRequest)
+	}, &now)
+	if !sh.shipErrors(context.Background()) || errs.Acked() != 3 || hits.Load() != 1 || sh.errDropped != 3 {
+		t.Fatalf("acked %d hits %d dropped %d", errs.Acked(), hits.Load(), sh.errDropped)
+	}
+}
+
+func TestErrorsLaneServerErrorBacksOff(t *testing.T) {
+	now := time.Unix(1000, 0)
+	sh, errs, hits := errorsLaneShipper(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "oops", http.StatusInternalServerError)
+	}, &now)
+	ctx := context.Background()
+	sh.shipErrors(ctx)
+	sh.shipErrors(ctx)
+	if errs.Acked() != 0 || hits.Load() != 1 {
+		t.Fatalf("acked %d hits %d", errs.Acked(), hits.Load())
 	}
 }

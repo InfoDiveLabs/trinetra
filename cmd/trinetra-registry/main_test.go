@@ -1,0 +1,116 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runCLI(args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := run(args, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func TestRunArgumentRouting(t *testing.T) {
+	if code, _, e := runCLI(); code != 2 || !strings.Contains(e, "usage") {
+		t.Fatalf("no args: %d %q", code, e)
+	}
+	if code, _, e := runCLI("bogus"); code != 2 || !strings.Contains(e, "unknown command") {
+		t.Fatalf("unknown: %d %q", code, e)
+	}
+	for _, gone := range []string{"check", "source-digest", "bump-check"} {
+		if code, _, e := runCLI(gone); code != 2 || !strings.Contains(e, `unknown command "`+gone+`"`) {
+			t.Errorf("%s: %d %q", gone, code, e)
+		}
+	}
+	for name := range commands {
+		if code, _, e := runCLI(name); code != 1 || !strings.Contains(e, "required") {
+			t.Errorf("%s with no flags: %d %q", name, code, e)
+		}
+	}
+}
+
+func TestKeygenSignVerifyCheck(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key")
+	code, out, e := runCLI("keygen", "-out", key)
+	if code != 0 || !strings.HasPrefix(out, "public: ") {
+		t.Fatalf("keygen: %d %q %q", code, out, e)
+	}
+	pub := strings.TrimSpace(strings.Split(strings.Split(out, "\n")[0], "public: ")[1])
+	msg := filepath.Join(dir, "m.json")
+	if err := os.WriteFile(msg, []byte(`{"a":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := runCLI("sign", "-key", key, "-kind", "manifest", "-in", msg, "-out", msg+".sig"); code != 0 {
+		t.Fatalf("sign: %d %q", code, e)
+	}
+	if code, out, e := runCLI("verify", "-pubkey", pub, "-kind", "manifest", "-in", msg, "-sig", msg+".sig"); code != 0 || strings.TrimSpace(out) != "ok" {
+		t.Fatalf("verify: %d %q %q", code, out, e)
+	}
+	if code, _, _ := runCLI("verify", "-pubkey", pub, "-kind", "index", "-in", msg, "-sig", msg+".sig"); code != 1 {
+		t.Fatal("cross-kind verify passed")
+	}
+	if code, _, _ := runCLI("sign", "-key", key, "-kind", "nope", "-in", msg, "-out", msg+".x"); code != 1 {
+		t.Fatal("bad kind accepted")
+	}
+}
+
+func TestIndexCommandWritesEmptyIndexAndRefusesRegress(t *testing.T) {
+	dir := t.TempDir()
+	idx := filepath.Join(dir, "index.json")
+	if code, out, e := runCLI("index", "-serial", "5", "-lifetime", "21d", "-out", idx); code != 0 {
+		t.Fatalf("index: %d %q %q", code, out, e)
+	}
+	if code, _, e := runCLI("index", "-serial", "5", "-prev", idx, "-out", idx+".2"); code != 1 || !strings.Contains(e, "greater") {
+		t.Fatalf("regress: %d %q", code, e)
+	}
+	if code, _, e := runCLI("index", "-serial", "6", "-prev", idx, "-out", idx+".2"); code != 0 {
+		t.Fatalf("resign: %d %q", code, e)
+	}
+}
+
+func TestCatalogCommandSignsAndVerifies(t *testing.T) {
+	dir := t.TempDir()
+	write := func(p, s string) {
+		t.Helper()
+		p = filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("capabilities/checks@1/0.json", `{"capability":"checks@1","minor":0,"title":"Checks","series":[{"pattern":"check.<name>.up"}]}`)
+	write("capabilities/checks@1/meta.json", `{"default_provider":"uptime"}`)
+	write("plugins/uptime/plugin.json", `{"id":"uptime","provides":["checks@1"]}`)
+	out := filepath.Join(dir, "capabilities.json")
+	args := []string{"catalog", "-dir", filepath.Join(dir, "capabilities"), "-plugins", filepath.Join(dir, "plugins"),
+		"-serial", "1", "-index-serial", "1", "-lifetime", "720h", "-out", out}
+	if code, _, e := runCLI(args...); code != 0 {
+		t.Fatalf("catalog: %d %q", code, e)
+	}
+	key := filepath.Join(dir, "key")
+	_, kout, _ := runCLI("keygen", "-out", key)
+	pub := strings.TrimSpace(strings.Split(strings.Split(kout, "\n")[0], "public: ")[1])
+	if code, _, e := runCLI("sign", "-key", key, "-kind", "capabilities", "-in", out, "-out", out+".sig"); code != 0 {
+		t.Fatalf("sign: %d %q", code, e)
+	}
+	if code, o, e := runCLI("verify", "-pubkey", pub, "-kind", "capabilities", "-in", out, "-sig", out+".sig"); code != 0 || !strings.Contains(o, "ok") {
+		t.Fatalf("verify: %d %q %q", code, o, e)
+	}
+	if code, _, _ := runCLI("verify", "-pubkey", pub, "-kind", "index", "-in", out, "-sig", out+".sig"); code == 0 {
+		t.Fatal("catalog signature verified as an index signature")
+	}
+}
+
+func TestCatalogCommandRequiresIndexSerial(t *testing.T) {
+	code, _, e := runCLI("catalog", "-dir", "d", "-plugins", "p", "-serial", "1", "-out", filepath.Join(t.TempDir(), "o.json"))
+	if code == 0 || !strings.Contains(e, "-index-serial") {
+		t.Fatalf("%d %q", code, e)
+	}
+}

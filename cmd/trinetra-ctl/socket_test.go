@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func TestResolveSocketPathPrecedence(t *testing.T) {
@@ -130,7 +130,7 @@ func TestEndToEndStatusOverRealSocket(t *testing.T) {
 	}
 	defer ln.Close()
 
-	api := &fakeAPI{snapshot: core.DashboardView{
+	api := &fakeAPI{snapshot: protocol.DashboardView{
 		Online: true,
 		CPU:    77.7,
 		Cores:  4,
@@ -170,7 +170,7 @@ func TestRealMainWaitsForStartingDaemon(t *testing.T) {
 
 	const sockPath = "control.sock"
 	const token = "fresh-launch-token"
-	api := &fakeAPI{snapshot: core.DashboardView{Online: true, CPU: 12.5, Cores: 2}}
+	api := &fakeAPI{snapshot: protocol.DashboardView{Online: true, CPU: 12.5, Cores: 2}}
 	go func() {
 		time.Sleep(400 * time.Millisecond)
 		ln, err := net.Listen("unix", sockPath)

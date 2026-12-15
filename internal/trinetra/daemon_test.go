@@ -396,21 +396,17 @@ func TestEventToAlert(t *testing.T) {
 	}
 }
 
-// TestEventToAlertEscapesHTML is the Critical regression: anomaly alerts are dispatched via
-// SendMessage (now parse_mode=HTML).
-func TestEventToAlertEscapesHTML(t *testing.T) {
-	a := eventToAlert(Event{Key: "docker:web", Kind: "fire", Text: "container <b>x</b> is down (&exited)", Critical: true}, 0)
-	if strings.Contains(a.Title, "<b>") || strings.Contains(a.Title, "</b>") {
-		t.Fatalf("Title not escaped: %q", a.Title)
+// TestEventToAlertKeepsPlainText pins that anomaly text is stored unescaped; channels escape
+// at send time.
+func TestEventToAlertKeepsPlainText(t *testing.T) {
+	text := "container <b>x</b> is down (&exited)"
+	a := eventToAlert(Event{Key: "docker:web", Kind: "fire", Text: text, Critical: true}, 0)
+	if a.Title != text || a.HTML {
+		t.Fatalf("Title = %q HTML = %v, want plain %q", a.Title, a.HTML, text)
 	}
-	if !strings.Contains(a.Title, "&lt;b&gt;") || !strings.Contains(a.Title, "&amp;exited") {
-		t.Fatalf("Title should be HTML-escaped, got %q", a.Title)
-	}
-	// The rendered message (what actually reaches SendMessage) must carry no
-	// stray raw angle brackets from the dynamic content.
-	msg := formatAlert(a)
-	if strings.Contains(msg, "<b>") || strings.Contains(msg, "</b>") {
-		t.Fatalf("formatAlert leaked raw tags: %q", msg)
+	msg := telegramText(a)
+	if strings.Contains(msg, "<b>container") || !strings.Contains(msg, "&lt;b&gt;x&lt;/b&gt;") || !strings.Contains(msg, "&amp;exited") {
+		t.Fatalf("telegramText not escaped once: %q", msg)
 	}
 }
 
@@ -1143,17 +1139,17 @@ func TestDigestNowFromStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := digestNow(store, now, 1, "📊 daily digest", 48*time.Hour)
-	if !strings.Contains(s, "peak CPU: 77%") {
+	s := squash(digestNow(store, now, 1, "📊 daily digest", 48*time.Hour))
+	if !strings.Contains(s, "Peak CPU ███████░░░ 77%") {
 		t.Errorf("digest = %q, want peak CPU 77%%", s)
 	}
-	if !strings.Contains(s, "peak mem: 61%") {
+	if !strings.Contains(s, "Peak MEM ██████░░░░ 61%") {
 		t.Errorf("digest = %q, want peak mem 61%%", s)
 	}
-	if !strings.Contains(s, "samples: 2") {
+	if !strings.Contains(s, "Samples 2") {
 		t.Errorf("digest = %q, want samples: 2 (points inside window only)", s)
 	}
-	if !strings.Contains(s, "across 1 events") {
+	if !strings.Contains(s, "Downtime 10m · 1 event") {
 		t.Errorf("digest = %q, want downtime summary across 1 events", s)
 	}
 }
@@ -1174,17 +1170,17 @@ func TestDigestNowRes1m(t *testing.T) {
 		}
 	}
 
-	s := digestNow(store, now, 7, "📆 weekly rollup", 48*time.Hour)
-	if !strings.Contains(s, "peak CPU: 50%") {
+	s := squash(digestNow(store, now, 7, "📆 weekly rollup", 48*time.Hour))
+	if !strings.Contains(s, "Peak CPU █████░░░░░ 50%") {
 		t.Errorf("digest = %q, want peak CPU 50%%", s)
 	}
-	if !strings.Contains(s, "peak mem: 55%") {
+	if !strings.Contains(s, "Peak MEM █████░░░░░ 55%") {
 		t.Errorf("digest = %q, want peak mem 55%%", s)
 	}
-	if !strings.Contains(s, "samples: 3") {
+	if !strings.Contains(s, "Samples 3") {
 		t.Errorf("digest = %q, want samples: 3 (1m-based count)", s)
 	}
-	if !strings.Contains(s, "(7d)") {
+	if !strings.Contains(s, "weekly rollup</b> · 7d") {
 		t.Errorf("digest = %q, want 7d window label", s)
 	}
 }
@@ -1192,8 +1188,8 @@ func TestDigestNowRes1m(t *testing.T) {
 // TestDigestNowNilStore verifies digestNow degrades to an empty digest
 // (rather than panicking) when the SampleStore failed to open at startup.
 func TestDigestNowNilStore(t *testing.T) {
-	s := digestNow(nil, time.Now(), 1, "📊 daily digest", 48*time.Hour)
-	if !strings.Contains(s, "samples: 0") {
+	s := squash(digestNow(nil, time.Now(), 1, "📊 daily digest", 48*time.Hour))
+	if !strings.Contains(s, "Samples 0") {
 		t.Errorf("nil-store digest = %q, want samples: 0", s)
 	}
 }
@@ -1339,3 +1335,5 @@ func TestReloadOnHUPSurfacesReloadError(t *testing.T) {
 		t.Fatalf("msg=%q err=%v, want (\"\", %v)", msg, err, wantErr)
 	}
 }
+
+func squash(s string) string { return strings.Join(strings.Fields(s), " ") }

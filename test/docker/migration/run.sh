@@ -68,6 +68,8 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
+trap 'trap "" INT TERM; STEP=; exit 130' INT
+trap 'trap "" INT TERM; STEP=; exit 143' TERM
 
 step() { STEP="$1"; echo "== $1 =="; }
 pass() { echo "PASS $STEP${1:+: $1}"; }

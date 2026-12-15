@@ -187,6 +187,29 @@ Signed in, the UI is a handful of routes.
   filesystem and process:
 
   ![Monitoring](../assets/screenshots/monitoring.webp)
+
+  Clicking a container opens a drawer with its CPU and memory over the last
+  hour (the stored `docker:<name>:cpu` / `:mem` series; shown as "disabled"
+  when `collect.container_stats` is off, and "No history recorded yet" before
+  the first samples). Admins also get **View logs** and **Pause monitoring**.
+  Pausing disables the `docker:<name>` target, exactly like
+  `trinetra monitor disable docker:<name>`: the setting is saved in the config
+  file, the row shows a "paused" tag, and **Resume monitoring** reverses it.
+  Pausing stops new alerts for that container; an alert that is already firing
+  stays until the container is removed or monitoring is resumed. On a fleet
+  node's pages (`/n/<id>/...`) the pause button is disabled, because a node's
+  monitoring settings are changed on the node itself.
+
+  Admins can open a container's drawer and press **View logs**. The log view
+  follows the container live (like `docker logs --follow`, starting from the
+  last 200 lines) with toggles for **Follow**, **Pause**/**Resume**,
+  **Timestamps** and **Wrap**, plus **Copy** and **Download** of what is shown
+  (the in-browser buffer keeps the last 5000 lines). Closing the drawer or the
+  tab stops the stream and kills the `docker logs` process. At most four
+  streams run at once per host, an idle stream ends after 15 minutes without
+  output, and a viewer that cannot keep up skips lines (the view marks the
+  gap). For a remote fleet node the view shows a snapshot of the last 200
+  lines instead of a live stream.
 - **History graphs.** Time-series charts of the metrics the daemon keeps,
   rendered client-side with uPlot. Same series the CLI and Telegram read; the
   page is just another view onto them.
@@ -207,17 +230,55 @@ Signed in, the UI is a handful of routes.
   from it.
 
   ![Alerts](../assets/screenshots/alerts.webp)
+- **`/errors`.** The error journal, for admins. See [The Errors page](#the-errors-page)
+  below.
 - **`/public`.** The anonymous status page, described in its own section below.
   It is the only route an unauthenticated visitor can reach, and only when it
   is enabled.
 
+## The Errors page
+
+**Errors**, in the sidebar after Updates, shows the [error
+journal](09-storage-and-data-model.md#the-error-journal-what-went-wrong-inside-trinetra):
+every warning, error and panic of the daemon, `trinetra-web`, the plugin
+brokers, the plugins and, on a fleet master, the children. It is admin only: a
+viewer or responder who opens `/errors` gets the "Admin only" page with a
+`403`, and the sidebar does not show the item to them.
+
+- **`/errors`** lists error groups, newest first, 50 a page: when it was last
+  seen (hover for the exact time), a level badge (`panic`, `error` or
+  `warning`), how many times it happened, the component, the hosts and the
+  message. Filters choose the window (last hour, 24 hours, the default, 7 days,
+  or everything), a component and, when the journal holds more than one host,
+  a host. Below the groups is the list of crash reports.
+- **`/errors/<err_id>`** shows one group: the full message, occurrences, first
+  and last seen, component and hosts, the stack of the latest occurrence that
+  has one, the fields of the latest occurrence (with command output such as
+  `stderr_tail` in its own box), and the 5 most recent occurrences.
+- **`/errors/crash/<name>`** shows a crash report: the process, the source,
+  the version, the uptime, the config hash, the crashing record with its
+  stack, and every goroutine's stack behind a toggle.
+
+The page reads the journal through the daemon and caches the unfiltered list
+for 5 seconds. Everything on it is escaped as text. Against an older daemon
+without a journal the page says `The error journal is not available on this
+daemon.` The same data is on the command line as `trinetra errors` (see
+[Operations: Reading errors](10-operations.md#reading-errors)).
+
 ## Layouts and themes
+
+The sidebar is ordered by what an operator reaches for: Monitor, Fleet (a
+master only), Status page and Settings. The fleet admin tools (Alerting, Fleet
+admin, Managed config, Audit) are the last entries under Settings. Plugin pages
+under Monitor come after its core pages; plugin pages that do not fit form a
+Plugins group directly below Monitor.
 
 The UI follows the screen it is on. Above 1024 px the sidebar shows every
 page with its label. Between 641 and 1024 px it collapses to an icon rail
 (hover or focus an icon for its name). At 640 px and below it becomes a
 bottom tab bar with the rest of the pages in a **More** sheet. On a short
-window the sidebar's page list scrolls while your account and the version
+window the sidebar's page list scrolls (a shadow marks the edge with more
+entries) while your account and the version
 stay pinned at the bottom. The theme button in the top bar switches between
 dark and light; the choice is remembered per browser, and the first visit
 follows the system setting.
@@ -679,6 +740,43 @@ not the create/edit form at all.
 remove, token issuance, silence/maintenance create, alerting config saves,
 managed-config changes, incident acks) as a filterable (actor, action),
 paginated table of time, actor, action, target, and detail.
+
+### `/fleet/updates`: staged rollouts
+
+"Fleet updates" in the sidebar, master only, readable by any signed-in role. It
+is the web view of [Fleet mode: Rolling
+out updates](13-fleet.md#rolling-out-updates), and everything on it has a
+`trinetra fleet rollout` equivalent.
+
+- **Summary strip:** the rollout mode, the maintenance window (with when it next
+  opens, if it is closed), the pinned version, and the newest release known.
+- **Rollout:** the active rollout's version, channel, phase and a progress bar of
+  healthy nodes out of the total. A rollout paused for a failure shows the
+  reason and who paused it. With none active it says so, and an admin gets a
+  **Start rollout** form (version, blank for the newest, and an optional
+  channel). An admin also gets **Pause** (with an optional reason) or **Resume**,
+  and **Abort**, which asks for a second click to confirm. While a canary node or
+  the master stage has failed, Resume is replaced by the reason (retry the failed
+  node and resume once it passes, or abort).
+- **Nodes:** one row per node (the master is marked) with its running version,
+  channel and architecture, link, group (`master`, `canary`, `batch N`), state and
+  a note: the failure, or the reason it is skipped, in words. The table refreshes
+  itself every 5 seconds, and a failed node has a **Retry** button for admins.
+- **Release channels:** the version each channel's verified pointer names, whether
+  it is cached on the master, and when it was last checked, with a **Check now**
+  button (admins).
+- **Pin and holds:** set or clear the pin; hold a node or `tag:name`, or release a
+  hold.
+- **Rollout settings:** mode, batch size, max failures, soak, canary soak, node
+  timeout, canary tag and count, whether the master updates itself, and the
+  maintenance window (weekdays, from, to, time zone). An admin saves them with
+  one button. Leave the window blank for always open.
+- **History:** finished rollouts with their outcome and healthy, failed and
+  skipped counts.
+
+A viewer sees the same page with every value shown but no forms or buttons. All
+actions are admin-only, CSRF-protected and recorded in the [audit
+log](#audit-log). The host's own Updates page links here on a master.
 
 ### Remote-node actions and the stale banner
 

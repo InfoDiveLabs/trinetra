@@ -263,3 +263,72 @@ func TestIncidentStoreAppendEventAndMarkDeliveredLocally(t *testing.T) {
 		t.Fatalf("MarkDeliveredLocally for an unknown (node,key,firedAt) = ok=%v err=%v", ok, err)
 	}
 }
+
+func timelineKinds(inc core.Incident, kind string) int {
+	n := 0
+	for _, ev := range inc.Timeline {
+		if ev.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+func TestIncidentStoreIdenticalFireIsIdempotent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "incidents.jsonl")
+	s, err := loadIncidentStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := alertSource{NodeID: "n1", NodeName: "box1"}
+	fire := Alert{Key: "cpu", Title: "cpu high", Severity: SevWarning, Kind: "fire", Time: 1000}
+	first, err := s.Apply(incidentApply{src: src, alert: fire, firedAt: 1000, now: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.Apply(incidentApply{src: src, alert: fire, firedAt: 1000, now: 1005})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ID != first.ID || len(second.Alerts) != 1 || timelineKinds(second, "fired") != 1 {
+		t.Fatalf("duplicate fire changed the incident: alerts=%d fired=%d", len(second.Alerts), timelineKinds(second, "fired"))
+	}
+	if second.Updated != first.Updated {
+		t.Fatalf("duplicate fire touched Updated: %d vs %d", second.Updated, first.Updated)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := bytes.Count(b, []byte("\n")); n != 1 {
+		t.Fatalf("store file has %d lines, want 1", n)
+	}
+
+	recov := Alert{Key: "cpu", Title: "cpu back", Severity: SevWarning, Kind: "recover", Time: 1050}
+	done, err := s.Apply(incidentApply{src: src, alert: recov, firedAt: 1050, now: 1050})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.State != "resolved" || done.Alerts[0].ResolvedAt != 1050 {
+		t.Fatalf("recover after duplicate did not resolve the member: %+v", done)
+	}
+}
+
+func TestIncidentStoreFireWithNewFiredAtIsANewEpisode(t *testing.T) {
+	s, err := loadIncidentStore(filepath.Join(t.TempDir(), "incidents.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := alertSource{NodeID: "n1", NodeName: "box1"}
+	fire := Alert{Key: "cpu", Title: "cpu high", Severity: SevWarning, Kind: "fire"}
+	if _, err := s.Apply(incidentApply{src: src, alert: fire, firedAt: 1000, now: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	inc, err := s.Apply(incidentApply{src: src, alert: fire, firedAt: 1500, now: 1500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inc.Alerts) != 2 || timelineKinds(inc, "fired") != 2 {
+		t.Fatalf("new episode was blocked: alerts=%d fired=%d", len(inc.Alerts), timelineKinds(inc, "fired"))
+	}
+}

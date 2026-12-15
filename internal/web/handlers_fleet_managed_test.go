@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // ---- RBAC / CSRF / gating -------------------------------------------------
@@ -426,8 +427,8 @@ func TestFleetManagedStatusRendersDriftAndConflicts(t *testing.T) {
 func TestFleetManagedStatusShowsNodeNameNotID(t *testing.T) {
 	const rawID = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"
 	fleet := &fakeFleet{
-		nodes: []core.NodeSummary{
-			{ID: core.SelfNodeID, Name: "self", Self: true, State: "online"},
+		nodes: []protocol.NodeSummary{
+			{ID: protocol.SelfNodeID, Name: "self", Self: true, State: "online"},
 			{ID: rawID, Name: "api-01", State: "online"},
 		},
 		managedStatus: []core.ManagedStatus{{Node: rawID, Version: 1, Desired: 1, Applied: true}},

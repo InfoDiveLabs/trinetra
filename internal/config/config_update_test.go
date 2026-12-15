@@ -22,3 +22,16 @@ func TestUpdateKeys(t *testing.T) {
 		t.Fatal("secret flag wrong")
 	}
 }
+
+func TestUpdateSourceFleetAccepted(t *testing.T) {
+	c := Default()
+	if err := c.Set("update.source", "fleet"); err != nil {
+		t.Fatalf("update.source=fleet rejected: %v", err)
+	}
+	if got := c.UpdateSource(); got != "fleet" {
+		t.Fatalf("UpdateSource = %q", got)
+	}
+	if err := c.Set("update.source", "s3"); err == nil {
+		t.Fatal("update.source=s3 accepted")
+	}
+}

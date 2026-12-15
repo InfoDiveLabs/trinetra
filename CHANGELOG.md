@@ -8,6 +8,427 @@ branch; stable releases are tagged on `main`.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
+The stable cut of the `0.7.0-beta.1`…`beta.4` and `0.8.0-beta.1`…`beta.3`
+lines (no stable 0.7.0 was released). Everything below is the beta content
+promoted unchanged; see the beta entries for full detail. Highlights:
+
+- **Plugins.** Installable, signed and sandboxed plugins from the
+  [registry](https://github.com/InfoDiveLabs/trinetra-plugins), each running
+  with only the permissions you approve, in the strongest isolation the host
+  offers (systemd, a namespace jail as root, or a user-namespace jail). Managed
+  with `trinetra plugin` and the **Integrations** page, pushed across a fleet
+  with per-node consent. First-party plugins include uptime, slo, containers,
+  issues, channels (Teams, Matrix, PagerDuty, Opsgenie, Pushover), digest,
+  forecast, correlate, heartbeat, logwatch, proxmox, gpu, assets, noise,
+  prometheus and mcp.
+- **Plugins on the core screens.** Plugin actions, columns and drawer sections
+  on Monitoring, Fleet, Alerts and Errors; every action asks in a dialog that
+  names the plugin, verb, target and node. Installing or updating a plugin
+  shows where it appears, and an update that adds a place waits for approval.
+- **Container control.** `docker.control`, `docker.prune` and `docker.update`
+  permissions, each through a broker that re-checks the target, never touches
+  Trinetra's own container, and writes an audit log.
+- **Error journal and crash reports.** Warnings, errors and panics of the
+  daemon, web UI, brokers and plugins are recorded, redacted, under
+  `/var/lib/trinetra/errors`; daemon loops recover from panics; `trinetra
+  errors`, `trinetra doctor` and the admin **Errors** page show them, fleet-wide
+  on a master.
+- **Staged fleet rollouts.** A master rolls signed releases out to its
+  children in stages (canary, batches, soak, automatic pause on failure), with
+  a **Fleet updates** page. (#143)
+- **ZFS pools**, Telegram dashboard cards with `/mute` (#104), per-container
+  CPU and memory history and live log follow (#111, #115), per-channel delivery
+  outcomes in alert history, and a one-line install script.
+- **Reproducible, static release binaries** with a rebuild check before the
+  maintainer co-signs (#137); the 0.6.0 amd64 binaries did not run on musl.
+- **Plugin SDK** as its own module (`github.com/InfoDiveLabs/trinetra/sdk`,
+  v0.4.0, host_api 1.5) with the `trinetra-plugin` developer CLI.
+- **Fixes** for fleet alert history and incident timelines (#184, #192),
+  duplicate down pages after a partition (#144), double-escaped alert text
+  (#185), `trinetra-web` outliving the daemon (#190), passkey errors on the
+  login page (#193), and SMART on hosts without smartmontools.
+
+### Upgrading from 0.6.0
+
+- Plugins need isolation to run. Hosts running as root under systemd need
+  nothing; for a non-root daemon on Ubuntu 23.10 or later, run
+  `sudo trinetra apparmor-install`. `sudo trinetra doctor` says what a host
+  lacks.
+- `plugins.*` config keys can be changed only on the host (the config file
+  plus `SIGHUP`, or `sudo trinetra config set`), not from the web UI, the
+  control socket or a fleet push.
+- `go install github.com/InfoDiveLabs/trinetra/cmd/trinetra@<version>` no
+  longer works. Use a release binary or build from a checkout.
+- Fleet: upgrade the master and its children together. A plugin push between
+  a master and a node on different versions can be refused (it fails closed)
+  until both run 0.8.0.
+
+## [0.8.0-beta.3] - 2026-12-12
+
+### Added
+
+- Plugin actions, columns and drawer sections on the core screens (host_api 1.5): plugin row actions and columns now appear on Monitoring (containers get actions and columns; services and processes get columns only), Fleet nodes, Alerts and Errors, and drawer sections in container details, the host page and alert details. A button runs from the row or the drawer, and the table and an open drawer refresh in place afterwards. An alert page can carry a plugin section (`alert.section`). Plugin authors: see `sdk/CHANGELOG.md` for SDK v0.4.0.
+- A confirmation dialog for every plugin action. It names the plugin, verb, target and node (not the permission id), and shows the plugin's own text, cut to 160 runes, apart from Trinetra's. A critical action still asks for the typed host name and a passkey.
+- A page reference may carry one parameter: `trinetra:page/<id>?<key>=<val>`. Trinetra passes it to that plugin's own page only, never to another slot or plugin.
+- Sidebar: at most 8 plugin pages sit under each core heading (Monitor and the others); the rest form a Plugins group directly under Monitor. A page your role cannot open is not listed. A plugin page that is turned off now says so, with a link to Integrations for an admin, instead of "Not found".
+- `systemd.read` (tier low) and `proc.read` (tier medium) can be granted. They open no host method; they gate service and process columns.
+
+### Changed
+
+- Placement consent. Installing or updating a plugin now shows "Appears in", the places on the core screens it adds itself to, on the web consent and plan pages and in the CLI. An update that adds a place waits for your approval, as one that adds a permission does, so an updated plugin that gains an action, column, section or tile (the first-party plugins that add one) waits for one re-consent. A sidebar place under Monitor counts too: proxmox, forecast and logwatch gain one in their next update, so each asks for approval again, as the plugins that gained an action, column or section do. It is enforced for every slot that appears on a core screen, at every host_api, through the same list the consent digest covers. A plugin you approved before this release keeps the places it already had: an update that adds none asks for nothing and keeps its sections.
+- Older plugins with sections get new consent digests. A plugin that declares host_api ^1.4 or older and has sections (or nav pages) now has its sections counted as places, so its digest differs from beta.2's. A node that counts these sections refuses a push whose consent digest was made without them, so a push of such a plugin between a master and a node on different versions is refused, failing closed, until both are upgraded.
+- A scripted `trinetra plugin enable <id> --accept=...` for a plugin that has sections now also needs `--consent <digest>`, because the sections count as places. Run the command once without `--consent`: it prints the digest to pass.
+- New slots need host_api 1.5. `alert.section`, and nav pages under Monitor or Settings, are refused for a plugin that declares less. `alert.section` always needs `alerts.read`.
+- Text with a bidi or C1 control character is handled at every host_api, including plugins that declared 1.4 or older. A widget title, key, name or label (and a table cell's text in a widget) makes only that widget show a refusal card; the rest of the view renders. A plugin action's label or confirm text is replaced with Trinetra's own wording. A cell in a row column is left empty. Dashboard tile text makes the tile absent.
+- Every plugin action runs by POST with the CSRF token. Opening the confirmation by GET only shows it, so a link from another site cannot run an action.
+- A meter outside 0 to 1 is set to the nearest end; a NaN meter is dropped. A row-column cell longer than 120 bytes is cut and ends in "…".
+- A plugin dashboard tile whose value does not start with a digit is drawn in the small word style (like "Online") and takes no tone. Saving the dashboard with more than 4 tiles shows "Pick at most 4 tiles."
+- The refusal shown for a container that was created but never started names the reason and says to start it once with Docker.
+- Empty plugin cells use the same dash as core cells in the same table.
+- Confirmation is a dialog with no "Run it" checkbox, for every plugin action, Start included. `min_role` is now enforced on `action` and `form` widgets, so a viewer no longer sees buttons such as the digest's "Send now".
+- Empty plugin panels and sections disappear from the dashboard and the host page.
+- Stop, restart and other disruptive plugin actions use the danger style in the container drawer and in the dialog, and the result reads "Stopped ua-api-gateway on audit-host." in place of "Trinetra ran ...".
+- On Monitoring, State and Container stay in view on the left when a table with plugin columns scrolls sideways. Names wrap at word boundaries, and a wrapped plugin cell is cut at two lines with the full text on hover.
+- Updated first-party plugins move off their own pages: containers and issues act on Monitoring, Errors and Alerts, and correlate's reports are an alert-detail section. A plugin's row hooks for a child node in a fleet also need the plugin installed on the master.
+- Sidebar order is Monitor, Fleet (Fleet, Incidents, Fleet updates, Silences), Status page, Settings. Alerting, Fleet admin, Managed config and Audit moved from Fleet to the end of Settings, so Settings and Plugins no longer sit below the fold. A sidebar taller than the window shows a shadow at the edge that has more entries.
+- Dashboard: the Active alerts panel lists six alerts, critical first and oldest first, with "View all N alerts". Alerts raised by a plugin read "from Uptime" instead of showing the plugin's key. The seven resource tiles fill two even rows, plugin panels pack two to a row, and a disk trend needs 48 hours of history before it shows "full in N days" (until then the cell shows a dash). The panel picker lists Tiles and Panels separately.
+- Alerts: the Severity column shows critical or warning (it said "active" on every row), the zero-count tiles are no longer red or amber, and on a phone each alert card drops the duplicate Ack and Draft buttons that the alert drawer carries. The drawer shows the Source (a link to the plugin's page) and keeps the internal key at the bottom.
+- Monitoring: a refused Start on a container that never ran says why next to the button in the table row, as in the drawer. The Container column keeps at least 16 characters, and on a phone the select checkbox sits in the card's header.
+- Integrations: cards list failing and degraded plugins first, then ones with an update to review, show only the badges that are not the default, and offer one update button. A plugin's page opens with its settings, alert rules, targets and push; permissions, "Appears in", consents, logs and Remove are under "About this plugin". The update consent page reads "Review the Container control 0.1.0 → 0.2.0 update" with Approve update and Not now, and lists "Appears in" once with the new places marked.
+- Action results drop "Trinetra ran": a plain action reads "Ran Send now: done.", and a stopped or restarted container reads "Stopped web on node." with Trinetra's own note "The container list updates within a minute." The result line always starts with Trinetra's words; the plugin's text comes after it, marked "The plugin says".
+- Errors: the same warning from several plugins is one row ("16 plugins: running without cgroup limits (rlimits only)") with the plugins listed under it.
+- Plugin charts start at their first data point instead of showing a 6 hour axis with a sliver at the edge, and say "No data yet" when empty. Chart legends no longer use the table-header capitals. Fleet count tiles at zero are not toned, and the node table comes first on a phone.
+
+### Fixed
+
+- SMART on a host without smartmontools: the smart collector is skipped instead of failing, so a fresh install no longer fires a critical "collector smart failing" alert. An installed smartctl that fails still reports.
+
+## [0.8.0-beta.2] - 2026-12-11
+
+### Added
+
+- An error journal: every warning, error and panic of the daemon, `trinetra-web`, the plugin brokers and the plugins is recorded in `/var/lib/trinetra/errors/journal.jsonl` (`0700` directory, `0600` files, rotated at 8 MiB with three old files kept). Repeats of the same error within a minute are folded into a count under one stable `err_id`. A full or read-only disk never blocks or stops the daemon. Stderr lines are unchanged.
+- Panic safety: every daemon goroutine runs under a recover. A panicking loop is journaled and restarted with a backoff from 1 s to 5 minutes; after 5 panics in 10 minutes it stops and raises one warning alert, `component <name> stopped after repeated panics`. The control socket, fleet and plugin host listeners stop at the first panic. Monitoring and alerting keep running. A test fails the build on a new bare `go` statement.
+- Crash reports: a panic on the main goroutine, a fatal exit, or a Go runtime crash of the daemon or `trinetra-web` leaves `errors/crash-<time>.json` with every goroutine's stack (at most 1 MiB, redacted), the version, uptime and the config file's SHA-256, never the config. The newest 10 are kept.
+- `trinetra errors [--since 24h] [--component C] [--host H] [--json]` and `trinetra errors show <err_id>`. They read through the daemon, or the files when the daemon is not running.
+- `trinetra doctor` prints `errors: N in the last 24 h, M crash reports (latest ...)`, with the journal's size and fixes for a missing, mis-permissioned or unreadable directory.
+- The Errors page (`/errors`, admins only): error groups with time, component and host filters, one page per error with its stack, fields and recent occurrences, and the crash reports.
+- `trinetra-web` sends its warnings, errors and panics to the daemon's journal, and a handler panic answers `500` instead of dropping the connection.
+- Every journal record is redacted as it is written, the daemon's own log lines included, so a Telegram bot token in a failed send's URL does not reach the Errors page or `trinetra errors show`. Stderr is unchanged.
+- Plugins: a handler panic (SDK v0.3.0), `ReportError`, `warn` and `error` log lines, and an unrequested exit with the last 4 KiB of output are journaled under `plugin:<id>`, capped at 60 records and 256 KiB a minute per plugin.
+- `errors.read` (tier medium, host_api 1.4): a plugin may read the journal, redacted, without command lines or command output, at most 100 groups a call and 120 calls a minute.
+- The `link` widget (host_api 1.4): up to 4 https links per widget, opened in a new tab, with the destination host shown in punycode. IP hosts, credentials in the URL, bidi and C1 controls in labels, and URLs that carry something the redactor would remove are refused. A refused link widget shows `this link was refused: <reason>` in its place, the reason is journaled, and the rest of the view still renders.
+- Fleet: children send their journal records to the master once a minute (at most 200 records and 128 KiB a batch), redacted and without command lines or output, through their own `outbox-errors/` spool. The master files them under the node's name, scopes their `err_id` to the node and rate-limits each node. An older master ignores them.
+- Plugin SDK v0.3.0 and host_api 1.4. See `sdk/CHANGELOG.md`.
+
+### Changed
+
+- Behaviour change: failed plugin Docker actions are journal records under `broker:<permission>`, read with `trinetra errors --component broker`, and no longer go to `<state>/plugins/broker-errors.jsonl`. Existing `broker-errors.jsonl` files are imported into the journal once at the next start and removed.
+- The plugin crash-loop line is logged at error level.
+- TLS handshake errors from the web server and the fleet listener are logged at info level, so internet scanners do not fill the journal. IP addresses in a message no longer split its `err_id`, so repeats from different peers fold.
+- `trinetra alerts --since` accepts whole days (`7d`), as its help text says, and `trinetra alerts --since 24h` without `list` lists. It now refuses zero and negative values.
+- Plugin pages and container drawers no longer show an action button whose target Trinetra would refuse as protected: its own container, a container sharing its network or process namespace, a name in `plugins.control_deny`, or a Compose project holding one of these. The check at the click still decides.
+- The web audit line of a plugin action the plugin reported as failed now ends `[sent; plugin reported failure]` instead of `[sent]`.
+- The targets picker clears the ticked names when you choose **All** or **Only labelled**, and picks **Only the names below** when you tick a name.
+
+### Fixed
+
+- A plugin setting that fails its schema (for example a `pattern`) is shown on the web settings form next to the field, with status 400, instead of an HTTP 500 and a generic message. The field errors were lost crossing the control socket. A pattern failure reads `does not match the expected format: <the field's description>`.
+- Re-enabling a plugin that had `failed` no longer drops its container targets. The consent page shows the kept targets and can clear them.
+- Accepting a plugin update on the web no longer touches the targets of permissions the update does not show.
+- A non-root daemon fell back to isolation tier `none` when a file or filesystem was mounted below `/usr`, `/lib*`, `/bin` or `/sbin`, as `docker run --init` does with `/sbin/docker-init`. In the user-namespace tier the jail now binds those directories with every mount below them, makes each of those mounts read-only, nosuid and nodev, and refuses to start a plugin if any is not. Files and sockets inside such mounts are reachable read-only from the jail, so do not mount sockets or secrets below these directories. The root tiers are unchanged and do not show those mounts. `doctor` no longer blames user namespaces when the jail's mounts are what failed.
+- `trinetra plugin info` prints the verbs and targets granted to each permission, as the handbook said it did.
+- `trinetra plugin enable <id> --consent <digest>` takes the digest as a separate argument, before or after the id. The usage lines list `--consent`.
+- The handbook said Compose files for `docker.update` may be owned by root or the daemon's user, and that build contexts and Dockerfiles are checked. Files must be owned by root, and build contexts are not read, since `up` runs with `--no-build`. The refusal now reads `is owned by uid N, not root`.
+
+### Documentation
+
+- Installation lists the directories a non-root daemon started without systemd must own, and what follows from that for `config set` and `plugin install <file>`.
+- The security chapter states the remaining container-control limits: Docker error lines and Compose output can name host paths, containers Trinetra depends on without sharing a namespace are not protected (list them in `plugins.control_deny`), one bind-mounted, joined-network layout hides the network owner, and docker-in-docker or unrecognised cgroup v1 layouts turn container control off.
+
+## [0.8.0-beta.1] - 2026-12-11
+
+### Added
+
+- Plugin SDK v0.2.0: container permissions and table row actions. See `sdk/CHANGELOG.md`.
+- Grantable container permissions, each with its broker: `docker.control` (start, stop, restart, pause, unpause or kill an admin-picked container), `docker.prune` (dangling images, build cache, or images no container uses created more than 24 hours ago) and `docker.update` (`docker compose pull` and `up -d --no-build` on an admin-picked Compose project whose files are root- or daemon-owned and not writable by others). Trinetra's own container, and any container sharing its network namespace, is never a target.
+- `docker.read` plugins see each container's image, health, restarts, start time, Compose project and allow-listed labels, and can read the `docker.df` disk-usage summary.
+- Plugin tables can carry per-row action buttons; the confirm line names the target the host bound into the click.
+- Trinetra detects whether it runs in a container and logs the result at start.
+- The `containers` plugin (registry, 0.1.0): Start, Stop and Restart buttons in the container drawer and a Containers page for the containers an admin picks. Needs Trinetra 0.8.0-beta.1.
+- `trinetra doctor` prints `Trinetra's own container:`, a `plugin docker` line for each plugin Docker path (read, control, prune, compose) naming the sudoers rule it still needs, a `plugin unisolated:` warning that unisolated plugins are not a security boundary and what the daemon's user reaches (Docker by sudo or socket), `docker compose plugin:` and `plugin audit log:`. `sudo trinetra doctor` shows the running daemon's own report, and otherwise checks sudo (including NOPASSWD) and the Docker socket (`DOCKER_HOST`) as the unit's user, or says `unknown`.
+- The plugin audit log rotates at 8 MiB and keeps three old files, under a file lock shared by the daemon and the command line; a rotation that fails refuses the action.
+- A plugin that provides a capability and holds unattended use of a ticketed permission shows a `shared:` line at consent.
+- Plugin SDK v0.1.1: `trinetra-plugin check --changed --list` and `check --build-only`, `new` regenerates CODEOWNERS, the placeholder maintainer is refused, and `go.mod` is read exactly. See `sdk/CHANGELOG.md`.
+- host_api 1.3 groundwork for plugin permissions: risk tiers, scoped grants with admin-picked targets, click tickets, an action and audit framework, a job runner and a probe runner. No new grantable permission yet; each lands with its broker in a later release.
+- Plugin consent is grouped by tier. Unverified plugins are capped at `high` and need the plugin id typed. Critical permissions are registry-only unless `plugins.unverified_max_risk` is raised.
+- `plugins.control_deny`, `plugins.accept_pushed_control` and `plugins.unverified_max_risk` config keys.
+- `trinetra plugin info`, `trinetra plugin scope <id> [--containers a,b|none]` and `--confirm-id`.
+- `trinetra doctor` prints a `plugin control:` line.
+- `trinetra-plugin check` warns about a manifest with more than 8 permissions or 2 critical ones.
+- The plugin SDK is its own Go module, `github.com/InfoDiveLabs/trinetra/sdk`, tagged `sdk/vX.Y.Z` from `sdk/v0.1.0`. Plugins import `github.com/InfoDiveLabs/trinetra/sdk/pluginsdk` (and `.../sdk/pluginsdktest`) in place of `pkg/pluginsdk`. See [`sdk/README.md`](sdk/README.md).
+- `trinetra-plugin`, the plugin developer CLI: `new`, `test`, `run`, `check`, `fmt`, `bump`, `build` and `package`. Install it with `go install github.com/InfoDiveLabs/trinetra/sdk/cmd/trinetra-plugin@latest`.
+
+### Changed
+
+- `docker.update` checks every file Compose reads (includes, extends, env files, label files, secret and config files) for ownership and refuses a project it cannot check statically, including nested includes. A plugin sees a generic refusal; the detail goes to the audit log.
+- A Docker command that times out under `sudo` is stopped by signalling `sudo` (SIGTERM, then SIGKILL after 5 s), and the container stays busy until the command has exited. Each failed plugin Docker action is recorded in `<state>/plugins/broker-errors.jsonl`.
+- Container actions re-inspect the container just before acting, protect the container whose process namespace Trinetra joined, refuse unknown and ungranted names with the same text, and are rate-limited before they start (admin clicks have their own limit).
+- Web click tickets cannot be replayed after a restart, a clock change or a suspend, and are capped per user. A plugin restarts when an admin changes its targets.
+- Plugins that run unisolated under a non-root daemon start with `no_new_privs`, and the daemon makes itself non-dumpable before the first one starts, so they cannot use `sudo` or ptrace the daemon. They still run as the daemon's user and are not a security boundary.
+- Plugins, first-party ones included, are built, checked and published from the [registry](https://github.com/InfoDiveLabs/trinetra-plugins), no longer from this repository. The plugin author handbook moved to the registry's [`docs/`](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/docs); [`docs/plugins`](docs/plugins/README.md) here points to it.
+- Behaviour change: `go install github.com/InfoDiveLabs/trinetra/cmd/trinetra@<version>` no longer works, because the root `go.mod` replaces the SDK with `./sdk`. Use a release binary or build from a checkout.
+- `trinetra-release cosign` shows the SDK version, Go version and origin a plugin draft was built with, and checks its `build-info.json` against the `trinetra-build:` line of the release notes. A missing, unreadable or mismatched file needs the typed `<id>@<version>` and is refused when `TRINETRA_MAINT_PASSPHRASE_FILE` is set.
+- Behaviour change: `plugins.*` config keys can be changed only on the host (config file plus `SIGHUP`, or `sudo trinetra config set`). The web UI, the control socket and fleet pushes now refuse to change them.
+
+### Removed
+
+- Behaviour change: `trinetra plugin lint`. It now prints where the check moved and exits 2; use `trinetra-plugin check`.
+- `trinetra-registry check`, `source-digest` and `bump-check`. The registry runs `trinetra-plugin check`, `digest` and `bump` instead.
+- A Trinetra release co-sign no longer starts the registry's `release.yml`.
+
+## [0.7.0-beta.4] - 2026-12-09
+
+Plugin CI and release tooling: version-bump enforcement, a single registry
+dispatch per co-sign run, and a smoke test that uses plugins built from the
+checkout.
+
+### Changed
+
+- The `uptime`, `slo` and `prometheus` plugins are rebuilt on the current Go
+  (0.4.1, 0.3.1 and 0.2.1).
+- `trinetra-release cosign` batches plugin signatures and starts the
+  registry's `release.yml` once per run, once the registry update lands; Ctrl-C still dispatches the
+  signatures already uploaded. The co-sign screen shows the CI-reported build
+  info, labelled unsigned.
+- The plugin smoke test uses plugins built from the checkout, and a daily
+  `registry-live` job checks the live registry.
+- First-party plugins are published from Trinetra releases; the registry runs
+  a single `release.yml` that also re-signs the index and serves as the manual
+  retry, once the registry update lands.
+
+### Added
+
+- `scripts/check-plugin-versions.sh` (CI job `plugin-versions`) fails a change
+  to a plugin that does not raise its version.
+- A weekly `go-latest` workflow checks `go.mod` against the latest stable Go.
+
+## [0.7.0-beta.3] - 2026-12-09
+
+Plugins, batch 2: isolation on every host, host log files, ping and resource
+requests, and plugins that build on each other. Also new: ZFS pool
+monitoring, more first-party plugins, plugin alert channels and per-channel
+delivery outcomes in alert history.
+
+### Upgrading
+
+- **Plugins now need isolation to run.** A host without a usable systemd and
+  without namespace support for the user the daemon runs as stops starting
+  plugins ("not started: this host cannot isolate plugins") unless
+  `plugins.allow_unisolated` is set to `true`. `sudo trinetra doctor` says why
+  and how to fix it; on Ubuntu 23.10 and later with a non-root daemon, run
+  `sudo trinetra apparmor-install`. Hosts running as root on systemd are
+  unaffected.
+- **Plugins built with an older SDK must be updated.** A plugin now has to
+  carry its own identity; one that does not (such as the first `uptime` and
+  `prometheus` releases) is refused with "rebuild with pluginsdk" and shows
+  as failed. `trinetra plugin update` fetches the new versions; a plugin that
+  was not running when it is updated stays stopped, and the update says
+  "updated; enable to start". Run `trinetra plugin enable <id>` for each.
+  A fresh install of those first releases is refused by the manifest check
+  (for example "config_schema property ... needs a title"); install the
+  latest version instead.
+- **Plugins can no longer open `/var/log` directly** on systemd hosts. Reading
+  host logs is now the `logs.files` permission.
+- **beta.2 hosts cannot run the new plugin versions.** Plugins that need host
+  API ^1.2 (`uptime` 0.4.0, `slo` 0.3.0) install only on this release or
+  newer; `trinetra plugin install` on a beta.2 host refuses them with a
+  manifest error ("unknown field"), and pinning an older version still works.
+
+### Added
+
+- **Bind filter.** Plugins without `net.listen` can no longer bind a fixed TCP
+  or UDP port in the systemd and root-namespace tiers, including on systemd
+  builds without BPF support (Ubuntu 22.04 and 24.04, Debian 12), where
+  `SocketBindDeny` enforced nothing. The daemon loads the filter itself with
+  `bpf(2)`; explicit port-0 binds keep working, and choosing the ephemeral port with `IP_LOCAL_PORT_RANGE` is refused. Tier-1 plugins can open only
+  TCP and UDP inet sockets (no SCTP, MPTCP or ping sockets), as in tier 2. A
+  non-root daemon cannot load it and says `no UDP bind restriction`.
+- **Four isolation tiers.** Plugins run in the strongest isolation the host
+  offers: systemd, then Trinetra's own namespace jail as root, then the same
+  jail through a user namespace for a non-root daemon. The tier is probed at
+  every start and shown by `trinetra plugin list`, `plugin status`, the
+  Integrations page and `trinetra doctor`; a start that finds a weaker tier
+  raises the info alert `plugins.isolation.weakened`. `plugins.allow_unisolated`
+  opts in to running with no isolation (a standing warning is shown).
+  `trinetra apparmor-install` installs the AppArmor profile non-root user
+  namespaces need on Ubuntu 23.10 and later.
+- **`logs.files` permission.** A plugin can read the host log files its
+  manifest names (up to 8 patterns, such as `/var/log/nginx/*.log`), through
+  the daemon. Patterns must lie in `plugins.log_roots` (default `/var/log`);
+  authentication, audit and journal logs are never served, and symbolic links
+  are never followed. The consent screen lists the exact patterns.
+- **`net.icmp` permission.** A plugin can ping through the daemon, up to 5
+  echoes a call, without any network access of its own.
+- **`resources.raise` permission.** A plugin can ask for more than the default
+  256M memory, 50% CPU and 64 tasks, up to the ceilings `plugins.max_memory`
+  (1G), `plugins.max_cpu` (200%) and `plugins.max_tasks` (512). A request above
+  a ceiling refuses the install. The consent screen shows the requested values.
+- **Scope-aware consent.** An update that adds a log pattern or asks for more
+  resources now waits for your consent, like a new permission.
+- **Capabilities.** Plugins can provide named services and data to other
+  plugins (`checks@1`) and require them, through contracts the host enforces.
+  `trinetra plugin bind <consumer> <capability> <provider>` chooses between
+  providers; the plugin pages show what a plugin uses and provides.
+  `trinetra plugin remove --force` disables the plugins that depend on the one
+  being removed. The registry signs a capabilities catalog next to the plugin
+  index. See the [capabilities guide](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/capabilities.md).
+- **Install plans.** Installing a plugin that needs a provider shows it and
+  installs the verified default provider with it; fleet pushes confirm the
+  providers once for all nodes.
+- **Author tooling.** `trinetra plugin lint` checks a plugin's manifest and
+  source (undeclared and unused permissions, host API minimums, naming,
+  capabilities); `--fix` writes the README permissions block. Plugins embed
+  their `plugin.json`, and `<binary> manifest` prints it. Manifests gain
+  `permission_reasons`, shown on the consent screens.
+- **ZFS pools.** When `zpool` is installed, each pool gets a health check, a
+  capacity check, a data-errors alert and a scrub-age warning
+  (`collect.zfs`, `collect.zfs_scrub_max_days`), with a pools table on the host
+  page and a `zpool:` line in `trinetra doctor`.
+- **Plugin alert channels.** A plugin with `alerts.deliver` can add channel
+  types (`plugin:<id>/<kind>`), listed by `trinetra channel types` and the web
+  Notifications page. The new `channels` plugin adds Microsoft Teams, Matrix,
+  PagerDuty, Opsgenie and Pushover; PagerDuty and Opsgenie alerts resolve when
+  the alert recovers.
+- **`notify.send` permission.** A plugin can send a one-off report (such as a
+  digest) through your notification channels, at most 6 an hour; it appears in
+  alert history as a report and is never an active alert.
+- **Delivery outcomes in alert history.** `trinetra alerts` and the history
+  page show, per channel, whether each notification was delivered, with
+  retries. Outcomes are kept in a separate `alertlog-deliveries.jsonl`.
+- **Channel health.** The `channels` plugin reports `ok` once started and `degraded`
+  with the last delivery error until the next success.
+- **More first-party plugins.** `forecast` (capacity forecasting), `correlate`
+  (what changed when an alert fired), `heartbeat` (cron and backup check-ins),
+  `mcp` (read-only assistant access), `slo` (error budgets and burn-rate
+  alerts), `assets` (costs and renewals), `digest` (daily or weekly report),
+  `logwatch` (alerts on container log patterns), `proxmox` (Proxmox VE and
+  Backup Server, including PBS namespaces and unavailable datastores), `gpu`
+  (NVIDIA, AMD and Intel) and `noise` (suggests fixes for alerts that cry
+  wolf).
+- **First-party plugins.** `uptime` 0.4.0 provides `checks@1`; `slo` 0.3.0 can
+  track an uptime check with `series=checks:<name>`. Both need host API ^1.2.
+
+### Changed
+
+- **`trinetra plugin install` now asks before installing required providers;
+  scripts pass `--yes`.**
+- **`trinetra-release cosign` asks `Co-sign <target>? [y/N]`** instead of
+  making you retype the version; typing the version still works.
+- **uptime** gains domain-expiry (RDAP), SMTP and IMAP checks, per-check
+  availability objectives (`slo=`, `slo_window=`) with burn-rate alerts,
+  per-location results on a fleet master and a `down_everywhere` alert.
+- The web channel form now offers every built-in type (including Discord and
+  Gotify) and shows the selected type's settings; plugin panels on the
+  dashboard pack stat tiles in a grid; plugin chart legends show values on
+  hover.
+- History charts at automatic resolution fall back to raw samples when the
+  rollup does not cover the range.
+- Each plugin now gets its own user and group id where the host allows it, so
+  plugins cannot read each other's tokens or data. The host also refuses any
+  plugin call until the plugin has identified itself and matches its installed
+  manifest.
+
+### Security
+
+- **Plugin token files.** Fixed how a plugin's token file is created on hosts
+  that run plugins without systemd, so a plugin can no longer interfere with
+  it. The token is now staged out of the plugin's reach and opened without
+  following links. This also affected 0.7.0-beta.2.
+
+## [0.7.0-beta.2] - 2026-12-08
+
+Beta of the plugin system. Install it on a beta-channel host
+(`sudo trinetra config set update.channel beta`) to try it before 0.7.0.
+
+### Added
+
+- **Plugins.** Trinetra can now run installable plugins: separate programs
+  that add checks, metrics, exporters or pages without changing the core.
+  Each plugin runs as its own sandboxed systemd service under a per-plugin
+  dynamic user, gets only the permissions you approve when enabling it, and
+  talks to the daemon over a local socket with its own token. A crashed
+  plugin is restarted; after 5 crashes in 10 minutes it is marked failed and
+  an alert is raised. Plugins stop with the daemon.
+  Managed with `trinetra plugin` and the new **Integrations** page. See the
+  [handbook](docs/handbook/15-plugins.md).
+- **Signed plugin registry.** Plugins come from
+  [InfoDiveLabs/trinetra-plugins](https://github.com/InfoDiveLabs/trinetra-plugins).
+  A plugin is shown as verified only when its manifest carries both the CI
+  and the maintainer signature, checked against the release keys compiled
+  into your build; the catalog index is signed with the pointer key, expires
+  after 21 days and can revoke versions. Unverified local plugins need
+  `plugins.allow_unverified`.
+- **First plugins.** `uptime` (HTTP(S), TCP, TLS-expiry and DNS checks with
+  latency graphs and alerts) and `prometheus` (a `/metrics` endpoint for this host and, on a
+  fleet master, every node, with a Grafana dashboard).
+- **Fleet plugin push.** A fleet master can offer a plugin to its children;
+  each child verifies the signatures and records consent before installing.
+  Pending offers survive a master restart.
+- **Plugin SDK.** `pkg/pluginsdk` and the [author docs](docs/plugins/README.md)
+  for writing plugins; `trinetra plugin dev` runs a local build after asking
+  you to allow each permission.
+- **Maintainer co-sign.** `trinetra-release cosign` now co-signs registry
+  plugin drafts as well as releases (`<id>-vX.Y.Z`), and with `--key` alone
+  shows a menu of every draft awaiting a signature.
+
+## [0.7.0-beta.1] - 2026-12-08
+
+Beta of staged fleet rollouts. Install it on a beta-channel host
+(`sudo trinetra config set update.channel beta`) to try it before 0.7.0.
+
+### Added
+
+- **Staged fleet rollouts.** A fleet master now rolls signed releases out to
+  its children in stages: optionally itself first, then a canary group, then
+  batches, with a soak time between stages and an automatic pause on failure.
+  Children download through the master and still verify both signatures and
+  apply their own channel and downgrade policy before installing. A failed
+  rollout opens one incident (the child's own rollback alert is folded into
+  it), and nodes restarting for their update are not paged as down. Resume is
+  refused while a canary or the master stage has failed: retry it, or abort.
+  Manual or auto mode, maintenance windows, pins and holds. Managed with
+  `trinetra fleet rollout` and the master's new **Fleet updates** page;
+  children can also take `update.source=fleet`. See the
+  [handbook](docs/handbook/13-fleet.md). (#143)
+- **Telegram dashboards.** `/stats`, `/docker` and alert messages are
+  restyled as compact dashboard cards, with `/mute` and `/unmute`. (#104)
+- **Container drawer.** Per-container CPU and memory history, a pause
+  monitoring control (#115), and live follow mode for container logs (#111).
+- **One-line install.** `curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh`
+  downloads the release for the host and runs `trinetra install --require-signed`.
+- **Reproducible rebuild check.** `trinetra-release cosign --rebuild` rebuilds
+  the release from its tag and refuses to co-sign unless every hash matches.
+  Release binaries are now statically linked and reproducible; the 0.6.0
+  amd64 binaries were linked against glibc and did not run on musl distros.
+  (#137)
+
+### Fixed
+
+- **Alert text** is no longer escaped twice, so history and non-Telegram
+  channels stop showing `&#34;` and similar entities (#185).
+- **Fleet:** a child-routed alert is logged once on the master instead of a
+  new "fired" history event every few seconds (#184); the incident timeline
+  never shows the same fire twice (#192); no duplicate down page after a short
+  partition followed by a master restart (#144); local-fallback alerts say the
+  master did not confirm delivery instead of "master unreachable" (#191); the
+  outbox no longer reappears after `fleet leave --purge` (#197).
+- **Web:** `trinetra-web` stops with the daemon instead of holding the port
+  after a restart (#190); browsers without an authenticator no longer see a
+  passkey-creation error on the login page (#193).
+
 ## [0.6.0] - 2026-10-13
 
 The stable cut of the `0.6.0-beta.1`…`beta.3` line. Everything below is the
@@ -665,7 +1086,13 @@ and management tooling move out of process.
 - Initial release: the stdlib-only `serverwatch` daemon with core metric
   collection, threshold and anomaly detection, and Telegram alerting.
 
-[Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/InfoDiveLabs/trinetra/compare/v0.8.0-beta.3...HEAD
+[0.8.0-beta.3]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.8.0-beta.3
+[0.8.0-beta.2]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.8.0-beta.2
+[0.7.0-beta.4]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.4
+[0.7.0-beta.3]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.3
+[0.7.0-beta.2]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.2
+[0.7.0-beta.1]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.7.0-beta.1
 [0.6.0]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.6.0
 [0.6.0-beta.3]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.6.0-beta.3
 [0.6.0-beta.2]: https://github.com/InfoDiveLabs/trinetra/releases/tag/v0.6.0-beta.2

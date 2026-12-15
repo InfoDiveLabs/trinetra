@@ -11,12 +11,13 @@
 <p align="center">
 One small Go daemon per server. Live dashboards, readable alert rules, Telegram in your pocket,<br>
 and, when you have more than one box, a whole fleet with incidents, routing and escalation.<br>
-No agent zoo, no cloud, no Prometheus, no external database.
+No agent zoo, no cloud, no Prometheus required, no external database.<br>
+Want Prometheus or Grafana anyway? Add a plugin: see <a href="docs/plugins/README.md">docs/plugins</a>.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-stable-brightgreen" alt="status: stable">
-  <img src="https://img.shields.io/badge/version-v0.6.0-blue" alt="version: v0.6.0">
+  <img src="https://img.shields.io/badge/version-v0.8.0-blue" alt="version: v0.8.0">
   <img src="https://img.shields.io/badge/core-stdlib%20only-00ADD8" alt="core: stdlib only">
   <img src="https://img.shields.io/badge/RAM-~12%20MB-6f42c1" alt="RAM: about 12 MB">
   <img src="https://img.shields.io/badge/platform-Linux%20%2B%20systemd-333" alt="platform: Linux + systemd">
@@ -32,17 +33,10 @@ No agent zoo, no cloud, no Prometheus, no external database.
 </p>
 
 ```bash
-# 1. Download the latest release (arch: linux-amd64 / linux-arm64 / linux-arm)
-mkdir -p ~/trinetra-download && cd ~/trinetra-download && arch=linux-amd64
-base=https://github.com/InfoDiveLabs/trinetra/releases/latest/download
-for b in trinetra trinetra-ctl trinetra-web; do curl -fsSL -o "$b" "$base/$b-$arch"; done
-for f in manifest.json manifest.ci.sig manifest.maint.sig; do curl -fsSL -o "$f" "$base/$f"; done
-chmod +x trinetra trinetra-ctl trinetra-web
+# 1. Download the latest release, verify both signatures, install the systemd service
+curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh
 
-# 2. Verify the signatures and install: one systemd service
-sudo ./trinetra install --require-signed
-
-# 3. Guided setup: web UI, your admin account, where alerts go
+# 2. Guided setup: web UI, your admin account, where alerts go
 sudo trinetra cli
 ```
 
@@ -240,6 +234,14 @@ is lighter still. Binaries are built with `-trimpath -ldflags "-s -w"`.</sub>
 - **Heavy features are optional plugins.** The web UI and the terminal UI are
   separate binaries that talk to the core over a local socket, so their
   dependencies never touch the daemon.
+- **Installable plugins.** Extra checks and exporters (`uptime`, `prometheus`)
+  come from a [signed public registry](https://github.com/InfoDiveLabs/trinetra-plugins):
+  sandboxed, approved permission by permission, installed with
+  `trinetra plugin install` or from the Integrations page. See the
+  [plugins chapter](docs/handbook/15-plugins.md); to write one, the
+  [plugin author handbook](https://github.com/InfoDiveLabs/trinetra-plugins/tree/main/docs).
+  Plugin source lives in that registry; this repository keeps the plugin SDK
+  in [`sdk/`](sdk/README.md).
 - **Keeps working when the network doesn't.** Every host alerts on its own.
   In a fleet, a child hands alerts to the master, and falls back to
   delivering them itself if the master is unreachable.
@@ -316,6 +318,22 @@ doesn't take it in time, the child delivers the alert itself.
 ## Quick start
 
 ```bash
+curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh
+sudo trinetra cli    # guided setup: web UI, first admin, where alerts go
+```
+
+The installer detects the architecture (x86-64, ARM64 or ARMv7), downloads
+the latest release with its signed manifest into a temporary directory, and
+runs `trinetra install --require-signed`, which installs the daemon and both
+plugins and enables the systemd service. To pin a release, run
+`curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo TRINETRA_VERSION=v0.8.0 sh`.
+Prefer to read a script before running it? Download it with `curl -fsSLO`,
+read it, then run `sudo sh install.sh`.
+
+<details>
+<summary>Install by hand instead</summary>
+
+```bash
 # On the server, pick your arch: linux-amd64 / linux-arm64 / linux-arm (older Pis)
 mkdir -p ~/trinetra-download && cd ~/trinetra-download && arch=linux-amd64
 for b in trinetra trinetra-ctl trinetra-web; do
@@ -332,6 +350,8 @@ done
 sudo ./trinetra install --require-signed   # installs the daemon AND both plugins, enables the systemd service
 sudo trinetra cli                          # guided setup: web UI, first admin, where alerts go
 ```
+
+</details>
 
 `trinetra install --require-signed` verifies both signatures on the manifest
 and every binary's hash (and refuses on any mismatch), copies the binaries to
@@ -417,13 +437,14 @@ Everything is in the handbook, one concern per chapter.
 | [Roadmap and status](docs/handbook/12-roadmap-and-status.md) | Where it is and what is planned |
 | [Fleet](docs/handbook/13-fleet.md) | Master and children: incidents, routing, silences, rules, managed config |
 | [Security](docs/handbook/14-security.md) | Trust model, signed releases and keys, safe self-update, manual verification |
+| [Plugins](docs/handbook/15-plugins.md) | Installable plugins: registry, verified vs unverified, consent, fleet push |
 
 ## Status
 
-The current stable release is **v0.6.0**: the public status page, a guided
-first run where Telegram is optional, `trinetra users`, a reworked web UI, and
-a sturdier self-update. It builds on v0.5.0's fleet mode and signed,
-self-rolling-back releases. See the [changelog](CHANGELOG.md) and [Roadmap and
+The current stable release is **v0.8.0**: signed, sandboxed plugins with
+actions and sections on the core screens, container control, an error journal
+with crash reports, and staged fleet rollouts. It builds on v0.6.0's public
+status page and v0.5.0's fleet mode and signed, self-rolling-back releases. See the [changelog](CHANGELOG.md) and [Roadmap and
 status](docs/handbook/12-roadmap-and-status.md).
 
 ## License

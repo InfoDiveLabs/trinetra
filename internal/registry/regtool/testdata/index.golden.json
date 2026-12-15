@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "serial": 1,
+  "issued": "2026-11-13T00:00:00Z",
+  "expires": "2026-12-04T00:00:00Z",
+  "plugins": [
+    {
+      "id": "hello",
+      "name": "Hello",
+      "publisher": "InfoDive",
+      "description": "Says hello",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "host_api": "^1.0",
+          "permissions": [
+            "metrics.publish"
+          ],
+          "published": "2026-11-13",
+          "packages": [
+            {
+              "os": "linux",
+              "arch": "amd64",
+              "url": "https://example.com/dl/hello-v1.0.0/hello-1.0.0-linux-amd64.tgz",
+              "sha256": "bfcf830fbafdbd6ad4b3f550ea9ebccc7c859de7b8613b4e7df34f321a2cfba9",
+              "size": 540
+            },
+            {
+              "os": "linux",
+              "arch": "arm64",
+              "url": "https://example.com/dl/hello-v1.0.0/hello-1.0.0-linux-arm64.tgz",
+              "sha256": "b1aa66c7a03df1b59013205f7bb01bc133add79db16c5251851be737d26351d2",
+              "size": 542
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

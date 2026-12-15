@@ -1,0 +1,43 @@
+[
+ {
+  "kind": "text",
+  "title": "Issue drafts",
+  "text": {
+   "text": "2 error groups, 2 shown.\nDrafts for your repository go to acme/app.\nNothing is sent by Trinetra: each button opens GitHub with the form filled in, and you submit it there."
+  }
+ },
+ {
+  "kind": "link",
+  "title": "Alert · disk:/ data",
+  "link": {
+   "text": "Disk full · critical · active",
+   "links": [
+    {
+     "label": "Draft issue in acme/app",
+     "url": "https://github.com/acme/app/issues/new?title=Disk+full&body=disk"
+    }
+   ]
+  }
+ },
+ {
+  "kind": "link",
+  "title": "collector · cccccccccccc",
+  "link": {
+   "text": "disk full · 4× · first 2026-12-11 04:00 UTC · last 2026-12-11 05:00 UTC · web1, web2",
+   "links": [
+    {
+     "label": "Draft Trinetra bug",
+     "url": "https://github.com/InfoDiveLabs/trinetra/issues/new?title=disk+full"
+    },
+    {
+     "label": "Draft issue in acme/app",
+     "url": "https://github.com/acme/app/issues/new?title=disk+full"
+    },
+    {
+     "label": "Search existing",
+     "url": "https://github.com/InfoDiveLabs/trinetra/issues?q=cccccccccccc"
+    }
+   ]
+  }
+ }
+]

@@ -161,17 +161,18 @@ type applyPlan struct {
 	Arch     string
 	Files    []update.File
 	Names    []string
+	Origin   string
 }
 
 // updateBinaries lists every binary self-update knows how to swap, in the fixed order
 // planApply/swapIn/restorePrevious always process them: "trinetra".
 var updateBinaries = append([]string{"trinetra"}, pluginNamesWithPrefix()...)
 
-// pluginNamesWithPrefix turns pluginManifestNames ("ctl", "web", from systemd.go) into
+// pluginNamesWithPrefix turns firstPartyCompanionNames ("ctl", "web") into
 // their installed binary names ("trinetra-ctl", "trinetra-web").
 func pluginNamesWithPrefix() []string {
-	names := make([]string, len(pluginManifestNames))
-	for i, n := range pluginManifestNames {
+	names := make([]string, len(firstPartyCompanionNames()))
+	for i, n := range firstPartyCompanionNames() {
 		names[i] = "trinetra-" + n
 	}
 	return names
@@ -248,19 +249,24 @@ func (t timeoutExec) Run(name string, args ...string) ([]byte, error) {
 func smokeTest(x Exec, path, want string) error {
 	out, err := x.Run(path, "version", "--json")
 	if err != nil {
-		return fmt.Errorf("update: new binary did not run: %w", err)
+		return smokeFailure{fmt.Errorf("update: new binary did not run: %w", err)}
 	}
 	var v struct {
 		Version string `json:"version"`
 	}
 	if err := json.Unmarshal(out, &v); err != nil {
-		return fmt.Errorf("update: new binary version output: %w", err)
+		return smokeFailure{fmt.Errorf("update: new binary version output: %w", err)}
 	}
 	if strings.TrimPrefix(v.Version, "v") != strings.TrimPrefix(want, "v") {
-		return fmt.Errorf("update: new binary reports %s, manifest says %s", v.Version, want)
+		return smokeFailure{fmt.Errorf("update: new binary reports %s, manifest says %s", v.Version, want)}
 	}
 	return nil
 }
+
+// smokeFailure marks an error from smokeTest so callers can tell it from a fetch or policy error.
+type smokeFailure struct{ error }
+
+func (s smokeFailure) Unwrap() error { return s.error }
 
 // replaceFile copies src onto dst atomically (copyFile writes a same-dir temp file then
 // renames it into place).
@@ -313,6 +319,7 @@ func swapIn(p updatePaths, plan applyPlan, now time.Time) error {
 		Deadline: now.Add(healthDeadline()).Unix(),
 		Files:    plan.Names,
 		Phase:    pendingSwapping,
+		Origin:   plan.Origin,
 	}
 	if err := setPending(p, &pending); err != nil {
 		return err

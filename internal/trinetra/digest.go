@@ -2,6 +2,7 @@ package trinetra
 
 import (
 	"fmt"
+	"html"
 	"strings"
 	"time"
 )
@@ -46,19 +47,20 @@ func matchWeekly(spec string, now, lastRun time.Time) bool {
 	return matchDaily(parts[1], now, lastRun)
 }
 
-// buildDigest renders a digest message from precomputed stats: peakCPU/ peakMem (already
-// the max over whatever window the caller queried), sampleCount.
+// buildDigest renders a digest as Telegram HTML from precomputed stats: peakCPU/ peakMem
+// (already the max over whatever window the caller queried), sampleCount.
 func buildDigest(title, window string, peakCPU, peakMem float64, sampleCount int, downs []DownEvent) string {
 	var totalDown int64
 	for _, d := range downs {
 		totalDown += d.DurationSec
 	}
-	var b strings.Builder
-	b.WriteString(title)
-	fmt.Fprintf(&b, "\nsamples: %d", sampleCount)
-	fmt.Fprintf(&b, "\npeak CPU: %.0f%%  peak mem: %.0f%%", peakCPU, peakMem)
-	fmt.Fprintf(&b, "\ndowntime (%s): %s across %d events", window, humanDur(totalDown), len(downs))
-	return b.String()
+	rows := [][]string{
+		{"Peak CPU", meterBar(peakCPU, meterWidth), fmt.Sprintf("%.0f%%", peakCPU)},
+		{"Peak MEM", meterBar(peakMem, meterWidth), fmt.Sprintf("%.0f%%", peakMem)},
+		{"Samples", "", fmt.Sprintf("%d", sampleCount)},
+		{"Downtime", "", fmt.Sprintf("%s · %d event%s", humanDur(totalDown), len(downs), plural(len(downs)))},
+	}
+	return "<b>" + html.EscapeString(title) + "</b> · " + window + "\n" + preTable("llr", rows)
 }
 
 func buildDailyDigest(peakCPU, peakMem float64, sampleCount int, downs []DownEvent) string {

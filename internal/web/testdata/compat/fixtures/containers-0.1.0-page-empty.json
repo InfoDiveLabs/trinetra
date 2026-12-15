@@ -1,0 +1,37 @@
+[
+ {
+  "kind": "text",
+  "text": {
+   "text": "0 running, 0 stopped"
+  }
+ },
+ {
+  "kind": "text",
+  "text": {
+   "text": "No containers are selected for control. Choose them on the plugin's page."
+  }
+ },
+ {
+  "kind": "table",
+  "title": "Containers",
+  "table": {
+   "columns": [
+    "Name",
+    "State",
+    "Health",
+    "Image",
+    "Project",
+    "Restarts",
+    "Started"
+   ],
+   "rows": []
+  }
+ },
+ {
+  "kind": "text",
+  "title": "Recent actions",
+  "text": {
+   "text": "No container actions since the plugin started."
+  }
+ }
+]

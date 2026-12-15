@@ -10,12 +10,13 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // TestAlertsPageListsLogEvents pins the core TDD obligation: a populated alert log.
 func TestAlertsPageListsLogEvents(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{history: []core.AlertRecord{
+	d.API = fakeAPI{history: []protocol.AlertRecord{
 		{Time: 1700000000, Key: "disk:/", Title: "Filesystem almost full", Severity: "critical", Kind: "fire", Source: "disk:/", Delivered: true, DeliveredTo: []string{"Telegram"}},
 		{Time: 1700000100, Key: "disk:/", Title: "Filesystem almost full", Severity: "critical", Kind: "recover", Source: "disk:/"},
 	}}
@@ -37,10 +38,29 @@ func TestAlertsPageListsLogEvents(t *testing.T) {
 	}
 }
 
+func TestAlertsPageEscapesHistoryTitleOnce(t *testing.T) {
+	d, _, _ := configTestDeps(t)
+	d.API = fakeAPI{history: []protocol.AlertRecord{
+		{Time: 1700000000, Key: "collector:services", Title: `exec: "sudo": <x> & it's`, Severity: "warning", Kind: "fire", Source: "anomaly"},
+	}}
+	h := newHandler(d)
+	req := seedSignedInRequest(t, newUserStore(d.StateDir), newSessionStore(d.StateDir), RoleViewer, http.MethodGet, "/alerts")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+
+	body := rr.Body.String()
+	if !strings.Contains(body, "exec: &#34;sudo&#34;: &lt;x&gt; &amp; it&#39;s") {
+		t.Errorf("alerts page did not escape the history title exactly once:\n%s", body)
+	}
+	if strings.Contains(body, "&amp;#34;") || strings.Contains(body, "<x>") {
+		t.Errorf("alerts page double- or un-escaped the history title:\n%s", body)
+	}
+}
+
 // TestAlertHistoryRowsUsesMasterLocalZone pins that finding I1's second half.
 func TestAlertHistoryRowsUsesMasterLocalZone(t *testing.T) {
 	withLocalTZ(t, "Asia/Kolkata")
-	rows := alertHistoryRows([]core.AlertRecord{{Time: 1893456000, Key: "disk:/"}})
+	rows := alertHistoryRows("", []protocol.AlertRecord{{Time: 1893456000, Key: "disk:/"}})
 	if len(rows) != 1 {
 		t.Fatalf("alertHistoryRows returned %d rows, want 1", len(rows))
 	}
@@ -57,7 +77,7 @@ func TestAlertHistoryRowsUsesMasterLocalZone(t *testing.T) {
 // apiFor(r,d).ActiveAlerts() at most ONCE per request.
 func TestAlertsPageMemoizesActiveAlerts(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	counting := newCountingAPI(fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1700000000}}})
+	counting := newCountingAPI(fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1700000000}}})
 	d.API = counting
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
@@ -118,7 +138,7 @@ func TestAlertsPageGarbageLogRendersEmptyNot500(t *testing.T) {
 // the control socket) renders with an Ack button for an admin.
 func TestAlertsPageListsActiveAlerts(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1700000000, Source: "disk:/ = 91.0 >= threshold 90.0"}}}
+	d.API = fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1700000000, Source: "disk:/ = 91.0 >= threshold 90.0"}}}
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)
@@ -137,11 +157,23 @@ func TestAlertsPageListsActiveAlerts(t *testing.T) {
 	}
 }
 
+func TestAlertsPageShowsPluginAlertTitle(t *testing.T) {
+	d, _, _ := configTestDeps(t)
+	d.API = fakeAPI{active: []protocol.AlertRecord{{Key: "plugin.uptime.check.deadport.down", Time: 1700000000, Source: "plugin:uptime", Title: "deadport is down"}}}
+	h := newHandler(d)
+	req := seedSignedInRequest(t, newUserStore(d.StateDir), newSessionStore(d.StateDir), RoleAdmin, http.MethodGet, "/alerts")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if !strings.Contains(rr.Body.String(), "<b>deadport is down</b>") {
+		t.Fatalf("title not shown:\n%s", rr.Body.String())
+	}
+}
+
 // TestAlertsPageViewerHasNoAckButton pins that a viewer sees active alerts
 // but no Ack action (ack is admin-only).
 func TestAlertsPageViewerHasNoAckButton(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1700000000, Source: "x"}}}
+	d.API = fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1700000000, Source: "x"}}}
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)
@@ -164,7 +196,7 @@ func TestAlertsAckRoundTripsToAlertState(t *testing.T) {
 	var ackedKey string
 	ackCalled := false
 	d.API = fakeAPI{
-		active:   []core.AlertRecord{{Key: "disk:/", Time: 1700000000, Source: "x"}},
+		active:   []protocol.AlertRecord{{Key: "disk:/", Time: 1700000000, Source: "x"}},
 		ackAlert: func(k string) error { ackCalled = true; ackedKey = k; return nil },
 	}
 	h := newHandler(d)
@@ -207,7 +239,7 @@ func TestAlertsUnackRoundTripsToAlertState(t *testing.T) {
 	var unackedKey string
 	unackCalled := false
 	d.API = fakeAPI{
-		active:     []core.AlertRecord{{Key: "disk:/", Time: 1700000000, Source: "x", Acked: true}},
+		active:     []protocol.AlertRecord{{Key: "disk:/", Time: 1700000000, Source: "x", Acked: true}},
 		unackAlert: func(k string) error { unackCalled = true; unackedKey = k; return nil },
 	}
 	h := newHandler(d)
@@ -277,7 +309,7 @@ func TestAlertsAckMissingStateFileNotFound(t *testing.T) {
 // redirects to /login), while ack is admin-only (viewer gets 403).
 func TestAlertsRouteViewerGatedAckAdminOnly(t *testing.T) {
 	d, _, _ := configTestDeps(t)
-	d.API = fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
+	d.API = fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
 	sessions := newSessionStore(d.StateDir)
@@ -324,8 +356,8 @@ func nodeScopedAlertsDeps(t *testing.T, childState string, child fakeAPI) Deps {
 	t.Helper()
 	fleet := &fakeFleet{
 		status: core.FleetStatus{Role: config.RoleMaster},
-		nodes: []core.NodeSummary{
-			{ID: core.SelfNodeID, Self: true, State: "online"},
+		nodes: []protocol.NodeSummary{
+			{ID: protocol.SelfNodeID, Self: true, State: "online"},
 			{ID: "child1", Name: "child-one", State: childState},
 		},
 	}
@@ -338,7 +370,7 @@ func TestNodeScopedAlertsAckSucceedsWhenNodeConnected(t *testing.T) {
 	var ackCalled bool
 	var ackedKey string
 	child := fakeAPI{
-		active:   []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}},
+		active:   []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}},
 		ackAlert: func(k string) error { ackCalled = true; ackedKey = k; return nil },
 	}
 	d := nodeScopedAlertsDeps(t, "online", child)
@@ -366,7 +398,7 @@ func TestNodeScopedAlertsAckSucceedsWhenNodeConnected(t *testing.T) {
 // TestNodeScopedAlertsAckDisabledWhenNodeOffline pins the disabled side: an offline node's
 // active-alert row has no live Ack form at all.
 func TestNodeScopedAlertsAckDisabledWhenNodeOffline(t *testing.T) {
-	child := fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
+	child := fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}}}
 	d := nodeScopedAlertsDeps(t, "down", child)
 	body, _, _ := fleetAdminSessionGet(t, d, "/n/child1/alerts")
 
@@ -382,7 +414,7 @@ func TestNodeScopedAlertsAckDisabledWhenNodeOffline(t *testing.T) {
 // remote ack that fails: a race where the node drops between page load and the POST.
 func TestNodeScopedAlertsAckFailureFlashesRemoteOffline(t *testing.T) {
 	child := fakeAPI{
-		active:   []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}},
+		active:   []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}},
 		ackAlert: func(string) error { return errors.New(nodeNotConnectedReason) },
 	}
 	// Roster says "online" so the button renders live -- the failure is simulated purely via
@@ -404,7 +436,7 @@ func TestNodeScopedAlertsAckFailureFlashesRemoteOffline(t *testing.T) {
 // requires CSRF -- withNodeRouter's new POST exception.
 func TestNodeScopedAlertsAckPostMissingCSRFForbidden(t *testing.T) {
 	child := fakeAPI{
-		active:   []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}},
+		active:   []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}},
 		ackAlert: func(string) error { t.Fatal("AckAlert must not be called without a valid CSRF token"); return nil },
 	}
 	d := nodeScopedAlertsDeps(t, "online", child)
@@ -423,7 +455,7 @@ func TestNodeScopedAlertsAckPostMissingCSRFForbidden(t *testing.T) {
 // POST is still admin-only.
 func TestNodeScopedAlertsAckPostViewerForbidden(t *testing.T) {
 	child := fakeAPI{
-		active:   []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}},
+		active:   []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}},
 		ackAlert: func(string) error { t.Fatal("AckAlert must not be called by a viewer"); return nil },
 	}
 	d := nodeScopedAlertsDeps(t, "online", child)
@@ -469,7 +501,7 @@ func TestAlertsAckRequiresCSRF(t *testing.T) {
 	d, _, _ := configTestDeps(t)
 	ackCalled := false
 	d.API = fakeAPI{
-		active:   []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}},
+		active:   []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}},
 		ackAlert: func(k string) error { ackCalled = true; return nil },
 	}
 	h := newHandler(d)

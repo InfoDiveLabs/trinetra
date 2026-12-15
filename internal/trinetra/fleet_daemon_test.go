@@ -17,6 +17,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 func testDeps(t *testing.T, dir string) (fleetDeps, *[]Alert) {
@@ -33,7 +34,7 @@ func testDeps(t *testing.T, dir string) (fleetDeps, *[]Alert) {
 		alert:          record,
 		deliverSync:    func(a Alert) bool { record(a); return true },
 		alertFallback:  func(a Alert, _ *pushedSilences, _ string) { record(a) },
-		logf:           t.Logf,
+		log:            funcLog(t.Logf),
 	}, &alerts
 }
 
@@ -71,11 +72,11 @@ func TestStartMasterWarnsOnceAboutDuplicateRegistryNames(t *testing.T) {
 		alertStatePath: filepath.Join(dir, "alerts.json"),
 		alert:          func(Alert) {}, deliverSync: func(Alert) bool { return true },
 		alertFallback: func(Alert, *pushedSilences, string) {},
-		logf: func(format string, args ...any) {
+		log: funcLog(func(format string, args ...any) {
 			mu.Lock()
 			lines = append(lines, fmt.Sprintf(format, args...))
 			mu.Unlock()
-		},
+		}),
 	}
 	cfg.Fleet.Role = config.RoleMaster
 	cfg.Fleet.Address = "127.0.0.1"
@@ -122,6 +123,14 @@ func TestStartFleetSoloCreatesNothing(t *testing.T) {
 	if len(ents) != 0 {
 		t.Fatalf("solo created %d entries in state dir: %v", len(ents), ents)
 	}
+	for _, p := range []string{"fleet/rollout.json", "fleet/releases", "fleet-child/rollout.json"} {
+		if _, err := os.Stat(filepath.Join(dir, p)); !os.IsNotExist(err) {
+			t.Fatalf("solo created %s: %v", p, err)
+		}
+	}
+	if rt.provider.master != nil {
+		t.Fatal("solo has master state")
+	}
 	st, err := rt.provider.Fleet().Status()
 	if err != nil || st.Role != config.RoleSolo {
 		t.Fatalf("status %+v err %v", st, err)
@@ -133,7 +142,7 @@ func TestStartFleetSoloCreatesNothing(t *testing.T) {
 	if _, err := rt.provider.Fleet().CreateToken(core.TokenSpec{}); err != core.ErrNotMaster {
 		t.Fatalf("create token on solo err = %v", err)
 	}
-	if api, err := rt.provider.Node(core.SelfNodeID); err != nil || api == nil {
+	if api, err := rt.provider.Node(protocol.SelfNodeID); err != nil || api == nil {
 		t.Fatalf("self node err %v", err)
 	}
 	var api core.API = &fleetAwareAPI{API: d.self, fleetProvider: rt.provider}
@@ -198,6 +207,43 @@ func TestStartFleetMasterServesAndTracksNodes(t *testing.T) {
 		t.Fatalf("join code %+v err %v", info, err)
 	}
 	_ = alerts
+}
+
+func TestStartFleetMasterBuildsRolloutEngineWithoutFiles(t *testing.T) {
+	dir := t.TempDir()
+	d, _ := testDeps(t, dir)
+	cfg := config.Default()
+	if err := fleetInitPKI(dir, []string{"127.0.0.1"}, "test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Fleet.Role = config.RoleMaster
+	cfg.Fleet.Address = "127.0.0.1"
+	cfg.Fleet.Listen = "127.0.0.1:0"
+	rt := startFleet(context.Background(), cfg, d)
+	defer rt.stop()
+	if rt.provider.master == nil || rt.provider.master.rollout == nil {
+		t.Fatal("master has no rollout engine")
+	}
+	for _, p := range []string{"fleet/rollout.json", "fleet/releases"} {
+		if _, err := os.Stat(filepath.Join(dir, p)); !os.IsNotExist(err) {
+			t.Fatalf("an idle master created %s: %v", p, err)
+		}
+	}
+}
+
+func TestMasterLoopTickDrivesRolloutEngine(t *testing.T) {
+	h := newRolloutHarness(t, nil)
+	h.addNode("n1", "alpha")
+	h.report("n1", "0.5.0")
+	if _, err := h.e.Create("0.5.1", "stable", "op", false); err != nil {
+		t.Fatal(err)
+	}
+	loop := &masterLoop{rollout: h.e, reg: nil}
+	loop.tickRollout(h.now.Add(time.Second))
+	if h.offersTo("n1") != 1 {
+		t.Fatalf("pushed = %+v", h.pushed)
+	}
+	(&masterLoop{}).tickRollout(h.now)
 }
 
 func readPKI(t *testing.T, dir string) (crt, key, srv []byte) {
@@ -345,11 +391,11 @@ func TestMasterProviderNodesAndManagement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	byID := map[string]core.NodeSummary{}
+	byID := map[string]protocol.NodeSummary{}
 	for _, n := range nodes {
 		byID[n.ID] = n
 	}
-	if len(nodes) != 3 || !byID[core.SelfNodeID].Self {
+	if len(nodes) != 3 || !byID[protocol.SelfNodeID].Self {
 		t.Fatalf("nodes = %+v", nodes)
 	}
 	w := byID[live]
@@ -674,7 +720,7 @@ func TestFleetStopClosesLiveStreamConnections(t *testing.T) {
 	sh := fleet.NewShipper(fleet.ShipperConfig{
 		MasterURL: "https://" + m.listen, Pin: m.pin, Identity: ident, Outbox: ob,
 		Live:      func() (fleet.LiveUpdate, error) { return fleet.LiveUpdate{}, nil },
-		LiveEvery: time.Hour, Logf: t.Logf,
+		LiveEvery: time.Hour, Log: funcLog(t.Logf),
 		OnFrame: func(fleet.Frame) {}, // non-nil: only then does streamLoop open PathStream
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -752,7 +798,7 @@ func TestMasterSkewWarnsOnceMarksLaggingAndSurfaces(t *testing.T) {
 	dir := t.TempDir()
 	d, _ := testDeps(t, dir)
 	var logs []string
-	d.logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	d.log = funcLog(func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) })
 	reg, _ := fleet.OpenRegistry(filepath.Join(dir, "registry.json"))
 	tracker := fleet.NewTracker(fleet.DefaultTrackerConfig(2 * time.Minute))
 	sink := newReplicaSink(filepath.Join(dir, "nodes"), StoreOptions{}, nil)
@@ -785,7 +831,7 @@ func TestMasterSkewWarnsOnceMarksLaggingAndSurfaces(t *testing.T) {
 	p := &fleetProvider{self: d.self, role: config.RoleMaster, selfName: func() string { return "m" },
 		master: &masterState{reg: reg, sink: sink, tracker: tracker, loop: loop, getCfg: d.getCfg}}
 	ns, _ := p.Fleet().Nodes(core.NodeFilter{})
-	var n core.NodeSummary
+	var n protocol.NodeSummary
 	for _, s := range ns {
 		if s.ID == id {
 			n = s
@@ -833,7 +879,7 @@ func newDropWarnFixture(t *testing.T) *dropWarnFixture {
 	dir := t.TempDir()
 	d, _ := testDeps(t, dir)
 	logs := &[]string{}
-	d.logf = func(format string, args ...any) { *logs = append(*logs, fmt.Sprintf(format, args...)) }
+	d.log = funcLog(func(format string, args ...any) { *logs = append(*logs, fmt.Sprintf(format, args...)) })
 	reg, _ := fleet.OpenRegistry(filepath.Join(dir, "registry.json"))
 	id, _ := fleet.NewNodeID()
 	if err := reg.Add(fleet.Node{ID: id, Name: "web-9", Joined: time.Now().Unix()}); err != nil {
@@ -940,7 +986,7 @@ func TestFleetDepsAlertGoesThroughAsyncQueueNotSyncDispatch(t *testing.T) {
 	go q.Run(ctx)
 
 	alert := func(a Alert) { enqueueAndLog(alog, bus, q, a, false) }
-	deliverSync := func(a Alert) bool { return deliverSyncAndLog(alog, bus, q, a, false) }
+	deliverSync := func(a Alert) bool { return dispatchSync(q, a, false) }
 
 	// alert (the child link-alert path) must return almost immediately,
 	// well before the slow notifier's 200ms -- it only enqueues.

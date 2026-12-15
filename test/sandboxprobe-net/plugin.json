@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "sandboxnet",
+  "name": "Sandbox probe (net.outbound)",
+  "version": "0.1.0",
+  "publisher": "InfoDiveLabs",
+  "description": "Conformance probe for a plugin that may dial out but not listen: no bind of any kind succeeds, while DNS and outbound connections still work.",
+  "host_api": "^1.2",
+  "permissions": ["metrics.publish", "net.outbound"],
+  "permission_reasons": {
+    "metrics.publish": "Publishes the result of each check as a metric series.",
+    "net.outbound": "Resolves a name and opens an outbound connection to prove dialling out still works."
+  },
+  "license": "Apache-2.0",
+  "binaries": [],
+  "contributes": {}
+}

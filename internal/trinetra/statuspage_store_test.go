@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog/errlogtest"
 )
 
 func TestStatusPageStoreRoundTrip(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "status")
-	d := loadStatusPage(dir, t.Logf)
+	d := loadStatusPage(dir, testLog(t))
 	d.Services = []core.StatusService{{ID: "api", Name: "API", HoldDownSec: 180}}
 	d.Incidents = []core.StatusIncident{{ID: "inc1", Title: "x", Status: core.IncidentInvestigating}}
 	d.State["api"] = &serviceRuntimeState{State: core.StateDegraded, History: map[string]core.ServiceState{"2026-10-08": core.StateDegraded}}
@@ -28,7 +29,7 @@ func TestStatusPageStoreRoundTrip(t *testing.T) {
 			t.Errorf("%s perm %v, want 0600", f, fi.Mode().Perm())
 		}
 	}
-	got := loadStatusPage(dir, t.Logf)
+	got := loadStatusPage(dir, testLog(t))
 	if len(got.Services) != 1 || got.Services[0].Name != "API" {
 		t.Fatalf("services: %+v", got.Services)
 	}
@@ -48,8 +49,8 @@ func TestStatusPageStoreCorruptFileIsSetAside(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "incidents.json"), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var logged []string
-	d := loadStatusPage(dir, func(f string, a ...any) { logged = append(logged, f) })
+	log, logged := errlogtest.New(t)
+	d := loadStatusPage(dir, log)
 	if len(d.Incidents) != 0 {
 		t.Fatal("corrupt incidents should load empty")
 	}
@@ -63,7 +64,7 @@ func TestStatusPageStoreCorruptFileIsSetAside(t *testing.T) {
 	if !found {
 		t.Fatal("corrupt file was not renamed aside")
 	}
-	if len(logged) == 0 {
+	if len(logged()) == 0 {
 		t.Fatal("corruption was not logged")
 	}
 }
@@ -104,7 +105,7 @@ func TestStatusPageStoreNullStateDropped(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(stateJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d := loadStatusPage(dir, t.Logf)
+	d := loadStatusPage(dir, testLog(t))
 	// Assert "api" is absent, "web" is present.
 	if _, ok := d.State["api"]; ok {
 		t.Fatal("null state entry should be dropped")

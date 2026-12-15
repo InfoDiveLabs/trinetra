@@ -4,28 +4,37 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
 )
 
 // HostPageData is what templates/host.html renders against: the static host hardware/OS
 // inventory (#100).
 type HostPageData struct {
 	PageData
-	Available bool // false when the API is unavailable or errored
-	Hostname  string
-	OS        string
-	Kernel    string
-	CPU       string // "model (N cores / M threads @ F MHz)"
-	Memory    string // humanized bytes
-	Uptime    string // "Nd Nh Nm"
-	LocalIP   string
-	PublicIP  string
-	Disks     []hostDiskRow
+	Available      bool // false when the API is unavailable or errored
+	Hostname       string
+	OS             string
+	Kernel         string
+	CPU            string // "model (N cores / M threads @ F MHz)"
+	Memory         string // humanized bytes
+	Uptime         string // "Nd Nh Nm"
+	LocalIP        string
+	PublicIP       string
+	Disks          []hostDiskRow
+	ZFSPools       []hostZPoolRow
+	PluginSections []pluginSlotRef
 }
 
 type hostDiskRow struct {
 	Device, Model, Kind, Size, FSType, Mount string
+}
+
+type hostZPoolRow struct {
+	Name, Health, Size, Used, Free, Cap, Frag, Scrub string
+	Bad                                              bool
 }
 
 // HostSummary is the compact host strip shown on the dashboard (#100 followup): a
@@ -79,6 +88,7 @@ func shortCPU(h core.HostInfoView) string {
 
 func buildHostPageData(r *http.Request, d Deps) HostPageData {
 	data := HostPageData{PageData: newPageData(r, d, "Host", "Hardware and OS inventory")}
+	data.PluginSections = slotRefs(r, d, manifest.SlotHostSection)
 	api := apiFor(r, d)
 	if api == nil {
 		return data
@@ -106,7 +116,25 @@ func buildHostPageData(r *http.Request, d Deps) HostPageData {
 			Size: humanBytesIEC(disk.SizeBytes), FSType: disk.FSType, Mount: disk.Mount,
 		})
 	}
+	for _, p := range h.ZFSPools {
+		data.ZFSPools = append(data.ZFSPools, zpoolRow(p))
+	}
 	return data
+}
+
+func zpoolRow(p core.HostZPoolView) hostZPoolRow {
+	scrub := "never"
+	switch {
+	case p.Scrubbing:
+		scrub = "in progress"
+	case p.LastScrubUnix > 0:
+		scrub = time.Unix(p.LastScrubUnix, 0).UTC().Format("2006-01-02")
+	}
+	return hostZPoolRow{
+		Name: p.Name, Health: p.Health, Size: humanBytesIEC(p.SizeBytes), Used: humanBytesIEC(p.AllocBytes),
+		Free: humanBytesIEC(p.FreeBytes), Cap: fmt.Sprintf("%d%%", p.CapPct), Frag: fmt.Sprintf("%d%%", p.FragPct),
+		Scrub: scrub, Bad: p.Health != "ONLINE",
+	}
 }
 
 func formatCPU(h core.HostInfoView) string {

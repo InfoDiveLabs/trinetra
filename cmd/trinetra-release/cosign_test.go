@@ -23,16 +23,18 @@ func testPrivFromSeed(b byte) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(seed)
 }
 
-func TestConfirmVersionRequiresExactMatch(t *testing.T) {
-	var out bytes.Buffer
-	if err := confirmVersion(strings.NewReader("v1.2.3\n"), &out, "v1.2.3"); err != nil {
-		t.Fatalf("exact match: %v", err)
+func TestConfirmVersionAcceptsYesOrVersion(t *testing.T) {
+	for _, in := range []string{"y\n", "Y\n", "yes\n", "v1.2.3\n"} {
+		var out bytes.Buffer
+		if err := confirmVersion(strings.NewReader(in), &out, "v1.2.3"); err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
 	}
-	if err := confirmVersion(strings.NewReader("v1.2.4\n"), &out, "v1.2.3"); err == nil {
-		t.Fatal("mismatched version was accepted")
-	}
-	if err := confirmVersion(strings.NewReader(""), &out, "v1.2.3"); err == nil {
-		t.Fatal("empty input was accepted")
+	for _, in := range []string{"", "\n", "n\n", "v1.2.4\n", "yy\n"} {
+		var out bytes.Buffer
+		if err := confirmVersion(strings.NewReader(in), &out, "v1.2.3"); !errors.Is(err, errDeclined) {
+			t.Fatalf("%q accepted: %v", in, err)
+		}
 	}
 }
 
@@ -275,5 +277,30 @@ func TestKeyReview(t *testing.T) {
 	rot.CI = []string{b64(1), b64(9)}
 	if got := keyReview(rot, prod); !strings.Contains(got, "KEY ROTATION") || !strings.Contains(got, "ci:") {
 		t.Fatalf("rotation review = %q", got)
+	}
+}
+
+// parseCosignArgs wraps parseCosign for a single release target with the default repo.
+func parseCosignArgs(args []string) (version, repo, keyFile string, testkeys bool, err error) {
+	o, err := parseCosign(args)
+	if err != nil {
+		return "", "", "", false, err
+	}
+	if o.target == "" {
+		return "", "", "", false, errors.New("cosign: expected exactly one version argument, e.g. v1.2.3")
+	}
+	if o.repo == "" {
+		o.repo = defaultReleaseRepo
+	}
+	return o.target, o.repo, o.keyFile, o.testkeys, nil
+}
+
+func TestConfirmVersionPromptNamesTheTarget(t *testing.T) {
+	var out bytes.Buffer
+	if err := confirmVersion(strings.NewReader("y\n"), &out, "uptime@0.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "Co-sign uptime@0.1.0? [y/N]: " {
+		t.Fatalf("prompt = %q", out.String())
 	}
 }

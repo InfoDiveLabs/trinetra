@@ -16,10 +16,12 @@ If you only want to check a download by hand, jump to
   - [Keys and roles](#keys-and-roles)
   - [The published release keys](#the-published-release-keys)
   - [How a release is made](#how-a-release-is-made)
+  - [Reproducible rebuild check](#reproducible-rebuild-check)
   - [Channel pointers and freeze detection](#channel-pointers-and-freeze-detection)
 - [How a host applies an update](#how-a-host-applies-an-update)
   - [Downgrade protection](#downgrade-protection)
   - [The guard, the watchdog and automatic rollback](#the-guard-the-watchdog-and-automatic-rollback)
+  - [Fleet rollouts](#fleet-rollouts)
 - [If a key is compromised](#if-a-key-is-compromised)
 - [Honest limits](#honest-limits)
 - [Verify a download yourself](#verify-a-download-yourself)
@@ -229,7 +231,7 @@ sequenceDiagram
   M->>GH: trinetra-release cosign vX.Y.Z --key maint.key
   GH-->>M: draft manifest.json and manifest.ci.sig
   M->>M: verify CI signature, review version, hashes, key changes
-  M->>M: retype the version, enter the passphrase, sign
+  M->>M: confirm, enter the passphrase, sign
   M->>GH: upload manifest.maint.sig
   M->>M: download the whole draft, verify 2-of-2 and every hash
   M->>GH: publish the release
@@ -253,6 +255,52 @@ signed manifest, so a beta build cannot be passed off as stable.
 
 The maintainer procedure, with the GitHub environment setup, is in
 [Operations: Release keys and releasing](10-operations.md#release-keys-and-releasing-maintainers-only).
+
+### Reproducible rebuild check
+
+`trinetra-release cosign vX.Y.Z --rebuild` runs after the CI signature and the
+manifest review, and before the confirmation and passphrase prompts:
+
+1. It clones the tag (`--source URL` overrides the default
+   `https://github.com/<repo>.git`) into a fresh temporary directory, never
+   your working tree.
+2. It reads the exact Go toolchain from that tree's `go.mod` (the `toolchain`
+   line, else the `go x.y.z` line) and builds with `GOTOOLCHAIN` pinned to it.
+   The first run downloads that toolchain.
+3. It builds the nine linux binaries with the shared definition: `go build
+   -trimpath -buildvcs=false -mod=readonly -ldflags "-s -w -X ...Version=vX.Y.Z"`,
+   `CGO_ENABLED=0`, `GOAMD64=v1`, `GOARM=7`, `GOARM64=v8.0`, and `GOFLAGS`,
+   `GOEXPERIMENT`, `GOWORK` and every `CGO_*` variable overridden or removed.
+4. It prints a per-file table and refuses (non-zero exit, nothing signed or
+   uploaded) if any file is missing, differs in size or sha256 from the
+   manifest entry, or if the manifest lists a file that is not one of the nine
+   targets.
+
+The build definition lives in the tool you run, not in the tagged source, so a
+malicious commit cannot loosen its own check. Run `trinetra-release` from a
+checkout you trust (the previous release or `main` you reviewed). The same
+code builds the release in CI (`make release-prod`), so the two cannot drift.
+
+This closes the gap where CI turns honest source into a backdoored binary: the
+CI signature and the hashes the maintainer co-signs are proven to be what the
+tagged source produces. Residual risks:
+
+- **The tagged source itself.** If a malicious commit is on the tag, both
+  builds agree. Review what is tagged.
+- **The clone and the Go toolchain and module downloads.** A compromised
+  GitHub, Go toolchain download or module proxy is mitigated, not eliminated:
+  the toolchain and modules are checked against the Go checksum database and
+  `go.sum`, which the machine trusts.
+- **The maintainer's machine.** A compromised local toolchain or `go` binary
+  can produce matching output. The rebuild makes CI no longer a single point
+  of failure; it does not make the maintainer's laptop one-of-many.
+- **Only the linux binaries are covered.** `manifest.json`, `checksums.txt`
+  and the signatures are not binaries; the manifest is what is being signed.
+- **It is opt-in.** A plain `cosign` still works; the release procedure
+  requires `--rebuild`.
+
+Required Go version: whatever `go.mod` declares (currently `go 1.27.5`); CI
+uses the same file through `setup-go`, so the toolchains are identical.
 
 ### Channel pointers and freeze detection
 
@@ -408,6 +456,29 @@ Every apply/rollback start and every guard commit or rollback is written to
 log) with the actor: `cli:<user>`, `socket` or `guard`. The full operator
 walkthrough is in [Operations: Updating](10-operations.md#updating).
 
+### Fleet rollouts
+
+A fleet master can roll a release out to its children
+([Fleet mode: Rolling out updates](13-fleet.md#rolling-out-updates)). It does
+this as transport only. The master verifies a release before it caches it, but
+that is a convenience to avoid serving junk, never a trust step: each child
+downloads the files over the fleet's mutual-TLS link and then runs the same
+verification as an update from GitHub.
+
+| The master could try to... | Outcome |
+|---|---|
+| Serve a tampered binary or manifest | The child checks both signatures against its own compiled-in keys, and each file's size and SHA-256 while streaming. The offer fails with a `verify` error, the rollout pauses and an incident is raised. The child's installed binaries are untouched. |
+| Offer a downgrade or an equal version | The child's version floor refuses it (`policy`). |
+| Offer a beta build to a stable host | The child checks its own `update.channel` and refuses. |
+| Force a version that failed on that host before | An offer never carries `--force`, so the host's known-bad list always wins. |
+| Make a child update when it opted out | A child with `update.fleet_rollout=refuse` declines every offer. |
+| Offer repeatedly | An offer only asks the child to run the normal `update apply` for a version, which can only move it forward through a fully verified release. The child ignores a repeat of an offer it already handled. |
+| Withhold updates, or hold the fleet on an older genuine release | Possible; this is the same power as `fleet rollout pin`. A child on `update.source=fleet` reads a channel pointer that the pointer key signed and the master only relays. The master cannot forge or refresh it, so withholding lets the pointer expire and the child's freeze alert fires. A child with a route to GitHub keeps its own daily check. |
+
+The child also applies the same guard and rollback as any update, and the
+guard additionally requires the fleet link to the master to come back after the
+restart for an update that arrived from the master.
+
 ## If a key is compromised
 
 | Compromised | What an attacker gains | What still stops them |
@@ -417,22 +488,71 @@ walkthrough is in [Operations: Updating](10-operations.md#updating).
 | **`pointer` key** | Can sign pointers naming any existing version, each valid for at most 14 days. If they also control what hosts download, they can keep re-issuing fresh pointers to an **old** version, holding hosts back without tripping the freeze alert. | A pointer cannot install anything: every release it names is verified 2-of-2, a lower version is refused by the floor, and an operator can always `update apply --version X` a newer release directly. |
 | **`ci` and `maint` together** | Full release forgery: hosts would install a signed malicious build. | Nothing on the host. This is why the two keys live in different places, with different people and protections. Recovery is a normal release with rotated keys, which is a race until hosts update. |
 | **GitHub, the network, or a mirror** (no keys) | Can withhold, delay or corrupt downloads. | Corruption fails the signature or hash checks. Withholding raises the freeze alert once a pointer has verified. |
-| **A fleet master** (future fleet-wide rollout) | Would be transport only, like GitHub. | Every child verifies every release itself against its own compiled-in keys. |
+| **A fleet master** (staged rollouts) | Transport only, like GitHub: it can withhold or delay updates, and hold the fleet on an older genuine release (the same power as `fleet rollout pin`). It cannot make a child install anything the child would refuse from GitHub. | Every child verifies every release itself against its own compiled-in keys; see [Fleet rollouts](#fleet-rollouts). |
 
 There is no remote kill switch and no out-of-band revocation list, by design:
 either would be one more thing that could be forged. A compromised key is
 retired by shipping a release, signed with keys hosts still trust, whose
 binary compiles in a key set without it.
 
+## The plugin registry
+
+Installable [plugins](15-plugins.md) are published through a public registry,
+[InfoDiveLabs/trinetra-plugins](https://github.com/InfoDiveLabs/trinetra-plugins),
+and use the **same three release keys** as Trinetra itself; there is no
+separate registry key, and the public keys are the ones compiled into every
+build.
+
+| Object | Signed by | Prefix |
+| --- | --- | --- |
+| A plugin's `plugin.json` (it pins the sha256 and size of every per-platform binary) | `ci` key **and** `maint` key, both required | `"trinetra-plugin-v1\n"` |
+| The catalog `index.json` (versions, package URLs pinned by sha256 and size, revocations) | `pointer` key | `"trinetra-plugin-index-v1\n"` |
+
+The registry repository's `registry` GitHub environment (deployments limited
+to `main`) holds the CI and pointer seeds, the same values as this
+repository's `release` and `channels` environments. The maintainer key stays on
+a maintainer's machine, and a plugin version is co-signed with
+`trinetra-release cosign`; see [Operations](10-operations.md#publishing-a-plugin-version-plugin-registry).
+The step-by-step procedure, review criteria and revocation are in the
+registry's
+[MAINTAINING.md](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/MAINTAINING.md).
+
+Each signature has its own domain prefix, so a plugin signature can never
+stand in for a release or channel signature, or the reverse. A host marks a
+plugin **verified** only when both manifest signatures verify and the index
+that lists it verifies. The index has a serial (a lower one is refused) and an
+expiry; a host refuses one valid for more than 30 days and treats an expired
+one as stale (installed plugins keep running, new registry installs are
+refused). The registry re-signs weekly with a 21-day expiry. Revocations ship
+inside the signed index.
+
+What each key can and cannot do on its own:
+
+| Compromised | What an attacker gains | What still stops them |
+| --- | --- | --- |
+| **`ci` key** | Can CI-sign any plugin manifest. | No plugin is verified without the maintainer signature. |
+| **`maint` key** (and passphrase) | Can co-sign any manifest. | No plugin is verified without the CI signature. |
+| **`pointer` key** | Can sign an index: re-list existing packages, hold hosts on older versions, or drop revocations until the next genuine index. It cannot add code. | Every listed package still needs both manifest signatures, which hosts check themselves. |
+| **`ci` and `maint`** | Can publish a malicious plugin that hosts treat as verified. | Per-permission consent: a plugin still runs sandboxed with only the permissions you approve, and an update that adds permissions needs fresh consent. |
+
+Key rotation follows the release keys: each build trusts a current and a next
+key per role, so plugins signed with the old key keep verifying until a
+release drops it, and live plugin versions are re-signed with the new keys
+before that release. A compromised key is handled by rotating it with the
+release keys and revoking affected plugin versions.
+
 ## Honest limits
 
-- **The co-signature cannot detect a malicious CI build.** The maintainer
-  confirms the version, channel, file hashes and key set they are shown; they
-  do not rebuild the binaries. A compromised CI runner could build a
-  backdoored binary from clean source, and the maintainer would co-sign its
-  hash. A **reproducible-rebuild check** inside `trinetra-release cosign`
-  (rebuild from the tag, compare hashes, refuse on mismatch) is planned before
-  the first public release. GitHub build provenance
+- **Without `--rebuild`, the co-signature cannot detect a malicious CI
+  build.** A plain `cosign` shows the version, channel, file hashes and key
+  set; a compromised CI runner could build a backdoored binary from clean
+  source and the maintainer would co-sign its hash. Use
+  `trinetra-release cosign vX.Y.Z --rebuild` for every release: it rebuilds
+  the nine linux binaries on the maintainer's machine from the tag, with the
+  build definition compiled into the maintainer's own `trinetra-release`
+  (`internal/releasebuild`), and refuses unless every size and sha256 equals
+  the manifest. See [Reproducible rebuild check](#reproducible-rebuild-check)
+  for what that does and does not cover. GitHub build provenance
   ([below](#optional-github-build-provenance)) records which workflow run
   built each binary, but it is issued by the same CI.
 - **No build provenance attestation yet, either.** GitHub artifact
@@ -456,11 +576,12 @@ binary compiles in a key set without it.
   table above. It cannot push anything onto them.
 - **Root is out of scope.** Anyone who is already root on a host can replace
   binaries, keys and state directly.
-- **Fleet-wide automatic rollout is not built yet.** Today each host applies
-  updates when an operator runs `update apply`; automatic rollout by channel
-  through the fleet master is planned (see
-  [Roadmap and status](12-roadmap-and-status.md)), with the same rule that
-  the master is transport only.
+- **A fleet master can withhold updates.** Staged rollouts
+  ([Fleet rollouts](#fleet-rollouts)) leave the master transport only, but a
+  master that never offers a release, or pins the fleet to an older genuine
+  one, holds its children back. Children on `update.source=github` keep their
+  own daily check and freeze alert; children on `update.source=fleet` get the
+  freeze alert when the relayed pointer expires.
 
 ## Verify a download yourself
 
@@ -595,6 +716,11 @@ approval.
 
 Everything above is what trinetra does for you on every install and update:
 
+- `curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh` downloads the release and its signed manifest, then runs the
+  `install --require-signed` below. The script itself is not signed: it is
+  fetched over HTTPS from infodivelabs.com, and you can read it first
+  (`curl -fsSLO` it, then `sudo sh install.sh`). What it installs is verified
+  either way.
 - `sudo ./trinetra install --require-signed`, run from a directory holding
   `manifest.json`, both `.sig` files and the binaries, verifies both
   signatures and every binary's hash, and refuses before copying anything
@@ -661,7 +787,7 @@ flowchart TD
   then on; `fleet node remove` also drops it from the registry and liveness
   tracking.
 - **Updates stay local.** A child never takes an update from the master on
-  trust; see the table above.
+  trust; see [Fleet rollouts](#fleet-rollouts).
 
 Details: [Fleet mode](13-fleet.md) and
 [Architecture: Enrollment](02-architecture.md#enrollment).
@@ -675,6 +801,205 @@ the core binary's owner) and not group- or world-writable, and the file's
 SHA-256 matches `/var/lib/trinetra/plugins.json` (`0600`), which `install`
 and every update rewrite. Any failure is a refusal. See
 [Architecture: The front-door safe-exec trust model](02-architecture.md#the-front-door-safe-exec-trust-model).
+
+Installable plugins (`uptime`, `prometheus`, third-party) are a separate
+mechanism: sandboxed processes, per-permission consent, and registry packages
+signed with the release keys. See [The plugin registry](#the-plugin-registry)
+and the [Plugins chapter](15-plugins.md).
+
+Plugins that change the host (high and critical permissions) go through the
+host, never around it:
+
+- **Ticket.** An admin's click mints a single-use ticket, valid for 10
+  seconds, bound to the plugin, permission, verb, target and user. A plugin
+  cannot mint one. A call without a ticket works only for a permission the
+  admin granted for unattended use, and is capped at 6 per target per hour.
+- **Confirmation.** A plugin button opens a dialog written by Trinetra. The
+  plugin's own text is cut to 160 characters and shown apart, and an action
+  runs only by POST with the CSRF token, so a link cannot run one. A
+  placement a plugin adds on a core screen needs your consent like a
+  permission does.
+- **Critical actions** (reboot, package upgrade, `commands.run`) need one
+  fresh passkey assertion per action, with a PIN or biometric, and the typed
+  server name (`server.name`, else the hostname).
+- **Scope and targets.** The host checks the grant the admin consented to,
+  never the manifest on disk, and only the targets the admin picked.
+- **Protected set.** The [protected targets](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/permissions.md#protected-targets),
+  the container Trinetra runs in and anything in `plugins.control_deny` are
+  refused whatever the grant says.
+- **Audit.** Every call, allowed or refused, writes a `plugin.action` line to
+  the plugin audit log before it runs. If the line cannot be written, the
+  action does not run.
+- **Containers.** A plugin never sees the Docker socket. Trinetra resolves
+  the container or Compose project name itself, acts on the id it found, and
+  runs one fixed `docker` command. A target is always the container's or
+  project's own name, never an id. Trinetra's own container, any container
+  sharing its network namespace and any Compose project containing one are
+  never targets; in a container it cannot identify, container control and
+  Compose updates are off. No probe returns a container's environment
+  variables (no probe row runs `docker inspect`). `docker.update` checks
+  every file Compose will read against the ownership rule and refuses a path
+  it cannot resolve ahead of time. Where the daemon reaches Docker through
+  sudo, the sudoers rules it needs are close to root (`docker compose *` is
+  root-equivalent). Give Docker sudoers rules or Docker socket access to the
+  daemon's user only when no plugin runs unisolated: an unisolated plugin
+  runs as the daemon's user and is not a security boundary. It can use
+  anything that user can reach, including Docker, the control token, the
+  state directory and the plugin grants. `no_new_privs` and the
+  non-dumpable daemon only block sudo and ptrace. `trinetra plugin dev` is
+  not sandboxed and has no `no_new_privs`. See
+  [Plugins: Container control](15-plugins.md#container-control).
+- **Shared providers.** A plugin that provides a capability and holds
+  unattended use of a ticketed permission can be driven, with no click, by
+  any plugin that consumes the capability. Its consent carries the line
+  `shared: other plugins that use this plugin's capabilities can make it act`,
+  and registry lint warns; nothing is refused.
+- **Policy keys.** `plugins.*` change only by a local file edit plus `SIGHUP`
+  or `sudo trinetra config set`. The web, the control socket and the fleet
+  are refused.
+- **Unverified plugins** are capped at high after the admin types the plugin
+  id. Critical permissions are registry-only unless
+  `plugins.unverified_max_risk` is raised.
+
+See the [permissions reference](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/permissions.md).
+
+When Trinetra reaches Docker through sudo, plugin Docker actions have these
+limits:
+
+- **sudo needs `NOPASSWD`.** Trinetra runs `sudo -n` with no terminal, so
+  credentials cached on a terminal do not apply.
+- **The busy key can be released up to about 2 s early.** This applies to an
+  old sudo with `log_output` set. That sudo can put the command in its own
+  process group, so Trinetra stops waiting before the command is gone.
+- **A container named like a removed container's id** is refused by a fresh
+  inspect just before each action. A window of about 10 to 30 ms remains
+  between that inspect and the action.
+- **Broker failures are in the error journal, which rotates.** Each Docker
+  failure behind a plugin action is a journal record with component
+  `broker:<permission>`, read with `trinetra errors --component broker` and
+  `trinetra errors show <err_id>`. The command and its output are redacted
+  and kept only in the `argv`, `stderr_tail` and `stdout_tail` fields;
+  plugins with `errors.read` never see the command or its output. The
+  journal rotates, so it is a debugging aid. The plugin audit log is the
+  durable record.
+
+In the user-namespace tier (a non-root daemon), the jail binds `/usr`,
+`/lib*`, `/bin` and `/sbin` with every mount below them, because the kernel
+refuses a plain bind there. Each of those mounts is read-only, nosuid and
+nodev, and the plugin does not start if one is not. Files and Unix sockets
+inside those mounts are still reachable read-only, and read-only does not
+stop a socket connect. Do not mount sockets, secrets or the host root below
+these four directories on a host that runs a non-root daemon. The root tiers
+bind only the directories themselves and do not show mounts below them.
+
+Container control has these further limits:
+
+- **Docker errors can name host paths.** When a `docker.control` action
+  fails, the plugin gets Docker's first error line, which can name a bind
+  mount's source path, such as `bind source path does not exist: /srv/...`.
+- **Compose output names Compose file paths.** A successful `docker.update`
+  returns Compose's output to the plugin, including the paths of the
+  project's compose files. Failed Compose steps return a generic line.
+- **Containers Trinetra depends on are not protected** unless they share its
+  network or process namespace. A plugin granted `all` can stop a Docker
+  socket proxy Trinetra talks through, or the reverse proxy in front of the
+  web UI, and getting them back then needs a host shell. List such
+  containers in `plugins.control_deny`.
+- **One layout hides a network owner.** If Trinetra runs with
+  `--network container:X`, the host cgroup namespace (the default on
+  cgroup v1), and `/etc/hostname`, `/etc/hosts` and `/etc/resolv.conf` all
+  bind-mounted from elsewhere, Trinetra identifies its own container but not
+  X, so a plugin may stop X and cut Trinetra's network. Add X to
+  `plugins.control_deny` in that layout.
+- **Docker-in-docker and cgroup v1 fail closed.** If Trinetra cannot match
+  its hostname file and cgroup to one container, as can happen inside
+  docker-in-docker or with a cgroup v1 layout its tests have not covered, it
+  treats its container as unknown and turns container control and Compose
+  updates off.
+
+### The error journal and plugins
+
+The [error journal](09-storage-and-data-model.md#the-error-journal-what-went-wrong-inside-trinetra)
+is root-only (`0700` directory, `0600` files) and the daemon is its only
+writer. Admins read all of it through `trinetra errors` and the Errors page.
+
+**What goes in from outside the daemon.** Plugins, `trinetra-web` and fleet
+children send records; none of them is trusted with the shape of a record.
+
+- A plugin's record is always filed under `plugin:<its own id>` with this
+  host's name and version; `component`, `host`, `level`, `err_id` or `count`
+  sent as fields stay plain fields. At most 16 fields with plain keys are kept,
+  the message, stack and values are capped, control and bidi characters are
+  stripped, and everything goes through the secret redactor before it is
+  written. Each plugin may write 60 records and 256 KiB a minute, error reports
+  and `warn` or `error` log lines together, each record at most 16 KiB; the
+  rest is dropped and counted in one `plugin <id>: N records dropped (rate or
+  size budget)` record. One plugin cannot rotate the journal out from under the
+  daemon in minutes; at the full budget it takes about two hours.
+- A plugin's crash record is written by the daemon. Its last 4 KiB of output is
+  stripped of terminal escapes, cut at a line boundary so no half-line of a
+  secret survives the cut, redacted, and kept only in `stderr_tail`.
+- `trinetra-web` holds the full-grant token, as before. Its records are capped
+  at 600 a minute after repeats are folded, so a client that makes one line
+  repeat on every request does not use up the budget. They are filed under
+  `web`, stamped with the daemon's host and version, and redacted, and fields
+  carrying output or command lines are dropped.
+- Fleet children are untrusted input. See
+  [Fleet: Errors from the children](13-fleet.md#errors-from-the-children): the
+  master sets the host from the authenticated node, scopes the `err_id` to the
+  node so a child cannot merge into or change another group, strips tails and
+  command lines, redacts again and rate-limits each node.
+
+**The redactor is best effort.** It replaces known token shapes (GitHub,
+GitLab, Slack, AWS, Google and Telegram tokens, JWTs, PEM blocks), the values
+of `Authorization`, cookie and API-key headers, `user:password@` in URLs,
+values of keys named like `password`, `token`, `secret` or `api_key`, password
+flags of `curl`, `mysql` and `sshpass`, and long random-looking strings. It
+runs in linear time on any input. It cannot know a secret that has no
+recognisable shape or name, or one a writer split across two fields; such a
+secret can reach the journal and, if a plugin can read it, that plugin. It
+also redacts things that only look secret, such as a container's 64-character
+id.
+
+**`errors.read`.** A plugin that holds `errors.read` (tier medium, read,
+host_api 1.4) can call `Plugin.Errors` and `Plugin.Error`. Its consent line
+is: "can read Trinetra's error reports from all components and fleet nodes,
+which may include host names and file paths; secrets are redacted on a
+best-effort basis". It
+reads every component's records, other plugins' and the fleet's children's
+included, because a plugin that files bug reports needs them.
+
+- It sees: groups (id, component, level, message, hosts, count, first and
+  last seen), and for one group the stack of the latest occurrence (at most
+  16 KiB) and up to 5 recent occurrences with their remaining fields. Also the
+  host's Trinetra version, OS, architecture and isolation tier.
+- It never sees: command lines (`argv`), command output (`stderr_tail`,
+  `stdout_tail` and any other tail), Docker's error text from a broker
+  failure, or any field whose name contains, among others, `token`, `pass`, `secret`, `key`,
+  `auth`, `cookie`, `session`, `env`, `cmd`, `stdout`, `stderr` or `output`.
+  Every message, stack and remaining value goes through the redactor first.
+  A crash is visible only as its journal record; crash reports and their
+  goroutine dumps are not readable.
+- It is limited to 100 groups a call and 120 calls a minute, and an `err_id`
+  that is not 12 hex characters is refused before anything is read.
+- A plugin without the grant gets a permission error and nothing is read.
+
+Every plugin, granted or not, may send its own errors with
+`Plugin.ReportError`; it reads nothing.
+
+**Link widgets.** A plugin's panel can show links (the `link` widget,
+host_api 1.4), for example to open an issue. The web UI shows a link only
+when its URL starts with `https://`, is at most 8,192 bytes, has a real host
+name (no IP address, no user name or password, at most 253 bytes), and
+contains no space, control character or backslash. A URL that carries
+something the redactor would remove is refused, so a plugin cannot smuggle a
+secret out in a prefilled link. Labels and text may not contain bidi
+overrides or C1 controls, so a label cannot reorder the host shown beside it.
+Each link opens in a new tab with `rel="noopener noreferrer nofollow"`, and
+the button shows the destination host, in punycode when it is not plain ASCII,
+so a lookalike host is visible. A widget that breaks any rule turns into the
+plugin's error card. The link is plain HTML, so the content security policy
+is unchanged.
 
 ### Control socket
 
@@ -710,6 +1035,11 @@ rather than crash-looping. See
   incident acks): the fleet audit log, shown at `/fleet/audit`.
 - **Updates** (apply and rollback starts, guard commits and rollbacks):
   `/var/lib/trinetra/update/audit.jsonl`, or the fleet audit log on a master.
+- **Plugins** (install, consent, settings, every action run, and refusals by
+  the grant, ticket, protected set and limits):
+  `/var/lib/trinetra/plugins/audit.jsonl`, rotated at 8 MiB with three old
+  files kept, under a file lock shared by every writer. A failed write or
+  rotation refuses the action.
 
 ### A small, stdlib-only core
 
@@ -731,4 +1061,4 @@ hosts can update.
 
 ---
 
-[Previous: Fleet mode](13-fleet.md) | [Handbook index](README.md)
+[Previous: Fleet mode](13-fleet.md) | [Handbook index](README.md) | [Next: Plugins](15-plugins.md)

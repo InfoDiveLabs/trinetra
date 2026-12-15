@@ -954,7 +954,7 @@ func TestReconcileManagedValuesAtStartFixesDivergedConfig(t *testing.T) {
 		t.Fatalf("sanity: cfg.Thresholds.CPUPct = %v, want 50 before reconciliation", got)
 	}
 
-	reconcileManagedValuesAtStart(mc, nil)
+	reconcileManagedValuesAtStart(mc, funcLog(nil))
 
 	if self.applied == nil {
 		t.Fatal("reconcileManagedValuesAtStart must persist the correction via ApplyConfig when the live config diverged")
@@ -982,7 +982,7 @@ func TestReconcileManagedValuesAtStartNoOpWhenAlreadyConverged(t *testing.T) {
 	self := &managedApplyAPI{}
 	mc := loadManagedChild(path, func() *config.Config { return cfg }, self, nil)
 
-	reconcileManagedValuesAtStart(mc, nil)
+	reconcileManagedValuesAtStart(mc, funcLog(nil))
 
 	if self.applyCalls != 0 {
 		t.Fatalf("applyCalls = %d, want 0 (nothing to reconcile)", self.applyCalls)
@@ -992,12 +992,12 @@ func TestReconcileManagedValuesAtStartNoOpWhenAlreadyConverged(t *testing.T) {
 // TestReconcileManagedValuesAtStartNoOpWhenNothingManaged covers a plain solo/master-like
 // managedChild (nil) and a child that has never managed anything.
 func TestReconcileManagedValuesAtStartNoOpWhenNothingManaged(t *testing.T) {
-	reconcileManagedValuesAtStart(nil, nil) // must not panic
+	reconcileManagedValuesAtStart(nil, funcLog(nil)) // must not panic
 
 	cfg := config.Default()
 	self := &managedApplyAPI{}
 	mc := newManagedChild(filepath.Join(t.TempDir(), "managed.json"), func() *config.Config { return cfg }, self, nil)
-	reconcileManagedValuesAtStart(mc, nil)
+	reconcileManagedValuesAtStart(mc, funcLog(nil))
 	if self.applyCalls != 0 {
 		t.Fatalf("applyCalls = %d, want 0", self.applyCalls)
 	}

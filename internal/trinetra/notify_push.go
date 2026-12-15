@@ -70,6 +70,7 @@ func (n *ntfyNotifier) Send(ctx context.Context, a Alert) error {
 		return err
 	}
 
+	a = a.plain()
 	reqURL := n.server + "/" + url.PathEscape(n.topic)
 	body := formatAlert(a)
 
@@ -143,6 +144,7 @@ func (g *gotifyNotifier) Send(ctx context.Context, a Alert) error {
 		return err
 	}
 
+	a = a.plain()
 	msg := gotifyMessage{
 		Title:    fmt.Sprintf("%s %s", a.Severity, a.Title),
 		Message:  a.Body,

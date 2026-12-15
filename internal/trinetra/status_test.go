@@ -149,31 +149,28 @@ func TestRenderStatusAllClear(t *testing.T) {
 		SmartHealth: map[string]string{"/dev/sda": "PASSED"},
 	}
 	r := renderStatus(s, config.Default())
-	if !strings.Contains(r, "✅ all clear") {
+	if !strings.Contains(r, "· all clear") {
 		t.Fatalf("want header all clear, got %q", r)
 	}
 	if !strings.Contains(r, "<pre>") || !strings.Contains(r, "</pre>") {
 		t.Fatalf("want a <pre> resource table, got %q", r)
 	}
-	if !strings.Contains(r, "Disks: 2 ok / 0 warn / 0 CRIT (of 2)") {
+	if !strings.Contains(r, "Disks     2/2 ok") {
 		t.Fatalf("want disk summary counts, got %q", r)
 	}
-	if !strings.Contains(r, "Docker: 1/1 running (0 down)") {
+	if !strings.Contains(r, "Docker    1/1 running") {
 		t.Fatalf("want docker summary counts, got %q", r)
 	}
-	if !strings.Contains(r, "systemd: 0 failed") {
+	if !strings.Contains(r, "Systemd   0 failed") {
 		t.Fatalf("want systemd summary, got %q", r)
 	}
-	if !strings.Contains(r, "SMART: 1 ok / 0 FAILED") {
+	if !strings.Contains(r, "SMART     1 ok / 0 failed") {
 		t.Fatalf("want smart summary, got %q", r)
 	}
-	if !strings.Contains(r, "Internet: up") {
+	if !strings.Contains(r, "Internet  up") {
 		t.Fatalf("want internet summary, got %q", r)
 	}
-	if !strings.Contains(r, "✅ all systems normal") {
-		t.Fatalf("want the all-systems-normal closing line, got %q", r)
-	}
-	if strings.Contains(r, "<b>Disks:</b>") || strings.Contains(r, "<b>Docker") {
+	if strings.Contains(r, "over threshold") || strings.Contains(r, "Containers down") {
 		t.Fatalf("must NOT enumerate healthy mounts/containers, got %q", r)
 	}
 }
@@ -192,13 +189,13 @@ func TestRenderStatusOnlyFailures(t *testing.T) {
 		SmartHealth: map[string]string{"/dev/sda": "FAILED", "/dev/sdb": "PASSED"},
 	}
 	r := renderStatus(s, c)
-	if !strings.Contains(r, "❌") {
+	if !strings.Contains(r, "🔴") {
 		t.Fatalf("want a critical marker in the header, got %q", r)
 	}
 	if !strings.Contains(r, "/ 95%") {
 		t.Fatalf("want the failing disk listed with its %%, got %q", r)
 	}
-	if strings.Contains(r, "<b>Disks:</b>\n  ") && strings.Contains(r, "/boot 10%") {
+	if strings.Contains(r, "/boot 10%") {
 		t.Fatalf("must not list the healthy /boot mount in the failure detail, got %q", r)
 	}
 	if !strings.Contains(r, "db") || !strings.Contains(r, "exited") {
@@ -269,7 +266,7 @@ func TestRenderDisksTableSortedAndCapped(t *testing.T) {
 	detail := map[string]DiskDetail{
 		"/boot": {FreeBytes: 1024},
 	}
-	r := renderDisks(disks, detail)
+	r := viewCtx{Snap: Snapshot{Disks: disks, DiskDetail: detail}}.disks()
 	if !strings.Contains(r, "3 filesystems") {
 		t.Fatalf("want a summary count line, got %q", r)
 	}
@@ -291,7 +288,7 @@ func TestRenderDisksTableSortedAndCapped(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		many[fmt.Sprintf("/m%02d", i)] = float64(i)
 	}
-	r2 := renderDisks(many, nil)
+	r2 := viewCtx{Snap: Snapshot{Disks: many}}.disks()
 	if !strings.Contains(r2, "+5 more") {
 		t.Fatalf("want a '+5 more' cap suffix for 20 mounts, got %q", r2)
 	}

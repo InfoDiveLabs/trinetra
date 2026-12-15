@@ -28,7 +28,7 @@ func TestParseProcPidStat(t *testing.T) {
 	// comm deliberately contains both a space and nested parens, mirroring
 	// e.g. a kernel thread comm like "(sd-pam)" embedded in a longer name.
 	line := procStatLine(1234, "(sd-pam) x", "S", 100, 50, 4, 640)
-	comm, state, utime, stime, threads, rss, ok := parseProcPidStat(line)
+	comm, state, utime, stime, threads, rss, _, ok := parseProcPidStat(line)
 	if !ok {
 		t.Fatalf("ok = false, want true for line %q", line)
 	}
@@ -49,6 +49,23 @@ func TestParseProcPidStat(t *testing.T) {
 	}
 }
 
+func TestProcessStartTicksParsed(t *testing.T) {
+	line := procStatLine(1234, "my (odd) proc", "S", 1, 1, 1, 1)
+	_, _, _, _, _, _, start, ok := parseProcPidStat(line)
+	if !ok || start != 999999 {
+		t.Fatalf("start = %d ok = %v, want 999999 true", start, ok)
+	}
+	fs := fakeFS{
+		globs: map[string][]string{"/proc/[0-9]*/stat": {"/proc/1234/stat"}},
+		files: map[string]string{"/proc/1234/stat": line, "/proc/stat": "cpu 1000 0 0 9000 0 0 0 0 0 0\n"},
+	}
+	var calc ProcCPUCalc
+	snap := collectProcesses(fs, &calc, 4)
+	if len(snap.Top) != 1 || snap.Top[0].StartTicks != 999999 {
+		t.Fatalf("Top = %+v, want StartTicks 999999", snap.Top)
+	}
+}
+
 func TestParseProcPidStatMalformed(t *testing.T) {
 	cases := []string{
 		"",
@@ -57,7 +74,7 @@ func TestParseProcPidStatMalformed(t *testing.T) {
 		"1234 (bash S 1 0 0", // unbalanced parens (no closing paren)
 	}
 	for _, c := range cases {
-		if _, _, _, _, _, _, ok := parseProcPidStat(c); ok {
+		if _, _, _, _, _, _, _, ok := parseProcPidStat(c); ok {
 			t.Errorf("parseProcPidStat(%q) ok = true, want false", c)
 		}
 	}

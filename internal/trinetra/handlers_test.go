@@ -10,20 +10,20 @@ import (
 
 func TestHandleHelpAndStats(t *testing.T) {
 	snap := Snapshot{CPU: 12, MemPct: 40, Online: true}
-	if r := handleCommand("/help", nil, snap, config.Default()); !strings.Contains(r, "/stats") {
+	if r := handleCommand("/help", viewCtx{Snap: snap, Cfg: config.Default()}); !strings.Contains(r, "/stats") {
 		t.Fatalf("help = %q", r)
 	}
-	if r := handleCommand("/stats", nil, snap, config.Default()); !strings.Contains(r, "CPU") {
+	if r := handleCommand("/stats", viewCtx{Snap: snap, Cfg: config.Default()}); !strings.Contains(r, "CPU") {
 		t.Fatalf("stats = %q", r)
 	}
-	if r := handleCommand("/gibberish", nil, snap, config.Default()); !strings.Contains(r, "/stats") {
+	if r := handleCommand("/gibberish", viewCtx{Snap: snap, Cfg: config.Default()}); !strings.Contains(r, "/stats") {
 		t.Fatalf("unknown should show help, got %q", r)
 	}
 }
 
 func TestHandleDisk(t *testing.T) {
 	snap := Snapshot{Disks: map[string]float64{"/": 42, "/boot": 10}, Online: true}
-	r := handleCommand("/disk", nil, snap, config.Default())
+	r := handleCommand("/disk", viewCtx{Snap: snap, Cfg: config.Default()})
 	if !strings.Contains(r, "42%") || !strings.Contains(r, "10%") {
 		t.Fatalf("disk reply missing usage, got %q", r)
 	}
@@ -37,10 +37,10 @@ func TestHandleDisk(t *testing.T) {
 }
 
 func TestHandleNet(t *testing.T) {
-	if r := handleCommand("/net", nil, Snapshot{Online: true}, config.Default()); !strings.Contains(r, "up") {
+	if r := handleCommand("/net", viewCtx{Snap: Snapshot{Online: true}, Cfg: config.Default()}); !strings.Contains(r, "up") {
 		t.Fatalf("net up = %q", r)
 	}
-	if r := handleCommand("/net", nil, Snapshot{Online: false}, config.Default()); !strings.Contains(r, "DOWN") {
+	if r := handleCommand("/net", viewCtx{Snap: Snapshot{Online: false}, Cfg: config.Default()}); !strings.Contains(r, "DOWN") {
 		t.Fatalf("net down = %q", r)
 	}
 }
@@ -61,7 +61,7 @@ func TestHandleHistoryFromStore(t *testing.T) {
 		t.Fatalf("AppendEvent: %v", err)
 	}
 	snap := Snapshot{TS: now.Unix()}
-	r := handleCommand("/history 7", store, snap, config.Default())
+	r := handleCommand("/history 7", viewCtx{Store: store, Snap: snap, Cfg: config.Default()})
 	if !strings.Contains(r, "power_down") {
 		t.Fatalf("history should contain event, got %q", r)
 	}
@@ -82,7 +82,7 @@ func TestHandleDownFromStore(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AppendEvent: %v", err)
 	}
-	r := handleCommand("/down", store, Snapshot{TS: now.Unix()}, config.Default())
+	r := handleCommand("/down", viewCtx{Store: store, Snap: Snapshot{TS: now.Unix()}, Cfg: config.Default()})
 	if !strings.Contains(r, "net_down") {
 		t.Fatalf("/down should contain event, got %q", r)
 	}
@@ -91,7 +91,7 @@ func TestHandleDownFromStore(t *testing.T) {
 // TestHandleHistoryNilStore verifies /history degrades to an empty reply
 // (rather than panicking) when the SampleStore failed to open at startup.
 func TestHandleHistoryNilStore(t *testing.T) {
-	r := handleCommand("/history 7", nil, Snapshot{TS: time.Now().Unix()}, config.Default())
+	r := handleCommand("/history 7", viewCtx{Snap: Snapshot{TS: time.Now().Unix()}, Cfg: config.Default()})
 	if !strings.Contains(r, "no downtime") {
 		t.Fatalf("nil-store history = %q, want a degrade-to-empty reply", r)
 	}
@@ -102,15 +102,15 @@ func TestHandleDockerAndServices(t *testing.T) {
 		Containers:  map[string]string{"web": "running", "db": "exited"},
 		FailedUnits: []string{"nginx.service"},
 	}
-	d := handleCommand("/docker", nil, snap, config.Default())
+	d := handleCommand("/docker", viewCtx{Snap: snap, Cfg: config.Default()})
 	if !strings.Contains(d, "web") || !strings.Contains(d, "db") {
 		t.Fatalf("/docker = %q", d)
 	}
-	s := handleCommand("/services", nil, snap, config.Default())
+	s := handleCommand("/services", viewCtx{Snap: snap, Cfg: config.Default()})
 	if !strings.Contains(s, "nginx.service") {
 		t.Fatalf("/services = %q", s)
 	}
-	empty := handleCommand("/services", nil, Snapshot{}, config.Default())
+	empty := handleCommand("/services", viewCtx{Snap: Snapshot{}, Cfg: config.Default()})
 	if !strings.Contains(empty, "no failed units") {
 		t.Fatalf("/services empty = %q", empty)
 	}

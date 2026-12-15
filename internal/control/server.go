@@ -3,7 +3,6 @@ package control
 import (
 	"bufio"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +12,10 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
+	"github.com/InfoDiveLabs/trinetra/sdk/manifest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // helloMagic is the Hello value both ends must send, alongside a matching ProtocolVersion.
@@ -32,20 +35,33 @@ const streamWriteTimeout = 30 * time.Second
 var emptyResult = json.RawMessage("{}")
 
 // Serve accepts connections on ln and handles each in its own goroutine against api. token
-// is the per-launch secret each hello must present (constant-time compared in handleConn).
+// is the per-launch secret each hello must present; "" means no auth. It grants full access.
 func Serve(api core.API, ln net.Listener, token string) error {
+	return ServeAuth(api, nil, ln, singleToken(token))
+}
+
+// ServeAuth serves ln with per-token grants; host serves Plugin.* (nil = unavailable).
+func ServeAuth(api core.API, host plugin.Host, ln net.Listener, auth Authorizer) error {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return err
 		}
-		go handleConn(api, conn, token)
+		safego.Once("control", func(context.Context) { serveConn(api, host, conn, auth) })
 	}
 }
 
-// handleConn validates the client's hello (version, then token), echoes its own, and
-// services requests until the peer disconnects.
 func handleConn(api core.API, conn net.Conn, token string) {
+	serveConn(api, nil, conn, singleToken(token))
+}
+
+func notPermitted(method string) string {
+	return fmt.Sprintf("control: method %q not permitted for this token", method)
+}
+
+// serveConn validates the client's hello (version, then token), echoes its own, and
+// services requests under the token's grant until the peer disconnects.
+func serveConn(api core.API, host plugin.Host, conn net.Conn, auth Authorizer) {
 	defer conn.Close()
 
 	r := bufio.NewReader(conn)
@@ -54,7 +70,7 @@ func handleConn(api core.API, conn net.Conn, token string) {
 		return
 	}
 	var clientHello hello
-	if err := readFrame(r, &clientHello); err != nil {
+	if err := protocol.ReadFrame(r, &clientHello); err != nil {
 		// Peer disconnected or missed helloTimeout; nothing to reply to.
 		return
 	}
@@ -66,7 +82,8 @@ func handleConn(api core.API, conn net.Conn, token string) {
 		})
 		return
 	}
-	if token != "" && subtle.ConstantTimeCompare([]byte(clientHello.Token), []byte(token)) != 1 {
+	grant, ok := auth.Authorize(clientHello.Token)
+	if !ok {
 		_ = writeFrame(conn, response{
 			OK:    false,
 			Error: "control: invalid token",
@@ -76,35 +93,91 @@ func handleConn(api core.API, conn net.Conn, token string) {
 	if err := writeFrame(conn, hello{Hello: helloMagic, Version: ProtocolVersion}); err != nil {
 		return
 	}
+	grant.Token = clientHello.Token
+	capped := grant.PluginID != ""
 
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(idleTimeout)); err != nil {
 			return
 		}
 		var req request
-		if err := readFrame(r, &req); err != nil {
-			// EOF, idle past idleTimeout, or a partial final frame: end quietly.
+		var err error
+		if capped {
+			err = protocol.ReadFrame(r, &req)
+		} else {
+			err = readFrame(r, &req)
+		}
+		if err != nil {
+			// EOF, idle past idleTimeout, an oversized or partial final frame: end quietly.
 			return
+		}
+
+		if capped {
+			// A plugin connection lives only as long as its token is the one registered for that plugin.
+			if cur, ok := auth.Authorize(grant.Token); !ok || cur.PluginID != grant.PluginID {
+				return
+			}
+		}
+
+		if !grant.Allows(req.Method) || (capped && !plugin.IsLocalNode(req.Node)) {
+			if err := writeFrame(conn, response{ID: req.ID, Node: req.Node, OK: false, Error: notPermitted(req.Method)}); err != nil {
+				return
+			}
+			continue
 		}
 
 		if req.Method == "Subscribe" {
 			// Subscribe takes over the rest of the connection for streaming (or a single error
 			// response) and never returns to this loop.
-			if req.Node != "" && req.Node != core.SelfNodeID {
+			if req.Node != "" && req.Node != protocol.SelfNodeID {
 				_ = writeFrame(conn, response{ID: req.ID, Node: req.Node, OK: false, Error: "control: live event streams are not available for remote fleet nodes yet"})
 				return
 			}
 			streamSubscribe(api, conn, r, req.ID)
 			return
 		}
+		if req.Method == protocol.MethodWatchConfig {
+			streamWatchConfig(host, grant.PluginID, conn, r, req.ID)
+			return
+		}
 
+		if req.Method == "FollowContainerLogs" {
+			if req.Node != "" && req.Node != protocol.SelfNodeID {
+				_ = writeFrame(conn, response{ID: req.ID, Node: req.Node, OK: false, Error: "control: live log streams are not available for remote fleet nodes"})
+				return
+			}
+			var p struct {
+				Name string `json:"name"`
+				Tail int    `json:"tail"`
+			}
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				_ = writeFrame(conn, response{ID: req.ID, OK: false, Error: err.Error()})
+				return
+			}
+			streamFollowLogs(api, conn, r, req.ID, p.Name, p.Tail)
+			return
+		}
+
+		ctx, last := context.Background(), false
+		if req.Method == protocol.MethodCallCapability {
+			var cancel context.CancelFunc
+			ctx, cancel = hangupContext(conn, r)
+			defer cancel()
+			last = true
+		}
 		var result json.RawMessage
 		var callErr error
 		switch {
+		case strings.HasPrefix(req.Method, "Plugin."):
+			result, callErr = dispatchPluginHost(ctx, host, grant, req.Method, req.Params)
+		case strings.HasPrefix(req.Method, "Plugins."):
+			result, callErr = dispatchPlugins(api, req.Method, req.Params)
 		case strings.HasPrefix(req.Method, "Fleet."):
 			result, callErr = dispatchFleet(api, req.Method, req.Params)
 		case strings.HasPrefix(req.Method, "StatusPage."):
 			result, callErr = dispatchStatusPage(api, req.Method, req.Params)
+		case strings.HasPrefix(req.Method, "Errors."):
+			result, callErr = dispatchErrors(api, req.Method, req.Params)
 		default:
 			target, err := resolveNode(api, req.Node)
 			if err != nil {
@@ -117,12 +190,29 @@ func handleConn(api core.API, conn net.Conn, token string) {
 		if callErr != nil {
 			resp.OK = false
 			resp.Error = callErr.Error()
+			var fe manifest.FieldErrors
+			if errors.As(callErr, &fe) && len(fe) > 0 {
+				resp.Fields = fe
+			}
 		} else {
 			resp.OK = true
 			resp.Result = result
 		}
 
-		if err := writeFrame(conn, resp); err != nil {
+		write := writeFrame
+		if capped {
+			write = protocol.WriteFrame
+		}
+		if err := write(conn, resp); err != nil {
+			if !errors.Is(err, protocol.ErrTooLarge) {
+				return
+			}
+			resp = response{ID: req.ID, Node: req.Node, Error: fmt.Sprintf("%v: reply exceeds %d bytes", protocol.ErrTooLarge, protocol.MaxMessageBytes)}
+			if write(conn, resp) != nil {
+				return
+			}
+		}
+		if last {
 			return
 		}
 	}
@@ -136,14 +226,14 @@ func streamSubscribe(api core.API, conn net.Conn, r *bufio.Reader, reqID int) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
+	safego.Once("control", func(context.Context) {
 		for {
 			if _, err := r.ReadByte(); err != nil {
 				cancel()
 				return
 			}
 		}
-	}()
+	})
 
 	ch, err := api.Subscribe(ctx)
 	if err != nil {
@@ -165,6 +255,53 @@ func streamSubscribe(api core.API, conn net.Conn, r *bufio.Reader, reqID int) {
 		}
 		if err := writeFrame(conn, response{ID: streamID, OK: true, Result: result}); err != nil {
 			return
+		}
+	}
+}
+
+// streamFollowLogs switches conn into log-follow streaming mode; the docker child is bound to
+// a context cancelled as soon as the peer closes the connection.
+func streamFollowLogs(api core.API, conn net.Conn, r *bufio.Reader, reqID int, name string, tail int) {
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	safego.Once("control", func(context.Context) {
+		for {
+			if _, err := r.ReadByte(); err != nil {
+				cancel()
+				return
+			}
+		}
+	})
+
+	ch, err := api.FollowContainerLogs(ctx, name, tail)
+	if err != nil {
+		_ = writeFrame(conn, response{ID: reqID, OK: false, Error: err.Error()})
+		return
+	}
+	if err := writeFrame(conn, response{ID: reqID, OK: true}); err != nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case l, ok := <-ch:
+			if !ok {
+				return
+			}
+			result, err := json.Marshal(l)
+			if err != nil {
+				return
+			}
+			if err := conn.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil {
+				return
+			}
+			if err := writeFrame(conn, response{ID: streamID, OK: true, Result: result}); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -394,7 +531,7 @@ func dispatch(api core.API, method string, params json.RawMessage) (json.RawMess
 // resolveNode maps a request's node field to the API serving it: "" or core.SelfNodeID is
 // api itself, anything else needs api to be a core.FleetProvider.
 func resolveNode(api core.API, node string) (core.API, error) {
-	if node == "" || node == core.SelfNodeID {
+	if node == "" || node == protocol.SelfNodeID {
 		return api, nil
 	}
 	fp, ok := api.(core.FleetProvider)
@@ -402,6 +539,35 @@ func resolveNode(api core.API, node string) (core.API, error) {
 		return nil, errors.New("control: this daemon has no fleet support")
 	}
 	return fp.Node(node)
+}
+
+type fleetParams struct {
+	ID              string               `json:"id"`
+	Name            string               `json:"name"`
+	Tags            []string             `json:"tags"`
+	Deps            []string             `json:"deps"`
+	Filter          core.NodeFilter      `json:"filter"`
+	Spec            core.TokenSpec       `json:"spec"`
+	IncFilter       core.IncidentFilter  `json:"inc_filter"`
+	Actor           string               `json:"actor"`
+	Key             string               `json:"key"`
+	Limit           int                  `json:"limit"`
+	Silence         core.Silence         `json:"silence"`
+	Maintenance     core.Maintenance     `json:"maintenance"`
+	Alerting        core.AlertingConfig  `json:"alerting"`
+	TestAlert       core.TestAlert       `json:"test_alert"`
+	ManagedFragment core.ManagedFragment `json:"managed_fragment"`
+	Metric          string               `json:"metric"`
+	Agg             core.Agg             `json:"agg"`
+	From            int64                `json:"from"`
+	To              int64                `json:"to"`
+	Res             core.Resolution      `json:"res"`
+	Rollout         core.RolloutSpec     `json:"rollout"`
+	RolloutSettings core.RolloutSettings `json:"rollout_settings"`
+	Reason          string               `json:"reason"`
+	Hold            bool                 `json:"hold"`
+	Version         string               `json:"version"`
+	Dir             string               `json:"dir"`
 }
 
 // dispatchFleet serves the Fleet.* methods against api's core.FleetAPI; write
@@ -413,32 +579,18 @@ func dispatchFleet(api core.API, method string, params json.RawMessage) (json.Ra
 	}
 	f := fp.Fleet()
 
-	var p struct {
-		ID              string               `json:"id"`
-		Name            string               `json:"name"`
-		Tags            []string             `json:"tags"`
-		Deps            []string             `json:"deps"`
-		Filter          core.NodeFilter      `json:"filter"`
-		Spec            core.TokenSpec       `json:"spec"`
-		IncFilter       core.IncidentFilter  `json:"inc_filter"`
-		Actor           string               `json:"actor"`
-		Key             string               `json:"key"`
-		Limit           int                  `json:"limit"`
-		Silence         core.Silence         `json:"silence"`
-		Maintenance     core.Maintenance     `json:"maintenance"`
-		Alerting        core.AlertingConfig  `json:"alerting"`
-		TestAlert       core.TestAlert       `json:"test_alert"`
-		ManagedFragment core.ManagedFragment `json:"managed_fragment"`
-		Metric          string               `json:"metric"`
-		Agg             core.Agg             `json:"agg"`
-		From            int64                `json:"from"`
-		To              int64                `json:"to"`
-		Res             core.Resolution      `json:"res"`
-	}
+	var p fleetParams
 	if len(params) > 0 {
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
+	}
+	if strings.HasPrefix(method, "Fleet.") && rolloutMethods[method] {
+		ro, ok := f.(core.RolloutAPI)
+		if !ok {
+			return nil, core.ErrRolloutUnsupported
+		}
+		return dispatchRollout(ro, method, p)
 	}
 
 	switch method {
@@ -706,4 +858,52 @@ func dispatchStatusPage(api core.API, method string, params json.RawMessage) (js
 	}
 	b, err := json.Marshal(v)
 	return b, err
+}
+
+var rolloutMethods = map[string]bool{
+	"Fleet.Rollouts": true, "Fleet.CheckReleases": true, "Fleet.StartRollout": true, "Fleet.PauseRollout": true,
+	"Fleet.ResumeRollout": true, "Fleet.AbortRollout": true, "Fleet.RetryRolloutNode": true,
+	"Fleet.SetRolloutSettings": true, "Fleet.PinRelease": true, "Fleet.HoldNode": true, "Fleet.ImportRelease": true,
+}
+
+// rolloutCheckTimeout bounds a release check or bundle import started over the socket.
+const rolloutCheckTimeout = 15 * time.Minute
+
+func dispatchRollout(ro core.RolloutAPI, method string, p fleetParams) (json.RawMessage, error) {
+	actor := p.Actor
+	var v any
+	var err error
+	switch method {
+	case "Fleet.Rollouts":
+		v, err = ro.Rollouts()
+	case "Fleet.CheckReleases":
+		ctx, cancel := context.WithTimeout(context.Background(), rolloutCheckTimeout)
+		defer cancel()
+		v, err = ro.CheckReleases(ctx, actor)
+	case "Fleet.StartRollout":
+		v, err = ro.StartRollout(p.Rollout, actor)
+	case "Fleet.PauseRollout":
+		err = ro.PauseRollout(p.Reason, actor)
+	case "Fleet.ResumeRollout":
+		err = ro.ResumeRollout(actor)
+	case "Fleet.AbortRollout":
+		err = ro.AbortRollout(actor)
+	case "Fleet.RetryRolloutNode":
+		err = ro.RetryRolloutNode(p.ID, actor)
+	case "Fleet.SetRolloutSettings":
+		err = ro.SetRolloutSettings(p.RolloutSettings, actor)
+	case "Fleet.PinRelease":
+		err = ro.PinRelease(p.Version, actor)
+	case "Fleet.HoldNode":
+		err = ro.HoldNode(p.ID, p.Reason, actor, p.Hold)
+	case "Fleet.ImportRelease":
+		v, err = ro.ImportRelease(p.Dir, actor)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if v == nil {
+		return emptyResult, nil
+	}
+	return json.Marshal(v)
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // nodeScopedDeps builds a master Deps (fleetTestDeps, node_scope_test.go's fixture wiring)
@@ -25,11 +26,11 @@ func nodeScopedDeps(t *testing.T, master, child fakeAPI) Deps {
 // renders child1's own live snapshot and host info, not the master's.
 func TestNodeScopedDashboardShowsChildData(t *testing.T) {
 	master := fakeAPI{
-		snap:     core.DashboardView{TopCPUContainers: []core.ContainerView{{Name: "master-only-svc", State: "running"}}},
+		snap:     protocol.DashboardView{TopCPUContainers: []protocol.ContainerView{{Name: "master-only-svc", State: "running"}}},
 		hostInfo: core.HostInfoView{OS: "MasterOS 1.0"},
 	}
 	child := fakeAPI{
-		snap:     core.DashboardView{TopCPUContainers: []core.ContainerView{{Name: "child1-only-svc", State: "running"}}},
+		snap:     protocol.DashboardView{TopCPUContainers: []protocol.ContainerView{{Name: "child1-only-svc", State: "running"}}},
 		hostInfo: core.HostInfoView{OS: "ChildOS 2.0"},
 	}
 	d := nodeScopedDeps(t, master, child)
@@ -141,7 +142,7 @@ func TestNodeScopedHostShowsChildData(t *testing.T) {
 // graphs child1's own mounts.
 func TestNodeScopedHistoryPageShowsChildDiskMounts(t *testing.T) {
 	master := fakeAPI{}
-	child := fakeAPI{snap: core.DashboardView{Disks: []core.DiskView{{Mount: "/child1-only-mount"}}}}
+	child := fakeAPI{snap: protocol.DashboardView{Disks: []protocol.DiskView{{Mount: "/child1-only-mount"}}}}
 	d := nodeScopedDeps(t, master, child)
 	d.Snapshot = func() DashboardView { return DashboardView{Disks: []DiskView{{Mount: "/master-only-mount"}}} }
 	h := newHandler(d)
@@ -164,8 +165,8 @@ func TestNodeScopedHistoryPageShowsChildDiskMounts(t *testing.T) {
 
 // TestNodeScopedSeriesAPIShowsChildData pins GET /n/child1/api/series.
 func TestNodeScopedSeriesAPIShowsChildData(t *testing.T) {
-	master := fakeAPI{series: map[string][]core.SeriesPoint{"cpu": {{TS: 1000, Avg: 11}}}}
-	child := fakeAPI{series: map[string][]core.SeriesPoint{"cpu": {{TS: 1000, Avg: 77}}}}
+	master := fakeAPI{series: map[string][]protocol.SeriesPoint{"cpu": {{TS: 1000, Avg: 11}}}}
+	child := fakeAPI{series: map[string][]protocol.SeriesPoint{"cpu": {{TS: 1000, Avg: 77}}}}
 	d := nodeScopedDeps(t, master, child)
 	h := newHandler(d)
 	users := newUserStore(d.StateDir)
@@ -211,10 +212,10 @@ func TestNodeScopedDowntimeAPIShowsChildData(t *testing.T) {
 // TestNodeScopedAlertsPageShowsChildDataAndDisablesAck pins the alerts page's node-scope
 // behavior: active alerts + history come from child1.
 func TestNodeScopedAlertsPageShowsChildDataAndDisablesAck(t *testing.T) {
-	master := fakeAPI{active: []core.AlertRecord{{Key: "master-only", Time: 1, Source: "master alert"}}}
+	master := fakeAPI{active: []protocol.AlertRecord{{Key: "master-only", Time: 1, Source: "master alert"}}}
 	child := fakeAPI{
-		active:  []core.AlertRecord{{Key: "child1-only", Time: 2, Source: "child1 alert"}},
-		history: []core.AlertRecord{{Time: 2, Key: "child1-only", Title: "child1 fired", Kind: "fire", Source: "child1 alert"}},
+		active:  []protocol.AlertRecord{{Key: "child1-only", Time: 2, Source: "child1 alert"}},
+		history: []protocol.AlertRecord{{Time: 2, Key: "child1-only", Title: "child1 fired", Kind: "fire", Source: "child1 alert"}},
 	}
 	d := nodeScopedDeps(t, master, child)
 	h := newHandler(d)
@@ -310,7 +311,7 @@ func TestNodeScopedContainerLogsMapsRPCErrorsToFixedStatuses(t *testing.T) {
 func TestNodeScopedTopbarAndAlertBadgeReflectNode(t *testing.T) {
 	master := fakeAPI{version: "master-v1"} // no active alerts on master
 	child := fakeAPI{
-		active:  []core.AlertRecord{{Key: "child1-crit", Time: 1, Source: "child1 crit", Severity: "critical"}},
+		active:  []protocol.AlertRecord{{Key: "child1-crit", Time: 1, Source: "child1 crit", Severity: "critical"}},
 		version: "child1-v2",
 	}
 	d := nodeScopedDeps(t, master, child)
@@ -347,8 +348,8 @@ func TestNodeScopedTopbarAndAlertBadgeReflectNode(t *testing.T) {
 // TestNodeScopedChannelsAndUsersBadgesStayMasterLocal pins that on a remote node page,
 // master-local admin nav entries.
 func TestNodeScopedChannelsAndUsersBadgesStayMasterLocal(t *testing.T) {
-	master := fakeAPI{snap: core.DashboardView{ContainersTotal: 3}}
-	child := fakeAPI{snap: core.DashboardView{ContainersTotal: 9}}
+	master := fakeAPI{snap: protocol.DashboardView{ContainersTotal: 3}}
+	child := fakeAPI{snap: protocol.DashboardView{ContainersTotal: 9}}
 	d := nodeScopedDeps(t, master, child)
 	d.Cfg = func() *config.Config {
 		cfg := config.Default()

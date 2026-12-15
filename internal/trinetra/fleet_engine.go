@@ -70,6 +70,8 @@ type fleetAlertEngine struct {
 	push      func(nodeID string, f fleet.Frame) bool
 	connected func(nodeID string) bool
 	incidents *incidentStore
+	// rolloutFold names the rollout whose incident covers a child's update-failure alert.
+	rolloutFold func(nodeID string, a Alert) (string, bool)
 
 	mu   sync.Mutex
 	seen map[alertDedupKey]struct{}
@@ -97,6 +99,9 @@ type fleetAlertEngine struct {
 	alerting     *alertingStore
 	deliverNamed func(a Alert, channels []string) bool
 	dispatchOnly func(a Alert, channels []string) bool
+
+	// history, wired via SetHistory, records each alert the master is responsible for once.
+	history func(AlertEvent)
 
 	// depsOf, wired once via SetDependencies, returns the EXPANDED list of node ids a given
 	// node id depends on (any "tag:<t>" entry already resolved against the current registry).
@@ -326,6 +331,15 @@ func (e *fleetAlertEngine) Submit(src alertSource, a Alert) {
 		}
 	}
 
+	// A child's own update-failure alert is folded into the fleet rollout incident that
+	// already covers it, so one failed rollout pages once.
+	if depFold == "" && a.Kind != "recover" && !deliveredLocally && supp == nil && src.NodeID != "" && e.rolloutFold != nil {
+		if id, ok := e.rolloutFold(src.NodeID, a); ok {
+			depFold = rolloutFoldReason(id)
+			depGroupKey = e.groupKeyForRouted(alertSource{}, Alert{Key: rolloutIncidentKey(id), Severity: SevCritical})
+		}
+	}
+
 	// The grouping bucket this alert joins/opens: a dependency fold always targets its
 	// parent's own incident's bucket directly (see dependencyFoldReason).
 	groupKey := depGroupKey
@@ -344,6 +358,10 @@ func (e *fleetAlertEngine) Submit(src alertSource, a Alert) {
 		if err == nil {
 			incidentID = inc.ID
 		}
+	}
+
+	if !deliveredLocally {
+		e.recordHistory(src, a)
 	}
 
 	// A node-down RECOVER may free up other nodes that were folded into it.
@@ -380,7 +398,11 @@ func (e *fleetAlertEngine) Submit(src alertSource, a Alert) {
 
 	if depFold != "" {
 		// Folded: recorded above as a suppressed member, never delivered or
-		// counted toward the incident's own group notification.
+		// counted toward the incident's own group notification. The child still gets a
+		// receipt, or its fallback timer would deliver the alert itself.
+		if src.NodeID != "" && e.push != nil {
+			e.pushReceipt(src.NodeID, a.Key, firedAt)
+		}
 		return
 	}
 
@@ -471,7 +493,7 @@ func (e *fleetAlertEngine) tryDeliverGroup(id string) {
 		if al.Suppressed != "" || al.SilencedBy != "" {
 			continue
 		}
-		if fireDelivered, _ := legDeliveredStatusFor(inc, al.Node, al.Key, al.FiredAt); fireDelivered {
+		if fireDelivered, _ := legDeliveredStatusFor(inc, al.Node, al.Key, al.FiredAt, al.ResolvedAt); fireDelivered {
 			anyDelivered = true
 			continue
 		}
@@ -844,14 +866,18 @@ func legDeliveredStatus(inc core.Incident) (fireDelivered, recoverDelivered bool
 }
 
 // legDeliveredStatusFor is legDeliveredStatus scoped to ONE member alert, matched by (Node,
-// AlertKey, FiredAt).
-func legDeliveredStatusFor(inc core.Incident, node, key string, firedAt int64) (fireDelivered, recoverDelivered bool) {
+// AlertKey, FiredAt). A master-own recover is stamped with its resolve time, so a recover
+// leg also matches resolvedAt.
+func legDeliveredStatusFor(inc core.Incident, node, key string, firedAt, resolvedAt int64) (fireDelivered, recoverDelivered bool) {
 	for _, ev := range inc.Timeline {
 		if ev.Kind != "delivered" && ev.Kind != "suppressed" {
 			continue
 		}
 		if ev.Leg != "" {
-			if ev.Node != node || ev.AlertKey != key || ev.FiredAt != firedAt {
+			if ev.Node != node || ev.AlertKey != key {
+				continue
+			}
+			if ev.FiredAt != firedAt && (ev.Leg != "recover" || resolvedAt == 0 || ev.FiredAt != resolvedAt) {
 				continue
 			}
 			switch ev.Leg {
@@ -892,7 +918,7 @@ func (e *fleetAlertEngine) resurrectMasterAlerts() {
 				continue // a child-sourced or dependency-folded member: not this function's job
 			}
 			hasRecover := al.ResolvedAt != 0
-			fireDelivered, recoverDelivered := legDeliveredStatusFor(inc, al.Node, al.Key, al.FiredAt)
+			fireDelivered, recoverDelivered := legDeliveredStatusFor(inc, al.Node, al.Key, al.FiredAt, al.ResolvedAt)
 			if fireDelivered && (!hasRecover || recoverDelivered) {
 				continue // both recorded legs already confirmed delivered
 			}
@@ -917,7 +943,7 @@ func (e *fleetAlertEngine) resurrectMasterAlerts() {
 			e.dispatch.Enqueue(id, func() { e.tryDeliverGroup(id) })
 		}
 		for _, al := range pendingRecovers {
-			a := Alert{Key: al.Key, Title: al.Title, Severity: mustSeverity(al.Severity), Kind: "recover", Time: al.ResolvedAt}
+			a := Alert{Key: al.Key, Title: orphanRecoverTitle(al.Title), Severity: mustSeverity(al.Severity), Kind: "recover", Time: al.ResolvedAt}
 			firedAt := al.ResolvedAt
 			e.dispatch.Enqueue(id, func() {
 				e.deliverAndReceiptDetail(alertSource{}, a, firedAt, id, "redelivered after restart")
@@ -945,7 +971,7 @@ func (e *fleetAlertEngine) HandleChildAlert(nodeID, nodeName string, tags []stri
 	if firedAt == 0 {
 		firedAt = ev.Time
 	}
-	a := Alert{Key: ev.Key, Title: ev.Title, Severity: sev, Kind: ev.Kind, Source: ev.Source, Time: firedAt}
+	a := Alert{Key: ev.Key, Title: legacyAlertTitle(ev.Source, ev.Title), Severity: sev, Kind: ev.Kind, Source: ev.Source, Time: firedAt}
 	deliveredLocally := ev.DeliveredLocally || !ev.RoutedToMaster
 	e.Submit(alertSource{NodeID: nodeID, NodeName: nodeName, Tags: tags, DeliveredLocally: deliveredLocally}, a)
 }
@@ -1047,6 +1073,46 @@ func (e *fleetAlertEngine) HandleChildAckSync(nodeID string, as json.RawMessage)
 func (e *fleetAlertEngine) SetSilences(store *silenceStore, nodeInfo func(id string) (string, []string)) {
 	e.silences = store
 	e.nodeInfo = nodeInfo
+}
+
+// SetHistory wires the engine to the master's alert log.
+// SetRolloutFold registers the lookup that names the rollout covering a child's update-failure alert.
+func (e *fleetAlertEngine) SetRolloutFold(f func(nodeID string, a Alert) (rolloutID string, ok bool)) {
+	e.rolloutFold = f
+}
+
+// RecoverRollout resolves a rollout's incident and every child alert folded into it. It does
+// nothing when the rollout never raised one.
+func (e *fleetAlertEngine) RecoverRollout(id, title string, now time.Time) {
+	if e.incidents == nil || !e.incidents.HasUnresolvedAlert("", rolloutIncidentKey(id)) {
+		return
+	}
+	reason := rolloutFoldReason(id)
+	for _, inc := range e.incidents.List(core.IncidentFilter{}, nil) {
+		for _, al := range inc.Alerts {
+			if al.Node == "" || al.ResolvedAt != 0 || al.Suppressed != reason {
+				continue
+			}
+			e.Submit(alertSource{NodeID: al.Node, NodeName: al.NodeName}, Alert{Key: al.Key, Title: al.Title, Severity: mustSeverity(al.Severity), Kind: "recover", Source: "update", Time: now.Unix()})
+		}
+	}
+	e.Submit(alertSource{}, Alert{Key: rolloutIncidentKey(id), Title: title, Severity: SevCritical, Kind: "recover", Source: "fleet", Time: now.Unix()})
+}
+
+func (e *fleetAlertEngine) SetHistory(history func(AlertEvent)) { e.history = history }
+
+func (e *fleetAlertEngine) recordHistory(src alertSource, a Alert) {
+	if e.history == nil {
+		return
+	}
+	title := a.Title
+	if src.NodeID != "" {
+		title = src.NodeName + ": " + a.Title
+	}
+	e.history(AlertEvent{
+		Time: a.Time, Key: a.Key, Title: title, Severity: a.Severity.String(),
+		Kind: a.Kind, Source: a.Source, FiredAt: a.Time,
+	})
 }
 
 // SetRouting wires the engine to the master's routing/escalation config store and its

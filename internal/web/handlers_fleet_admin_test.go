@@ -12,6 +12,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // errFleetGeneric stands in for an ordinary daemon-side rejection that isn't one of
@@ -20,9 +21,9 @@ var errFleetGeneric = errors.New("fleet: rejected")
 
 // fleetAdminNodeRoster is this file's fixture: self plus one node in every state the admin
 // page's rename/tags/revoke/remove/link-health rules care about -- web1 online.
-func fleetAdminNodeRoster() []core.NodeSummary {
-	return []core.NodeSummary{
-		{ID: core.SelfNodeID, Name: "self", Self: true, State: "online"},
+func fleetAdminNodeRoster() []protocol.NodeSummary {
+	return []protocol.NodeSummary{
+		{ID: protocol.SelfNodeID, Name: "self", Self: true, State: "online"},
 		{ID: "web1", Name: "web1", State: "online", Tags: []string{"web"}, RemoteAddr: "10.0.0.1:443"},
 		{ID: "web2", Name: "web2", State: "lagging", RemoteAddr: "10.0.0.2:443",
 			SkewSec: 90, DroppedOutOfOrder: 2, DroppedCardinality: 1, DroppedDuplicate: 1,

@@ -28,6 +28,9 @@ func (t TestSigner) sign(prefix string, b []byte) []byte {
 	return []byte(base64.StdEncoding.EncodeToString(sig) + "\n")
 }
 
+// Sign signs b under prefix, returning the .sig file contents.
+func (t TestSigner) Sign(prefix string, b []byte) []byte { return t.sign(prefix, b) }
+
 // SignRelease signs a release manifest (update.ReleasePrefix).
 func (t TestSigner) SignRelease(b []byte) []byte { return t.sign(update.ReleasePrefix, b) }
 

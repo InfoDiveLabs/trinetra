@@ -11,7 +11,7 @@
 #
 #   docker build -f test/docker/update/Dockerfile -t swupdate-e2e:latest .
 
-FROM golang:1.24-bookworm AS builder
+FROM golang:1.27-bookworm AS builder
 WORKDIR /src
 COPY . .
 # Cache mounts (not layer caching -- COPY . . above invalidates on ANY repo
@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl jq procps psmisc util-linux ca-certificates && rm -rf /var/lib/apt/lists/*
+    curl jq procps psmisc util-linux ca-certificates sudo smartmontools && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /releases /releases
 COPY --from=builder /usr/local/bin/relsrv /usr/local/bin/relsrv
 COPY --from=builder /usr/local/bin/mocktg /usr/local/bin/mocktg

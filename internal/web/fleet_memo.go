@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // errNoFleetSupport is fleetMemo's internal stand-in for "this Deps has no fleet wiring at
@@ -28,7 +29,7 @@ type fleetMemo struct {
 	statusErr  error
 
 	nodesOnce sync.Once
-	nodes     []core.NodeSummary
+	nodes     []protocol.NodeSummary
 	nodesErr  error
 
 	// incidentsFiring* memoize the Incidents nav badge count per request.
@@ -77,7 +78,7 @@ func (m *fleetMemo) fleetStatus(d Deps) (core.FleetStatus, error) {
 
 // fleetNodes returns d.Fleet().Nodes(core.NodeFilter{}) -- the full, unfiltered roster --
 // computed at most once for this memo's lifetime.
-func (m *fleetMemo) fleetNodes(d Deps) ([]core.NodeSummary, error) {
+func (m *fleetMemo) fleetNodes(d Deps) ([]protocol.NodeSummary, error) {
 	m.nodesOnce.Do(func() {
 		fleet, err := fleetAPIFor(d)
 		if err != nil {

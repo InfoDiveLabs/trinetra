@@ -17,6 +17,9 @@ func isEventsStreamPath(p string) bool {
 	if p == "/events" || p == "/public/events" {
 		return true
 	}
+	if strings.HasSuffix(p, "/api/container/logs/stream") {
+		return true
+	}
 	return strings.HasPrefix(p, "/n/") && strings.HasSuffix(p, "/events")
 }
 

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,9 +21,15 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 const maxReplicaSeries = 5000
+
+// maxReplicaPluginSeries is the separate per-node budget for plugin.* series.
+const maxReplicaPluginSeries = protocol.FleetPluginSeriesBudget
+
+const pluginSeriesPrefix = "plugin."
 
 var errRemoteNode = errors.New("not available for a remote fleet node yet")
 
@@ -45,6 +52,8 @@ type ingestState struct {
 	DroppedOutOfOrder  int64 `json:"dropped_out_of_order,omitempty"`
 	DroppedDuplicate   int64 `json:"dropped_duplicate,omitempty"`
 	DroppedCardinality int64 `json:"dropped_cardinality,omitempty"`
+	// DroppedPluginCardinality counts plugin.* points refused by the plugin series budget.
+	DroppedPluginCardinality int64 `json:"dropped_plugin_cardinality,omitempty"`
 	// WarnedOutOfOrder / WarnedCardinality are the drop counters as of the master's last drop
 	// check (see masterLoop.checkDrops).
 	WarnedOutOfOrder  int64 `json:"warned_out_of_order"`
@@ -70,6 +79,8 @@ type replicaNode struct {
 	st     ingestState
 	last   map[string]int64
 	series int
+	// pluginSeries counts plugin.* series, which never count against series.
+	pluginSeries int
 	// lastAlertTS/alertLines are the KindAlert ordering/dedupe guard, scoped PER ALERT KEY
 	// (map keyed by AlertEvent.Key).
 	lastAlertTS map[string]int64
@@ -100,6 +111,7 @@ type replicaSink struct {
 	// onAckSync, if set, is called whenever a node's alerts.json actually changes (see Live):
 	// the master alerting engine's entry point for a child-side ack/unack.
 	onAckSync func(nodeID string, as json.RawMessage)
+	onErrors  func(nodeID string, d fleet.ErrorsData) error
 
 	// hub/rpc/incidents wire remote ack/unack and remote container logs into NodeAPI's
 	// replicaAPI.
@@ -149,7 +161,14 @@ func (n *replicaNode) seedLocked() {
 		n.skewInit = n.st.SkewSec != 0
 	}
 	if ms, err := n.store.Metrics(ResRaw); err == nil {
-		n.series = len(ms)
+		n.series, n.pluginSeries = 0, 0
+		for _, m := range ms {
+			if strings.HasPrefix(m, pluginSeriesPrefix) {
+				n.pluginSeries++
+			} else {
+				n.series++
+			}
+		}
 	}
 	// The dedupe set is scoped PER ALERT KEY (see the struct field doc comment): several
 	// alerts, of possibly different keys.
@@ -274,7 +293,7 @@ func (r *replicaSink) Apply(id string, recs []fleet.Record) error {
 	if err != nil {
 		return err
 	}
-	if err := n.apply(id, recs, true, r.onAlert); err != nil {
+	if err := n.apply(id, recs, true, r.onAlert, r.onErrors); err != nil {
 		n.reseed()
 		return err
 	}
@@ -287,8 +306,10 @@ func (r *replicaSink) Backfill(id string, recs []fleet.Record) error {
 	if err != nil {
 		return err
 	}
-	if err := n.apply(id, recs, false, r.onAlert); err != nil {
-		n.reseed()
+	if err := n.apply(id, recs, false, r.onAlert, r.onErrors); err != nil {
+		if !errors.Is(err, fleet.ErrBusy) {
+			n.reseed()
+		}
 		return err
 	}
 	return nil
@@ -305,11 +326,19 @@ func (n *replicaNode) admit(metric string, res Resolution, ts int64) (bool, erro
 			return false, err
 		}
 		if last == math.MinInt64 {
-			if n.series >= maxReplicaSeries {
-				n.st.DroppedCardinality++
-				return false, nil
+			if strings.HasPrefix(metric, pluginSeriesPrefix) {
+				if n.pluginSeries >= maxReplicaPluginSeries {
+					n.st.DroppedPluginCardinality++
+					return false, nil
+				}
+				n.pluginSeries++
+			} else {
+				if n.series >= maxReplicaSeries {
+					n.st.DroppedCardinality++
+					return false, nil
+				}
+				n.series++
 			}
-			n.series++
 		}
 	}
 	if ts <= last {
@@ -325,11 +354,12 @@ func (n *replicaNode) admit(metric string, res Resolution, ts int64) (bool, erro
 	return true, nil
 }
 
-func (n *replicaNode) apply(id string, recs []fleet.Record, sequenced bool, onAlert func(nodeID string, ev AlertEvent)) error {
+func (n *replicaNode) apply(id string, recs []fleet.Record, sequenced bool, onAlert func(nodeID string, ev AlertEvent), onErrors func(nodeID string, d fleet.ErrorsData) error) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	touched := map[string]bool{}
 	events := false
+	var busy error
 	var alerts bytes.Buffer
 	for _, rec := range recs {
 		switch rec.Kind {
@@ -433,6 +463,14 @@ func (n *replicaNode) apply(id string, recs []fleet.Record, sequenced bool, onAl
 			if onAlert != nil {
 				onAlert(id, ev)
 			}
+		case fleet.KindErrors:
+			var d fleet.ErrorsData
+			if onErrors == nil || json.Unmarshal(rec.Data, &d) != nil {
+				continue
+			}
+			if err := onErrors(id, d); err != nil && !sequenced {
+				busy = err
+			}
 		}
 	}
 	if alerts.Len() > 0 {
@@ -455,7 +493,10 @@ func (n *replicaNode) apply(id string, recs []fleet.Record, sequenced bool, onAl
 		n.st.AppliedSeq = recs[len(recs)-1].Seq
 	}
 	b, _ := json.Marshal(n.st)
-	return writeFileAtomicSynced(filepath.Join(n.dir, "ingest.state"), b, 0o600)
+	if err := writeFileAtomicSynced(filepath.Join(n.dir, "ingest.state"), b, 0o600); err != nil {
+		return err
+	}
+	return busy
 }
 
 func appendSynced(path string, b []byte) error {
@@ -761,6 +802,9 @@ func (a *replicaAPI) EnrollmentPIN(context.Context) (string, bool, error) {
 	return "", false, errRemoteNode
 }
 func (a *replicaAPI) MonitorTargets(context.Context) ([]core.TargetView, error) {
+	return nil, errRemoteNode
+}
+func (a *replicaAPI) FollowContainerLogs(context.Context, string, int) (<-chan core.LogLine, error) {
 	return nil, errRemoteNode
 }
 func (a *replicaAPI) Subscribe(context.Context) (<-chan core.Event, error) {

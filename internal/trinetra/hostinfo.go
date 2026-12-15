@@ -25,6 +25,8 @@ type HostInfo struct {
 	MemTotalBytes uint64
 	BootTime      int64 // unix seconds; uptime = now - BootTime
 	Disks         []HostDisk
+	ZFSPools      []ZPool
+	ZFSStatus     map[string]ZStatus
 	// LocalIP is the host's primary non-loopback IPv4 (#102), always collected.
 	LocalIP string
 	// PublicIP is the host's internet-facing IP (#102), populated only when

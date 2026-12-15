@@ -3,10 +3,10 @@ package web
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,6 +14,8 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // effectiveWebMode returns cfg.Web.Mode, or "proxy" (the documented default, see
@@ -154,6 +156,10 @@ func listenAndServe(d Deps, handler http.Handler) (stop func(), err error) {
 	}
 }
 
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ErrorLog: slog.NewLogLogger(errlog.DemoteTLSNoise(webLog.Handler()), slog.LevelWarn)}
+}
+
 // shutdownServer returns a stop func that gracefully shuts down srv with a
 // bounded timeout, shared by all three serving modes below.
 func shutdownServer(srv *http.Server) func() {
@@ -171,8 +177,8 @@ func serveProxy(d Deps, handler http.Handler) (stop func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("web: listen %s: %w", d.Listen, err)
 	}
-	srv := &http.Server{Handler: withRequestOrigin(isLoopbackAddr(d.Listen), handler)}
-	go srv.Serve(ln) //nolint:errcheck // Shutdown below always yields http.ErrServerClosed; nothing else to log yet.
+	srv := newServer(withRequestOrigin(isLoopbackAddr(d.Listen), handler))
+	safego.Once("web", func(context.Context) { _ = srv.Serve(ln) })
 	return shutdownServer(srv), nil
 }
 
@@ -183,8 +189,8 @@ func serveManual(d Deps, handler http.Handler, certFile, keyFile string) (stop f
 	if err != nil {
 		return nil, fmt.Errorf("web: listen %s: %w", d.Listen, err)
 	}
-	srv := &http.Server{Handler: withRequestOrigin(false, handler)}
-	go srv.ServeTLS(ln, certFile, keyFile) //nolint:errcheck // Shutdown below always yields http.ErrServerClosed; a bad cert/key pair fails per-connection, nothing else to log yet.
+	srv := newServer(withRequestOrigin(false, handler))
+	safego.Once("web", func(context.Context) { _ = srv.ServeTLS(ln, certFile, keyFile) })
 	return shutdownServer(srv), nil
 }
 
@@ -202,20 +208,17 @@ func serveAutocert(d Deps, handler http.Handler, domainsCSV string) (stop func()
 	if err != nil {
 		return nil, fmt.Errorf("web: listen %s: %w", d.Listen, err)
 	}
-	srv := &http.Server{
-		Handler:   withRequestOrigin(false, handler),
-		TLSConfig: m.TLSConfig(),
-	}
-	go srv.ServeTLS(ln, "", "") //nolint:errcheck // cert/key come from TLSConfig.GetCertificate via m, not files.
+	srv := newServer(withRequestOrigin(false, handler))
+	srv.TLSConfig = m.TLSConfig()
+	safego.Once("web", func(context.Context) { _ = srv.ServeTLS(ln, "", "") })
 
-	challengeSrv := &http.Server{Addr: ":80", Handler: m.HTTPHandler(nil)}
-	go func() {
-		// The :80 HTTP-01 challenge listener is required for autocert to obtain/renew
-		// certificates; a bind failure.
+	challengeSrv := newServer(m.HTTPHandler(nil))
+	challengeSrv.Addr = ":80"
+	safego.Once("web", func(context.Context) {
 		if err := challengeSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			fmt.Fprintln(os.Stderr, "web: autocert HTTP-01 challenge listener on :80 failed:", err)
+			errlog.For("web").Errorf("web: autocert HTTP-01 challenge listener on :80 failed: %v", err)
 		}
-	}()
+	})
 
 	return func() {
 		shutdownServer(srv)()

@@ -60,9 +60,9 @@ func decodeStrict(b []byte, v any) error {
 
 func validChannel(c string) bool { return c == "stable" || c == "beta" }
 
-// validAssetName reports whether name is safe to use as a bare release asset or file name:
+// ValidAssetName reports whether name is safe to use as a bare release asset or file name:
 // non-empty, not "." or "..", and free of path separators.
-func validAssetName(name string) bool {
+func ValidAssetName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
 }
 
@@ -99,7 +99,7 @@ func DecodeManifest(b []byte) (Manifest, error) {
 	}
 	seen := map[string]bool{}
 	for _, f := range m.Files {
-		if !validAssetName(f.Name) || seen[f.Name] {
+		if !ValidAssetName(f.Name) || seen[f.Name] {
 			return Manifest{}, fmt.Errorf("%w: file name %q", ErrMalformed, f.Name)
 		}
 		seen[f.Name] = true

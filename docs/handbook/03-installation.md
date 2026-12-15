@@ -46,7 +46,42 @@ left unmonitored. A missing tool never stops the daemon from running.
 
 ## 2. Get the binaries
 
-The default, recommended path is to download the prebuilt release assets: the
+### Quick install (recommended)
+
+One command does steps 2 and 3 for you:
+
+```bash
+curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo sh
+```
+
+The installer checks that the host runs Linux with systemd, picks the build
+for its architecture (`linux-amd64`, `linux-arm64` or `linux-arm`), downloads
+`trinetra`, `trinetra-ctl`, `trinetra-web`, `manifest.json` and both
+signatures from the latest release into a temporary directory, and runs
+`trinetra install --require-signed` there. Install refuses before touching
+anything unless both signatures and every binary's hash verify, exactly as
+described in step 3. The temporary directory is removed afterwards.
+
+To install a specific release instead of the latest, set `TRINETRA_VERSION`:
+
+```bash
+curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo TRINETRA_VERSION=v0.6.0 sh
+```
+
+To read the script before running it:
+
+```bash
+curl -fsSLO https://www.infodivelabs.com/products/trinetra/install.sh
+less install.sh
+sudo sh install.sh
+```
+
+Then skip to [step 4](#4-verify-discovery-and-permissions). The rest of this
+step and step 3 describe the same thing done by hand.
+
+### Manual download
+
+The manual path is to download the prebuilt release assets: the
 releases page ships compiled `trinetra`, `trinetra-ctl`, and
 `trinetra-web` binaries, so you do not need a Go toolchain on the host.
 Download the three you want into one directory and `trinetra install` in
@@ -291,6 +326,34 @@ to "runs a monitored service."
 You will see a confirmation line naming which plugins were installed (or
 noting that none were found next to the source binary), followed by a
 reminder to set a token, which is exactly what you do in step 5 below.
+
+### A non-root daemon without systemd
+
+`install` sets up a root daemon under systemd. If you instead start
+`trinetra daemon` by hand as another user, for example inside a container
+with no systemd, nothing creates its directories for it. Create these and
+make the daemon's user own them before the first start:
+
+- `/run/trinetra`: the control socket. Without it the daemon cannot serve the
+  CLI or the web process.
+- `/run/trinetra-plugins`: the socket plugins use to reach the daemon.
+- `/run/trinetra-plugin`: each running plugin's own socket directory.
+  Without it plugins fail with `mkdir /run/trinetra-plugin: permission denied`.
+- `/usr/local/lib/trinetra/plugins`: installed plugin packages. Without it
+  `plugin install` fails with `mkdir .../.stage-*: permission denied`.
+- `/etc/trinetra/config.json` and `/var/lib/trinetra`: the config and the
+  state.
+
+Three things follow from the daemon doing the work as its own user:
+
+- A root `trinetra config set` rewrites the config as root, mode `0600`.
+  The daemon then logs `config reload skipped: permission denied` until you
+  give the file back to its user (`chown`). Run `config set` as the
+  daemon's user instead.
+- `trinetra plugin install <file>` hands the path to the daemon, which opens
+  it. The file must be readable by the daemon's user, so not under `/root`.
+- A non-root daemon isolates plugins only with user namespaces; `trinetra
+  doctor` shows the tier (see [Plugins: Isolation](15-plugins.md#isolation)).
 
 ## Upgrading from a serverwatch install
 

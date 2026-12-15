@@ -5,15 +5,17 @@ in production right now, and what is still unfinished. It is meant to be read
 as a status page, so it stays honest about the gaps rather than promising them
 away.
 
-## Current stable release: v0.5.0
+## Current stable release: v0.8.0
 
-The current stable release is v0.5.0, and it is the version to install if you
-want something that works today. It is the first release under the Trinetra
-name (existing serverwatch installs migrate automatically on install) and adds
-fleet mode, fleet-wide alerting and the fleet web UI (see [Fleet](13-fleet.md)),
-and signed releases with safe self-update (see [Security](14-security.md)).
-Releases are Linux-only from v0.5.0 on. The full list is in the
-[changelog](../../CHANGELOG.md).
+The current stable release is v0.8.0, and it is the version to install if you
+want something that works today. It adds signed, sandboxed plugins with
+actions, columns and sections on the core screens (see [Plugins](15-plugins.md)),
+container control through audited brokers, an error journal with crash reports,
+and staged fleet rollouts (see [Fleet](13-fleet.md)). v0.6.0 added the public
+status page; v0.5.0 was the first release under the Trinetra name and added
+fleet mode and signed releases with safe self-update (see
+[Security](14-security.md)). Releases are Linux-only from v0.5.0 on. The full
+list is in the [changelog](../../CHANGELOG.md).
 
 v0.5.0 builds on the v0.4.x line, which reshaped trinetra from the single
 monolithic daemon of the v0.3.x line into a lean, stdlib-only `trinetra`
@@ -164,20 +166,23 @@ rolls back automatically if the new build is not healthy (`trinetra update`,
 keys are in place. See [Security](14-security.md) and
 [Operations: Updating](10-operations.md#updating).
 
+The fleet half of the design is done too: the master caches signed releases for
+every architecture in the fleet and serves them to children over mutual TLS, and
+rolls them out in stages (master, canary, batches) inside a maintenance window,
+with health reporting, pause, pin and hold, automatic pause plus one incident on
+a failure, an `auto` mode and a web Updates page. The master stays transport
+only: every child still verifies every release itself. See [Fleet mode: Rolling
+out updates](13-fleet.md#rolling-out-updates). Not built: remote fleet-wide
+rollback (run `trinetra update rollback` on the node), updating children older
+than rollouts (they are skipped as "unsupported" and updated by hand once), more
+than one active rollout at a time, and Telegram or `trinetra-ctl` screens for
+rollouts.
+
 Follow-ups, before or at the first public release:
 
-- **Reproducible-rebuild check in `trinetra-release cosign`**, so the
-  maintainer's co-signature also proves the CI binaries match the tagged
-  source, not only that they are the ones the maintainer was shown.
 - **A required reviewer on the `release` environment** once the repository
   is public (GitHub does not offer it for the private repository today; the
   offline co-signature is the approval gate meanwhile).
-- **Automatic fleet-wide rollout** (the second half of the design): applying
-  updates by channel with maintenance windows, the master caching builds for
-  every architecture and serving them to children over mTLS, staged canary and
-  batch rollout with health reporting, pause and pin, and a web Updates page
-  for the fleet. The master stays transport only: every child still verifies
-  every release itself.
 
 ## In progress and not done yet
 

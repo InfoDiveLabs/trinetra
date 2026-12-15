@@ -2,12 +2,12 @@
 package trinetra
 
 import (
-	"log"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 )
 
 // enrollState holds the current Telegram enrollment PIN and the brute-force bookkeeping for
@@ -85,7 +85,7 @@ func (e *enrollState) Attempt(cfg *config.Config, text string, now time.Time) bo
 		e.cooldownUntil = now.Add(time.Duration(cfg.EnrollCooldownSec()) * time.Second)
 		e.pin = newEnrollPIN()
 		e.failures = 0
-		log.Printf("telegram: %d wrong /start attempts; enrollment PIN rotated and /start ignored for %ds. New PIN: /start %s",
+		errlog.For("telegram").Stamped().Infof("telegram: %d wrong /start attempts; enrollment PIN rotated and /start ignored for %ds. New PIN: /start %s",
 			cfg.EnrollMaxAttempts(), cfg.EnrollCooldownSec(), e.pin)
 	}
 	return false

@@ -1,4 +1,4 @@
 {{define "content"}}
-<div class="panel denied"><div class="key">🔍</div><h2 style="margin:0 0 6px">Not found</h2>
-<p class="note">{{.Sub}}</p></div>
+<div class="panel denied"><div class="key">{{icon "search"}}</div><h2 style="margin:0 0 6px">Not found</h2>
+{{if ne .Sub "no such page"}}<p class="note">{{.Sub}}</p>{{end}}</div>
 {{end}}

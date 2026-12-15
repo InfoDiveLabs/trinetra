@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // selfReq is a plain unscoped request (no /n/{node} routing attached), for direct unit
@@ -22,7 +22,7 @@ var errTestActiveAlerts = errors.New("control: active alerts unavailable")
 // TestActiveAlertsViaAPIMapsAndSorts pins the core.AlertRecord -> activeAlertView
 // projection the web pages use in place of the old on-disk loadActiveAlerts.
 func TestActiveAlertsViaAPIMapsAndSorts(t *testing.T) {
-	d := Deps{API: fakeAPI{active: []core.AlertRecord{
+	d := Deps{API: fakeAPI{active: []protocol.AlertRecord{
 		{Key: "cpu", Severity: "critical", Source: "cpu = 95 >= 90", Time: 1000, Acked: false},
 		{Key: "mem", Severity: "warning", Source: "mem = 80 >= 75", Time: 3000, Acked: true},
 		{Key: "disk", Severity: "warning", Source: "disk full", Time: 2000},
@@ -33,14 +33,14 @@ func TestActiveAlertsViaAPIMapsAndSorts(t *testing.T) {
 		t.Fatalf("activeAlertsViaAPI len = %d, want 3", len(got))
 	}
 
-	wantKeys := []string{"mem", "disk", "cpu"} // most-recent-first by Since
+	wantKeys := []string{"cpu", "disk", "mem"} // critical first, then oldest first
 	for i, k := range wantKeys {
 		if got[i].Key != k {
-			t.Errorf("got[%d].Key = %q, want %q (most-recent-first order)", i, got[i].Key, k)
+			t.Errorf("got[%d].Key = %q, want %q (critical first, then oldest first)", i, got[i].Key, k)
 		}
 	}
 
-	cpu := got[2]
+	cpu := got[0]
 	if cpu.Reason != "cpu = 95 >= 90" {
 		t.Errorf("cpu Reason = %q, want the Source text", cpu.Reason)
 	}
@@ -54,7 +54,7 @@ func TestActiveAlertsViaAPIMapsAndSorts(t *testing.T) {
 		t.Errorf("cpu Acked = true, want false")
 	}
 
-	mem := got[0]
+	mem := got[2]
 	if mem.Critical {
 		t.Errorf("mem Critical = true, want false (severity warning)")
 	}

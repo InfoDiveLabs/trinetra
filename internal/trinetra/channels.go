@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/telegram"
 )
 
@@ -158,6 +159,9 @@ func buildNotifier(cc config.ChannelConfig, c *config.Config) (Notifier, error) 
 			client: newGuardedHTTPClient(pushRequestTimeout, c.Notify.BlockPrivateTargets),
 		}, nil
 	default:
+		if strings.HasPrefix(cc.Type, pluginChannelPrefix) {
+			return newPluginNotifier(cc, c)
+		}
 		return nil, fmt.Errorf("channel type %q not implemented yet", cc.Type)
 	}
 }
@@ -191,7 +195,7 @@ func channelsFromConfig(c *config.Config) []Channel {
 	for _, cc := range c.Channels {
 		n, err := buildNotifier(cc, c)
 		if err != nil {
-			fmt.Fprintf(stderr, "channel %q: %v; skipping\n", cc.Name, err)
+			errlog.For("config").Warnf("channel %q: %v; skipping", cc.Name, err)
 			continue
 		}
 		// Prefix the host name onto every delivered alert title so a multi-host setup shows which
@@ -211,7 +215,7 @@ type hostPrefixNotifier struct {
 func (h hostPrefixNotifier) Name() string { return h.inner.Name() }
 
 func (h hostPrefixNotifier) Send(ctx context.Context, a Alert) error {
-	a.Title = titleWithHost(h.serverName, a.Title) // a is a value copy; the stored alert is untouched
+	a.Title = titleWithHost(textFor(a, h.serverName), a.Title) // a is a value copy; the stored alert is untouched
 	return h.inner.Send(ctx, a)
 }
 

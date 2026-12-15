@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "sandboxgrants",
+  "name": "Sandbox probe (grants)",
+  "version": "0.1.0",
+  "publisher": "InfoDiveLabs",
+  "description": "Conformance probe for granted capabilities: log files, ICMP ping and raised resource limits behave exactly as granted.",
+  "host_api": "^1.2",
+  "permissions": ["metrics.publish", "net.icmp", "logs.files", "resources.raise"],
+  "permission_reasons": {
+    "metrics.publish": "Publishes the result of each check as a metric series.",
+    "net.icmp": "Pings the loopback address to prove ping works without network access.",
+    "logs.files": "Reads the probe's own log directory through the daemon.",
+    "resources.raise": "Allocates memory above the default limit to prove the raised limit applies."
+  },
+  "license": "Apache-2.0",
+  "binaries": [],
+  "log_files": ["/var/log/trinetra-probe/*.log"],
+  "resources": {"memory": "512M"},
+  "contributes": {}
+}

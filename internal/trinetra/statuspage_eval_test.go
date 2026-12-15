@@ -156,7 +156,7 @@ func TestEvalMaintenanceAppliesImmediately(t *testing.T) {
 
 func TestEvalHoldDownSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
-	d := loadStatusPage(dir, t.Logf)
+	d := loadStatusPage(dir, testLog(t))
 	d.Services = []core.StatusService{svcTag("api", "api", 60)}
 	warn := statusSignal{Node: "n1", Key: "cpu", Severity: "warning"}
 	runEval(d.Services, d.State, evalT0)
@@ -164,7 +164,7 @@ func TestEvalHoldDownSurvivesRestart(t *testing.T) {
 	if err := d.save(dir); err != nil {
 		t.Fatal(err)
 	}
-	d2 := loadStatusPage(dir, t.Logf) // "restart"
+	d2 := loadStatusPage(dir, testLog(t)) // "restart"
 	ch := runEval(d2.Services, d2.State, evalT0.Add(71*time.Second), warn)
 	if len(ch) != 1 || ch[0].To != core.StateDegraded {
 		t.Fatalf("hold-down did not continue across restart: %+v", ch)

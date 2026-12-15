@@ -42,6 +42,7 @@ column.
 | `config get [key]` | Print the full effective config, or one key. | read-only |
 | `config set <key> <value>` | Set one config key. | persists + SIGHUP |
 | `config unset <key>` | Reset one config key to its default. | persists + SIGHUP |
+| `apparmor-install [--force]` | Install the AppArmor profile that lets a non-root daemon create the user namespaces plugins are isolated with (Ubuntu 23.10 and later). Needs root; does nothing where AppArmor does not restrict them. See [Isolation](15-plugins.md#isolation). | writes `/etc/apparmor.d` |
 | `install [--force] [--require-signed] [--state-already-at-new-path]` | Write the systemd unit and enable/start the service. `--require-signed` refuses an install unless a signed manifest (`manifest.json` + both `.sig` files) sits next to the binary. | persists (see Notes) |
 | `uninstall [--purge]` | Remove the systemd unit; `--purge` also removes config and state. | persists (see Notes) |
 | `daemon` | Run the sampler/notifier loop in the foreground. | long-running |
@@ -50,15 +51,18 @@ column.
 | `users` | Manage web UI accounts; runs `trinetra-web users …` (see [trinetra users](#trinetra-users)). | none |
 | `status` | Print the last status snapshot. | read-only |
 | `version [--json]` | Print the build-stamped version this binary was compiled with. | read-only |
-| `doctor` | Print a diagnostic report (collectors, tools, targets). | read-only |
+| `doctor` | Print a diagnostic report (collectors, tools, targets, plugin isolation). | read-only |
 | `migrate [--force]` | Import legacy data into the time-series store. | persists (see Notes) |
 | `dump --metric <id> [...]` | Export one metric's series to stdout. | read-only |
 | `alerts [list] [...]` | List recent alerts. | read-only |
 | `alerts ack <key>` | Acknowledge an active alert. | persists (see Notes) |
 | `alerts unack <key>` | Un-acknowledge an alert. | persists (see Notes) |
+| `errors [--since 24h] [--component C] [--host H] [--json]` | List error journal groups, newest first: id, last time, count, component, host and message. `--since` takes a Go duration or whole days (`7d`); `--component plugin` also matches `plugin:<id>`. Reads through the daemon, or the files under `/var/lib/trinetra/errors` when it is not running (needs root). | read-only |
+| `errors show <err_id> [--json]` | Show one error group: its fields, stack and up to 5 recent occurrences. | read-only |
 | `fleet <subcommand>` | Fleet mode: make this host a master, join or leave one, manage nodes and join codes. | see [`trinetra fleet`](#trinetra-fleet) |
 | `status-page <subcommand>` | Public status page: manage services and incidents. | see [`trinetra status-page`](#trinetra-status-page) |
 | `update <subcommand>` | Signed self-update: check, apply, roll back, and report status. | see [`trinetra update`](#trinetra-update) |
+| `plugin <subcommand>` | Installable plugins: `catalog`, `install`, `enable`, `disable`, `remove`, `update`, `set`, `bind`, `scope`, `list`, `status`, `info`, `push`, and `dev` to run a plugin under development. Checking a plugin is `trinetra-plugin check`, from the developer CLI. | see [Plugins](15-plugins.md) |
 
 This section covers the daemon, lifecycle, and low-level scriptable commands.
 The day-to-day management verbs (`monitor`, `schedule`, `quiet-hours`,
@@ -190,6 +194,11 @@ usage:
   trinetra fleet managed list | status
   trinetra fleet managed set [--tag T] [--replace] key=value [key=value ...]
   trinetra fleet managed delete <id>
+  trinetra fleet rollout status [--json] | check | start [--version V] [--channel stable|beta]
+  trinetra fleet rollout pause [--reason R] | resume | abort | retry <node>
+  trinetra fleet rollout pin <version> | unpin | hold <node|tag:x> [--reason R] | release <node|tag:x>
+  trinetra fleet rollout settings show [--json] | set key=value [key=value ...]
+  trinetra fleet rollout import <bundle-dir>
   trinetra fleet leave [--purge]                            child -> solo
   trinetra fleet disable [--purge]                          master -> solo
 ```
@@ -199,7 +208,7 @@ this host's role: they write the fleet keys in the config file and the
 certificate files on disk, and do not signal the daemon; each prints `Restart
 to apply: sudo systemctl restart trinetra`. Everything else asks the running
 daemon over the control socket, so it needs the daemon up (on the master, for
-every subcommand from `node` through `managed` below) and changes take effect
+every subcommand from `node` through `rollout` below) and changes take effect
 immediately.
 
 | Command | Flags | What it does |
@@ -234,6 +243,18 @@ immediately.
 | `fleet managed set [key=value ...]` | `--tag T` (default: every node), `--replace` (replace the fragment's values wholesale instead of merging) | Master only. Creates or updates the fragment for `--tag`, merging the given keys into its existing values by default. Only the 10 allowlisted keys are accepted -- see [Fleet alerting](06-alerting-and-channels.md#managed-config). |
 | `fleet managed delete <id>` | none | Master only. Deletes a managed-config fragment. |
 | `fleet managed status` | none | Master only. Table of every node with an applicable fragment: node, applied/desired version, whether applied, drift, error, and any cross-fragment key conflicts. |
+| `fleet rollout status` | `--json` | Master only. Rollout mode and window, the cached release per channel, any pin and holds, the active rollout (phase, healthy/total, failures) and a per-node table: running version, channel, architecture, link, group (`master`, `canary`, `batch N`), state and note, then the history. |
+| `fleet rollout check` | none | Master only. Fetches the channel pointers now, verifies them and caches the releases they name for every architecture in the fleet. In `auto` mode this can start a rollout. |
+| `fleet rollout start` | `--version V` (default: the newest release a channel names), `--channel stable\|beta` (default: the channel whose pointer names the version) | Master only. Creates a rollout; it begins once the release is cached and the window is open. Supersedes a rollout that is only catching up. |
+| `fleet rollout pause` | `--reason R` | Master only. No new offers; offers that have not started are cancelled. |
+| `fleet rollout resume` | none | Master only. Clears a pause and recovers the incident; the rollout carries on with its remaining stages. Refused, with the node named, while a canary node or the master stage is failed: `retry` it and resume once it passes, or `abort`. A failed batch node stays failed until you `retry` it, and a new failure pauses the rollout again. |
+| `fleet rollout abort` | none | Master only. Ends the active rollout and cancels unstarted offers. The version is never restarted by `auto`. |
+| `fleet rollout retry <node>` | none | Master only. Puts a failed node back in line after a local fix. A failed canary node or master stage is offered again right away, alone, even while the rollout is paused for a failure. |
+| `fleet rollout pin <version>` / `unpin` | none | Master only. Caps rollouts at a version; with a pin, rollouts target exactly that version. |
+| `fleet rollout hold <node\|tag:x>` / `release <node\|tag:x>` | `--reason R` (hold) | Master only. Keeps a node (id or name), or every node with a tag, out of rollouts, and lets it back in. The master itself is excluded with `include_master=false` instead. |
+| `fleet rollout settings show` | `--json` | Master only. Prints the rollout settings. |
+| `fleet rollout settings set key=value ...` | none | Master only. Changes one or more settings: `mode` (`off`, `manual`, `auto`), `batch_size` (a count `N` or a percentage `P%`), `soak`, `canary_soak`, `node_timeout` (durations such as `10m`), `max_failures`, `canary_count`, `canary_tag`, `include_master` (`true`/`false`), and `window` (`[mon,tue ]HH:MM-HH:MM[ TZ]`, or `off`). Defaults and limits are in [Fleet mode](13-fleet.md#rolling-out-updates). |
+| `fleet rollout import <bundle-dir>` | none | Master only. Verifies a signed release bundle directory and caches it for rollouts (for a master that cannot reach GitHub). |
 | `fleet leave` | `--purge`: also delete this node's fleet identity and unsent outbox | Child only. Returns the host to solo. Local history is always kept. Leaving is local only: the master is not told, and it will report the node as down (and page for it) until you run the command `leave` prints, `sudo trinetra fleet node revoke <node-id>`, on the master (or `fleet node remove <node-id>` to drop it from the list as well). Any managed-config values already applied are kept as ordinary local config, no longer read-only. |
 | `fleet disable` | `--purge`: also delete the CA, node registry and every node's replicated history | Master only. Returns the host to solo. Without `--purge`, running `fleet init` again reuses the same CA, so children need not re-join. `fleet disable` then `fleet init` (and a restart) is also how you re-issue the master's 2-year server certificate, which the master warns about from 90 days before it expires. |
 
@@ -351,7 +372,8 @@ The procedure that uses it is in
 | `latest --channel stable\|beta` | Reads `gh api repos/{owner}/{repo}/releases --paginate` on stdin and prints the highest version for the channel among releases that carry a signed manifest (`manifest.json`, `manifest.ci.sig` and `manifest.maint.sig` all present as assets); prints nothing if none qualify. |
 | `verify DIR` | Runs the host verification (both signatures, then every file's size and hash) on a release directory. |
 | `fingerprints` | Prints the compiled-in production key fingerprints. |
-| `cosign vX.Y.Z --key FILE [--repo OWNER/REPO]` | Co-signs a draft release: verifies the CI signature, shows the manifest and any key change, asks you to retype the version and enter the passphrase, uploads `manifest.maint.sig`, re-verifies the whole draft, then publishes it. |
+| `cosign vX.Y.Z --key FILE [--repo OWNER/REPO] [--rebuild [--source URL]]` | Co-signs a draft release: verifies the CI signature, shows the manifest and any key change, asks you to confirm (`y`) and enter the passphrase, uploads `manifest.maint.sig`, re-verifies the whole draft, then publishes it. With `--rebuild` it first rebuilds the nine linux binaries from the tag in a clean temporary clone, with the pinned Go toolchain and the release build flags, prints a per-file match table, and refuses (nothing signed) on any mismatch or missing file. |
+| `build --version vX.Y.Z [--out DIR] [--dev] [--src DIR] [--toolchain goX.Y.Z]` | Builds the nine linux release binaries with the shared release build definition (what `make cross` and the release workflow run). `--dev` keeps symbols. |
 
 ## 2. Plugin binaries
 
@@ -367,6 +389,12 @@ the `trinetra cli` / `trinetra web` front-doors (section 1 above).
   management screens and first-run onboarding.
 - **[trinetra-web](plugins/trinetra-web.md)** -- the supervised web
   binary: how the daemon runs it, and its direct-invocation flags.
+
+Installable plugins (`trinetra plugin ...`) are a different thing, covered in
+[Plugins](15-plugins.md). Their developer CLI, `trinetra-plugin`, is not
+shipped to hosts; it is part of the SDK module (`sdk/cmd/trinetra-plugin`) and
+documented in the registry's
+[plugin author handbook](https://github.com/InfoDiveLabs/trinetra-plugins/blob/main/docs/README.md).
 
 ## 3. Daemon-only config management
 
@@ -386,7 +414,7 @@ or managing headless.
 | `schedule daily HH:MM` / `schedule weekly dow@HH:MM` / `schedule off` | Set or clear the digest schedule. |
 | `quiet-hours HH-HH` / `quiet-hours off` | Set or clear the quiet-hours window. |
 | `healthchecks set <url>` / `healthchecks off` | Set or clear the healthchecks.io ping URL. |
-| `channel list\|add\|remove\|set\|test` | List, add, remove, modify, or test-notify a notification channel. |
+| `channel list\|types\|add\|remove\|set\|test` | List, add, remove, modify, or test-notify a notification channel; `types` lists the channel types, including those from plugins. |
 | `telegram set-token <token>` | Store the Telegram bot token and print the enrollment PIN (#90, below). |
 
 Every one of these persists to `/etc/trinetra/config.json` and sends a

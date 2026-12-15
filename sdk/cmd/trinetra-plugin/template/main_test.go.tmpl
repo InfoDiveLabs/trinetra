@@ -1,0 +1,22 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/InfoDiveLabs/trinetra/sdk/pluginsdktest"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
+)
+
+func TestPluginCheck(t *testing.T) { pluginsdktest.Check(t) }
+
+func TestSlotRendersGreeting(t *testing.T) {
+	h := pluginsdktest.New(t, "{{.ID}}", nil, nil)
+	h.Start(newPlugin())
+	res, err := h.Render("{{.ID}}", protocol.SlotContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Widgets) != 1 {
+		t.Fatalf("widgets = %d, want 1", len(res.Widgets))
+	}
+}

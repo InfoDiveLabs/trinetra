@@ -1,0 +1,112 @@
+<div data-tabs>
+
+  <div class="grid g-4" style="margin-bottom:18px">
+    <div class="count bad">
+      <div class="n">1<span class="of">/2</span></div>
+      <div class="lb">Containers up</div>
+    </div>
+    <div class="count bad">
+      <div class="n">1</div>
+      <div class="lb">Units active · 1 failed</div>
+    </div>
+    <div class="count good">
+      <div class="n">0</div>
+      <div class="lb">Filesystem warning+crit</div>
+    </div>
+    <div class="count">
+      <div class="n">99</div>
+      <div class="lb">Processes</div>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <div class="tabs" style="margin:0;border:0">
+      <button class="on" data-tab="containers">Containers</button><button data-tab="services">Services</button><button data-tab="fs">Filesystems</button><button data-tab="proc">Processes</button>
+    </div>
+    <span class="spacer"></span>
+    <div class="search"><input type="text" placeholder="filter…" data-filter="#tbl-containers,#tbl-services,#tbl-fs,#tbl-proc"></div>
+  </div>
+  <p class="note" style="margin:-6px 0 14px">Tip: click a row for details, live charts, and actions.</p>
+
+  
+  <div class="tabpane on" data-pane="containers"><div class="panel pad0 cardpanel"><div class="tablewrap"><table id="tbl-containers" class="cards">
+    <thead><tr><th>State</th><th>Container</th><th style="width:150px">CPU</th><th style="width:150px">Mem</th><th title="Network received ↓ / sent ↑, KB/s">Net I/O</th></tr></thead>
+    <tbody>
+      
+      <tr data-detail data-kind="container" data-name="sw-app1" data-state="running" data-cpu="12%" data-mem="256M" data-net="↓1.5 ↑0.5 MB/s">
+        
+        <td data-label="State"><span class="badge ok">running</span></td>
+        <td class="mono card-title">sw-app1</td>
+        <td data-label="CPU"><div class="meter"><div class="bar ok"><i style="width:12%"></i></div><span class="pct">12%</span></div></td>
+        <td data-label="Mem"><div class="meter"><div class="bar violet"><i style="width:25%"></i></div><span class="pct">256M</span></div></td>
+        <td class="mono note" data-label="Net I/O">↓1.5 ↑0.5</td>
+      </tr>
+      
+      <tr data-detail data-kind="container" data-name="sw-app2" data-state="exited">
+        
+        <td data-label="State"><span class="badge crit">exited</span></td>
+        <td class="mono card-title">sw-app2</td>
+        <td data-label="CPU"><span class="note mono">-</span></td>
+        <td data-label="Mem"><span class="note mono">-</span></td>
+        <td class="mono note" data-label="Net I/O"><span class="note mono">-</span></td>
+      </tr>
+      
+    </tbody></table></div></div></div>
+
+  
+  <div class="tabpane" data-pane="services"><div class="panel pad0 cardpanel"><div class="tablewrap"><table id="tbl-services" class="cards">
+    <thead><tr><th>State</th><th>Unit</th><th>Description</th><th title="systemd load state">Load</th></tr></thead>
+    <tbody>
+      
+        
+        <tr data-detail data-kind="service" data-name="sw-good.service" data-state="active" data-description="sw test unit" data-load="loaded"><td data-label="State"><span class="badge ok">active</span></td><td class="mono card-title">sw-good.service</td><td class="note" data-label="Description">sw test unit</td><td class="mono note" data-label="Load">loaded</td></tr>
+        
+      
+    </tbody></table></div></div>
+    <p class="note" style="margin-top:10px">
+      Showing 1 units · 1 failed (sw-broken.service)
+    </p>
+  </div>
+
+  
+  <div class="tabpane" data-pane="fs"><div class="panel pad0 cardpanel"><div class="tablewrap"><table id="tbl-fs" class="cards">
+    <thead><tr><th>Mount</th><th>Device</th><th>FS</th><th style="width:220px">Usage</th><th>Size</th><th>Free</th><th title="Inode use: running out blocks new files even with free space">Inodes</th><th title="Projected time until full at the recent growth rate">Trend</th></tr></thead>
+    <tbody>
+      
+      <tr data-detail data-kind="disk" data-name="/sw-data" data-metric="disk:/sw-data" data-device="/dev/swx1" data-fs="ext4" data-size="100.0 GB" data-free="10.0 GB" data-inodes="12%" data-projection="–">
+        <td class="mono card-title">/sw-data</td><td class="mono note" data-label="Device">/dev/swx1</td><td class="mono note" data-label="FS">ext4</td>
+        <td data-label="Usage"><div class="meter"><div class="bar ok"><i style="width:56%"></i></div><span class="pct">56%</span></div></td>
+        <td class="mono" data-label="Size">100.0 GB</td>
+        <td class="mono" data-label="Free">10.0 GB</td>
+        <td class="mono note" data-label="Inodes">12%</td>
+        <td class="trend flat" data-label="Trend" title="Needs 48 h of history">–</td>
+      </tr>
+      
+    </tbody></table></div></div></div>
+
+  
+  <div class="tabpane" data-pane="proc"><div class="panel pad0 cardpanel"><div class="tablewrap"><table id="tbl-proc" class="cards">
+    <thead><tr><th>PID</th><th>Process</th><th>State</th><th style="width:150px">CPU</th><th style="width:150px">Mem</th><th>Threads</th></tr></thead>
+    <tbody>
+      
+        
+        <tr data-detail data-kind="process" data-name="sw-proc" data-pid="4242" data-state="running" data-cpu="8%" data-mem="128M" data-threads="4">
+          <td class="mono note" data-label="PID">4242</td><td class="mono card-title">sw-proc</td><td class="mono note" data-label="State">running</td>
+          <td data-label="CPU"><div class="meter"><div class="bar ok"><i style="width:8%"></i></div><span class="pct">8%</span></div></td>
+          <td data-label="Mem"><div class="meter"><div class="bar violet"><i style="width:12%"></i></div><span class="pct">128M</span></div></td>
+          <td class="mono" data-label="Threads">4</td>
+        </tr>
+        
+      
+    </tbody></table></div></div>
+    <p class="note" style="margin-top:10px">Top by CPU · 99 total</p>
+  </div>
+
+</div>
+
+
+    </div>
+  </div>
+
+  
+  

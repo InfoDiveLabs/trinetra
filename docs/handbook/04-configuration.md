@@ -49,6 +49,10 @@ these settings is also a scriptable `trinetra` CLI verb, documented in
 collected in [Daemon-only config
 management](11-command-reference.md#3-daemon-only-config-management).
 
+ZFS pool monitoring is set by `collect.zfs` (`auto`, `true` or `false`; `auto`
+collects only when `zpool` is installed) and `collect.zfs_scrub_max_days`
+(default 35); see [ZFS pools](05-monitoring.md#zfs-pools).
+
 ## Naming this host
 
 By default trinetra identifies the host by its system hostname: the name
@@ -74,7 +78,7 @@ defaults do not fit your network:
 
 | Key | Default | Minimum | Meaning |
 | --- | --- | --- | --- |
-| `fleet.fallback_after` | `2m` | `5s` | How long a child waits for the master's delivery receipt on a routed alert before delivering it locally instead ("via local fallback: master unreachable"). |
+| `fleet.fallback_after` | `2m` | `5s` | How long a child waits for the master's delivery receipt on a routed alert before delivering it locally instead ("via local fallback: master did not confirm delivery"). |
 | `fleet.link_down_warn_after` | `10m` | `30s` | How long the link to the master must be down before the child raises its own local "fleet link down" warning alert. |
 
 ```bash
@@ -115,15 +119,34 @@ dedicated wizard screen, since most hosts never need to touch them:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `update.channel` | `stable` | `stable`, `beta`, or `off`. A `stable` host installs only stable releases; a `beta` host installs beta and stable releases (whichever is newest). `off` refuses `update check`/`update apply` against the network; an explicit `--bundle DIR` install still works. |
-| `update.source` | `github` | `github` or `none`. `none` disables the network source entirely; only `--bundle DIR` installs are possible. |
+| `update.source` | `github` | `github`, `none` or `fleet`. `none` disables the network source entirely; only `--bundle DIR` installs are possible. `fleet` is for a fleet child: it reads the signed channel pointer and the releases the master relays instead of contacting GitHub, and is refused on any host that is not a child. |
 | `update.github_token` | (unset) | Read-only token for the release repo, only needed while it is private. A secret key: `config get` always shows `(set)` / `(not set)`, never the raw value. |
-| `update.check_interval` | `24h` | How often the daemon checks the configured channel for a new release. Minimum `1h`; anything lower is rejected. |
+| `update.check_interval` | `24h` | How often the daemon checks the configured channel for a new release. Minimum `1h`; anything lower is rejected. On a fleet master with rollouts on, it is also how often the master checks its channels and caches new releases. |
+| `update.fleet_rollout` | `accept` | `accept` or `refuse`. A fleet child set to `refuse` declines every update the master offers in a [staged rollout](13-fleet.md#rolling-out-updates); it shows as skipped (`refuses`). Has no effect on a solo host or the master. |
 
 ```bash
 sudo trinetra config set update.channel beta
 sudo trinetra config set update.github_token ghp_xxxxxxxxxxxx
 sudo trinetra config set update.check_interval 6h
+sudo trinetra config set update.fleet_rollout refuse    # a child that is only ever updated by hand
 ```
+
+The fleet-wide rollout settings (mode, window, canary, batch size, soak) are not
+config keys: they live on the master and are changed with `trinetra fleet rollout
+settings set` or the Updates page; see [Fleet mode: Rolling out
+updates](13-fleet.md#rolling-out-updates).
+
+## Plugin policy keys
+
+Three keys set what plugins may do on this host:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `plugins.control_deny` | empty | Target names no plugin may act on (containers, units, guests, programs); a trailing `*` is a prefix. |
+| `plugins.accept_pushed_control` | `false` | Take fleet-pushed plugins that hold a high or critical permission. |
+| `plugins.unverified_max_risk` | `high` | Highest tier an unverified plugin may be granted. |
+
+`plugins.*` keys change only on the host itself: edit the config file and send `SIGHUP`, or run `sudo trinetra config set <key> <value>`. The web UI, `trinetra-ctl` over the control socket and the fleet refuse to change them. See [Plugins](15-plugins.md#configuration-keys).
 
 ## Where to go next
 

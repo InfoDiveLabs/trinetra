@@ -44,32 +44,6 @@ const (
 // availabilityBlockCount is availabilityWindow/availabilityBlockDur (96).
 var availabilityBlockCount = int(availabilityWindow / availabilityBlockDur)
 
-// AvailabilityBlock is one 15-min slot of the 24h strip, oldest-first (index
-// 0 is the block starting 24h ago; the last is the block ending "now").
-type AvailabilityBlock struct {
-	// Down is true when at least one downtime event overlaps this block.
-	Down bool `json:"down"`
-	// Label is the block's start time (server-local "HH:MM"), for the strip's hover title.
-	Label string `json:"label"`
-}
-
-// Availability is the dashboard's 24h strip: up/down 15-min blocks plus the header summary,
-// computed from the downtime EventsSource.
-type Availability struct {
-	// Blocks is availabilityBlockCount 15-min blocks, oldest first.
-	Blocks []AvailabilityBlock `json:"blocks"`
-	// UptimePct is (window - downtime) / window * 100 from each event's exact overlap
-	// with the window, not block-quantized.
-	UptimePct float64 `json:"uptime_pct"`
-	// Incidents is the number of downtime events overlapping the window.
-	Incidents int `json:"incidents"`
-	// IncidentsLabel is Incidents pluralized for the strip's header line
-	// ("0 incidents", "1 incident", "2 incidents").
-	IncidentsLabel string `json:"incidents_label"`
-	// DowntimeStr is the total in-window downtime, human-formatted ("0m", "45m", "1h 20m").
-	DowntimeStr string `json:"downtime_str"`
-}
-
 // EventsSource is the seam ComputeAvailability needs onto a downtime event log: Events
 // returns events overlapping [from, to].
 type EventsSource interface {

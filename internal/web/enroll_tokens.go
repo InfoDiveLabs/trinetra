@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // EnrollToken is a single admin-issued, single-use, expiring invitation to enroll a new web
@@ -173,17 +175,17 @@ func (s *tokenStore) GC(now int64) {
 func (s *tokenStore) startGC(interval time.Duration) (stop func()) {
 	done := make(chan struct{})
 	ticker := time.NewTicker(interval)
-	go func() {
-		defer ticker.Stop()
+	safego.Go("web:enroll-tokens-gc", func(context.Context) {
 		for {
 			select {
 			case <-ticker.C:
 				s.GC(time.Now().Unix())
 			case <-done:
+				ticker.Stop()
 				return
 			}
 		}
-	}()
+	})
 	return func() { close(done) }
 }
 

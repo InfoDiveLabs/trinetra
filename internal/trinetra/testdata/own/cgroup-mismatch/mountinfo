@@ -1,0 +1,22 @@
+221 83 0:53 / / rw,relatime master:40 - overlay overlay rw,lowerdir=/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38415/fs:/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38360/fs,upperdir=/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38416/fs,workdir=/var/lib/docker/containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/38416/work
+223 221 0:58 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+224 221 0:59 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+225 224 0:60 / /dev/pts rw,nosuid,noexec,relatime - devpts devpts rw,gid=5,mode=620,ptmxmode=666
+226 221 0:61 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs ro
+227 226 0:32 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw,nsdelegate
+228 224 0:56 / /dev/mqueue rw,nosuid,nodev,noexec,relatime - mqueue mqueue rw
+229 224 0:62 / /dev/shm rw,nosuid,nodev,noexec,relatime - tmpfs shm rw,size=2040832k
+230 221 0:38 /docker/containers /host-containers ro,noatime master:69 - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+231 221 0:38 /docker/containers/52f590e3c468769475c84b59e5ae6a2ee2334f43f5bdfc6222fe5478af8de23d/hostname /etc/hostname rw,noatime - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+232 221 0:38 /docker/containers/52f590e3c468769475c84b59e5ae6a2ee2334f43f5bdfc6222fe5478af8de23d/hosts /etc/hosts rw,noatime - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+233 221 0:38 /docker/containers/52f590e3c468769475c84b59e5ae6a2ee2334f43f5bdfc6222fe5478af8de23d/resolv.conf /etc/resolv.conf rw,noatime - btrfs /dev/vdb1 rw,nodatasum,nodatacow,ssd,discard,space_cache=v2,subvolid=256,subvol=/docker
+86 223 0:58 /bus /proc/bus ro,nosuid,nodev,noexec,relatime - proc proc rw
+87 223 0:58 /fs /proc/fs ro,nosuid,nodev,noexec,relatime - proc proc rw
+88 223 0:58 /irq /proc/irq ro,nosuid,nodev,noexec,relatime - proc proc rw
+89 223 0:58 /sys /proc/sys ro,nosuid,nodev,noexec,relatime - proc proc rw
+90 223 0:58 /sysrq-trigger /proc/sysrq-trigger ro,nosuid,nodev,noexec,relatime - proc proc rw
+91 223 0:63 / /proc/asound ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1
+115 223 0:59 /null /proc/interrupts rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+116 223 0:59 /null /proc/keys rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+117 223 0:59 /null /proc/timer_list rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+118 226 0:63 / /sys/firmware ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1

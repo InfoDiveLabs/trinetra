@@ -3,7 +3,6 @@ package web
 import (
 	"encoding/json"
 	"html/template"
-	"log"
 	"net/http"
 	"sort"
 	"strconv"
@@ -64,7 +63,7 @@ func seriesAPIHandler(d Deps) http.HandlerFunc {
 			switch {
 			case err != nil:
 				// A genuine storage fault still renders as an empty 200.
-				log.Printf("web: /api/series query metric=%q from=%d to=%d: %v", metric, from, to, err)
+				webLog.Warnf("web: /api/series query metric=%q from=%d to=%d: %v", metric, from, to, err)
 			case len(pts) > 0:
 				ts := make([]float64, len(pts))
 				avg := make([]float64, len(pts))
@@ -214,7 +213,7 @@ func downtimeAPIHandler(d Deps) http.HandlerFunc {
 		if api := apiFor(r, d); api != nil {
 			evs, err := api.Events(from, to)
 			if err != nil {
-				log.Printf("web: /api/downtime query from=%d to=%d: %v", from, to, err)
+				webLog.Warnf("web: /api/downtime query from=%d to=%d: %v", from, to, err)
 			} else if len(evs) > 0 {
 				sorted = make([]DownEventView, len(evs))
 				copy(sorted, evs)

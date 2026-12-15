@@ -6,7 +6,7 @@ import (
 )
 
 type Target struct {
-	ID        string // namespaced: docker:web, service:nginx.service, disk:/, iface:eth0, temp, smart:/dev/sda
+	ID        string // namespaced: docker:web, service:nginx.service, disk:/, iface:eth0, temp, smart:/dev/sda, zfs:tank
 	Kind      string
 	Display   string
 	Available bool
@@ -119,6 +119,14 @@ func Discover(x Exec, fs FileSource) []Target {
 		ts = append(ts, Target{ID: "temp", Kind: "temp", Display: display, Available: true})
 	}
 
+	// zfs
+	if zpoolInstalled() {
+		if pools, _, err := collectZFS(x); err == nil {
+			for _, p := range pools {
+				ts = append(ts, Target{ID: "zfs:" + p.Name, Kind: "zfs", Display: p.Name, Available: true})
+			}
+		}
+	}
 	// smart
 	if out, err := runMaybeSudo(x, "smartctl", "--scan"); err == nil {
 		for _, dev := range parseSmartScan(string(out)) {

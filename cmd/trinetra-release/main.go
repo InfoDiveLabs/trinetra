@@ -39,7 +39,13 @@ var errTestKeysUnavailable = errors.New("--testkeys is only available in a trine
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: trinetra-release <keygen|manifest|sign|pointer|latest|verify|fingerprints|cosign> [args]")
+		fmt.Fprintln(os.Stderr, `usage: trinetra-release <keygen|manifest|sign|pointer|latest|verify|fingerprints|cosign|plugin-cosign|build> [args]
+
+  cosign vX.Y.Z --key FILE [--rebuild] [--repo R]   co-sign and publish a Trinetra release draft
+  cosign <id>-vX.Y.Z --key FILE [--repo R]          co-sign a registry plugin draft (also <id>@X.Y.Z)
+  cosign --key FILE                                 pick pending drafts from a menu and sign them
+  cosign --pending                                  list drafts awaiting a maintainer signature
+  plugin-cosign --dir BUILD --key FILE              low-level offline form for a local plugin build`)
 		return 2
 	}
 	cmd, rest := args[0], args[1:]
@@ -61,11 +67,18 @@ func run(args []string) int {
 		err = cmdFingerprints(rest)
 	case "cosign":
 		err = cmdCosign(rest)
+	case "plugin-cosign":
+		err = cmdPluginCosign(rest)
+	case "build":
+		err = cmdBuild(rest)
 	default:
 		err = fmt.Errorf("unknown command %q", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "trinetra-release:", err)
+		if errors.Is(err, errInterrupted) {
+			return 130
+		}
 		return 1
 	}
 	return 0

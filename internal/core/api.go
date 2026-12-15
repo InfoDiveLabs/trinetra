@@ -27,6 +27,10 @@ type API interface {
 	// ContainerLogs returns the last `lines` log lines of the named docker container (`docker
 	// logs --tail N`). name must match a container the daemon sees.
 	ContainerLogs(name string, lines int) (string, error)
+	// FollowContainerLogs streams the named container's logs (`docker logs --follow`), starting
+	// with the last `tail` lines. The channel closes when ctx is cancelled, the container's log
+	// stream ends, or the stream idles out; cancelling ctx kills the underlying docker process.
+	FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan LogLine, error)
 	// EnrollmentPIN returns the Telegram bot's current enrollment pin.
 	EnrollmentPIN(ctx context.Context) (pin string, enrolled bool, err error)
 	// MonitorTargets lists every monitorable target the host exposes (docker containers, disk

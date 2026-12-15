@@ -28,14 +28,23 @@ straight through and return here from any page.
 12. [Roadmap and status](12-roadmap-and-status.md) - what is released, what is in progress, and what is still coming.
 13. [Fleet mode](13-fleet.md) - concepts, setup, incidents, routing and policies, silences, managed config, audit, and day-to-day fleet operations.
 14. [Security](14-security.md) - the trust model, signed releases (CI + maintainer co-signature), safe self-update with automatic rollback, verifying a download by hand, and every other security layer.
+15. [Plugins](15-plugins.md) - installable plugins: the registry catalog, verified vs unverified, install and consent, updates, fleet push, and troubleshooting.
 
-### Plugins
+### Companion binaries
+
+These are the `trinetra-ctl` and `trinetra-web` binaries that ship with every
+release. They are not the installable plugins of
+[chapter 15](15-plugins.md) (`trinetra plugin install ...`).
 
 - [Plugins](plugins/README.md) - the lean core plus optional plugin binaries, and the front-door safe-exec model.
   - [trinetra-ctl](plugins/trinetra-ctl.md) - the interactive management TUI.
   - [trinetra-web](plugins/trinetra-web.md) - the supervised web UI binary.
 
 ## A note on the plugins
+
+This section is about the companion binaries. Installable plugins from the
+registry (`uptime`, `prometheus` and others) are covered in
+[Plugins](15-plugins.md).
 
 The `trinetra-ctl` and `trinetra-web` plugin binaries, and the control
 socket they talk to, are part of an in-progress core-plus-plugin architecture.

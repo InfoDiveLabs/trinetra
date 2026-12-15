@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/pluginhost"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // errEnrollNeedsDaemon is returned by fileAPI.EnrollmentPIN: the enrollment pin lives only
@@ -39,14 +42,14 @@ func (a *fileAPI) alertLogPath() string   { return filepath.Join(a.stateDir, "al
 
 // Snapshot implements core.API: it reads stateDir/status.json (the last Snapshot the
 // daemon's sampler loop wrote via Store.WriteStatus), unmarshals it into a Snapshot.
-func (a *fileAPI) Snapshot() (core.DashboardView, error) {
+func (a *fileAPI) Snapshot() (protocol.DashboardView, error) {
 	b, err := os.ReadFile(filepath.Join(a.stateDir, "status.json"))
 	if err != nil {
-		return core.DashboardView{}, err
+		return protocol.DashboardView{}, err
 	}
 	var snap Snapshot
 	if err := json.Unmarshal(b, &snap); err != nil {
-		return core.DashboardView{}, err
+		return protocol.DashboardView{}, err
 	}
 	v := buildDashboardView(snap)
 	v.Availability = core.ComputeAvailability(a, time.Now().Unix())
@@ -69,36 +72,35 @@ func (a *fileAPI) Monitoring() (core.MonitoringView, error) {
 
 // Series implements core.API: it opens the configured SampleStore for this one call and
 // closes it before returning.
-func (a *fileAPI) Series(metric string, from, to int64, res core.Resolution) ([]core.SeriesPoint, error) {
+func (a *fileAPI) Series(metric string, from, to int64, res core.Resolution) ([]protocol.SeriesPoint, error) {
 	store, err := openConfiguredStore(a.cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open sample store: %w", err)
 	}
 	defer store.Close()
 
-	var swRes Resolution
+	var pts []Point
 	switch res {
 	case core.ResRaw:
-		swRes = ResRaw
+		pts, err = store.Query(metric, from, to, ResRaw)
 	case core.Res1m:
-		swRes = Res1m
+		pts, err = store.Query(metric, from, to, Res1m)
 	default: // core.ResAuto (or any future/unrecognized value): let the picker decide
 		rawRetention := defaultRawRetention
 		if a.cfg != nil {
 			rawRetention = configuredRawRetention(a.cfg)
 		}
-		swRes = PickResolution(from, to, time.Now().Unix(), rawRetention)
+		pts, err = queryAuto(store, metric, from, to, time.Now().Unix(), rawRetention)
 	}
 
-	pts, err := store.Query(metric, from, to, swRes)
 	if err != nil {
 		// Same "query <metric>: " wrap the pre-routing dumpSeries (dump.go) applied around this
 		// exact store.Query call, preserved here now that the call lives inside Series instead.
 		return nil, fmt.Errorf("query %s: %w", metric, err)
 	}
-	out := make([]core.SeriesPoint, len(pts))
+	out := make([]protocol.SeriesPoint, len(pts))
 	for i, p := range pts {
-		out[i] = core.SeriesPoint{TS: p.TS, Min: p.Min, Avg: p.Avg, Max: p.Max}
+		out[i] = protocol.SeriesPoint{TS: p.TS, Min: p.Min, Avg: p.Avg, Max: p.Max}
 	}
 	return out, nil
 }
@@ -127,14 +129,21 @@ func (a *fileAPI) Events(from, to int64) ([]core.DownEventView, error) {
 
 // ActiveAlerts implements core.API: it loads alerts.json (LoadAlertState) and maps it via
 // the shared activeAlertRecords helper (coreapi_alerts.go).
-func (a *fileAPI) ActiveAlerts() ([]core.AlertRecord, error) {
+func (a *fileAPI) ActiveAlerts() ([]protocol.AlertRecord, error) {
 	state := LoadAlertState(a.alertStatePath(), osFS{})
-	return activeAlertRecords(state), nil
+	recs := activeAlertRecords(state)
+	if book, err := pluginhost.OpenAlertBook(filepath.Join(a.stateDir, "plugins", "alerts.json"), nil, nil); err == nil {
+		if extra := book.Active(); len(extra) > 0 {
+			recs = append(recs, extra...)
+			sort.SliceStable(recs, func(i, j int) bool { return recs[i].Key < recs[j].Key })
+		}
+	}
+	return recs, nil
 }
 
 // AlertHistory implements core.API: it delegates to the shared alertHistoryRecords helper
 // (coreapi_alerts.go), the same one inprocAPI.AlertHistory (coreapi_inproc.go) calls.
-func (a *fileAPI) AlertHistory(since int64, limit int) ([]core.AlertRecord, error) {
+func (a *fileAPI) AlertHistory(since int64, limit int) ([]protocol.AlertRecord, error) {
 	return alertHistoryRecords(NewAlertLog(a.alertLogPath()), since, limit)
 }
 
@@ -254,6 +263,11 @@ func (a *fileAPI) TestChannel(name string) error {
 func (a *fileAPI) ValidateChannel(cc config.ChannelConfig) error {
 	_, err := buildNotifier(cc, a.cfg)
 	return err
+}
+
+// FollowContainerLogs implements core.API: the file-backed CLI reader has no stream owner.
+func (a *fileAPI) FollowContainerLogs(ctx context.Context, name string, tail int) (<-chan core.LogLine, error) {
+	return nil, errStreamRequiresDaemon
 }
 
 // Subscribe implements core.API: fileAPI has no live daemon behind it (this is the separate

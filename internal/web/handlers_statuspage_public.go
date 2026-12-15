@@ -6,7 +6,6 @@ import (
 	"encoding/xml"
 	"fmt"
 	"html/template"
-	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -127,13 +126,13 @@ func statusSummary(svcs []core.PublicService) string {
 func renderBareStatusPage(w http.ResponseWriter, page string, data any) {
 	t, err := template.New("base_bare.html").Funcs(funcMap).ParseFS(templatesFS, "templates/base_bare.html", "templates/"+page)
 	if err != nil {
-		log.Printf("web: status page %s: parse: %v", page, err)
+		webLog.Errorf("web: status page %s: parse: %v", page, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "base_bare.html", data); err != nil {
-		log.Printf("web: status page %s: render: %v", page, err)
+		webLog.Errorf("web: status page %s: render: %v", page, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}

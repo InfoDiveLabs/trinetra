@@ -1,13 +1,16 @@
 package web
 
-import "github.com/InfoDiveLabs/trinetra/internal/core"
+import (
+	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
+)
 
 // DashboardView and its nested types moved to internal/core/dto.go so both this package.
-type DashboardView = core.DashboardView
-type ProcessCounts = core.ProcessCounts
-type ContainerView = core.ContainerView
-type DiskView = core.DiskView
-type NetIfaceView = core.NetIfaceView
+type DashboardView = protocol.DashboardView
+type ProcessCounts = protocol.ProcessCounts
+type ContainerView = protocol.ContainerView
+type DiskView = protocol.DiskView
+type NetIfaceView = protocol.NetIfaceView
 
 // dashboardTopN bounds TopCPUContainers/TopMemContainers (the dashboard's 4-row "Top
 // containers" hbar panels).

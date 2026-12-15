@@ -139,7 +139,7 @@
   var drawer=document.getElementById('swDrawer'), dScrim=document.getElementById('swScrim');
   function closeDrawer(){drawer.classList.remove('on');dScrim.classList.remove('on');}
   dScrim.addEventListener('click',closeDrawer);
-  document.addEventListener('keydown',function(e){if(e.key==='Escape')closeDrawer();});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!document.querySelector('dialog[open]'))closeDrawer();});
   // el builds a node with a class and, when txt is given, sets it via
   // textContent so untrusted data-* values are never parsed as HTML.
   function mkEl(tag,cls,txt){var n=document.createElement(tag); if(cls)n.className=cls; if(txt!=null)n.textContent=txt; return n;}
@@ -178,7 +178,7 @@
   // only for the fixed chart/action templates below, never for data-* values.
   function staticInto(parent,html){var t=document.createElement('div'); t.innerHTML=html; while(t.firstChild)parent.appendChild(t.firstChild);}
   document.addEventListener('click',function(e){
-    if(e.target.closest('.pick')) return;
+    if(e.target.closest('.pick, td.card-actions')) return;
     var row=e.target.closest('[data-detail]'); if(!row) return;
     var d=row.dataset, kind=d.kind||'item';
     var role=document.body.dataset.role||'admin';
@@ -202,27 +202,36 @@
 
     var body=mkEl('div','db');
     var dl=mkEl('dl','kv');
-    Object.keys(d).forEach(function(k){ if(['detail','name','kind','state','metric'].indexOf(k)>-1)return; dl.appendChild(mkEl('dt',null,k)); dl.appendChild(mkEl('dd',null,d[k])); });
+    Object.keys(d).forEach(function(k){ if(['detail','name','kind','state','metric','paused','stats'].indexOf(k)>-1)return; dl.appendChild(mkEl('dt',null,k)); dl.appendChild(mkEl('dd',null,d[k])); });
     body.appendChild(dl);
 
-    // Per-metric history (#115): when the row names a stored series (data-metric,
-    // e.g. "cpu", "mem", "disk:/data"), draw a real sparkline from /api/series
-    // over the last 6h. Rows without a stored series (containers, services,
-    // processes) show no chart section -- their live values are in the kv list
-    // above -- rather than a decorative chart with no data (#114).
-    if(d.metric){
-      staticInto(body,'<div class="section-label"><span class="eyebrow">History · 6h</span></div>');
+    // History: a row naming one stored series (data-metric) gets a 6h sparkline;
+    // a container gets CPU and memory charts from its docker:<name>:cpu/mem series.
+    function histChart(label,metric,hours,unit){
+      staticInto(body,'<div class="section-label"><span class="eyebrow"></span></div>');
+      body.lastChild.firstChild.textContent=label;
       var cv=mkEl('canvas','spark'); cv.width=520; cv.height=90; cv.style.width='100%'; cv.style.height='90px';
       body.appendChild(cv);
       var note=mkEl('div','note'); note.style.padding='4px 0'; note.textContent='Loading history...'; body.appendChild(note);
-      var to=Math.floor(Date.now()/1000), from=to-6*3600;
-      fetch(nodeURL('/api/series?metric='+encodeURIComponent(d.metric)+'&from='+from+'&to='+to),{credentials:'same-origin'})
+      var to=Math.floor(Date.now()/1000), from=to-hours*3600;
+      fetch(nodeURL('/api/series?metric='+encodeURIComponent(metric)+'&from='+from+'&to='+to),{credentials:'same-origin'})
         .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
         .then(function(j){
           var s=j&&j.series; if(!s||!s.length||!s[0]||!s[0].length){ note.textContent='No history recorded yet.'; cv.style.display='none'; return; }
-          drawSpark(cv,s); note.style.display='none';
+          drawSpark(cv,s); note.textContent=unit?('latest '+(+s[1][s[1].length-1]).toFixed(1)+unit):''; if(!unit) note.style.display='none';
         })
         .catch(function(err){ note.textContent='Could not load history: '+err.message; cv.style.display='none'; });
+    }
+    if(d.metric){
+      histChart('History · 6h',d.metric,6,'');
+    } else if(kind==='container'){
+      if(d.stats==='true'){
+        histChart('CPU · 1h','docker:'+d.name+':cpu',1,'%');
+        histChart('Memory · 1h','docker:'+d.name+':mem',1,' MiB');
+      } else {
+        staticInto(body,'<div class="section-label"><span class="eyebrow">CPU / Memory · 1h</span></div>');
+        body.appendChild(mkEl('div','note','Container stats are disabled (collect.container_stats), so no history is recorded.'));
+      }
     }
 
     // Actions: the Restart button is gone (a monitor is not a container control
@@ -230,63 +239,233 @@
     // logs" is now wired to /api/container/logs (#115); "Pause monitoring" is
     // still parked and renders disabled rather than as a dead button.
     staticInto(body,'<div class="section-label"><span class="eyebrow">Actions</span></div>');
-    var actionRow=mkEl('div'); actionRow.style.display='flex'; actionRow.style.gap='8px'; actionRow.style.flexWrap='wrap';
+    var actionRow=mkEl('div','drawer-actions'); actionRow.style.display='flex'; actionRow.style.gap='8px'; actionRow.style.flexWrap='wrap';
     var logBtn=null;
     if(role==='admin'){
       if(kind==='container'){
         logBtn=mkEl('button','btn ghost','View logs'); actionRow.appendChild(logBtn);
       }
-      staticInto(actionRow,'<button class="btn ghost" disabled title="Not available yet">Pause monitoring</button>');
+      if(kind==='container'){
+        var pauseBtn=mkEl('button','btn ghost'), paused=d.paused==='true';
+        var remote=!!(document.body.dataset.nodePrefix);
+        var setPauseLabel=function(){ pauseBtn.textContent=paused?'Resume monitoring':'Pause monitoring'; };
+        setPauseLabel();
+        if(remote){ pauseBtn.disabled=true; pauseBtn.title='Monitoring is configured on the node itself, not from the fleet master'; }
+        else {
+          pauseBtn.title=paused?'Alerts for this container are paused':'Stop alerting on this container';
+          pauseBtn.addEventListener('click',function(){
+            pauseBtn.disabled=true;
+            var csrf=(document.querySelector('meta[name="csrf-token"]')||{}).content||'';
+            var want=paused; // enabled=true resumes
+            fetch('/api/container/monitoring',{method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':csrf,'Content-Type':'application/x-www-form-urlencoded'},body:'name='+encodeURIComponent(d.name||'')+'&enabled='+(want?'true':'false')})
+              .then(function(r){ if(!r.ok) return r.text().then(function(t){ throw new Error(t||('HTTP '+r.status)); }); })
+              .then(function(){
+                paused=!paused; row.dataset.paused=paused?'true':'false'; if(!paused) delete row.dataset.paused;
+                setPauseLabel(); pauseNote.textContent=paused?'Monitoring paused: no alerts for this container.':'';
+                var tag=row.querySelector('.paused-tag');
+                if(paused&&!tag){ var nm=row.querySelector('.card-title'); if(nm) nm.appendChild(mkEl('span','badge paused-tag','paused')); }
+                if(!paused&&tag) tag.remove();
+              })
+              .catch(function(err){ pauseNote.textContent='Could not update: '+err.message; })
+              .finally(function(){ pauseBtn.disabled=false; });
+          });
+        }
+        actionRow.appendChild(pauseBtn);
+      }
     } else {
       staticInto(actionRow,'<span class="note">'+role+' -- read-only</span>');
     }
     body.appendChild(actionRow);
-    // Log output area, filled on demand when "View logs" is clicked. Built with
-    // textContent so container output (untrusted) is never parsed as HTML.
-    var logBox=null;
-    if(logBtn){
-      logBox=mkEl('pre','logbox'); logBox.style.display='none';
-      body.appendChild(logBox);
-      logBtn.addEventListener('click',function(){
-        logBtn.disabled=true; var orig=logBtn.textContent; logBtn.textContent='Loading...';
-        // Spinner (task C6): a remote node's "View logs" goes over an RPC
-        // round trip that can take up to 10s (fleet_rpc.go's fixed
-        // timeout) before resolving either way, so the drawer shows a
-        // spinner + "Loading logs…" the whole time rather than a blank box
-        // -- built with createElement/textContent, no innerHTML, matching
-        // this handler's existing untrusted-data discipline.
-        logBox.style.display='block'; logBox.innerHTML='';
-        var spin=mkEl('span','logbox-spinner');
-        spin.appendChild(mkEl('span','spinner'));
-        spin.appendChild(document.createTextNode('Loading logs…'));
-        logBox.appendChild(spin);
-        fetch(nodeURL('/api/container/logs?tail=200&name='+encodeURIComponent(d.name||'')),{credentials:'same-origin'})
-          .then(function(r){
-            // A remote node's stream/RPC-level failure (containerLogsHandler,
-            // task C6: 503 node-not-connected, 504 RPC-timed-out-at-10s, 429
-            // node-busy) carries the exact reason as JSON {"error": "..."} --
-            // show that reason text directly rather than a generic "HTTP
-            // 503"/"HTTP 504"/"HTTP 429".
-            if(r.status===503||r.status===504||r.status===429){
-              return r.json().catch(function(){ return {}; }).then(function(j){
-                var e=new Error((j&&j.error)||('HTTP '+r.status));
-                e.isReason=true; throw e;
-              });
-            }
-            if(!r.ok) throw new Error('HTTP '+r.status);
-            return r.text();
-          })
-          .then(function(t){ logBox.textContent=t||'(no output)'; logBox.scrollTop=logBox.scrollHeight; })
-          .catch(function(err){ logBox.textContent=err.isReason?err.message:('Could not load logs: '+err.message); })
-          .finally(function(){ logBtn.disabled=false; logBtn.textContent=orig; });
-      });
-    }
+    var pauseNote=mkEl('div','note'); pauseNote.style.padding='4px 0';
+    if(kind==='container'&&d.paused==='true') pauseNote.textContent='Monitoring paused: no alerts for this container.';
+    body.appendChild(pauseNote);
+    if(logBtn) mountLogViewer(body,logBtn,d.name||'');
 
-    drawer.innerHTML='';
+    if(kind==='container'&&d.name) swPluginContainerSlots(actionRow,body,d.name,d.state||'');
+
+    drawer.innerHTML=''; drawer.removeAttribute('data-src');
     drawer.appendChild(head); drawer.appendChild(body);
     document.getElementById('swClose').addEventListener('click',closeDrawer);
     drawer.classList.add('on'); dScrim.classList.add('on');
+    if(window.htmx) htmx.process(drawer);
   });
+
+  // ---- alert detail drawer: a host fragment loaded into the drawer ----
+  var drawerSeq=0;
+  function swLoadDrawer(url){
+    var seq=++drawerSeq;
+    drawer.setAttribute('data-src',url);
+    function show(inner){ drawer.innerHTML=inner; drawer.classList.add('on'); dScrim.classList.add('on'); if(window.htmx) htmx.process(drawer); }
+    fetch(url,{credentials:'same-origin'})
+      .then(function(r){
+        if(r.status===401||r.redirected&&/\/login/.test(r.url)) throw new Error('Session expired \u2014 reload to sign in');
+        return r.text().then(function(t){ if(r.status!==200&&r.status!==404) throw new Error('HTTP '+r.status); if(seq===drawerSeq) show(t); });
+      })
+      .catch(function(err){
+        if(seq!==drawerSeq) return;
+        drawer.innerHTML='';
+        var head=mkEl('div','dh'); head.appendChild(mkEl('div','eyebrow','alert'));
+        var x=mkEl('button','icon-btn','\u2715'); x.setAttribute('data-drawer-close',''); head.appendChild(x);
+        var body=mkEl('div','db'); body.appendChild(mkEl('p','note',/^Session/.test(err.message)?err.message:'Could not load this alert: '+err.message));
+        drawer.appendChild(head); drawer.appendChild(body);
+        drawer.classList.add('on'); dScrim.classList.add('on');
+      });
+  }
+  function swOpenAlert(key){ swLoadDrawer(nodeURL('/alerts/detail?key='+encodeURIComponent(key))); }
+  drawer.addEventListener('click',function(e){ if(e.target.closest('[data-drawer-close]')) closeDrawer(); });
+  document.addEventListener('click',function(e){
+    if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey) return;
+    var link=e.target.closest('a.alert-open');
+    if(!link&&e.target.closest('a,button,form,summary,details,td.card-actions')) return;
+    var row=e.target.closest('tr[data-alert-key]'); if(!row) return;
+    e.preventDefault(); swOpenAlert(row.getAttribute('data-alert-key'));
+  });
+  (function(){
+    var key=new URLSearchParams(location.search).get('alert');
+    if(key) swOpenAlert(key);
+  })();
+
+  // ---- container log viewer (drawer) ----
+  // Container output is untrusted: every line goes in via textContent only.
+  function mountLogViewer(body,logBtn,name){
+    var MAXLINES=5000, TS_RE=/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/;
+    var remote=!!((document.body&&document.body.dataset.nodePrefix)||'');
+    var wrap=mkEl('div','logview'); wrap.style.display='none';
+    var bar=mkEl('div','logbar');
+    function tgl(label,title){var b=mkEl('button','btn ghost logtgl',label); b.type='button'; b.title=title; b.setAttribute('aria-pressed','false'); bar.appendChild(b); return b;}
+    function setOn(b,on){b.classList.toggle('on',on); b.setAttribute('aria-pressed',on?'true':'false');}
+    var bFollow=tgl('Follow','Stream new lines live'), bPause=tgl('Pause','Freeze the view; lines keep arriving'),
+        bTs=tgl('Timestamps','Show docker timestamps'), bWrap=tgl('Wrap','Wrap long lines'),
+        bCopy=tgl('Copy','Copy the visible log'), bDl=tgl('Download','Save the visible log as a file');
+    var status=mkEl('span','logstatus'); bar.appendChild(status);
+    var box=mkEl('pre','logbox'); box.setAttribute('role','log'); box.setAttribute('aria-live','off');
+    var note=mkEl('div','note logremote'); note.style.display='none';
+    wrap.appendChild(bar); wrap.appendChild(box); wrap.appendChild(note);
+    body.appendChild(wrap);
+
+    var items=[], showTs=false, wrapOn=true, following=false, paused=false, ctl=null, raf=0, state='', shownAtPause=0;
+    setOn(bWrap,true); box.classList.add('wrap');
+
+    function visibleText(){
+      var out=[],i,it,n=paused?shownAtPause:items.length;
+      for(i=0;i<n;i++){it=items[i]; out.push(it.m?it.m:(showTs?it.t:it.t.replace(TS_RE,'')));}
+      return out.join('\n');
+    }
+    function setStatus(s){status.textContent=s;}
+    function refreshStatus(){
+      if(state==='error') return;
+      var s=following?(paused?'paused':'live'):(state==='ended'?'stream ended':'stopped');
+      if(paused&&items.length>shownAtPause) s+=' ('+(items.length-shownAtPause)+' new)';
+      setStatus(s+' · '+(paused?shownAtPause:items.length)+' lines');
+    }
+    function render(){
+      raf=0;
+      var stick=box.scrollHeight-box.scrollTop-box.clientHeight<24;
+      box.textContent=items.length?visibleText():(following?'(waiting for output...)':'(no output)');
+      if(stick&&following&&!paused) box.scrollTop=box.scrollHeight;
+      refreshStatus();
+    }
+    function schedule(){ if(!raf) raf=requestAnimationFrame(render); }
+    function push(it){
+      items.push(it);
+      if(items.length>MAXLINES){var cut=items.length-MAXLINES; items.splice(0,cut); shownAtPause=Math.max(0,shownAtPause-cut);}
+      if(!paused) schedule(); else refreshStatus();
+    }
+    function stop(){ if(ctl){ctl.abort(); ctl=null;} following=false; setOn(bFollow,false); }
+    function fail(msg){ state='error'; setStatus(msg); stop(); setOn(bPause,false); paused=false; }
+
+    function start(){
+      stop(); items=[]; paused=false; shownAtPause=0; setOn(bPause,false); bPause.textContent='Pause'; state='live';
+      following=true; setOn(bFollow,true); box.textContent='';
+      var spin=mkEl('span','logbox-spinner'); spin.appendChild(mkEl('span','spinner')); spin.appendChild(document.createTextNode('Connecting...'));
+      box.appendChild(spin); setStatus('connecting');
+      var c=new AbortController(); ctl=c;
+      fetch(nodeURL('/api/container/logs/stream?tail=200&name='+encodeURIComponent(name||'')),{credentials:'same-origin',signal:c.signal})
+        .then(function(r){
+          if(!r.ok){
+            return r.text().then(function(t){
+              var msg=t; try{msg=JSON.parse(t).error||t;}catch(e){}
+              throw new Error(msg||('HTTP '+r.status));
+            });
+          }
+          render();
+          var rd=r.body.getReader(), dec=new TextDecoder(), pend='';
+          function pump(){
+            return rd.read().then(function(x){
+              if(x.done){ if(ctl===c){ state='ended'; following=false; setOn(bFollow,false); ctl=null; render(); } return; }
+              pend+=dec.decode(x.value,{stream:true});
+              var nl;
+              while((nl=pend.indexOf('\n'))>=0){
+                var ln=pend.slice(0,nl); pend=pend.slice(nl+1);
+                if(!ln) continue;
+                try{
+                  var o=JSON.parse(ln);
+                  if(o.d) push({m:'-- '+o.d+' lines dropped (viewer too slow) --'});
+                  push({t:o.t});
+                }catch(e){}
+              }
+              return pump();
+            });
+          }
+          return pump();
+        })
+        .catch(function(err){
+          if(c.signal.aborted) return;
+          box.textContent='';
+          fail('Could not follow logs: '+err.message);
+        });
+    }
+
+    function loadSnapshot(){
+      stop(); items=[]; state='';
+      box.textContent=''; var spin=mkEl('span','logbox-spinner'); spin.appendChild(mkEl('span','spinner')); spin.appendChild(document.createTextNode('Loading logs…')); box.appendChild(spin);
+      fetch(nodeURL('/api/container/logs?tail=200&name='+encodeURIComponent(name||'')),{credentials:'same-origin'})
+        .then(function(r){
+          if(r.status===503||r.status===504||r.status===429){
+            return r.json().catch(function(){return {};}).then(function(j){var e=new Error((j&&j.error)||('HTTP '+r.status)); e.isReason=true; throw e;});
+          }
+          if(!r.ok) throw new Error('HTTP '+r.status);
+          return r.text();
+        })
+        .then(function(t){
+          if(t) t.replace(/\n$/,'').split('\n').forEach(function(l){items.push({t:l});});
+          box.textContent=items.length?visibleText():'(no output)'; box.scrollTop=box.scrollHeight; setStatus('snapshot · '+items.length+' lines');
+        })
+        .catch(function(err){ box.textContent=err.isReason?err.message:('Could not load logs: '+err.message); });
+    }
+
+    function flash(b,txt){var o=b.dataset.label||b.textContent; b.dataset.label=o; b.textContent=txt; setTimeout(function(){b.textContent=o;},1200);}
+    bFollow.addEventListener('click',function(){ if(following){stop(); state='stopped'; render();} else start(); });
+    bPause.addEventListener('click',function(){
+      if(!following&&!paused) return;
+      paused=!paused; setOn(bPause,paused); bPause.textContent=paused?'Resume':'Pause';
+      if(paused) shownAtPause=items.length;
+      render();
+    });
+    bTs.addEventListener('click',function(){ showTs=!showTs; setOn(bTs,showTs); render(); });
+    bWrap.addEventListener('click',function(){ wrapOn=!wrapOn; setOn(bWrap,wrapOn); box.classList.toggle('wrap',wrapOn); });
+    bCopy.addEventListener('click',function(){
+      var t=visibleText();
+      function legacy(){var ta=mkEl('textarea'); ta.value=t; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); var ok=false; try{ok=document.execCommand('copy');}catch(e){} ta.remove(); flash(bCopy,ok?'Copied':'Copy failed');}
+      if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function(){flash(bCopy,'Copied');},legacy); else legacy();
+    });
+    bDl.addEventListener('click',function(){
+      var a=document.createElement('a'), u=URL.createObjectURL(new Blob([visibleText()+'\n'],{type:'text/plain'}));
+      a.href=u; a.download=(name||'container').replace(/[^\w.-]/g,'_')+'-logs.txt'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(u);},1000);
+    });
+
+    var obs=new MutationObserver(function(){ if(!wrap.isConnected) obs.disconnect(); if(ctl&&(!wrap.isConnected||!drawer.classList.contains('on'))) stop(); });
+    obs.observe(drawer,{attributes:true,childList:true});
+
+    logBtn.addEventListener('click',function(){
+      wrap.style.display='block';
+      if(remote){
+        [bFollow,bPause].forEach(function(b){b.disabled=true; b.title='Live follow is only available for this node’s own containers';});
+        note.textContent='Live follow is available only for containers on this node; remote nodes show a snapshot of the last 200 lines.';
+        note.style.display='block'; loadSnapshot();
+      } else start();
+    });
+  }
 
   // ---- modals ----
   document.addEventListener('click',function(e){
@@ -304,6 +483,17 @@
   // attribute (the CSP's script-src has no 'unsafe-inline' -- security.go
   // -- so an inline event-handler attribute would simply never run).
   document.addEventListener('change',function(e){ if(e.target.matches('[data-autosubmit]')&&e.target.form){ e.target.form.submit(); } });
+  function swTargetPick(e){
+    var t=e.target, p=t.closest&&t.closest('[data-target-picker]'); if(!p) return;
+    if(t.type==='radio'&&t.checked&&t.value!==''){
+      p.querySelectorAll('input[type=checkbox]').forEach(function(b){b.checked=false;});
+      p.querySelectorAll('input[type=text]').forEach(function(b){b.value='';});
+    } else if((t.type==='checkbox'&&t.checked)||(t.type==='text'&&t.value!=='')){
+      var r=p.querySelector('input[type=radio][value=""]'); if(r) r.checked=true;
+    }
+  }
+  document.addEventListener('change',swTargetPick);
+  document.addEventListener('input',swTargetPick);
 
   // ---- tabs / filter / chips / switches ----
   function swShowTab(w,name){
@@ -373,16 +563,18 @@
   document.addEventListener('click',function(e){var c=e.target.closest('.chip');if(c&&c.parentElement&&c.parentElement.classList.contains('chips')){c.parentElement.querySelectorAll('.chip').forEach(function(x){x.classList.remove('on')});c.classList.add('on');}});
   // fleet admin (task 7): a generic "copy this element's text" button --
   // data-copy names the id of the element to copy (fleet_admin.html's
-  // join-code <code> box). Delegated + always registered (like the chip/
+  // join-code <code> box); an empty data-copy copies the sibling <pre>
+  // (a plugin code text). Delegated + always registered (like the chip/
   // tabs handlers above) rather than gated on a page-specific root element,
   // since any future page can reuse the same [data-copy] hook. Falls back
   // to a hidden-textarea + execCommand('copy') when the async Clipboard API
   // isn't available (non-secure context, or an older browser).
   document.addEventListener('click',function(e){
     var b=e.target.closest('[data-copy]'); if(!b) return;
-    var target=document.getElementById(b.getAttribute('data-copy')); if(!target) return;
+    var id=b.getAttribute('data-copy');
+    var target=id?document.getElementById(id):b.parentElement&&b.parentElement.querySelector('pre'); if(!target) return;
     var text=target.textContent||'';
-    var flash=function(){ var prev=b.textContent; b.textContent='Copied'; setTimeout(function(){ b.textContent=prev; },1500); };
+    var flash=function(){ if(b.dataset.copied) return; var prev=b.textContent; b.dataset.copied='1'; b.textContent='Copied'; setTimeout(function(){ b.textContent=prev; delete b.dataset.copied; },2000); };
     if(navigator.clipboard && navigator.clipboard.writeText){
       navigator.clipboard.writeText(text).then(flash,function(){});
       return;
@@ -1173,7 +1365,9 @@
       : 'Sign-in was cancelled or timed out, or this device has no passkey for this site. Try again, type your name below, or choose “use another device” to scan a QR code with your phone.';
     if(n==='SecurityError') return 'This address does not match the site the passkey belongs to. Open the site using its usual address.';
     if(n==='InvalidStateError') return 'This device already has a passkey for this account. Sign in with it instead.';
-    if(n==='NotSupportedError') return 'This device cannot create the kind of passkey needed. Try another device, a password manager or a security key.';
+    if(n==='NotSupportedError') return creating
+      ? 'This device cannot create the kind of passkey needed. Try another device, a password manager or a security key.'
+      : 'This browser cannot use passkeys here. Try another browser, choose “use another device” to sign in with your phone, or use a security key.';
     return (e&&e.message)||'Something went wrong. Please try again.';
   }
   function pkLoginOptions(opts){
@@ -1182,8 +1376,8 @@
     if(pk.allowCredentials) pk.allowCredentials.forEach(function(c){ c.id=b64urlToBuf(c.id); });
     return pk;
   }
-  function pkFinishLogin(cred){
-    return fetch('/login/finish',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+  function pkAssertionBody(cred){
+    return {
       id:cred.id,
       rawId:bufToB64url(cred.rawId),
       type:cred.type,
@@ -1195,7 +1389,10 @@
         signature:bufToB64url(cred.response.signature),
         userHandle:cred.response.userHandle?bufToB64url(cred.response.userHandle):null
       }
-    })}).then(function(r){ if(!r.ok) throw new Error('That passkey was not accepted. If it was set up a while ago, ask an admin for a new invite.'); });
+    };
+  }
+  function pkFinishLogin(cred){
+    return fetch('/login/finish',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(pkAssertionBody(cred))}).then(function(r){ if(!r.ok) throw new Error('That passkey was not accepted. If it was set up a while ago, ask an admin for a new invite.'); });
   }
   var loginBtn=document.getElementById('loginBtn');
   if(loginBtn){
@@ -1218,7 +1415,7 @@
           .then(function(r){ if(!r.ok) throw new Error('could not start sign-in'); return r.json(); })
           .then(function(opts){ return navigator.credentials.get({publicKey:pkLoginOptions(opts),mediation:'conditional',signal:signal}); })
           .then(function(cred){ return pkFinishLogin(cred).then(signedIn); })
-          .catch(function(e){ if(e&&e.name==='AbortError') return; if(loginStatus) loginStatus.textContent=pkErrorText(e,false); });
+          .catch(function(e){ if(e&&(e.name==='AbortError'||e.name==='NotSupportedError')) return; if(loginStatus) loginStatus.textContent=pkErrorText(e,false); });
       }).catch(function(){});
     }
     loginBtn.addEventListener('click',function(){
@@ -1234,6 +1431,31 @@
     if(loginName) loginName.addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); loginBtn.click(); } });
     startAutofill();
   }
+
+  // ---- critical plugin actions (templates/plugin_widgets.html) ----
+  // One fresh passkey assertion per press, bound to this action.
+  document.addEventListener('submit',function(e){
+    var f=e.target;
+    if(!f||!f.hasAttribute||!f.hasAttribute('data-reauth')||f.getAttribute('data-reauth-done')) return;
+    e.preventDefault();
+    var st=f.querySelector('.pw-reauth-status');
+    function say(t){ if(st) st.textContent=t; }
+    var why=pkUnsupportedReason();
+    if(why){ say(why); return; }
+    say('Waiting for your device…');
+    var ceremony='';
+    fetch('/plugins/action/reauth',{method:'POST',credentials:'same-origin',body:new URLSearchParams(new FormData(f))})
+      .then(function(r){ if(!r.ok) throw new Error('Could not start the passkey check. Reload the page and try again.'); return r.json(); })
+      .then(function(res){ ceremony=res.ceremony; return navigator.credentials.get({publicKey:pkLoginOptions(res.options)}); })
+      .then(function(cred){
+        [['reauth_ceremony',ceremony],['reauth_assertion',JSON.stringify(pkAssertionBody(cred))]].forEach(function(p){
+          var i=document.createElement('input'); i.type='hidden'; i.name=p[0]; i.value=p[1]; f.appendChild(i);
+        });
+        f.setAttribute('data-reauth-done','1');
+        if(f.requestSubmit) f.requestSubmit(); else f.submit();
+      })
+      .catch(function(err){ say(pkErrorText(err,false)); });
+  });
 
   // ---- quiet-hours preview (templates/config.html, Task 10/#66) ----
   // Ported from ui-mockup/config.html's inline <script> (the "redesigned
@@ -1600,4 +1822,253 @@
     sheet.addEventListener('click',function(e){ if(e.target.closest('a')) close(); });
     document.addEventListener('keydown',function(e){ if(e.key==='Escape') close(); });
   })();
+
+  // ---- plugins: slot fragments and charts ----
+  // Plugin slots are server-rendered HTML fragments loaded by htmx; the only
+  // client work is mounting uPlot charts from the data-* attributes of
+  // .plugin-slot [data-plugin-chart] and attaching container-drawer slots.
+  var PLUGIN_RANGE_SECONDS={'1h':3600,'6h':21600,'24h':86400,'7d':604800};
+  function swPluginContainerSlots(actions,body,name,state){
+    [['container.section',body],['container.action',actions]].forEach(function(p){
+      var host=mkEl('div','plugin-slot-host');
+      var q='/plugins/slot?slot='+encodeURIComponent(p[0])+'&container='+encodeURIComponent(name);
+      if(p[0]==='container.action'&&state) q+='&state='+encodeURIComponent(state);
+      host.setAttribute('hx-get',nodeURL(q));
+      host.setAttribute('hx-trigger','load');
+      host.setAttribute('hx-swap','outerHTML');
+      p[1].appendChild(host);
+    });
+  }
+  function swRowCells(){
+    if(!window.htmx) return;
+    document.querySelectorAll('table[data-rowcells]').forEach(function(t){
+      htmx.ajax('GET',t.getAttribute('data-rowcells'),{source:t,swap:'none'});
+    });
+  }
+  if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
+  var swColdTries=0;
+  document.addEventListener('rowcells-cold',function(){
+    if(swColdTries<2){ swColdTries++; setTimeout(swRowCells,1000); }
+  });
+  function swRefreshDrawer(){
+    if(!drawer.classList.contains('on')) return;
+    var src=drawer.getAttribute('data-src');
+    if(src){ swLoadDrawer(src); return; }
+    var h=drawer.querySelector('.dh h3'), k=drawer.querySelector('.dh .eyebrow');
+    if(!h||!k) return;
+    var rows=document.querySelectorAll('[data-detail][data-kind="'+k.textContent+'"]');
+    for(var j=0;j<rows.length;j++){ if(rows[j].dataset.name===h.textContent){ rows[j].click(); break; } }
+  }
+  function swTableRefresh(from){
+    var fb=document.getElementById('fleet-tbody');
+    if(fb&&window.htmx){ htmx.ajax('GET',fb.getAttribute('hx-get'),{source:fb,target:fb,swap:'outerHTML'}); return; }
+    var tables=document.querySelectorAll('table[data-rh][id]');
+    if(!tables.length||!window.htmx) return;
+    var ae=from&&document.contains(from)?from:document.activeElement, href=ae&&ae.closest&&ae.closest('table[data-rh] a[href]') ? ae.closest('a[href]').getAttribute('href') : '';
+    var row=ae&&ae.closest?ae.closest('table[data-rh] tr[data-name]'):null, rowName=row?row.dataset.name:'';
+    fetch(location.pathname+location.search,{credentials:'same-origin'}).then(function(r){ return r.ok?r.text():Promise.reject(); }).then(function(txt){
+      var doc=new DOMParser().parseFromString(txt,'text/html');
+      document.querySelectorAll('[data-rh-pad]').forEach(function(x){ x.style.paddingBottom=''; x.removeAttribute('data-rh-pad'); });
+      tables.forEach(function(t){
+        var n=doc.getElementById(t.id);
+        if(!n) return;
+        t.replaceWith(n); htmx.process(n);
+      });
+      if(href){
+        var again=document.querySelector('table[data-rh] a[href="'+href.replace(/(["\\])/g,'\\$1')+'"]');
+        if(again) again.focus();
+        else if(rowName){ var rr=[].find.call(document.querySelectorAll('table[data-rh] tr[data-name]'),function(x){ return x.dataset.name===rowName; }); if(rr){ rr.tabIndex=-1; rr.focus(); } }
+      }
+      swColdTries=0;
+      swRefreshDrawer(); pickSync();
+      document.querySelectorAll('[data-filter]').forEach(function(inp){ if(inp.value) inp.dispatchEvent(new Event('input',{bubbles:true})); });
+      if(document.querySelector('table[data-rowcells-load]')) setTimeout(swRowCells,1000);
+    }).catch(function(){});
+  }
+  document.addEventListener('fleet-columns',function(e){
+    var k='swfc:'+(e.detail&&e.detail.value);
+    try{ if(sessionStorage.getItem(k)) return; sessionStorage.setItem(k,'1'); }catch(_){ return; }
+    location.reload();
+  });
+  document.addEventListener('click',function(e){
+    document.querySelectorAll('details.rh-more[open]').forEach(function(d){
+      if(!d.contains(e.target)||e.target.closest('.rh-menu a')) d.removeAttribute('open');
+    });
+  },true);
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape') document.querySelectorAll('details.rh-more[open]').forEach(function(d){
+      var f=d.contains(document.activeElement); d.removeAttribute('open'); if(f) d.querySelector('summary').focus();
+    });
+  });
+  // Keeps an open More menu inside its clipping panel: opens up, else grows the table.
+  document.addEventListener('toggle',function(e){
+    var d=e.target;
+    if(!d.matches||!d.matches('details.rh-more')) return;
+    d.classList.remove('rh-up');
+    document.querySelectorAll('[data-rh-pad]').forEach(function(x){ x.style.paddingBottom=''; x.removeAttribute('data-rh-pad'); });
+    var m=d.querySelector('.rh-menu');
+    if(!d.open||!m||getComputedStyle(m).position!=='absolute') return;
+    var c=d.parentElement;
+    while(c&&c!==document.body&&getComputedStyle(c).overflowY==='visible') c=c.parentElement;
+    if(!c||c===document.body) return;
+    var cb=c.getBoundingClientRect(), mb=m.getBoundingClientRect(), over=mb.bottom-cb.bottom+1;
+    if(over<=0) return;
+    if(d.getBoundingClientRect().top-cb.top>=mb.height+8){ d.classList.add('rh-up'); return; }
+    var w=d.closest('.tablewrap')||c; w.setAttribute('data-rh-pad',''); w.style.paddingBottom=over+'px';
+  },true);
+  function swPluginMerge(responses){
+    var tsSet={};
+    responses.forEach(function(s){ (s[0]||[]).forEach(function(t){tsSet[t]=true;}); });
+    var union=Object.keys(tsSet).map(Number).sort(function(a,b){return a-b;});
+    var cols=[union];
+    responses.forEach(function(s){
+      var lookup={}, ts=s[0]||[], avg=s[1]||[];
+      for(var i=0;i<ts.length;i++) lookup[ts[i]]=avg[i];
+      cols.push(union.map(function(t){ return (t in lookup)?lookup[t]:null; }));
+    });
+    return cols;
+  }
+  function swBootPluginCharts(root){
+    if(!window.uPlot) return;
+    (root||document).querySelectorAll('.plugin-slot [data-plugin-chart]').forEach(function(el){
+      if(el.dataset.booted) return;
+      el.dataset.booted='1';
+      var metrics=(el.dataset.metrics||'').split(',').filter(Boolean);
+      var labels=(el.dataset.labels||'').split(',');
+      var span=PLUGIN_RANGE_SECONDS[el.dataset.range]||PLUGIN_RANGE_SECONDS['6h'];
+      var to=Math.floor(Date.now()/1000), from=to-span;
+      var palette=[CHART_COLORS.info,CHART_COLORS.pink,CHART_COLORS.cyan,CHART_COLORS.violet];
+      Promise.all(metrics.map(function(m){
+        return fetch(nodeURL('/api/series?metric='+encodeURIComponent(m)+'&from='+from+'&to='+to),{credentials:'same-origin'})
+          .then(function(r){ if(!r.ok) throw new Error('series'); return r.json(); })
+          .then(function(j){ return (j&&j.series&&j.series.length>=2)?j.series:[[],[]]; })
+          .catch(function(){ return [[],[]]; });
+      })).then(function(responses){
+        function hasPoint(r){ return (r[1]||[]).some(function(v){return v!=null;}); }
+        var keep=responses.map(hasPoint);
+        if(!keep.some(Boolean)){ el.replaceChildren(mkEl('p','note','No data yet. The first points appear within a minute of the plugin running.')); return; }
+        var shown=[];
+        var series=[{}];
+        metrics.forEach(function(m,i){ if(!keep[i]) return; shown.push(responses[i]); var c=palette[i%palette.length]; series.push({label:labels[i]||m,stroke:c,width:1.8,fill:c+'22',spanGaps:true}); });
+        var pAxes=swAxesOpt();
+        pAxes[1]=Object.assign({},pAxes[1],{size:64,values:function(u,vals){return vals.map(swCompact);}});
+        var first=Infinity;
+        shown.forEach(function(r){ var ts=r[0]||[],vs=r[1]||[]; for(var k=0;k<ts.length;k++){ if(vs[k]!=null){ if(ts[k]<first) first=ts[k]; break; } } });
+        var scales={x:{range:[isFinite(first)?Math.max(from,first-300):from,to]}};
+        if(el.dataset.unit==='%') scales.y={range:[0,100]};
+        var u=new uPlot({width:el.clientWidth||600,height:el.clientHeight||180,scales:scales,series:series,cursor:{show:true},legend:{show:series.length>2},axes:pAxes},swPluginMerge(shown),el);
+        swRegisterChart(u,el);
+        el._pluginChart=u;
+        el.addEventListener('mouseenter',function(){ el.classList.add('hov'); });
+        el.addEventListener('mouseleave',function(){ el.classList.remove('hov'); });
+      });
+    });
+  }
+  document.addEventListener('htmx:afterSwap',function(e){ swBootPluginCharts(e.target); });
+  document.addEventListener('sw-theme',function(){
+    document.querySelectorAll('.plugin-slot [data-plugin-chart]').forEach(function(el){
+      if(el._pluginChart){ el._pluginChart.destroy(); el._pluginChart=null; }
+      el.dataset.booted='';
+    });
+    swBootPluginCharts(document);
+  });
+  swBootPluginCharts(document);
+  (function(){ var a=document.querySelector('[data-focus-alert]'); if(a) a.focus(); })();
+
+  document.addEventListener('htmx:beforeSwap',function(e){ var t=e.detail&&e.detail.target; if(t&&!t.isConnected) e.detail.shouldSwap=false; });
+  // A slot whose request fails shows a host-written error card instead of "Loading…".
+  function swSlotFailed(e){
+    var el=e.detail&&e.detail.elt;
+    if(!el||!el.getAttribute||(el.getAttribute('hx-get')||el.getAttribute('data-src')||'').indexOf('/plugins/slot')<0) return;
+    var card=mkEl('div','plugin-slot plugin-error');
+    card.appendChild(mkEl('span','led warn'));
+    card.appendChild(document.createTextNode(' '));
+    card.appendChild(mkEl('b',null,el.getAttribute('data-plugin-name')||'A plugin'));
+    card.appendChild(document.createTextNode(' could not be loaded. '));
+    card.appendChild(mkEl('span','note','Reload the page to try again.'));
+    el.removeAttribute('hx-get'); el.removeAttribute('data-src');
+    el.replaceChildren(card);
+  }
+  document.addEventListener('htmx:responseError',swSlotFailed);
+  document.addEventListener('htmx:sendError',swSlotFailed);
+
+  // ---- plugin actions: one host-owned confirmation dialog (templates/plugin_confirm.html) ----
+  (function(){
+    var dlg=document.getElementById('plugin-confirm');
+    if(!dlg||!dlg.showModal||!window.htmx) return;
+    var opener=null, done=false;
+    function load(verb,url,source){
+      var o={target:dlg};
+      if(source) o.source=source;
+      htmx.ajax(verb,url,o);
+    }
+    function begin(el){ if(!dlg.contains(el)){ opener=el; done=false; } }
+    document.addEventListener('click',function(e){
+      var a=e.target.closest&&e.target.closest('a[data-plugin-confirm]');
+      if(a){
+        if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey) return;
+        e.preventDefault(); e.stopPropagation();
+        begin(a); load('GET',a.getAttribute('href'));
+        return;
+      }
+      var c=e.target.closest&&e.target.closest('[data-pc-close]');
+      if(c&&dlg.contains(c)){ e.preventDefault(); dlg.close(); }
+    },true);
+    document.addEventListener('submit',function(e){
+      var f=e.target;
+      if(f.matches('form[data-plugin-confirm]')){ e.preventDefault(); begin(f); load('POST',f.getAttribute('action'),f); return; }
+      if(!dlg.contains(f)||(f.hasAttribute('data-reauth')&&!f.getAttribute('data-reauth-done'))) return;
+      e.preventDefault();
+      f.querySelectorAll('button[type=submit]').forEach(function(b){ b.disabled=true; });
+      load('POST',f.getAttribute('action'),f);
+    });
+    document.addEventListener('htmx:beforeSwap',function(e){
+      if(e.detail.target!==dlg) return;
+      e.detail.shouldSwap=true; e.detail.isError=false;
+      if(!/class="pc[ "]/.test(e.detail.serverResponse||'')){
+        e.detail.shouldSwap=false;
+        var box=mkEl('div','pc pc-error');
+        var gone=/\/login/.test(e.detail.xhr.responseURL||'');
+        var h=mkEl('h2',null,gone?'Session expired':'Cannot open this action'); h.id='pc-title'; box.appendChild(h);
+        box.appendChild(mkEl('p','pc-note',gone?'Your session has ended. Sign in again, then retry the action.':'Trinetra answered '+e.detail.xhr.status+'. Reload the page and try again.'));
+        var act=mkEl('div','dialog-actions'), close=mkEl('button','btn','Close'); close.type='button'; close.setAttribute('data-pc-close','');
+        act.appendChild(close);
+        if(gone){ var si=mkEl('a','btn primary','Sign in'); si.href='/login'; act.appendChild(si); }
+        box.appendChild(act);
+        dlg.replaceChildren(box);
+        if(!dlg.open) dlg.showModal();
+      }
+    });
+    document.addEventListener('htmx:afterSwap',function(e){
+      if(e.detail.target!==dlg) return;
+      if(!dlg.open) dlg.showModal();
+      var f=dlg.querySelector('input[name=typed_host]')||dlg.querySelector('.dialog-actions .btn.primary')||dlg.querySelector('.dialog-actions .btn');
+      if(f) f.focus();
+    });
+    document.addEventListener('plugin-action-done',function(){ done=true; });
+    dlg.addEventListener('close',function(){
+      var el=opener; opener=null; dlg.replaceChildren();
+      if(done&&el&&document.contains(el)) el.dispatchEvent(new CustomEvent('plugin-refresh',{bubbles:true}));
+      if(done) swTableRefresh(el);
+      done=false;
+    });
+    // The default refresh re-reads the slot the button sat in.
+    document.addEventListener('plugin-refresh',function(e){
+      var s=e.target.closest&&e.target.closest('.plugin-slot[data-src]');
+      if(s) htmx.ajax('GET',s.getAttribute('data-src'),{source:s,target:s,swap:'outerHTML'});
+      setTimeout(swRowCells,1000);
+    });
+  })();
+
+  // A no-JavaScript action result links back with ?container=<name>; reopen that drawer.
+  (function(){
+    var name=new URLSearchParams(location.search).get('container');
+    if(!name) return;
+    function open(){
+      var rows=document.querySelectorAll('[data-detail][data-kind="container"]');
+      for(var i=0;i<rows.length;i++){ if(rows[i].dataset.name===name){ rows[i].click(); break; } }
+    }
+    if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',open); else open();
+  })();
+  // ---- end plugins ----
 })();

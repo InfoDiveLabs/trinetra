@@ -7,14 +7,14 @@ import (
 	"testing"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
-	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // TestNavBadgesRenderRealCounts pins that the sidebar nav's
 // Alerts/Channels/Users/Monitoring badges reflect real per-request counts.
 func TestNavBadgesRenderRealCounts(t *testing.T) {
 	d := enrollTestDeps(t)
-	d.API = fakeAPI{active: []core.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}, {Key: "cpu", Time: 2, Source: "y"}}}
+	d.API = fakeAPI{active: []protocol.AlertRecord{{Key: "disk:/", Time: 1, Source: "x"}, {Key: "cpu", Time: 2, Source: "y"}}}
 	d.Cfg = func() *config.Config {
 		cfg := config.Default()
 		cfg.Channels = []config.ChannelConfig{

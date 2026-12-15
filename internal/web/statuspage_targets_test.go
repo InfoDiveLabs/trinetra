@@ -8,6 +8,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 var pickMonitoring = core.MonitoringView{
@@ -45,8 +46,8 @@ func TestMonitoringOffersStatusPagePickToAdminsOnly(t *testing.T) {
 }
 
 func TestMonitoringPickOnNodeScopesTargets(t *testing.T) {
-	fleet := &fakeFleet{status: core.FleetStatus{Role: config.RoleMaster}, nodes: []core.NodeSummary{
-		{ID: core.SelfNodeID, Self: true, State: "online"}, {ID: "child1", Name: "db-01", State: "online"}}}
+	fleet := &fakeFleet{status: core.FleetStatus{Role: config.RoleMaster}, nodes: []protocol.NodeSummary{
+		{ID: protocol.SelfNodeID, Self: true, State: "online"}, {ID: "child1", Name: "db-01", State: "online"}}}
 	d := fleetTestDeps(t, masterFakeAPI(fleet, map[string]core.API{"child1": fakeAPI{monitoring: pickMonitoring}}))
 	d.StatusPage = func() core.StatusPageAPI { return &fakeStatusPage{} }
 	_, body := getAsRole(t, d, RoleAdmin, "/n/child1/monitoring")

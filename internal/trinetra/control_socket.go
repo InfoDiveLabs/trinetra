@@ -3,6 +3,7 @@
 package trinetra
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/control"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // defaultRuntimeDir is where the control socket lives when systemd hasn't set
@@ -94,7 +97,7 @@ func serveControlSocket(api core.API) (stop func(), socketPath, token string, er
 		return nil, "", "", fmt.Errorf("control: writing token file %s (not serving socket): %w", tokenPath, err)
 	}
 
-	go control.Serve(api, ln, token)
+	safego.Go("control", func(context.Context) { _ = control.Serve(api, ln, token) })
 
 	stop = func() {
 		ln.Close()
@@ -102,4 +105,14 @@ func serveControlSocket(api core.API) (stop func(), socketPath, token string, er
 		os.Remove(tokenPath)
 	}
 	return stop, path, token, nil
+}
+
+// startControl serves the control socket and logs, rather than fails on, a start error.
+func startControl(api core.API) (stop func(), socketPath, token string, ok bool) {
+	stop, socketPath, token, err := serveControlSocket(api)
+	if err != nil {
+		errlog.For("control").Errorf("control socket: failed to start, continuing without it: %v", err)
+		return nil, "", "", false
+	}
+	return stop, socketPath, token, true
 }

@@ -18,6 +18,9 @@
 set -eu
 
 pkill -f '^/usr/local/bin/trinetra daemon$' >/dev/null 2>&1 || true
+# systemd would also stop the daemon's trinetra-web child with its cgroup; here it would
+# keep the web port and make the new daemon's web supervisor fail to bind.
+pkill -f '^/usr/local/bin/trinetra-web' >/dev/null 2>&1 || true
 # Give the old process a moment to release the control socket and pidfile
 # before the new one claims them.
 i=0

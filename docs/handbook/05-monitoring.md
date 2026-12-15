@@ -140,6 +140,37 @@ so it is throttled independently by `collect.smart_interval`
 minute, the attribute read only happens at most once per `smart_interval`. When
 it does run, device temperature is recorded as a `smart:<device>:temp` series.
 
+### ZFS pools
+
+When `zpool` is on the host's `PATH`, the slow tier runs `zpool list -Hp` and
+`zpool status -p` every cycle (both are cheap and read-only). Set `collect.zfs`
+to `true` to force collection, `false` to turn it off, or `auto` (the default)
+to collect only when `zpool` is installed. Each pool gets these checks:
+
+- `zfs:<pool>` is a binary health check. Any state other than `ONLINE`
+  (`DEGRADED`, `FAULTED`, `UNAVAIL`, and so on) fires a critical alert,
+  "ZFS pool tank is DEGRADED", and recovers when the pool is `ONLINE` again or
+  disappears.
+- `zfs:<pool>:cap` fires when the pool is at or above the disk threshold
+  (`thresholds.disk_pct`, default 90%). Override it per pool with
+  `trinetra monitor threshold zfs:<pool>:cap <pct>`.
+- `zfs:<pool>:errors` is a critical check that fires when `zpool status` reports
+  data errors ("ZFS pool tank has 800 data errors"), even if the pool is still
+  `ONLINE`. Corrected device errors alone (a non-zero CKSUM on one disk that
+  ZFS repaired from a mirror) do not alert; clear them with `zpool clear`.
+- `zfs:<pool>:scrub` is a warning when the last completed scrub is older than
+  `collect.zfs_scrub_max_days` (default 35). A pool that has never been
+  scrubbed, or is scrubbing now, does not raise it. A resilver or a cancelled
+  scrub replaces ZFS's last-scrub record, so the pool then reads as "never"
+  until the next scrub. The host page shows "never", "in progress" or the date.
+
+Series recorded each slow cycle: `zfs:<pool>:cap_pct`, `zfs:<pool>:frag_pct`
+and `zfs:<pool>:alloc_bytes`. The web host page lists every pool with its
+health, size, usage, fragmentation and last scrub. `trinetra doctor` prints a
+`zpool:` line, and discovery lists each pool as a `zfs:<pool>` target. If
+`zpool` fails (for example, no access to `/dev/zfs`), the `collector:zfs`
+health alert fires after three failed cycles, as for the other collectors.
+
 ### Network throughput (default on)
 
 Gated by `collect.net_throughput`, the slow tier reads `/proc/net/dev` and
@@ -182,6 +213,7 @@ collector produces history and which only produces a live reading:
 | systemd full inventory (default on) | no | yes | no |
 | SMART `-H` health | no | yes | yes |
 | SMART `-A` attrs (default on, throttled) | `smart:<device>:temp` | yes | no |
+| ZFS pools (auto) | `zfs:<pool>:cap_pct`/`:frag_pct`/`:alloc_bytes` | yes | yes |
 | Network throughput (default on) | `net:<iface>:rx`/`:tx` | yes | not yet |
 | Process table (default on) | no | yes | no |
 | Reachability dial | no | yes | yes |
@@ -247,9 +279,10 @@ what kind of thing it is:
 | `disk:` | `disk:/` | A filesystem by mount point |
 | `iface:` | `iface:eth0` | A network interface by name |
 | `smart:` | `smart:/dev/sda` | A SMART block device |
+| `zfs:` | `zfs:tank` | A ZFS pool by name |
 | `temp` | `temp` | The host temperature reading (a single scalar id, not a namespace) |
 
-Those four prefixes plus the single `temp` id are the complete set of monitor
+Those five prefixes plus the single `temp` id are the complete set of monitor
 targets. An older design note listed `service:`, `net`, and `load` as targets
 as well; that was never
 right and you should ignore it. Failed systemd units, network throughput, and

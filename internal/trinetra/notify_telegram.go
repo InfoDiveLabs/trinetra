@@ -18,7 +18,7 @@ func (t *telegramNotifier) Name() string { return t.name }
 // send.
 func (t *telegramNotifier) Send(ctx context.Context, a Alert) error {
 	if len(a.Buttons) > 0 {
-		return t.client.SendMessageWithButtonsContext(ctx, formatAlert(a), a.Buttons)
+		return t.client.SendMessageWithButtonsContext(ctx, telegramText(a), a.Buttons)
 	}
-	return t.client.SendMessageContext(ctx, formatAlert(a))
+	return t.client.SendMessageContext(ctx, telegramText(a))
 }

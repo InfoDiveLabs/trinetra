@@ -1,0 +1,30 @@
+  pool: mir
+ state: DEGRADED
+status: One or more devices is currently being resilvered.  The pool will
+	continue to function, possibly in a degraded state.
+action: Wait for the resilver to complete.
+  scan: resilver in progress since Tue Dec  8 13:04:36 2026
+	120M / 120M scanned, 72.2M / 120M issued at 72.2M/s
+	56.4M resilvered, 60.16% done, 00:00:00 to go
+config:
+
+	NAME              STATE     READ WRITE CKSUM
+	mir               DEGRADED     0     0     0
+	  mirror-0        DEGRADED     0     0     0
+	    /tmp/zv/d1    ONLINE       0     0     0
+	    replacing-1   DEGRADED     0     0     0
+	      /tmp/zv/d2  OFFLINE      0     0     0
+	      /tmp/zv/d4  ONLINE       0     0     0  (resilvering)
+
+errors: No known data errors
+
+  pool: single
+ state: ONLINE
+  scan: scrub repaired 0B in 00:00:00 with 0 errors on Tue Dec  8 13:04:30 2026
+config:
+
+	NAME          STATE     READ WRITE CKSUM
+	single        ONLINE       0     0     0
+	  /tmp/zv/d3  ONLINE       0     0     0
+
+errors: No known data errors

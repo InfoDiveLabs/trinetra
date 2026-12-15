@@ -3,13 +3,10 @@ package core
 import (
 	"errors"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
-
-// SelfNodeID is the node id a caller uses to mean "this daemon", in FleetProvider.Node and
-// the control-socket request.Node field. resolveNode treats it the same as "".
-const SelfNodeID = "self"
 
 // ErrNotMaster is returned by a FleetAPI implementation for a call that only a fleet master
 // can serve (a child or solo daemon has no fleet to report on).
@@ -21,36 +18,6 @@ var ErrNoSuchNode = errors.New("no such fleet node")
 // ErrNotFound is a generic "no such thing" sentinel, wrapped via fmt.Errorf("...: %w",
 // ErrNotFound) by every FleetAPI lookup or mutation that names an unknown incident.
 var ErrNotFound = errors.New("not found")
-
-// NodeSummary is a fleet master's projection of one node (itself included,
-// with Self true) for the fleet nodes list.
-type NodeSummary struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Tags         []string `json:"tags,omitempty"`
-	DependsOn    []string `json:"depends_on,omitempty"`
-	Self         bool     `json:"self,omitempty"`
-	State        string   `json:"state"`
-	Version      string   `json:"version,omitempty"`
-	LastSeen     int64    `json:"last_seen,omitempty"`
-	RemoteAddr   string   `json:"remote_addr,omitempty"`
-	Revoked      bool     `json:"revoked,omitempty"`
-	CPU          float64  `json:"cpu"`
-	MemPct       float64  `json:"mem_pct"`
-	WorstDiskPct float64  `json:"worst_disk_pct"`
-	Load1        float64  `json:"load1"`
-	OutboxBytes  int64    `json:"outbox_bytes,omitempty"`
-	OutboxOldest int64    `json:"outbox_oldest,omitempty"`
-	OutboxGaps   int      `json:"outbox_gaps,omitempty"`
-	// SkewSec is the master's filtered estimate of server_time - sent_at for this
-	// node: negative means the node's clock is ahead of the master's.
-	SkewSec int64 `json:"skew_sec,omitempty"`
-	// DroppedOutOfOrder / DroppedCardinality count points the master's replica refused because
-	// they were older than the series' last stored point.
-	DroppedOutOfOrder  int64 `json:"dropped_out_of_order,omitempty"`
-	DroppedDuplicate   int64 `json:"dropped_duplicate,omitempty"`
-	DroppedCardinality int64 `json:"dropped_cardinality,omitempty"`
-}
 
 // NodeFilter narrows a FleetAPI.Nodes call to nodes matching every non-empty criterion.
 type NodeFilter struct {
@@ -288,8 +255,12 @@ var ManagedKeys = []string{
 	"quiet_hours", "critical_overrides_quiet",
 }
 
+// ManagedPluginKeyPattern matches the fragment keys that configure a plugin: plugin.<id>.<key>.
+var ManagedPluginKeyPattern = regexp.MustCompile(`^plugin\.[a-z][a-z0-9-]{1,31}\.[a-z][a-z0-9_]{0,63}$`)
+
 // ManagedFragment is one master-pushed config fragment: allowlisted config.Config
-// keys/values for every node (Tag "") or every node carrying Tag.
+// keys/values for every node (Tag "") or every node carrying Tag. Keys matching
+// ManagedPluginKeyPattern set plugin settings; array values are newline-joined.
 type ManagedFragment struct {
 	ID      string            `json:"id"`
 	Tag     string            `json:"tag,omitempty"` // "" = every node

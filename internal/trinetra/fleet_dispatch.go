@@ -3,8 +3,11 @@
 package trinetra
 
 import (
+	"context"
 	"sync"
 	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/safego"
 )
 
 // dispatchConcurrency bounds how many dispatch jobs (fleetAlertEngine's
@@ -69,7 +72,7 @@ func (d *keyedDispatcher) Enqueue(key string, job func()) {
 	}
 
 	if start {
-		go d.pump(key, l)
+		safego.Once("fleet:dispatch:pump", func(context.Context) { d.pump(key, l) })
 	}
 }
 
@@ -99,7 +102,7 @@ func (d *keyedDispatcher) pump(key string, l *dispatchLane) {
 // runJob calls job with its own panic recovery, so one broken alert delivery can never
 // crash the dispatcher's long-lived pump goroutine or leak its semaphore slot.
 func runJob(job func()) {
-	defer func() { _ = recover() }()
+	defer safego.Catch("fleet:dispatch", nil)
 	job()
 }
 
@@ -122,10 +125,10 @@ func (d *keyedDispatcher) Stop(timeout time.Duration) bool {
 	d.mu.Unlock()
 
 	done := make(chan struct{})
-	go func() {
+	safego.Once("fleet:dispatch:stop", func(context.Context) {
 		d.wg.Wait()
 		close(done)
-	}()
+	})
 	select {
 	case <-done:
 		return true

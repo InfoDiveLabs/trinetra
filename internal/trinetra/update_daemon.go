@@ -5,10 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
+	"github.com/InfoDiveLabs/trinetra/internal/errlog"
 	"github.com/InfoDiveLabs/trinetra/internal/update"
 )
 
@@ -53,13 +53,23 @@ func updateResultAlert(r update.Result) (Alert, bool) {
 // updateAvailableAlert reports the "update available" Alert for st, and whether one is due:
 // st.Available is set and differs from st.AvailableNotified.
 func updateAvailableAlert(st update.State, running update.Version) (Alert, bool) {
+	return updateAvailableAlertHint(st, running, false)
+}
+
+// updateAvailableAlertHint is updateAvailableAlert; on a fleet master with rollouts on it
+// points at the fleet rollout command instead of a local apply.
+func updateAvailableAlertHint(st update.State, running update.Version, rolloutHint bool) (Alert, bool) {
 	avail := st.AvailableOver(running)
 	if avail == "" || avail == st.AvailableNotified {
 		return Alert{}, false
 	}
+	how := "run: sudo trinetra update apply"
+	if rolloutHint {
+		how = "start a fleet rollout: trinetra fleet rollout start"
+	}
 	return Alert{
 		Key:      "update:available",
-		Title:    "trinetra " + avail + " is available (run: sudo trinetra update apply)",
+		Title:    "trinetra " + avail + " is available (" + how + ")",
 		Severity: SevInfo,
 		Kind:     "fire",
 		Source:   "update",
@@ -122,7 +132,7 @@ func updateLoopTick(ctx context.Context, u updater, c *config.Config, notify fun
 	notifyPendingResult(u.paths, notify)
 	notifyRestoreFailed(u.paths, u.clock(), notify)
 	runDueCheck(ctx, u, c, notify)
-	notifyAvailable(u.paths, notify)
+	notifyAvailable(u.paths, notify, u.rolloutHint != nil && u.rolloutHint())
 }
 
 // notifyPendingResult delivers queued update outcomes and drops only those it delivered, so
@@ -161,7 +171,7 @@ func notifyPendingResult(p updatePaths, notify func(Alert)) {
 		return nil
 	})
 	if err != nil {
-		log.Printf("update: mark result notified: %v", err)
+		errlog.For("update").Stamped().Errorf("update: mark result notified: %v", err)
 	}
 }
 
@@ -198,7 +208,7 @@ func notifyRestoreFailed(p updatePaths, now time.Time, notify func(Alert)) {
 		return nil
 	})
 	if err != nil {
-		log.Printf("update: mark restore-failed notified: %v", err)
+		errlog.For("update").Stamped().Errorf("update: mark restore-failed notified: %v", err)
 	}
 }
 
@@ -213,11 +223,11 @@ func checkRefreshedState(err error) bool {
 		errors.Is(err, errKnownBad)
 }
 
-// runDueCheck runs u.check when update.channel is on, the source is github, and
+// runDueCheck runs u.check when update.channel is on, the source is github or fleet, and
 // CheckInterval has elapsed since LastCheck, then applies the freeze rule.
 func runDueCheck(ctx context.Context, u updater, c *config.Config, notify func(Alert)) {
 	channel := c.UpdateChannel()
-	if channel == "off" || c.UpdateSource() != "github" {
+	if channel == "off" || (c.UpdateSource() != "github" && c.UpdateSource() != "fleet") {
 		return
 	}
 	st, err := update.LoadState(u.paths.dir())
@@ -235,11 +245,11 @@ func runDueCheck(ctx context.Context, u updater, c *config.Config, notify func(A
 	case checkRefreshedState(checkErr) || everVerified:
 		// Either a fresh pointer just verified fine (checkErr is only a policy verdict -- already
 		// installed, downgrade, wrong channel, known bad -- not a freeze/configuration problem).
-		log.Printf("update: check: %v", checkErr)
+		errlog.For("update").Stamped().Warnf("update: check: %v", checkErr)
 	case checkErr.Error() != st.LastCheckError:
 		// never verified a pointer yet, and this check didn't either
 		// -- log the cause once, not every tick, until it changes.
-		log.Printf("update: updates not configured: %v", checkErr)
+		errlog.For("update").Stamped().Warnf("update: updates not configured: %v", checkErr)
 	}
 	var alert *Alert
 	err = update.WithState(u.paths.dir(), func(st2 *update.State) error {
@@ -260,7 +270,7 @@ func runDueCheck(ctx context.Context, u updater, c *config.Config, notify func(A
 		return nil
 	})
 	if err != nil {
-		log.Printf("update: save stale-alert state: %v", err)
+		errlog.For("update").Stamped().Errorf("update: save stale-alert state: %v", err)
 		return
 	}
 	if alert != nil {
@@ -270,12 +280,12 @@ func runDueCheck(ctx context.Context, u updater, c *config.Config, notify func(A
 
 // notifyAvailable delivers and marks AvailableNotified the current Available
 // version, if any and not already notified.
-func notifyAvailable(p updatePaths, notify func(Alert)) {
+func notifyAvailable(p updatePaths, notify func(Alert), rolloutHint bool) {
 	st, err := update.LoadState(p.dir())
 	if err != nil {
 		return
 	}
-	a, ok := updateAvailableAlert(st, runningVersion())
+	a, ok := updateAvailableAlertHint(st, runningVersion(), rolloutHint)
 	if !ok {
 		return
 	}
@@ -285,6 +295,6 @@ func notifyAvailable(p updatePaths, notify func(Alert)) {
 		return nil
 	})
 	if err != nil {
-		log.Printf("update: mark available notified: %v", err)
+		errlog.For("update").Stamped().Errorf("update: mark available notified: %v", err)
 	}
 }

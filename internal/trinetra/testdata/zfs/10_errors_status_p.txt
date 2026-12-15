@@ -1,0 +1,33 @@
+  pool: mir
+ state: ONLINE
+status: One or more devices has experienced an unrecoverable error.  An
+	attempt was made to correct the error.  Applications are unaffected.
+action: Determine if the device needs to be replaced, and clear the errors
+	using 'zpool clear' or replace the device with 'zpool replace'.
+   see: https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-9P
+  scan: scrub repaired 116M in 00:00:00 with 0 errors on Tue Dec  8 13:04:38 2026
+config:
+
+	NAME            STATE     READ WRITE CKSUM
+	mir             ONLINE       0     0     0
+	  mirror-0      ONLINE       0     0     0
+	    /tmp/zv/d1  ONLINE       0     0  1031
+	    /tmp/zv/d4  ONLINE       0     0     0
+
+errors: No known data errors
+
+  pool: single
+ state: ONLINE
+status: One or more devices has experienced an error resulting in data
+	corruption.  Applications may be affected.
+action: Restore the file in question if possible.  Otherwise restore the
+	entire pool from backup.
+   see: https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-8A
+  scan: scrub repaired 28K in 00:00:01 with 853 errors on Tue Dec  8 13:04:39 2026
+config:
+
+	NAME          STATE     READ WRITE CKSUM
+	single        ONLINE       0     0     0
+	  /tmp/zv/d3  ONLINE       0     0  1881
+
+errors: 800 data errors, use '-v' for a list

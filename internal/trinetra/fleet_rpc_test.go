@@ -57,8 +57,8 @@ func newRPCTestMaster(t *testing.T) *rpcTestMaster {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := fleet.NewHub(nil)
-	rpcReg := newRPCRegistry(time.Now, t.Logf)
+	hub := fleet.NewHub(funcLog(nil))
+	rpcReg := newRPCRegistry(time.Now, funcLog(t.Logf))
 	hub.OnRPCResult(rpcReg.Deliver)
 	// sink is wired exactly like startMaster (fleet_daemon.go) wires it in production:
 	// hub/rpc/incidents set directly on the field after construction.
@@ -66,7 +66,7 @@ func newRPCTestMaster(t *testing.T) *rpcTestMaster {
 	sink.hub = hub
 	sink.rpc = rpcReg
 	sink.incidents = incidents
-	fm := fleet.NewMaster(fleet.MasterConfig{CA: ca, Leaf: leaf, Registry: fleetReg, Tokens: toks, Sink: sink, Hub: hub, Logf: t.Logf})
+	fm := fleet.NewMaster(fleet.MasterConfig{CA: ca, Leaf: leaf, Registry: fleetReg, Tokens: toks, Sink: sink, Hub: hub, Log: funcLog(t.Logf)})
 	srv := httptest.NewUnstartedServer(fm.Handler())
 	srv.TLS = fleet.ServerTLS(leaf, ca.Cert)
 	srv.StartTLS()
@@ -100,7 +100,7 @@ func (m *rpcTestMaster) connect(name string, onFrame func(fleet.Frame)) (nodeID 
 	sh = fleet.NewShipper(fleet.ShipperConfig{
 		MasterURL: m.srv.URL, Pin: fleet.SPKIPin(m.ca.Cert), Identity: ident, Outbox: ob,
 		Live:      func() (fleet.LiveUpdate, error) { return fleet.LiveUpdate{}, nil },
-		LiveEvery: time.Hour, Logf: t.Logf,
+		LiveEvery: time.Hour, Log: funcLog(t.Logf),
 		OnFrame: onFrame,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -170,7 +170,7 @@ func TestRPCRegistryCallHappyPath(t *testing.T) {
 	var sh *fleet.Shipper
 	self := fakeLogsAPI{out: "hello from web-1\n"}
 	nodeID, childSh, stop := m.connect("web-1", func(f fleet.Frame) {
-		handleRPCFrame(self, sh, t.Logf, f)
+		handleRPCFrame(self, sh, funcLog(t.Logf), f)
 	})
 	sh = childSh
 	defer stop()
@@ -189,8 +189,8 @@ func TestRPCRegistryCallHappyPath(t *testing.T) {
 // TestRPCRegistryCallNodeNotConnected pins the exact wording for a node with no
 // open stream connection; no live server is needed.
 func TestRPCRegistryCallNodeNotConnected(t *testing.T) {
-	hub := fleet.NewHub(nil)
-	reg := newRPCRegistry(time.Now, t.Logf)
+	hub := fleet.NewHub(funcLog(nil))
+	reg := newRPCRegistry(time.Now, funcLog(t.Logf))
 	_, err := reg.Call(hub, "some-node-id", "container_logs", nil)
 	if !errors.Is(err, errNodeNotConnected) {
 		t.Fatalf("err = %v, want errNodeNotConnected", err)
@@ -224,7 +224,7 @@ func TestRPCRegistryCallTimeout(t *testing.T) {
 func TestRPCRegistryRejectsResultFromWrongNode(t *testing.T) {
 	m := newRPCTestMaster(t)
 	var rejectLogs []string
-	m.reg.logf = func(format string, args ...any) { rejectLogs = append(rejectLogs, fmt.Sprintf(format, args...)) }
+	m.reg.log = funcLog(func(format string, args ...any) { rejectLogs = append(rejectLogs, fmt.Sprintf(format, args...)) })
 
 	idCh := make(chan string, 1)
 	nodeA, shA, stopA := m.connect("node-a", func(f fleet.Frame) {
@@ -289,7 +289,7 @@ func TestRPCRegistryRejectsResultFromWrongNode(t *testing.T) {
 // Call was ever made for it) is rejected and logged, not delivered to anything.
 func TestRPCRegistryDeliverRejectsUnknownID(t *testing.T) {
 	var logs []string
-	reg := newRPCRegistry(time.Now, func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) })
+	reg := newRPCRegistry(time.Now, funcLog(func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }))
 	reg.Deliver("some-node", "deadbeefdeadbeef", []byte(`{"ok":true}`))
 	if len(logs) == 0 {
 		t.Fatal("expected a rejection log line for an unknown id")
@@ -301,9 +301,9 @@ func TestRPCRegistryDeliverRejectsUnknownID(t *testing.T) {
 func TestRPCRegistryRejectionLogsRateLimitedPerNode(t *testing.T) {
 	fakeNow := time.Unix(1_700_000_000, 0)
 	var logs []string
-	reg := newRPCRegistry(func() time.Time { return fakeNow }, func(format string, args ...any) {
+	reg := newRPCRegistry(func() time.Time { return fakeNow }, funcLog(func(format string, args ...any) {
 		logs = append(logs, fmt.Sprintf(format, args...))
-	})
+	}))
 
 	for i := 0; i < 5; i++ {
 		reg.Deliver("node-a", "deadbeefdeadbeef", []byte(`{"ok":true}`))
@@ -335,14 +335,14 @@ func TestRPCRegistryDeliverRejectsDuplicate(t *testing.T) {
 	self := fakeLogsAPI{out: "first"}
 	nodeID, childSh, stop := m.connect("dup", func(f fleet.Frame) {
 		gotID = rpcFrame(t, f).ID
-		handleRPCFrame(self, sh, t.Logf, f)
+		handleRPCFrame(self, sh, funcLog(t.Logf), f)
 	})
 	sh = childSh
 	defer stop()
 	defer drainRPCSemForTest(t) // see its doc comment: required by every test exercising the real handleRPCFrame
 
 	var rejectLogs []string
-	m.reg.logf = func(format string, args ...any) { rejectLogs = append(rejectLogs, fmt.Sprintf(format, args...)) }
+	m.reg.log = funcLog(func(format string, args ...any) { rejectLogs = append(rejectLogs, fmt.Sprintf(format, args...)) })
 
 	args, _ := json.Marshal(rpcContainerLogsArgs{Name: "web", Lines: 10})
 	res, err := m.reg.Call(m.hub, nodeID, "container_logs", args)
@@ -390,7 +390,7 @@ func TestRPCRegistryCapPerNode(t *testing.T) {
 // past rpcCallTimeout+rpcSweepAfter is dropped the next time sweepLocked runs.
 func TestRPCRegistrySweepDropsOldEntries(t *testing.T) {
 	fakeNow := time.Unix(1_700_000_000, 0)
-	reg := newRPCRegistry(func() time.Time { return fakeNow }, nil)
+	reg := newRPCRegistry(func() time.Time { return fakeNow }, funcLog(nil))
 	reg.mu.Lock()
 	reg.pending["stale"] = &pendingCall{node: "n1", created: fakeNow.Add(-(rpcCallTimeout + rpcSweepAfter + time.Second)), ch: make(chan rpcResultData, 1)}
 	reg.mu.Unlock()
@@ -487,9 +487,9 @@ func TestHandleRPCFrameRunsOffTheReadLoop(t *testing.T) {
 		var args rpcContainerLogsArgs
 		_ = json.Unmarshal(req.Args, &args)
 		if args.Name == "blocker" {
-			handleRPCFrame(blocker, sh, t.Logf, f)
+			handleRPCFrame(blocker, sh, funcLog(t.Logf), f)
 		} else {
-			handleRPCFrame(fast, sh, t.Logf, f)
+			handleRPCFrame(fast, sh, funcLog(t.Logf), f)
 		}
 	})
 	sh = childSh
@@ -590,7 +590,7 @@ func TestHandleRPCFrameConcurrencyBounded(t *testing.T) {
 
 	var sh *fleet.Shipper
 	nodeID, childSh, stop := m.connect("busy-node", func(f fleet.Frame) {
-		handleRPCFrame(self, sh, t.Logf, f)
+		handleRPCFrame(self, sh, funcLog(t.Logf), f)
 	})
 	sh = childSh
 	defer stop()

@@ -8,6 +8,7 @@ import (
 
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // ---- the /fleet checkbox selection must survive the table's 5s htmx poll ----
@@ -55,7 +56,7 @@ func TestAppJSFleetCompareSurvivesTablePoll(t *testing.T) {
 
 // fleetCompareMasterDeps builds a master Deps whose Fleet().FleetSeries returns pts (or
 // seriesErr, if set).
-func fleetCompareMasterDeps(t *testing.T, nodes []core.NodeSummary, pts []core.FleetSeriesPoint, seriesErr error) (Deps, *fakeFleet) {
+func fleetCompareMasterDeps(t *testing.T, nodes []protocol.NodeSummary, pts []core.FleetSeriesPoint, seriesErr error) (Deps, *fakeFleet) {
 	t.Helper()
 	fk := &fakeFleet{status: core.FleetStatus{Role: config.RoleMaster}, nodes: nodes, series: pts, seriesErr: seriesErr}
 	return fleetTestDeps(t, masterFakeAPI(fk, nil)), fk

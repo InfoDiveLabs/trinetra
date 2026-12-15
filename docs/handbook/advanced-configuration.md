@@ -278,6 +278,8 @@ resulting series count and disk usage.
 | `collect.processes` | `true` | Boolean. Slow-tier process-table overview (counts plus top-N by CPU/mem). |
 | `collect.smart_attrs` | `true` | Boolean. Slow-tier per-device `smartctl -A` attribute reads. The cheaper `--scan`/`-H` health check always runs regardless. |
 | `collect.smart_interval` | `1800` | Integer seconds, minimum 1. Throttles the SMART scan (30 minutes by default). Set as low as `sample_interval` to scan every slow tick. |
+| `collect.zfs` | `auto` | `auto`, `true` or `false`. Slow-tier ZFS pool health and capacity. `auto` collects only when `zpool` is on `PATH`. |
+| `collect.zfs_scrub_max_days` | `35` | Integer days, minimum 1. A pool whose last scrub is older raises a warning. |
 
 ```bash
 sudo trinetra config set collect.processes false     # stop collecting the process table

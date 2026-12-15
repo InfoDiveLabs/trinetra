@@ -15,6 +15,7 @@ const (
 	KindSamples   = "samples"
 	KindDownEvent = "downevent"
 	KindAlert     = "alert"
+	KindErrors    = "errors"
 )
 
 // HTTP endpoints served by the master.
@@ -24,9 +25,74 @@ const (
 	PathIngest   = "/fleet/v1/ingest"
 	PathBackfill = "/fleet/v1/backfill"
 	PathLive     = "/fleet/v1/live"
-	PathStream   = "/fleet/v1/stream" // GET, master-to-child push
-	PathRPC      = "/fleet/v1/rpc/"   // POST /fleet/v1/rpc/{id}
+	PathStream   = "/fleet/v1/stream"   // GET, master-to-child push
+	PathRPC      = "/fleet/v1/rpc/"     // POST /fleet/v1/rpc/{id}
+	PathRelease  = "/fleet/v1/release/" // GET {version}/{name}
+	PathChannel  = "/fleet/v1/channel/" // GET {name}
 )
+
+// Frame types for fleet rollouts, master to child.
+const (
+	FrameUpdateOffer  = "update_offer"
+	FrameUpdateCancel = "update_cancel"
+)
+
+// UpdateOfferData is the payload of a FrameUpdateOffer; the child ignores it once Expires
+// (unix seconds) has passed.
+type UpdateOfferData struct {
+	RolloutID string `json:"rollout_id"`
+	Version   string `json:"version"`
+	Expires   int64  `json:"expires"`
+}
+
+// UpdateCancelData is the payload of a FrameUpdateCancel.
+type UpdateCancelData struct {
+	RolloutID string `json:"rollout_id"`
+}
+
+// UpdatePendingReport is a child's in-flight update.
+type UpdatePendingReport struct {
+	Version string `json:"version"`
+	Phase   string `json:"phase,omitempty"`
+	Origin  string `json:"origin,omitempty"`
+}
+
+// UpdateResultReport is a child's last finished update.
+type UpdateResultReport struct {
+	Version string `json:"version"`
+	From    string `json:"from,omitempty"`
+	Outcome string `json:"outcome"`
+	Detail  string `json:"detail,omitempty"`
+	At      int64  `json:"at"`
+	Origin  string `json:"origin,omitempty"`
+}
+
+// OfferReport is a child's record of the last rollout offer it handled. State is one of
+// accepted|declined|error|cancelled|done; Class one of
+// verify|smoke|local|policy|busy|transport|cancelled.
+type OfferReport struct {
+	RolloutID string `json:"rollout_id"`
+	Version   string `json:"version"`
+	State     string `json:"state"`
+	Class     string `json:"class,omitempty"`
+	Error     string `json:"error,omitempty"`
+	At        int64  `json:"at"`
+}
+
+// UpdateReport is a child's update posture, carried on every LiveUpdate.
+type UpdateReport struct {
+	Proto    int                  `json:"proto"`
+	Arch     string               `json:"arch"`
+	Channel  string               `json:"channel"`
+	Accept   bool                 `json:"accept"`
+	Running  string               `json:"running"`
+	Floor    string               `json:"floor,omitempty"`
+	Binaries []string             `json:"binaries,omitempty"`
+	Pending  *UpdatePendingReport `json:"pending,omitempty"`
+	Last     *UpdateResultReport  `json:"last,omitempty"`
+	Bad      []string             `json:"bad,omitempty"`
+	Offer    *OfferReport         `json:"offer,omitempty"`
+}
 
 // HeaderSentAt carries the child's send time (unix seconds) for skew tracking.
 const HeaderSentAt = "X-SW-Sent-At"
@@ -42,7 +108,7 @@ const (
 // Frame is one push on the master-to-child stream (PathStream): the response body is
 // application/x-ndjson, one JSON-encoded Frame per line, flushed as soon as it is written.
 type Frame struct {
-	Type string          `json:"type"` // lease|receipt|ack|unack|silences|managed_config|rpc|revoked|ping
+	Type string          `json:"type"` // lease|receipt|ack|unack|silences|managed_config|rpc|revoked|ping|update_offer|update_cancel|plugin_offer|plugin_remove|plugin_revoke
 	Data json.RawMessage `json:"data,omitempty"`
 }
 
@@ -68,6 +134,15 @@ type RollupPoint struct {
 	Min float64 `json:"min"`
 	Avg float64 `json:"avg"`
 	Max float64 `json:"max"`
+}
+
+// ErrBusy is returned by a Sink that cannot take a backfill now; the master answers 429.
+var ErrBusy = errors.New("fleet: busy, retry later")
+
+// ErrorsData is the payload of a KindErrors record: a child's journal records for the master.
+type ErrorsData struct {
+	Records []json.RawMessage `json:"records"`
+	Dropped int               `json:"dropped,omitempty"`
 }
 
 // DownEventData is the JSON shape of trinetra.DownEvent.
@@ -99,6 +174,10 @@ type LiveUpdate struct {
 	// Managed reports this child's managed-config state: nil until the child has
 	// received a "managed_config" frame, so an old master leaves it nil forever.
 	Managed *ManagedReport `json:"managed,omitempty"`
+	// Plugins reports plugin push progress on this child.
+	Plugins []PluginReport `json:"plugins,omitempty"`
+	// Update is this child's update posture: nil from builds that predate fleet rollouts.
+	Update *UpdateReport `json:"update,omitempty"`
 }
 
 // ManagedReport is a child's managed-config state, carried on every LiveUpdate once it has

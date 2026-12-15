@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/InfoDiveLabs/trinetra/internal/core"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // writeSeries writes pts to w in the requested format ("csv" or "json"). csv writes a
@@ -43,7 +44,7 @@ func writeSeries(w io.Writer, pts []Point, format string) error {
 
 // seriesPointsToPoints converts core.API's Series result back into this package's own Point
 // type, so cmdDump's json output keeps rendering capitalized field names.
-func seriesPointsToPoints(pts []core.SeriesPoint) []Point {
+func seriesPointsToPoints(pts []protocol.SeriesPoint) []Point {
 	if pts == nil {
 		return nil
 	}

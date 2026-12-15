@@ -4,7 +4,11 @@
 // e2e test hooks.
 package trinetra
 
-import "time"
+import (
+	"time"
+
+	"github.com/InfoDiveLabs/trinetra/internal/rollout"
+)
 
 // e2eHooksEnabled is false in every production build.
 const e2eHooksEnabled = false
@@ -35,3 +39,10 @@ func e2eHealthDeadline() (time.Duration, bool) { return 0, false }
 
 // e2eAfterFirstRename is a no-op in a default build.
 func e2eAfterFirstRename() {}
+
+// e2eRolloutLimits is the zero value in a default build: rollout settings are always held
+// to their production minimums.
+func e2eRolloutLimits() rollout.Limits { return rollout.Limits{} }
+
+// e2eNoUpdateReport is always false in a default build: a child always reports its update posture.
+func e2eNoUpdateReport() bool { return false }

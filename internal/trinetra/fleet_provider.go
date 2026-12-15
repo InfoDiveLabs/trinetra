@@ -13,7 +13,9 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/fleet"
+	"github.com/InfoDiveLabs/trinetra/internal/plugin"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 type masterState struct {
@@ -32,6 +34,7 @@ type masterState struct {
 	// managed/managedPush are the master's managed-config fragment store and its push cadence.
 	managed     *managedFragmentStore
 	managedPush *managedPusher
+	rollout     *rolloutEngine
 	joinURL     string
 	pin         string
 	listen      string
@@ -56,8 +59,15 @@ type fleetProvider struct {
 type fleetAwareAPI struct {
 	core.API
 	*fleetProvider
-	status *statusPageRuntime
+	status  *statusPageRuntime
+	plugins plugin.Manager
+	errors  core.ErrorsAPI
 }
+
+func (a *fleetAwareAPI) Errors() core.ErrorsAPI { return a.errors }
+
+// Plugins implements plugin.ManagerProvider.
+func (a *fleetAwareAPI) Plugins() plugin.Manager { return a.plugins }
 
 func (a *fleetAwareAPI) StatusPage() core.StatusPageAPI {
 	if a.status == nil {
@@ -69,7 +79,7 @@ func (a *fleetAwareAPI) StatusPage() core.StatusPageAPI {
 func (p *fleetProvider) Fleet() core.FleetAPI { return fleetAPIImpl{p} }
 
 func (p *fleetProvider) Node(id string) (core.API, error) {
-	if id == "" || id == core.SelfNodeID {
+	if id == "" || id == protocol.SelfNodeID {
 		return p.self, nil
 	}
 	if p.master == nil {
@@ -109,11 +119,11 @@ func worstDisk(disks map[string]float64) float64 {
 	return w
 }
 
-func (f fleetAPIImpl) Nodes(filter core.NodeFilter) ([]core.NodeSummary, error) {
+func (f fleetAPIImpl) Nodes(filter core.NodeFilter) ([]protocol.NodeSummary, error) {
 	p := f.p
-	var out []core.NodeSummary
+	var out []protocol.NodeSummary
 	selfView, _ := p.self.Snapshot()
-	self := core.NodeSummary{ID: core.SelfNodeID, Name: p.selfName(), Self: true, State: string(fleet.StateOnline),
+	self := protocol.NodeSummary{ID: protocol.SelfNodeID, Name: p.selfName(), Self: true, State: string(fleet.StateOnline),
 		Version: version.String(), LastSeen: time.Now().Unix(), CPU: selfView.CPU, MemPct: selfView.MemPct, Load1: selfView.Load1}
 	for _, d := range selfView.Disks {
 		if d.UsagePct > self.WorstDiskPct {
@@ -127,7 +137,7 @@ func (f fleetAPIImpl) Nodes(filter core.NodeFilter) ([]core.NodeSummary, error) 
 		return out, nil
 	}
 	for _, n := range p.master.reg.List() {
-		s := core.NodeSummary{ID: n.ID, Name: n.Name, Tags: n.Tags, DependsOn: n.DependsOn, Version: n.Version, LastSeen: n.LastSeen,
+		s := protocol.NodeSummary{ID: n.ID, Name: n.Name, Tags: n.Tags, DependsOn: n.DependsOn, Version: n.Version, LastSeen: n.LastSeen,
 			RemoteAddr: n.RemoteAddr, Revoked: n.Revoked, State: string(p.master.tracker.State(n.ID))}
 		if s.State == "" {
 			s.State = "unknown"
@@ -898,7 +908,7 @@ func (f fleetAPIImpl) FleetSeries(metric string, filter core.NodeFilter, agg cor
 	var sources []nodeSource
 
 	selfName := f.p.selfName()
-	if filter.Match(core.NodeSummary{ID: core.SelfNodeID, Name: selfName, Self: true, State: string(fleet.StateOnline)}) {
+	if filter.Match(protocol.NodeSummary{ID: protocol.SelfNodeID, Name: selfName, Self: true, State: string(fleet.StateOnline)}) {
 		var store SampleStore
 		if m.engine != nil && m.engine.rules != nil {
 			store = m.engine.rules.self.Store
@@ -909,7 +919,7 @@ func (f fleetAPIImpl) FleetSeries(metric string, filter core.NodeFilter, agg cor
 		if n.Revoked {
 			continue
 		}
-		s := core.NodeSummary{ID: n.ID, Name: n.Name, Tags: n.Tags, State: string(m.tracker.State(n.ID))}
+		s := protocol.NodeSummary{ID: n.ID, Name: n.Name, Tags: n.Tags, State: string(m.tracker.State(n.ID))}
 		if s.State == "" {
 			s.State = "unknown"
 		}

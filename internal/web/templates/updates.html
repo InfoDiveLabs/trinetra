@@ -7,6 +7,9 @@
 
   {{with .Status.Pending}}{{if .RestoreFailed}}<div class="flash err" role="status" id="update-restore-failed">Restore of the previous build failed: {{.RestoreFailed}} &mdash; the watchdog will retry.</div>{{end}}{{end}}
 
+  {{if eq .FleetRole "master"}}<div class="flash" role="status" id="fleet-update-banner">This host is a fleet master. Roll releases out to the fleet in stages from <a href="/fleet/updates">Fleet updates</a>; installing here updates only this host.</div>{{end}}
+  {{if eq .FleetRole "child"}}<div class="flash" role="status" id="fleet-update-banner">This host is a child of a fleet master, which can roll signed releases out to it ({{if eq .FleetAccept "refuse"}}this host refuses them: update.fleet_rollout is refuse{{else}}this host accepts them{{end}}). Installing here by hand still works.</div>{{end}}
+
   <div class="tabs settings-tabs" role="tablist" aria-label="Update sections">
     <button type="button" role="tab" data-tab="overview" class="on">Overview</button><button type="button" role="tab" data-tab="details">Details</button>
   </div>

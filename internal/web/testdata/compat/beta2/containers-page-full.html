@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Containers · trinetra</title>
+<meta name="csrf-token" content="La-EYzi5NwUtmVA_yiI2Z1Vud2WFQ49_">
+<link rel="icon" href="/assets/brand/favicon.ico?v=3bfabc23145f" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/icon-32.png?v=3bfabc23145f">
+<link rel="apple-touch-icon" href="/assets/brand/icon-180.png?v=3bfabc23145f">
+<link rel="stylesheet" href="/assets/style.css?v=3bfabc23145f">
+<link rel="stylesheet" href="/assets/uPlot.min.css?v=3bfabc23145f">
+</head>
+<body data-role="admin" data-node-prefix="">
+<div class="app">
+  <aside class="side">
+    <div class="brand"><img class="brand-mark" src="/assets/brand/icon-32.png?v=3bfabc23145f" alt="trinetra" width="28" height="28"><img class="wordmark wm-ash" src="/assets/brand/trinetra-wordmark-ash.png?v=3bfabc23145f" alt="trinetra" width="120" height="32"><img class="wordmark wm-ink" src="/assets/brand/trinetra-wordmark-ink.png?v=3bfabc23145f" alt="trinetra" width="120" height="32"><small>HOST</small></div>
+    <nav class="nav">
+      <div class="grp eyebrow">Monitor</div>
+      <a href="/" title="Dashboard" aria-label="Dashboard"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg></span><span class="lb">Dashboard</span></a>
+      <a href="/monitoring" title="Monitoring" aria-label="Monitoring"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><span class="lb">Monitoring</span></a>
+      <a href="/host" title="Host" aria-label="Host"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span><span class="lb">Host</span></a>
+      <a href="/alerts" title="Alerts" aria-label="Alerts"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg></span><span class="lb">Alerts</span></a>
+      <a href="/history" title="History" aria-label="History"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></span><span class="lb">History</span></a>
+      <div class="grp eyebrow">Status page</div>
+      <a href="/status-page/incidents" title="Status updates" aria-label="Status updates"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10v4l13 5V5L3 10z"/><path d="M7 15.5V18a2 2 0 0 0 4 0v-1"/><path d="M19.5 9.5a3.5 3.5 0 0 1 0 5"/></svg></span><span class="lb">Status updates</span></a>
+      <a href="/status-page/services" title="Services" aria-label="Services"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></span><span class="lb">Services</span></a>
+      <a href="/settings/public" title="Public view" aria-label="Public view"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18"/></svg></span><span class="lb">Public view</span></a>
+      <div class="grp eyebrow">Settings</div>
+      <a href="/config" title="Server settings" aria-label="Server settings"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></span><span class="lb">Server settings</span></a>
+      <a href="/channels" title="Notifications" aria-label="Notifications"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg></span><span class="lb">Notifications</span></a>
+      <a href="/users" title="Users" aria-label="Users"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4.1a4 4 0 0 1 0 7.8M22 21a7 7 0 0 0-4-6.3"/></svg></span><span class="lb">Users</span><span class="ct">2</span></a>
+      <a href="/integrations" title="Integrations" aria-label="Integrations"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 2v6M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg></span><span class="lb">Integrations</span></a>
+      <a href="/updates" title="Updates" aria-label="Updates"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 16V8M8 12l4-4 4 4"/></svg></span><span class="lb">Updates</span></a>
+      <a href="/errors" title="Errors" aria-label="Errors"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="6" width="8" height="14" rx="4"/><path d="M12 10v10M9 3l1.5 3M15 3l-1.5 3M4 13h4M16 13h4M5 8l3 2M19 8l-3 2M5 19l3-2M19 19l-3-2"/></svg></span><span class="lb">Errors</span></a>
+      
+      <div class="grp eyebrow">Plugins</div><a href="/p/containers/containers" class="active" title="Containers" aria-label="Containers"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 2v6M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg></span><span class="lb">Containers</span></a>
+      
+    </nav>
+    <div class="foot">
+      <div class="who">
+        <span class="avatar">A</span>
+        <div style="flex:1">
+          <div style="font-size:12.5px">admin-user</div>
+          <span class="badge role">admin</span>
+        </div>
+        <button id="logoutBtn" class="mono" style="color:var(--faint);background:none;border:none;padding:0;cursor:pointer;font:inherit" title="Sign out">⏻</button>
+      </div>
+      <div class="ver mono" title="core daemon / web plugin versions">
+        <span title="core unknown">core unknown</span>
+        <span title="web dev">web dev</span>
+        
+      </div>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div><h1>Containers</h1><p>containers</p></div>
+      
+      <div class="spacer"></div>
+      
+      
+      <span class="hb hb-gen" title="Live: this page updates on its own"></span>
+      <a class="pill st" href="/alerts" title="All systems normal" aria-label="All systems normal"><span class="led ok"></span><span class="st-t">All systems normal</span></a>
+      <button class="icon-btn" id="themeBtn" title="Switch light / dark theme (T)" aria-label="Switch light or dark theme">◑</button>
+    </header>
+    
+    <div class="wrap">
+      
+<div id="plugin-page">
+  <div hx-get="/plugins/slot?plugin=containers&amp;slot=nav.page&amp;slot_id=containers" hx-trigger="load" hx-swap="innerHTML"><div class="note">Loading Containers&hellip;</div></div>
+</div>
+
+    </div>
+  </div>
+
+  
+  <nav class="botnav" aria-label="Primary">
+    <a href="/"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg></span><span class="lb">Dashboard</span></a>
+    <a href="/monitoring"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><span class="lb">Monitoring</span></a>
+    <a href="/history"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></span><span class="lb">History</span></a>
+    <a href="/alerts"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg></span><span class="lb">Alerts</span></a>
+    <button type="button" class="botmore" id="moreBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="moreSheet"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg></span><span class="lb">More</span></button>
+  </nav>
+
+  
+  <div class="sheet-scrim" id="moreScrim"></div>
+  <aside class="sheet" id="moreSheet" role="dialog" aria-modal="true" aria-label="More navigation">
+    <div class="sheet-grip"></div>
+    <nav class="sheet-nav">
+      <a href="/host"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span> Host</a><a href="/status-page/incidents"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10v4l13 5V5L3 10z"/><path d="M7 15.5V18a2 2 0 0 0 4 0v-1"/><path d="M19.5 9.5a3.5 3.5 0 0 1 0 5"/></svg></span> Status updates</a><a href="/status-page/services"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></span> Services</a><a href="/settings/public"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18"/></svg></span> Public view</a><a href="/config"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></span> Server settings</a><a href="/channels"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg></span> Notifications</a><a href="/users"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4.1a4 4 0 0 1 0 7.8M22 21a7 7 0 0 0-4-6.3"/></svg></span> Users<span class="ct">2</span></a><a href="/integrations"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 2v6M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg></span> Integrations</a><a href="/updates"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 16V8M8 12l4-4 4 4"/></svg></span> Updates</a><a href="/errors"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="6" width="8" height="14" rx="4"/><path d="M12 10v10M9 3l1.5 3M15 3l-1.5 3M4 13h4M16 13h4M5 8l3 2M19 8l-3 2M5 19l3-2M19 19l-3-2"/></svg></span> Errors</a>
+      <a href="/p/containers/containers" class="active"><span class="ic"><svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 2v6M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg></span> Containers</a>
+    </nav>
+    <div class="sheet-foot">
+      <div class="who">
+        <span class="avatar">A</span>
+        <div style="flex:1">
+          <div style="font-size:13px">admin-user</div>
+          <span class="badge role">admin</span>
+        </div>
+        <button id="logoutBtnSheet" class="btn ghost" type="button">Sign out ⏻</button>
+      </div>
+    </div>
+  </aside>
+
+  
+</div>
+<script src="/assets/htmx.min.js?v=3bfabc23145f" nonce="QTeDHyZTCihHtlFB7qO4iQ"></script>
+<script src="/assets/uPlot.iife.min.js?v=3bfabc23145f"></script>
+<script src="/assets/app.js?v=3bfabc23145f"></script>
+</body>
+</html>
+
+
+

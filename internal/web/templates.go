@@ -16,6 +16,7 @@ import (
 	"github.com/InfoDiveLabs/trinetra/internal/config"
 	"github.com/InfoDiveLabs/trinetra/internal/core"
 	"github.com/InfoDiveLabs/trinetra/internal/version"
+	"github.com/InfoDiveLabs/trinetra/sdk/protocol"
 )
 
 // assetVersion is a short content hash over every embedded asset, appended as a ?v= query
@@ -83,6 +84,8 @@ var funcMap = template.FuncMap{
 	// dict builds a map[string]any from alternating key/value arguments, for passing a small
 	// ad-hoc bundle of fields into a named template block.
 	"dict": templateDict,
+	// chanTypes lists the built-in channel types the add/edit modal offers.
+	"chanTypes": func() []struct{ Value, Label string } { return channelTypes },
 	// managedKeyKnown reports whether key is one of core.ManagedKeys -- the create/edit form's
 	// key <select> uses it to add a visible.
 	"managedKeyKnown": func(key string) bool {
@@ -176,22 +179,19 @@ type navEntry struct {
 	MasterOnly bool
 }
 
-// navItems is the sidebar.
+// navItems is the sidebar: what an operator watches first, admin tools last.
 var navItems = []navEntry{
-	{NavItem: NavItem{Heading: "Fleet"}},
-	{NavItem: NavItem{Href: "/fleet", Icon: "fleet", Label: "Fleet"}, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/incidents", Icon: "incidents", Label: "Incidents"}, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/silences", Icon: "silence", Label: "Silences"}, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/alerting", Icon: "zap", Label: "Alerting"}, AdminOnly: true, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/admin", Icon: "shield", Label: "Fleet admin"}, AdminOnly: true, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/managed", Icon: "file", Label: "Managed config"}, AdminOnly: true, MasterOnly: true},
-	{NavItem: NavItem{Href: "/fleet/audit", Icon: "list", Label: "Audit"}, AdminOnly: true, MasterOnly: true},
 	{NavItem: NavItem{Heading: "Monitor"}},
 	{NavItem: NavItem{Href: "/", Icon: "dashboard", Label: "Dashboard"}},
 	{NavItem: NavItem{Href: "/monitoring", Icon: "pulse", Label: "Monitoring"}},
 	{NavItem: NavItem{Href: "/host", Icon: "host", Label: "Host"}},
 	{NavItem: NavItem{Href: "/alerts", Icon: "bell", Label: "Alerts"}},
 	{NavItem: NavItem{Href: "/history", Icon: "history", Label: "History"}},
+	{NavItem: NavItem{Heading: "Fleet"}},
+	{NavItem: NavItem{Href: "/fleet", Icon: "fleet", Label: "Fleet"}, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/incidents", Icon: "incidents", Label: "Incidents"}, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/updates", Icon: "update", Label: "Fleet updates"}, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/silences", Icon: "silence", Label: "Silences"}, MasterOnly: true},
 	{NavItem: NavItem{Heading: "Status page"}},
 	{NavItem: NavItem{Href: "/status-page/incidents", Icon: "announce", Label: "Status updates"}, MinRole: RoleResponder},
 	{NavItem: NavItem{Href: "/status-page/services", Icon: "status", Label: "Services"}, AdminOnly: true},
@@ -200,7 +200,13 @@ var navItems = []navEntry{
 	{NavItem: NavItem{Href: "/config", Icon: "sliders", Label: "Server settings"}, AdminOnly: true},
 	{NavItem: NavItem{Href: "/channels", Icon: "send", Label: "Notifications"}, AdminOnly: true},
 	{NavItem: NavItem{Href: "/users", Icon: "users", Label: "Users"}, AdminOnly: true},
+	{NavItem: NavItem{Href: "/integrations", Icon: "plug", Label: "Integrations"}, AdminOnly: true},
 	{NavItem: NavItem{Href: "/updates", Icon: "update", Label: "Updates"}, AdminOnly: true},
+	{NavItem: NavItem{Href: "/errors", Icon: "bug", Label: "Errors"}, AdminOnly: true},
+	{NavItem: NavItem{Href: "/fleet/alerting", Icon: "zap", Label: "Alerting"}, AdminOnly: true, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/admin", Icon: "shield", Label: "Fleet admin"}, AdminOnly: true, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/managed", Icon: "file", Label: "Managed config"}, AdminOnly: true, MasterOnly: true},
+	{NavItem: NavItem{Href: "/fleet/audit", Icon: "list", Label: "Audit"}, AdminOnly: true, MasterOnly: true},
 }
 
 // navForRole returns navItems filtered to what role may see.
@@ -350,9 +356,9 @@ type SwitcherNode struct {
 
 // buildSwitcherNodes projects nodes (the full, unfiltered fleet roster) into the
 // switcher/palette's ordering and per-node Href: self first, then down nodes (by name).
-func buildSwitcherNodes(nodes []core.NodeSummary, current nodeScope, targetPath string) []SwitcherNode {
-	var self *core.NodeSummary
-	var down, rest []core.NodeSummary
+func buildSwitcherNodes(nodes []protocol.NodeSummary, current nodeScope, targetPath string) []SwitcherNode {
+	var self *protocol.NodeSummary
+	var down, rest []protocol.NodeSummary
 	for i := range nodes {
 		n := nodes[i]
 		switch {
@@ -367,7 +373,7 @@ func buildSwitcherNodes(nodes []core.NodeSummary, current nodeScope, targetPath 
 	sort.Slice(down, func(i, j int) bool { return down[i].Name < down[j].Name })
 	sort.Slice(rest, func(i, j int) bool { return rest[i].Name < rest[j].Name })
 
-	ordered := make([]core.NodeSummary, 0, 1+len(down)+len(rest))
+	ordered := make([]protocol.NodeSummary, 0, 1+len(down)+len(rest))
 	if self != nil {
 		ordered = append(ordered, *self)
 	}
@@ -470,6 +476,8 @@ func newPageData(r *http.Request, d Deps, title, sub string) PageData {
 			switcher = buildSwitcherNodes(nodes, node, switcherTargetPath(r.URL.Path, r.URL.RawQuery))
 		}
 	}
+	nav := navForRole(role, navCountsFor(r, d, fleetInfo.role), node, fleetInfo.role)
+	nav = pluginNavFor(r, d, nav)
 	return PageData{
 		Title:           title,
 		Sub:             sub,
@@ -481,7 +489,7 @@ func newPageData(r *http.Request, d Deps, title, sub string) PageData {
 		Name:            name,
 		Initial:         firstInitial(name),
 		Active:          nodeHref(node.Prefix, r.URL.Path),
-		Nav:             navForRole(role, navCountsFor(r, d, fleetInfo.role), node, fleetInfo.role),
+		Nav:             nav,
 		Nonce:           nonceFromContext(r),
 		CSRF:            csrf,
 		CoreVersion:     coreVer,
@@ -535,7 +543,7 @@ func buildNodeBanner(ns nodeScope) *NodeBanner {
 
 // behindText renders NodeBanner.Behind (the "catching up"/"lagging" banner's "N behind"
 // clause) from NodeSummary.OutboxBytes/OutboxOldest: the queued byte count.
-func behindText(n core.NodeSummary) string {
+func behindText(n protocol.NodeSummary) string {
 	var parts []string
 	if n.OutboxBytes > 0 {
 		parts = append(parts, humanBytes(uint64(n.OutboxBytes)))

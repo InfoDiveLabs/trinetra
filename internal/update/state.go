@@ -31,6 +31,8 @@ type Pending struct {
 	// RestoreFailedNotified dedups the critical alert for RestoreFailed: the daemon's update
 	// loop (notifyRestoreFailed) sets it once the alert has been delivered.
 	RestoreFailedNotified bool `json:"restore_failed_notified,omitempty"`
+	// Origin says who started the install, e.g. "fleet:<rollout id>"; empty for an operator.
+	Origin string `json:"origin,omitempty"`
 }
 
 // Result records the outcome of the most recent update attempt.
@@ -41,6 +43,7 @@ type Result struct {
 	Detail   string `json:"detail,omitempty"`
 	At       int64  `json:"at"`
 	Notified bool   `json:"notified"`
+	Origin   string `json:"origin,omitempty"`
 }
 
 // State is Trinetra's persisted self-update bookkeeping: the version floor (which never

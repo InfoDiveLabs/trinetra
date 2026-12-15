@@ -1,0 +1,78 @@
+[
+ {
+  "kind": "text",
+  "text": {
+   "text": "1 running, 1 stopped"
+  }
+ },
+ {
+  "kind": "table",
+  "title": "Containers",
+  "table": {
+   "columns": [
+    "Name",
+    "State",
+    "Health",
+    "Image",
+    "Project",
+    "Restarts",
+    "Started"
+   ],
+   "rows": [
+    [
+     "web",
+     "running",
+     "healthy",
+     "nginx:1.27",
+     "shop",
+     "0",
+     "2 h ago"
+    ],
+    [
+     "db",
+     "exited",
+     "",
+     "postgres:16",
+     "shop",
+     "2",
+     ""
+    ]
+   ],
+   "row_actions": [
+    [
+     "stop",
+     "restart"
+    ],
+    [
+     "start"
+    ]
+   ],
+   "row_targets": [
+    "web",
+    "db"
+   ]
+  }
+ },
+ {
+  "kind": "table",
+  "title": "Recent actions",
+  "table": {
+   "columns": [
+    "Time",
+    "Container",
+    "Verb",
+    "User",
+    "Result"
+   ],
+   "rows": [
+    [
+     "3 min ago",
+     "web",
+     "restart",
+     "root",
+     "running"
+    ]
+   ]
+  }
+ }
+]
