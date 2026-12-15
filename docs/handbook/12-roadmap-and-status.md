@@ -5,15 +5,17 @@ in production right now, and what is still unfinished. It is meant to be read
 as a status page, so it stays honest about the gaps rather than promising them
 away.
 
-## Current stable release: v0.5.0
+## Current stable release: v0.8.0
 
-The current stable release is v0.5.0, and it is the version to install if you
-want something that works today. It is the first release under the Trinetra
-name (existing serverwatch installs migrate automatically on install) and adds
-fleet mode, fleet-wide alerting and the fleet web UI (see [Fleet](13-fleet.md)),
-and signed releases with safe self-update (see [Security](14-security.md)).
-Releases are Linux-only from v0.5.0 on. The full list is in the
-[changelog](../../CHANGELOG.md).
+The current stable release is v0.8.0, and it is the version to install if you
+want something that works today. It adds signed, sandboxed plugins with
+actions, columns and sections on the core screens (see [Plugins](15-plugins.md)),
+container control through audited brokers, an error journal with crash reports,
+and staged fleet rollouts (see [Fleet](13-fleet.md)). v0.6.0 added the public
+status page; v0.5.0 was the first release under the Trinetra name and added
+fleet mode and signed releases with safe self-update (see
+[Security](14-security.md)). Releases are Linux-only from v0.5.0 on. The full
+list is in the [changelog](../../CHANGELOG.md).
 
 v0.5.0 builds on the v0.4.x line, which reshaped trinetra from the single
 monolithic daemon of the v0.3.x line into a lean, stdlib-only `trinetra`

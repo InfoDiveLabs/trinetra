@@ -17,7 +17,7 @@ Want Prometheus or Grafana anyway? Add a plugin: see <a href="docs/plugins/READM
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-stable-brightgreen" alt="status: stable">
-  <img src="https://img.shields.io/badge/version-v0.6.0-blue" alt="version: v0.6.0">
+  <img src="https://img.shields.io/badge/version-v0.8.0-blue" alt="version: v0.8.0">
   <img src="https://img.shields.io/badge/core-stdlib%20only-00ADD8" alt="core: stdlib only">
   <img src="https://img.shields.io/badge/RAM-~12%20MB-6f42c1" alt="RAM: about 12 MB">
   <img src="https://img.shields.io/badge/platform-Linux%20%2B%20systemd-333" alt="platform: Linux + systemd">
@@ -326,7 +326,7 @@ The installer detects the architecture (x86-64, ARM64 or ARMv7), downloads
 the latest release with its signed manifest into a temporary directory, and
 runs `trinetra install --require-signed`, which installs the daemon and both
 plugins and enables the systemd service. To pin a release, run
-`curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo TRINETRA_VERSION=v0.6.0 sh`.
+`curl -fsSL https://www.infodivelabs.com/products/trinetra/install.sh | sudo TRINETRA_VERSION=v0.8.0 sh`.
 Prefer to read a script before running it? Download it with `curl -fsSLO`,
 read it, then run `sudo sh install.sh`.
 
@@ -441,10 +441,10 @@ Everything is in the handbook, one concern per chapter.
 
 ## Status
 
-The current stable release is **v0.6.0**: the public status page, a guided
-first run where Telegram is optional, `trinetra users`, a reworked web UI, and
-a sturdier self-update. It builds on v0.5.0's fleet mode and signed,
-self-rolling-back releases. See the [changelog](CHANGELOG.md) and [Roadmap and
+The current stable release is **v0.8.0**: signed, sandboxed plugins with
+actions and sections on the core screens, container control, an error journal
+with crash reports, and staged fleet rollouts. It builds on v0.6.0's public
+status page and v0.5.0's fleet mode and signed, self-rolling-back releases. See the [changelog](CHANGELOG.md) and [Roadmap and
 status](docs/handbook/12-roadmap-and-status.md).
 
 ## License
