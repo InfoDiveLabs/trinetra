@@ -53,7 +53,7 @@ func TestUptimePluginEndToEnd(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("set config: %v", err)
 	}
-	if err := e.mgr.Enable(plugin.EnableRequest{ID: "uptime", Actor: "root", Via: "cli", Accepted: pkg.Manifest.Permissions}); err != nil {
+	if err := enableAsShown(t, e.mgr, "uptime"); err != nil {
 		t.Fatalf("enable: %v", err)
 	}
 

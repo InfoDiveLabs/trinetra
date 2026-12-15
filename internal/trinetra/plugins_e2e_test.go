@@ -456,3 +456,13 @@ func TestPluginsSurviveDaemonRestart(t *testing.T) {
 		t.Errorf("series count after restart = %d, want 1", st.Health.SeriesCount)
 	}
 }
+
+func enableAsShown(t *testing.T, mgr plugin.Manager, id string) error {
+	t.Helper()
+	st, err := mgr.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mgr.Enable(plugin.EnableRequest{ID: id, Actor: "root", Via: "cli", Accepted: st.Manifest.Permissions,
+		ConsentDigest: plugin.ConsentDigest(st.Manifest, st.Manifest.Permissions, st.PackageSHA256)})
+}
