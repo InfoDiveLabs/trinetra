@@ -80,12 +80,15 @@ func TestUptimePluginEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
-	if len(rr.Widgets) != 2 || rr.Widgets[0].Status == nil || len(rr.Widgets[0].Status.Items) != 2 {
+	if len(rr.Widgets) < 2 || rr.Widgets[0].Table == nil || len(rr.Widgets[0].Table.Cells) != 2 {
 		t.Fatalf("widgets %+v", rr.Widgets)
 	}
 	states := map[string]string{}
-	for _, it := range rr.Widgets[0].Status.Items {
-		states[it.Name] = it.State
+	for _, row := range rr.Widgets[0].Table.Cells {
+		if len(row) < 3 {
+			t.Fatalf("row %+v", row)
+		}
+		states[row[0].Text] = row[2].Text
 	}
 	if states["live"] != "up" || states["dead"] != "down" {
 		t.Fatalf("states %v", states)
